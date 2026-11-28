@@ -1,7 +1,7 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, Suspense } from "react";
 import {
   Plus,
   X,
@@ -36,7 +36,7 @@ import { TransportInvoicePrintModal } from "@/components/modals/transport-invoic
 import { apiClient } from "@/lib/api-client";
 import { canAccessRoute } from "@/lib/permissions";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { getActiveOffice } from "@/lib/auth";
 
 // Number to Words Converter for Indian Rupees
@@ -218,8 +218,10 @@ interface TaxCategoryRecord {
   is_rcm?: boolean;
 }
 
-export default function TransportInvoicePage() {
+function TransportInvoiceContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const handledLrParamRef = useRef<string | null>(null);
   const [data, setData] = useState<VoucherRecord[]>([]);
   const [lrs, setLrs] = useState<LRRecord[]>([]);
   const [taxCategories, setTaxCategories] = useState<TaxCategoryRecord[]>([]);
@@ -1062,7 +1064,7 @@ export default function TransportInvoicePage() {
     },
   ];
 
-  const openCreateDrawer = () => {
+  const openCreateDrawer = (preselectedLrId?: string) => {
     const firstOption = seriesInfo?.series_options?.[0];
     const initialRangeId = firstOption
       ? String(firstOption.id)
@@ -1078,8 +1080,71 @@ export default function TransportInvoicePage() {
       setSelectedRangeId(initialRangeId);
     }
     setInvoiceNumber(initialNo);
+    if (preselectedLrId) {
+      setSelectedLrId(String(preselectedLrId));
+    }
     setIsCreateOpen(true);
   };
+
+  useEffect(() => {
+    let lrParam = searchParams?.get("lr_id") || searchParams?.get("lr");
+    if (!lrParam && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      lrParam = sp.get("lr_id") || sp.get("lr");
+    }
+
+    if (lrParam && handledLrParamRef.current !== lrParam) {
+      handledLrParamRef.current = lrParam;
+      const targetLrId = String(lrParam);
+      setSelectedLrId(targetLrId);
+      openCreateDrawer(targetLrId);
+
+      // Fetch LR directly to ensure it is in `lrs` state even if list is loading or filtered
+      apiClient<any>(`/api/v1/transport/lrs/${targetLrId}`)
+        .then((lrData) => {
+          if (lrData && lrData.id) {
+            setLrs((prev) => {
+              if (prev.some((item) => String(item.id) === String(lrData.id))) {
+                return prev.map((item) =>
+                  String(item.id) === String(lrData.id) ? { ...item, ...lrData } : item
+                );
+              }
+              return [
+                {
+                  id: lrData.id,
+                  lr_number: lrData.lr_number,
+                  lr_date: lrData.lr_date,
+                  status: lrData.status,
+                  chargeable_weight_mt: lrData.chargeable_weight_mt,
+                  package_count: lrData.package_count,
+                  vehicle_number: lrData.vehicle_number,
+                  freight_amount: lrData.freight_amount,
+                  loading_charges: lrData.loading_charges,
+                  unloading_charges: lrData.unloading_charges,
+                  other_charges: lrData.other_charges,
+                  total_freight_amount: lrData.total_freight_amount,
+                  consigner_name: lrData.consigner_name,
+                  consignee_name: lrData.consignee_name,
+                  billing_customer_name: lrData.billing_customer_name,
+                  billing_customer_id: lrData.billing_customer_id,
+                  is_billed: lrData.is_billed,
+                  destination_city: lrData.destination_city,
+                },
+                ...prev,
+              ];
+            });
+            setBasicFreight(String(lrData.freight_amount ?? lrData.total_freight_amount ?? 0));
+            setLoadingCharges(String(lrData.loading_charges ?? 0));
+            setUnloadingCharges(String(lrData.unloading_charges ?? 0));
+            setOtherCharges(String(lrData.other_charges ?? 0));
+            setDetentionCharges("0.00");
+            setTollCharges("0.00");
+            setDiscountAmount("0.00");
+          }
+        })
+        .catch(() => {});
+    }
+  }, [searchParams, seriesInfo, manualSeriesData]);
 
   return (
     <div className="space-y-6">
@@ -1267,12 +1332,14 @@ export default function TransportInvoicePage() {
             <SearchableSelect
               value={selectedLrId}
               onChange={(val) => setSelectedLrId(String(val))}
-              options={lrs.filter((lr) => !lr.is_billed).map((lr) => ({
-                value: String(lr.id),
-                label: `${lr.lr_number} (${formatDate(lr.lr_date)}) — Client: ${
-                  lr.billing_customer_name || lr.consigner_name || "General Client"
-                } | Truck: ${lr.vehicle_number || "N/A"}`,
-              }))}
+              options={lrs
+                .filter((lr) => !lr.is_billed || String(lr.id) === selectedLrId)
+                .map((lr) => ({
+                  value: String(lr.id),
+                  label: `${lr.lr_number} (${formatDate(lr.lr_date)}) — Client: ${
+                    lr.billing_customer_name || lr.consigner_name || "General Client"
+                  } | Truck: ${lr.vehicle_number || "N/A"}${lr.is_billed ? " (Previously Billed)" : ""}`,
+                }))}
               placeholder="Search unbilled Lorry Receipt..."
               searchPlaceholder="Type LR number, client name, truck..."
               onAddNew={() => router.push("/transport/lr-booking")}
@@ -1984,5 +2051,13 @@ export default function TransportInvoicePage() {
         </div>
       </ConfirmDialog>
     </div>
+  );
+}
+
+export default function TransportInvoicePage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-slate-500">Loading transport invoices...</div>}>
+      <TransportInvoiceContent />
+    </Suspense>
   );
 }
