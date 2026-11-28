@@ -49,6 +49,7 @@ import { LRExcelImportModal } from "@/components/modals/lr-excel-import-modal";
 import { JobOrderViewModal } from "@/components/modals/job-order-view-modal";
 import { HireChallanViewModal } from "@/components/modals/hire-challan-view-modal";
 import { TransportInvoicePrintModal } from "@/components/modals/transport-invoice-print-modal";
+import { LRStatusDrawer } from "@/components/modals/lr-status-drawer";
 import {
   LRInvoiceItemsTable,
   LRInvoiceItem,
@@ -253,6 +254,32 @@ export default function LRBookingPage() {
   editingLrIdRef.current = editingLrId;
   const [formInitialValues, setFormInitialValues] = useState<Record<string, any>>({});
   const formSetFieldValueRef = useRef<((name: string, value: any) => void) | null>(null);
+
+  // Shipment Status Update Workspace Tab state
+  const [statusLrRecord, setStatusLrRecord] = useState<LRRecord | null>(null);
+  const [isStatusDrawerOpen, setIsStatusDrawerOpen] = useState(false);
+  const handledStatusIdsRef = useRef<Set<string>>(new Set());
+
+  const handleOpenStatusDrawer = (row: LRRecord) => {
+    setIsDrawerOpen(false);
+    setEditingLrRecord(null);
+    setEditingLrId(null);
+    setStatusLrRecord(row);
+    setIsStatusDrawerOpen(true);
+  };
+
+  const handleCloseStatusDrawer = () => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("status_id") || url.searchParams.has("status_lr")) {
+        url.searchParams.delete("status_id");
+        url.searchParams.delete("status_lr");
+        window.history.replaceState({}, "", url.pathname + (url.search ? url.search : ""));
+      }
+    }
+    setIsStatusDrawerOpen(false);
+    setStatusLrRecord(null);
+  };
 
   // Track dynamic form selections to update dependent fields (LR Series -> LR No., Consignor -> Address, Consignee -> Address)
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
@@ -836,6 +863,8 @@ export default function LRBookingPage() {
 
   // Open edit drawer and populate all 36 fields
   const openEditDrawer = async (row: LRRecord) => {
+    setIsStatusDrawerOpen(false);
+    setStatusLrRecord(null);
     setDrawerError(null);
     setIsSubmitting(false);
     setEditingLrId(row.id);
@@ -947,6 +976,8 @@ export default function LRBookingPage() {
   };
 
   const openCreateDrawer = useCallback((initialJobId?: string | number) => {
+    setIsStatusDrawerOpen(false);
+    setStatusLrRecord(null);
     setDrawerError(null);
     setEditingLrId(null);
     setEditingLrRecord(null);
@@ -1125,6 +1156,24 @@ export default function LRBookingPage() {
       }
     }
   }, [isDrawerOpen, editingLrId, openEditDrawer]);
+
+  // Auto-open shipment status drawer if URL contains ?status_id=... or ?status_lr=...
+  useEffect(() => {
+    if (typeof window !== "undefined" && !isStatusDrawerOpen) {
+      const sp = new URLSearchParams(window.location.search);
+      const qStatusId = sp.get("status_id") || sp.get("status_lr");
+      if (qStatusId && !handledStatusIdsRef.current.has(qStatusId)) {
+        handledStatusIdsRef.current.add(qStatusId);
+        apiClient<LRRecord>(`/api/v1/transport/lrs/${qStatusId}`)
+          .then((record) => {
+            if (record && record.id) {
+              handleOpenStatusDrawer(record);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [isStatusDrawerOpen]);
 
   const handleSubmit = async (values: Record<string, any>) => {
     if (isSubmitting) return;
@@ -2029,7 +2078,7 @@ export default function LRBookingPage() {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                window.open(`/transport/lr-booking/status?id=${row.id}`, "_blank");
+                handleOpenStatusDrawer(row);
               }}
               className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer whitespace-nowrap"
               title={`Update Shipment Status for LR #${row.lr_number}`}
@@ -2513,7 +2562,7 @@ export default function LRBookingPage() {
       label: "Update Shipment Status",
       icon: <Truck className="w-3.5 h-3.5" />,
       onClick: (row) => {
-        window.open(`/transport/lr-booking/status?id=${row.id}`, "_blank");
+        handleOpenStatusDrawer(row);
       },
     },
   ];
@@ -2923,6 +2972,29 @@ export default function LRBookingPage() {
           submitDisabled={!editingLrRecord && !seriesInfo?.configured && (!manualSeriesData || !manualSeriesData.ranges || manualSeriesData.ranges.length === 0)}
         />
       </EntityDrawer>
+
+      {/* LR Shipment Status Workspace Tab */}
+      <LRStatusDrawer
+        isOpen={isStatusDrawerOpen}
+        onClose={handleCloseStatusDrawer}
+        lrId={statusLrRecord?.id}
+        initialLr={statusLrRecord}
+        onStatusUpdated={(updatedLr) => {
+          setData((prev) =>
+            prev.map((item) =>
+              item.id === updatedLr.id
+                ? {
+                    ...item,
+                    shipment_status: updatedLr.shipment_status,
+                    eta: updatedLr.eta,
+                    shipment_status_history: updatedLr.shipment_status_history,
+                  }
+                : item
+            )
+          );
+          setStatusLrRecord((prev) => (prev && prev.id === updatedLr.id ? { ...prev, ...updatedLr } : prev));
+        }}
+      />
 
       {/* LR View & Print Modal */}
       <LRViewModal
