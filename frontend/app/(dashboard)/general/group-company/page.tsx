@@ -1,7 +1,8 @@
 "use client";
 import { toast, confirmModal } from "@/lib/toast";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Plus,
   Trash2,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Calendar,
   FileText,
+  Printer,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -215,9 +217,9 @@ function BillingClientPicker({
   );
 }
 
-// ─── Combined Group Ledger Modal ─────────────────────────────────────────────
+// ─── Combined Group Ledger Tab (Full Ledger UI Workspace) ────────────────────
 
-function CombinedGroupLedgerModal({
+function CombinedGroupLedgerTab({
   group,
   isOpen,
   onClose,
@@ -274,7 +276,19 @@ function CombinedGroupLedgerModal({
       toast.error("No transactions to export.");
       return;
     }
-    const headers = ["Date", "Client", "Voucher Number", "Type", "Reference", "Particulars", "Debit", "Credit", "Running Balance", "Balance Type", "Status"];
+    const headers = [
+      "Date",
+      "Client",
+      "Voucher Number",
+      "Type",
+      "Reference",
+      "Particulars",
+      "Debit",
+      "Credit",
+      "Running Balance",
+      "Balance Type",
+      "Status",
+    ];
     const rows = ledgerData.transactions.map((t) => [
       t.entry_date,
       `"${t.client_name || ""}"`,
@@ -299,196 +313,288 @@ function CombinedGroupLedgerModal({
     URL.revokeObjectURL(url);
   };
 
+  const hasActiveFilters = Boolean(search || fromDate || toDate || txType !== "ALL");
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6">
-      <div className="bg-white dark:bg-[#0F1017] rounded-2xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-gradient-to-r from-indigo-50/50 via-white to-white dark:from-indigo-950/20 dark:via-[#0F1017] dark:to-[#0F1017]">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/50 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                  Combined Group Ledger
-                </h2>
-                <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300">
-                  {group.company_name}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Consolidated financial ledger across {group.billing_clients?.length || 0} assigned billing client{group.billing_clients?.length === 1 ? "" : "s"}
-              </p>
-            </div>
+    <EntityDrawer
+      isOpen={isOpen && Boolean(group)}
+      onClose={onClose}
+      title={`Combined Group Ledger — ${group.company_name}`}
+      subtitle={`Consolidated financial statement across ${group.billing_clients?.length || 0} assigned billing client${group.billing_clients?.length === 1 ? "" : "s"}`}
+      contextLabel="Combined Group Ledger"
+      badge="Ledger Tab"
+      icon={BookOpen}
+      backButtonText="Back to Group Companies"
+      closeButtonText="Close Ledger"
+      size="full"
+      headerActions={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={exportCSV}
+            disabled={loading || !ledgerData?.transactions?.length}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1A1D2B] border border-slate-200/90 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-slate-500" />
+            <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={loading || !ledgerData}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1A1D2B] border border-slate-200/90 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-500" />
+            <span>Print</span>
+          </button>
+          <button
+            type="button"
+            onClick={fetchLedger}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1A1D2B] border border-slate-200/90 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 text-slate-500 ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-6">
+        {/* Scope Card: Assigned Billing Clients */}
+        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 shadow-2xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              Assigned Billing Clients in Group ({group.billing_clients?.length || 0})
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Consolidated financial statements combine transactions across all assigned clients
+            </span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={exportCSV}
-              disabled={loading || !ledgerData?.transactions?.length}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#12131A] border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500" />
-              Export CSV
-            </button>
-            <button
-              onClick={fetchLedger}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#12131A] border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              <RotateCcw className={`w-3.5 h-3.5 text-slate-500 ${loading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-            <button
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+
+          {group.billing_clients && group.billing_clients.length > 0 ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {group.billing_clients.map((c) => (
+                <div
+                  key={c.id}
+                  className="inline-flex items-center gap-2 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-indigo-900 dark:text-indigo-200 text-xs font-medium px-3 py-1.5 rounded-xl shadow-2xs"
+                >
+                  <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="font-semibold">{c.name}</span>
+                  {c.city && (
+                    <span className="text-[11px] text-indigo-600/70 dark:text-indigo-400/70">
+                      · {c.city}
+                    </span>
+                  )}
+                  {c.gstin && (
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-white dark:bg-[#181926] px-1.5 py-0.5 rounded border border-indigo-100 dark:border-indigo-900">
+                      GST: {c.gstin}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 italic">
+              No billing clients assigned yet. Edit this group company to assign clients.
+            </p>
+          )}
         </div>
 
-        {/* Assigned Clients Pills */}
-        {group.billing_clients && group.billing_clients.length > 0 && (
-          <div className="px-6 py-2.5 bg-slate-50/80 dark:bg-[#12131A]/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1">
-              <Users className="w-3 h-3 text-indigo-500" /> Clients:
-            </span>
-            {group.billing_clients.map((c) => (
+        {/* 4 Financial KPI Summary Metric Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Opening Balance */}
+          <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Opening Balance
+              </p>
               <span
-                key={c.id}
-                className="text-xs px-2.5 py-0.5 rounded-md bg-white dark:bg-[#181926] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium shadow-2xs"
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                  ledgerData?.opening_balance_type === "DR"
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                }`}
               >
-                {c.name}
-                {c.city ? ` (${c.city})` : ""}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Summary Metric Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-6 pb-4">
-          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-[#12131A] p-3.5 shadow-2xs">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Opening Balance</p>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                {formatCurrency(ledgerData?.opening_balance || 0)}
-              </span>
-              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${ledgerData?.opening_balance_type === "DR" ? "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"}`}>
                 {ledgerData?.opening_balance_type || "DR"}
               </span>
             </div>
+            <div className="mt-3">
+              <div className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-mono">
+                {formatCurrency(ledgerData?.opening_balance || 0)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">Brought forward position</p>
+            </div>
           </div>
-          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-[#12131A] p-3.5 shadow-2xs">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Debits (Billed)</p>
-            <div className="mt-1">
-              <span className="text-base sm:text-lg font-bold text-rose-600 dark:text-rose-400">
+
+          {/* Total Debits */}
+          <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Total Debits (Billed)
+              </p>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                DEBIT
+              </span>
+            </div>
+            <div className="mt-3">
+              <div className="text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400 font-mono">
                 {formatCurrency(ledgerData?.total_debit || 0)}
-              </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">Invoices & Debit Notes</p>
             </div>
           </div>
-          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/50 dark:bg-[#12131A] p-3.5 shadow-2xs">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Credits (Received)</p>
-            <div className="mt-1">
-              <span className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400">
+
+          {/* Total Credits */}
+          <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                Total Credits (Received)
+              </p>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                CREDIT
+              </span>
+            </div>
+            <div className="mt-3">
+              <div className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 font-mono">
                 {formatCurrency(ledgerData?.total_credit || 0)}
-              </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">Receipts & Credit Notes</p>
             </div>
           </div>
-          <div className="rounded-xl border border-indigo-200/90 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 shadow-2xs">
-            <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">Net Closing Balance</p>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                {formatCurrency(ledgerData?.closing_balance || 0)}
-              </span>
-              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${ledgerData?.closing_balance_type === "DR" ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"}`}>
+
+          {/* Net Closing Balance */}
+          <div className="bg-gradient-to-br from-indigo-50/70 via-white to-white dark:from-[#1A1D2E] dark:via-[#12131A] dark:to-[#12131A] rounded-2xl border border-indigo-200/90 dark:border-indigo-900/60 p-5 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-indigo-900 dark:text-indigo-300 uppercase tracking-wider">
+                Net Closing Balance
+              </p>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                  ledgerData?.closing_balance_type === "DR"
+                    ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                }`}
+              >
                 {ledgerData?.closing_balance_type || "DR"}
               </span>
+            </div>
+            <div className="mt-3">
+              <div className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white font-mono">
+                {formatCurrency(ledgerData?.closing_balance || 0)}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Consolidated Outstanding
+              </p>
             </div>
           </div>
         </div>
 
-        {/* Filter Bar */}
-        <div className="px-6 pb-3 flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+        {/* Filter Controls Card */}
+        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-4 shadow-2xs flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by voucher #, client name, particulars…"
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#12131A] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+              placeholder="Search voucher #, client name, particulars, reference..."
+              className="w-full pl-10 pr-4 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#181926] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-slate-400" /> From:
             </span>
             <input
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="text-xs rounded-lg border border-slate-200 dark:border-slate-800 px-2 py-1 bg-white dark:bg-[#12131A] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="text-xs rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/50 dark:bg-[#181926] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400">To:</span>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">To:</span>
             <input
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="text-xs rounded-lg border border-slate-200 dark:border-slate-800 px-2 py-1 bg-white dark:bg-[#12131A] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="text-xs rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/50 dark:bg-[#181926] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
             />
           </div>
+
           <select
             value={txType}
             onChange={(e) => setTxType(e.target.value)}
-            className="text-xs rounded-lg border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 bg-white dark:bg-[#12131A] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            className="text-xs rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/50 dark:bg-[#181926] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
           >
-            <option value="ALL">All Vouchers</option>
+            <option value="ALL">All Voucher Types</option>
             <option value="TRANSPORT_INVOICE">Transport Invoices</option>
             <option value="GENERAL_INVOICE">General Invoices</option>
-            <option value="RECEIPT_VOUCHER">Receipts</option>
+            <option value="RECEIPT_VOUCHER">Receipt Vouchers</option>
+            <option value="PAYMENT_VOUCHER">Payment Vouchers</option>
+            <option value="CONTRA_VOUCHER">Contra Vouchers</option>
             <option value="CREDIT_NOTE">Credit Notes</option>
             <option value="DEBIT_NOTE">Debit Notes</option>
           </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setFromDate("");
+                setToDate("");
+                setTxType("ALL");
+              }}
+              className="text-xs text-rose-600 hover:text-rose-700 dark:text-rose-400 font-semibold px-2 py-1 cursor-pointer hover:underline"
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
 
-        {/* Ledger Transactions Table */}
-        <div className="flex-1 overflow-y-auto px-6 pb-6">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        {/* Statement Table Card (Full Ledger UI Format) */}
+        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 shadow-2xs overflow-hidden">
+          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-50 dark:bg-[#181926] text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
+              <thead className="bg-slate-50/80 dark:bg-[#181926] text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3">Client</th>
-                  <th className="py-2.5 px-3">Voucher #</th>
-                  <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-3">Reference</th>
-                  <th className="py-2.5 px-3">Particulars</th>
-                  <th className="py-2.5 px-3 text-right">Debit (₹)</th>
-                  <th className="py-2.5 px-3 text-right">Credit (₹)</th>
-                  <th className="py-2.5 px-3 text-right">Running Balance (₹)</th>
-                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Date</th>
+                  <th className="py-3.5 px-4">Billing Client</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Voucher #</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Voucher Type</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Reference</th>
+                  <th className="py-3.5 px-4 min-w-[220px]">Particulars / Narration</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Debit (₹)</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Credit (₹)</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Running Balance (₹)</th>
+                  <th className="py-3.5 px-4 text-center whitespace-nowrap">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-[#0F1017]">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-[#12131A]">
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-500">
-                      <RotateCcw className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-600" />
-                      Loading combined ledger statement…
+                    <td colSpan={10} className="py-16 text-center text-slate-500">
+                      <RotateCcw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-600" />
+                      <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                        Loading combined ledger statement…
+                      </p>
                     </td>
                   </tr>
                 ) : !ledgerData?.transactions?.length ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-slate-500">
-                      <FileText className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2 opacity-50" />
-                      <p className="font-semibold text-sm text-slate-700 dark:text-slate-300">No transactions found</p>
-                      <p className="text-xs text-slate-400 mt-0.5">
+                    <td colSpan={10} className="py-16 text-center text-slate-500">
+                      <FileText className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3 opacity-60" />
+                      <p className="font-semibold text-sm text-slate-800 dark:text-slate-200">
+                        No Transactions Found
+                      </p>
+                      <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
                         {group.billing_clients?.length === 0
-                          ? "Assign billing clients to this group to see their combined ledger."
-                          : "No accounting vouchers recorded for the assigned clients in this period."}
+                          ? "Assign billing clients to this group company to view their combined ledger."
+                          : "No accounting transactions match the selected date range and filter criteria."}
                       </p>
                     </td>
                   </tr>
@@ -496,44 +602,64 @@ function CombinedGroupLedgerModal({
                   ledgerData.transactions.map((tx) => (
                     <tr
                       key={tx.id}
-                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${tx.is_void ? "opacity-40 bg-slate-50 dark:bg-slate-900/50 line-through" : ""}`}
+                      className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
+                        tx.is_void ? "opacity-40 bg-slate-50 dark:bg-slate-900/50 line-through" : ""
+                      }`}
                     >
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {formatDate(tx.entry_date)}
                       </td>
-                      <td className="py-2.5 px-3">
-                        <span className="inline-block max-w-[130px] truncate text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 px-1.5 py-0.5 rounded">
+                      <td className="py-3 px-4">
+                        <span
+                          className="inline-block max-w-[180px] truncate text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 px-2 py-0.5 rounded-lg"
+                          title={tx.client_name || ""}
+                        >
                           {tx.client_name || "—"}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {tx.voucher_number}
                       </td>
-                      <td className="py-2.5 px-3">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200/60 dark:border-slate-700/60">
                           {tx.voucher_type.replace(/_/g, " ")}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 font-mono text-[11px]">
+                      <td className="py-3 px-4 text-slate-500 dark:text-slate-400 font-mono text-[11px] whitespace-nowrap">
                         {tx.reference_number || "—"}
                       </td>
-                      <td className="py-2.5 px-3 max-w-[240px] truncate text-slate-600 dark:text-slate-300" title={tx.particulars}>
+                      <td
+                        className="py-3 px-4 text-slate-700 dark:text-slate-300 max-w-[320px] truncate"
+                        title={tx.particulars}
+                      >
                         {tx.particulars}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-medium text-rose-600 dark:text-rose-400 font-mono">
+                      <td className="py-3 px-4 text-right font-semibold text-rose-600 dark:text-rose-400 font-mono whitespace-nowrap">
                         {Number(tx.debit_amount) > 0 ? formatCurrency(tx.debit_amount) : "—"}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-medium text-emerald-600 dark:text-emerald-400 font-mono">
+                      <td className="py-3 px-4 text-right font-semibold text-emerald-600 dark:text-emerald-400 font-mono whitespace-nowrap">
                         {Number(tx.credit_amount) > 0 ? formatCurrency(tx.credit_amount) : "—"}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100 font-mono whitespace-nowrap">
+                      <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-slate-100 font-mono whitespace-nowrap">
                         {formatCurrency(tx.running_balance)}{" "}
-                        <span className={`text-[9px] font-bold px-1 py-0.5 rounded ml-1 ${tx.balance_type === "DR" ? "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"}`}>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ml-1 ${
+                            tx.balance_type === "DR"
+                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                              : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          }`}
+                        >
                           {tx.balance_type}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${tx.status === "VOIDED" ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"}`}>
+                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            tx.status === "VOIDED"
+                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                              : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          }`}
+                        >
                           {tx.status}
                         </span>
                       </td>
@@ -541,17 +667,49 @@ function CombinedGroupLedgerModal({
                   ))
                 )}
               </tbody>
+              {Boolean(ledgerData?.transactions?.length) && (
+                <tfoot className="bg-slate-50 dark:bg-[#181926] border-t-2 border-slate-200 dark:border-slate-700 text-xs font-bold">
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="py-3 px-4 text-slate-900 dark:text-white uppercase tracking-wider text-right font-bold"
+                    >
+                      Period Totals & Closing Balance:
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono text-rose-600 dark:text-rose-400">
+                      {formatCurrency(ledgerData?.total_debit || 0)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono text-emerald-600 dark:text-emerald-400">
+                      {formatCurrency(ledgerData?.total_credit || 0)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono text-slate-900 dark:text-white">
+                      {formatCurrency(ledgerData?.closing_balance || 0)}{" "}
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ml-1 ${
+                          ledgerData?.closing_balance_type === "DR"
+                            ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                            : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        }`}
+                      >
+                        {ledgerData?.closing_balance_type || "DR"}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4" />
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </div>
       </div>
-    </div>
+    </EntityDrawer>
   );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function GroupCompanyPage() {
+function GroupCompanyPageContent() {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<GroupCompanyRecord[]>([]);
   const [unassignedClients, setUnassignedClients] = useState<BillingClientRef[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -565,7 +723,7 @@ export default function GroupCompanyPage() {
   const [editingRecord, setEditingRecord] = useState<GroupCompanyRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Combined Ledger Modal state
+  // Combined Ledger Tab State
   const [ledgerGroup, setLedgerGroup] = useState<GroupCompanyRecord | null>(null);
   const [isLedgerOpen, setIsLedgerOpen] = useState(false);
 
@@ -592,11 +750,29 @@ export default function GroupCompanyPage() {
     loadData();
   }, [loadData]);
 
+  // Handle direct deep-linking via query params ?ledger_id=123
+  useEffect(() => {
+    const ledgerId = searchParams.get("ledger_id");
+    if (ledgerId && data.length > 0) {
+      const match = data.find((item) => String(item.id) === ledgerId);
+      if (match) {
+        setIsDrawerOpen(false);
+        setEditingRecord(null);
+        setLedgerGroup(match);
+        setIsLedgerOpen(true);
+      }
+    }
+  }, [searchParams, data]);
+
   const openCreate = () => {
+    setIsLedgerOpen(false);
+    setLedgerGroup(null);
     setEditingRecord(null);
     setIsDrawerOpen(true);
   };
   const openEdit = (row: GroupCompanyRecord) => {
+    setIsLedgerOpen(false);
+    setLedgerGroup(null);
     setEditingRecord(row);
     setIsDrawerOpen(true);
   };
@@ -606,6 +782,8 @@ export default function GroupCompanyPage() {
   };
 
   const openLedger = (row: GroupCompanyRecord) => {
+    setIsDrawerOpen(false);
+    setEditingRecord(null);
     setLedgerGroup(row);
     setIsLedgerOpen(true);
   };
@@ -931,12 +1109,20 @@ export default function GroupCompanyPage() {
         />
       </EntityDrawer>
 
-      {/* Combined Group Ledger Modal */}
-      <CombinedGroupLedgerModal
+      {/* Combined Group Ledger Workspace Tab (Full Ledger Format) */}
+      <CombinedGroupLedgerTab
         group={ledgerGroup}
         isOpen={isLedgerOpen}
         onClose={closeLedger}
       />
     </div>
+  );
+}
+
+export default function GroupCompanyPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-400">Loading...</div>}>
+      <GroupCompanyPageContent />
+    </Suspense>
   );
 }

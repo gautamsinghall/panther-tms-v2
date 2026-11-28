@@ -279,13 +279,19 @@ export function WorkspaceTabBar() {
                 transition={{ type: "spring", stiffness: 500, damping: 35 }}
               />
             )}
-            <PlusCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            {formTabInfo?.icon ? (
+              React.createElement(formTabInfo.icon, {
+                className: "w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0",
+              })
+            ) : (
+              <PlusCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            )}
             <span className="max-w-[120px] sm:max-w-[220px] truncate">
               {formTabInfo?.title || "New Entry Form"}
             </span>
 
             <span className="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200/70 dark:border-indigo-800/60 uppercase tracking-wider font-bold shrink-0">
-              Form Tab
+              {formTabInfo?.badge || "Form Tab"}
             </span>
 
             {/* Close Form Tab Button */}

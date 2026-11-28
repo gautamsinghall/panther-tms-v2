@@ -49,6 +49,8 @@ export interface MasterTabItem {
 export interface FormTabInfo {
   title: string;
   subtitle?: string;
+  badge?: string;
+  icon?: any;
   onClose: () => void;
 }
 

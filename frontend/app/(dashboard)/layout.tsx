@@ -98,7 +98,7 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                     You are browsing records while keeping{" "}
                     <strong className="text-indigo-900 dark:text-indigo-300 font-semibold">&ldquo;{formTabInfo?.title || "New Entry"}&rdquo;</strong>{" "}
-                    open in the form tab.
+                    open in the {formTabInfo?.badge ? formTabInfo.badge.toLowerCase() : "background tab"}.
                   </p>
                 </div>
               </div>
@@ -108,7 +108,7 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
                   onClick={() => setActiveTab("form")}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 bg-gradient-to-b from-indigo-500 to-indigo-600 border border-indigo-700/40 text-white text-xs font-semibold rounded-xl shadow-2xs hover:from-indigo-400 hover:to-indigo-500 transition-all cursor-pointer"
                 >
-                  <span>Return to Form</span>
+                  <span>Return to {formTabInfo?.badge ? formTabInfo.badge.replace(/Tab/i, "").trim() : "Form"}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
                 <button
