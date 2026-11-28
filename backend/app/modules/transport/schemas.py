@@ -780,6 +780,10 @@ class ArrivalReportBase(BaseModel):
 
     # Consignment Details (Auto-filled)
     customer_name: Optional[str] = None
+    vendor_id: Optional[int] = None
+    vendor_name: Optional[str] = None
+    delivered_time: Optional[str] = None
+    goods_condition: Optional[str] = "CORRECT"
     from_location: Optional[str] = None
     to_location: Optional[str] = None
     lr_date: Optional[Union[date, str]] = None
@@ -831,7 +835,7 @@ class ArrivalReportBase(BaseModel):
             return None
         return v
 
-    @field_validator("series_id", "hire_challan_id", "job_id", "issuing_office_id", mode="before")
+    @field_validator("series_id", "hire_challan_id", "job_id", "issuing_office_id", "vendor_id", mode="before")
     @classmethod
     def coerce_empty_arrival_optional_ints(cls, v):
         if v == "" or v is None or (isinstance(v, str) and not v.strip()):
@@ -861,7 +865,7 @@ class ArrivalReportBase(BaseModel):
         except Exception:
             return Decimal("0.00")
 
-    @field_validator("report_number", "customer_name", "from_location", "to_location", "eta", "issued_by", "vehicle_number", "damage_remarks", "condition_remarks", mode="before")
+    @field_validator("report_number", "customer_name", "vendor_name", "delivered_time", "goods_condition", "from_location", "to_location", "eta", "issued_by", "vehicle_number", "damage_remarks", "condition_remarks", mode="before")
     @classmethod
     def normalize_optional_arrival_strings(cls, v):
         if v is None or (isinstance(v, str) and not v.strip()):
@@ -874,7 +878,11 @@ class ArrivalReportCreate(ArrivalReportBase):
 class ArrivalReportUpdate(BaseModel):
     arrival_date: Optional[Union[date, datetime, str]] = None
     delivered_date: Optional[Union[date, datetime, str]] = None
+    delivered_time: Optional[str] = None
+    goods_condition: Optional[str] = None
     customer_name: Optional[str] = None
+    vendor_id: Optional[int] = None
+    vendor_name: Optional[str] = None
     from_location: Optional[str] = None
     to_location: Optional[str] = None
     lr_date: Optional[Union[date, str]] = None
@@ -914,6 +922,14 @@ class ArrivalReportResponse(ArrivalReportBase):
     status: str
     lr_number: Optional[str] = None
     challan_number: Optional[str] = None
+    vendor_id: Optional[int] = None
+    vendor_name: Optional[str] = None
+    delivered_time: Optional[str] = None
+    goods_condition: Optional[str] = "CORRECT"
+    debit_note_voucher_id: Optional[int] = None
+    credit_note_voucher_id: Optional[int] = None
+    debit_note_number: Optional[str] = None
+    credit_note_number: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)

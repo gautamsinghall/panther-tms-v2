@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple, Union
-from sqlalchemy import select, func, desc, or_, case, and_
+from sqlalchemy import select, func, desc, or_, case, and_, delete
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import status
@@ -39,6 +39,10 @@ from app.tenant_db.models import (
     FastagTripRecord,
     TollLog,
     Voucher,
+    Vendor,
+    Account,
+    LedgerEntry,
+    VoucherType,
 )
 
 logger = logging.getLogger(__name__)
@@ -1219,6 +1223,10 @@ async def get_arrival_lr_options(
     if lr_ids:
         hc_stmt = (
             select(HireChallan)
+            .options(
+                selectinload(HireChallan.owner),
+                selectinload(HireChallan.vendor),
+            )
             .where(HireChallan.lr_id.in_(lr_ids))
             .order_by(desc(HireChallan.id))
         )
@@ -1247,6 +1255,8 @@ async def get_arrival_lr_options(
 
         for hc in all_hcs:
             issued_by_name = getattr(hc, "created_by_user_name", None) or hc_user_map.get(hc.id) or "Operations Executive"
+            v_id = hc.vendor_id
+            v_name = (hc.vendor.name if hc.vendor else None) or (hc.owner.name if hc.owner else None) or hc.vendor_ref_no or ""
             hcs_by_lr[hc.lr_id].append({
                 "id": hc.id,
                 "challan_number": hc.challan_number,
@@ -1255,6 +1265,8 @@ async def get_arrival_lr_options(
                 "driver_phone": hc.driver_phone,
                 "issued_by": issued_by_name,
                 "challan_date": hc.challan_date.isoformat() if hc.challan_date else None,
+                "vendor_id": v_id,
+                "vendor_name": v_name,
             })
 
     output = []
@@ -1281,18 +1293,24 @@ async def get_arrival_lr_options(
         if l.destination_location:
             to_loc = l.destination_location.city_name or l.destination_location.name or ""
 
+        lr_hcs = hcs_by_lr.get(l.id, [])
+        default_vendor_id = lr_hcs[0].get("vendor_id") if lr_hcs else None
+        default_vendor_name = lr_hcs[0].get("vendor_name", "") if lr_hcs else ""
+
         output.append({
             "id": l.id,
             "lr_number": l.lr_number,
             "lr_date": l.lr_date.isoformat() if l.lr_date else None,
             "customer_name": cust_name,
+            "vendor_id": default_vendor_id,
+            "vendor_name": default_vendor_name,
             "from_location": from_loc,
             "to_location": to_loc,
             "transit_days": transit_days,
             "eta": str(l.eta or ""),
             "package_count": l.package_count or 0,
             "weight": float(l.actual_weight_mt or l.chargeable_weight_mt or 0),
-            "hcs": hcs_by_lr.get(l.id, []),
+            "hcs": lr_hcs,
         })
 
     return output
@@ -1310,6 +1328,9 @@ async def get_all_arrival_reports(
             selectinload(ArrivalReport.hire_challan),
             selectinload(ArrivalReport.issuing_office),
             selectinload(ArrivalReport.series),
+            selectinload(ArrivalReport.vendor),
+            selectinload(ArrivalReport.debit_note_voucher),
+            selectinload(ArrivalReport.credit_note_voucher),
         )
         .order_by(desc(ArrivalReport.created_at))
     )
@@ -1331,11 +1352,240 @@ async def get_arrival_report_by_id(db: AsyncSession, report_id: int) -> Optional
             selectinload(ArrivalReport.hire_challan),
             selectinload(ArrivalReport.issuing_office),
             selectinload(ArrivalReport.series),
+            selectinload(ArrivalReport.vendor),
+            selectinload(ArrivalReport.debit_note_voucher),
+            selectinload(ArrivalReport.credit_note_voucher),
         )
         .where(ArrivalReport.id == report_id)
     )
     res = await db.execute(stmt)
     return res.scalar_one_or_none()
+
+
+async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalReport) -> None:
+    """
+    Synchronizes double-entry accounting vouchers (Debit Note / Credit Note) for an Arrival Report.
+    - If total_deductions > 0 (shortage, damage, delay, others):
+        Posts/updates a DEBIT_NOTE Voucher and balanced LedgerEntry rows linked directly to the Vendor's Ledger Account.
+        (Debit: Vendor Account [reduces payable], Credit: Expense/Recovery Account [ACC_TRUCK_HIRE_EXP]).
+    - If total_additional_payable > 0 (detention, labour, border expense, misc):
+        Posts/updates a CREDIT_NOTE Voucher and balanced LedgerEntry rows linked directly to the Vendor's Ledger Account.
+        (Debit: Expense Account [ACC_HANDLING_EXP / ACC_TRUCK_HIRE_EXP], Credit: Vendor Account [increases payable]).
+    - If deductions or payables are zero or voided, any prior corresponding voucher is marked void and ledger entries cleared.
+    """
+    from app.modules.accounts.master_ledger_service import get_or_create_party_account
+    from app.modules.accounts.service import get_fallback_account_id
+    from app.modules.settings.series_service import allocate_or_validate_voucher_number
+
+    # 1. Resolve Vendor
+    vendor = None
+    if ar.vendor_id:
+        vendor = await db.get(Vendor, ar.vendor_id)
+    if not vendor and ar.hire_challan_id:
+        hc = await db.get(HireChallan, ar.hire_challan_id)
+        if hc and hc.vendor_id:
+            vendor = await db.get(Vendor, hc.vendor_id)
+            if vendor:
+                ar.vendor_id = vendor.id
+                ar.vendor_name = vendor.name
+        elif hc and hc.owner_id:
+            owner = await db.get(VehicleOwner, hc.owner_id)
+            if owner:
+                v_q = await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name.strip())))
+                vendor = v_q.scalars().first()
+                if not vendor:
+                    vendor = Vendor(
+                        name=owner.name.strip(),
+                        pan=getattr(owner, "pan_number", None),
+                        is_active=True,
+                        issuing_office_id=ar.issuing_office_id,
+                    )
+                    db.add(vendor)
+                    await db.flush()
+                ar.vendor_id = vendor.id
+                ar.vendor_name = vendor.name
+
+    if not vendor and ar.vendor_name:
+        v_q = await db.execute(select(Vendor).where(Vendor.name.ilike(ar.vendor_name.strip())))
+        vendor = v_q.scalars().first()
+        if not vendor:
+            vendor = Vendor(
+                name=ar.vendor_name.strip(),
+                is_active=True,
+                issuing_office_id=ar.issuing_office_id,
+            )
+            db.add(vendor)
+            await db.flush()
+        ar.vendor_id = vendor.id
+        ar.vendor_name = vendor.name
+
+    if not vendor:
+        return
+
+    # 2. Ensure Vendor's dedicated leaf Ledger Account exists under Sundry Creditors
+    vendor_account = await get_or_create_party_account(
+        db, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}"
+    )
+
+    # 3. Resolve opposing accounts
+    exp_acc_id = await get_fallback_account_id(db, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
+    handling_exp_id = await get_fallback_account_id(db, "ACC_HANDLING_EXP", "EXPENSE")
+
+    lr = await db.get(LR, ar.lr_id) if ar.lr_id else None
+    lr_num = lr.lr_number if lr else str(ar.lr_id)
+    v_date = ar.delivered_date or (ar.arrival_date.date() if isinstance(ar.arrival_date, datetime) else ar.arrival_date) or date.today()
+
+    # 4. Handle Deductions -> DEBIT NOTE
+    tot_ded = Decimal(str(ar.total_deductions or 0))
+    if tot_ded > Decimal("0.00"):
+        dn_voucher = None
+        if ar.debit_note_voucher_id:
+            dn_voucher = await db.get(Voucher, ar.debit_note_voucher_id)
+        if not dn_voucher:
+            dn_num = await allocate_or_validate_voucher_number(
+                db, "DEBIT_NOTE", issuing_office_id=ar.issuing_office_id
+            )
+            dn_voucher = Voucher(
+                voucher_number=dn_num,
+                voucher_type=VoucherType.DEBIT_NOTE.value,
+                note_category="PURCHASE_DEBIT_NOTE",
+                voucher_date=v_date,
+                party_name=vendor.name,
+                party_type="VENDOR",
+                reference_number=f"AR {ar.report_number}",
+                reference_date=v_date,
+                total_amount=tot_ded,
+                tax_amount=Decimal("0.00"),
+                net_amount=tot_ded,
+                narration=f"Debit Note for deductions (Shortage: {ar.deduction_shortage}, Damage: {ar.deduction_damage}, Delay: {ar.deduction_delay}, Others: {ar.deduction_others}) on Arrival Report {ar.report_number} | LR #{lr_num}",
+                lr_id=ar.lr_id,
+                hire_challan_id=ar.hire_challan_id,
+                account_id=vendor_account.id,
+                vendor_id=vendor.id,
+                issuing_office_id=ar.issuing_office_id,
+                payment_status="POSTED",
+                balance_amount=Decimal("0.00"),
+                paid_amount=Decimal("0.00"),
+            )
+            db.add(dn_voucher)
+            await db.flush()
+            ar.debit_note_voucher_id = dn_voucher.id
+        else:
+            dn_voucher.total_amount = tot_ded
+            dn_voucher.net_amount = tot_ded
+            dn_voucher.voucher_date = v_date
+            dn_voucher.party_name = vendor.name
+            dn_voucher.party_type = "VENDOR"
+            dn_voucher.vendor_id = vendor.id
+            dn_voucher.account_id = vendor_account.id
+            dn_voucher.reference_number = f"AR {ar.report_number}"
+            dn_voucher.narration = f"Debit Note for deductions (Shortage: {ar.deduction_shortage}, Damage: {ar.deduction_damage}, Delay: {ar.deduction_delay}, Others: {ar.deduction_others}) on Arrival Report {ar.report_number} | LR #{lr_num}"
+            dn_voucher.is_void = False
+            dn_voucher.void_reason = None
+            await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == dn_voucher.id))
+
+        # Balanced Ledger Entries:
+        # Debit: Vendor Account (reduces vendor liability)
+        db.add(LedgerEntry(
+            voucher_id=dn_voucher.id,
+            account_id=vendor_account.id,
+            entry_date=v_date,
+            debit_amount=tot_ded,
+            credit_amount=Decimal("0.00"),
+            narration=f"Debit Note {dn_voucher.voucher_number} - AR deductions on LR #{lr_num}",
+        ))
+        # Credit: Truck Hire Expense / Recovery (reduces freight expense)
+        db.add(LedgerEntry(
+            voucher_id=dn_voucher.id,
+            account_id=exp_acc_id,
+            entry_date=v_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=tot_ded,
+            narration=f"Transit shortage/damage recovery from vendor {vendor.name} via {dn_voucher.voucher_number}",
+        ))
+    else:
+        if ar.debit_note_voucher_id:
+            old_dn = await db.get(Voucher, ar.debit_note_voucher_id)
+            if old_dn and not old_dn.is_void:
+                old_dn.is_void = True
+                old_dn.void_reason = f"Deductions reduced to zero on Arrival Report {ar.report_number}"
+                await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == old_dn.id))
+
+    # 5. Handle Additional Payables -> CREDIT NOTE
+    tot_pay = Decimal(str(ar.total_additional_payable or 0))
+    if tot_pay > Decimal("0.00"):
+        cn_voucher = None
+        if ar.credit_note_voucher_id:
+            cn_voucher = await db.get(Voucher, ar.credit_note_voucher_id)
+        if not cn_voucher:
+            cn_num = await allocate_or_validate_voucher_number(
+                db, "CREDIT_NOTE", issuing_office_id=ar.issuing_office_id
+            )
+            cn_voucher = Voucher(
+                voucher_number=cn_num,
+                voucher_type=VoucherType.CREDIT_NOTE.value,
+                note_category="PURCHASE_CREDIT_NOTE",
+                voucher_date=v_date,
+                party_name=vendor.name,
+                party_type="VENDOR",
+                reference_number=f"AR {ar.report_number}",
+                reference_date=v_date,
+                total_amount=tot_pay,
+                tax_amount=Decimal("0.00"),
+                net_amount=tot_pay,
+                narration=f"Credit Note for additional payables (Detention: {ar.payable_detention}, Labour: {ar.payable_labour}, Border: {ar.payable_border_expense}, Misc: {ar.payable_mis_others}) on Arrival Report {ar.report_number} | LR #{lr_num}",
+                lr_id=ar.lr_id,
+                hire_challan_id=ar.hire_challan_id,
+                account_id=vendor_account.id,
+                vendor_id=vendor.id,
+                issuing_office_id=ar.issuing_office_id,
+                payment_status="POSTED",
+                balance_amount=tot_pay,
+                paid_amount=Decimal("0.00"),
+            )
+            db.add(cn_voucher)
+            await db.flush()
+            ar.credit_note_voucher_id = cn_voucher.id
+        else:
+            cn_voucher.total_amount = tot_pay
+            cn_voucher.net_amount = tot_pay
+            cn_voucher.voucher_date = v_date
+            cn_voucher.party_name = vendor.name
+            cn_voucher.party_type = "VENDOR"
+            cn_voucher.vendor_id = vendor.id
+            cn_voucher.account_id = vendor_account.id
+            cn_voucher.reference_number = f"AR {ar.report_number}"
+            cn_voucher.narration = f"Credit Note for additional payables (Detention: {ar.payable_detention}, Labour: {ar.payable_labour}, Border: {ar.payable_border_expense}, Misc: {ar.payable_mis_others}) on Arrival Report {ar.report_number} | LR #{lr_num}"
+            cn_voucher.is_void = False
+            cn_voucher.void_reason = None
+            await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == cn_voucher.id))
+
+        # Balanced Ledger Entries:
+        # Debit: Expense (increases expense for detention/unloading/labour)
+        db.add(LedgerEntry(
+            voucher_id=cn_voucher.id,
+            account_id=handling_exp_id or exp_acc_id,
+            entry_date=v_date,
+            debit_amount=tot_pay,
+            credit_amount=Decimal("0.00"),
+            narration=f"Additional vehicle charges (Detention/Labour/Border) via {cn_voucher.voucher_number}",
+        ))
+        # Credit: Vendor Account (increases payable to vendor)
+        db.add(LedgerEntry(
+            voucher_id=cn_voucher.id,
+            account_id=vendor_account.id,
+            entry_date=v_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=tot_pay,
+            narration=f"Credit Note {cn_voucher.voucher_number} - AR additional payables for vendor {vendor.name} on LR #{lr_num}",
+        ))
+    else:
+        if ar.credit_note_voucher_id:
+            old_cn = await db.get(Voucher, ar.credit_note_voucher_id)
+            if old_cn and not old_cn.is_void:
+                old_cn.is_void = True
+                old_cn.void_reason = f"Additional payables reduced to zero on Arrival Report {ar.report_number}"
+                await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == old_cn.id))
 
 
 async def create_arrival_report(
@@ -1432,7 +1682,7 @@ async def create_arrival_report(
     if not ar_dict.get("booked_weight"):
         ar_dict["booked_weight"] = lr.actual_weight_mt or lr.chargeable_weight_mt or Decimal("0.000")
 
-    # If hire_challan_id is provided, resolve vehicle_number and issued_by
+    # If hire_challan_id is provided, resolve vehicle_number, issued_by, and vendor
     if ar_dict.get("hire_challan_id"):
         hc = await db.get(HireChallan, ar_dict["hire_challan_id"])
         if hc:
@@ -1440,6 +1690,43 @@ async def create_arrival_report(
                 ar_dict["vehicle_number"] = hc.vehicle_number
             if not ar_dict.get("issued_by"):
                 ar_dict["issued_by"] = getattr(hc, "created_by_user_name", None)
+            if not ar_dict.get("vendor_id"):
+                if hc.vendor_id:
+                    ar_dict["vendor_id"] = hc.vendor_id
+                    v = await db.get(Vendor, hc.vendor_id)
+                    if v:
+                        ar_dict["vendor_name"] = v.name
+                elif hc.owner_id:
+                    owner = await db.get(VehicleOwner, hc.owner_id)
+                    if owner:
+                        ar_dict["vendor_name"] = owner.name
+                        v_res = await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name.strip())))
+                        v = v_res.scalars().first()
+                        if v:
+                            ar_dict["vendor_id"] = v.id
+
+    # Fallback vendor resolution from vendor_id / vendor_name
+    if ar_dict.get("vendor_id") and not ar_dict.get("vendor_name"):
+        v = await db.get(Vendor, ar_dict["vendor_id"])
+        if v:
+            ar_dict["vendor_name"] = v.name
+    elif ar_dict.get("vendor_name") and not ar_dict.get("vendor_id"):
+        v_res = await db.execute(select(Vendor).where(Vendor.name.ilike(ar_dict["vendor_name"].strip())))
+        v = v_res.scalars().first()
+        if v:
+            ar_dict["vendor_id"] = v.id
+
+    # Goods condition resolution
+    if not ar_dict.get("goods_condition"):
+        if (ar_dict.get("shortage_packages") or 0) > 0:
+            ar_dict["goods_condition"] = "SHORTAGE"
+        elif (ar_dict.get("damage_packages") or 0) > 0:
+            ar_dict["goods_condition"] = "DAMAGED"
+        else:
+            ar_dict["goods_condition"] = "CORRECT"
+
+    if not ar_dict.get("delivered_time"):
+        ar_dict["delivered_time"] = datetime.now().strftime("%H:%M")
 
     # Sync compatibility columns
     ar_dict["packages_received"] = ar_dict.get("delivered_packages") or 0
@@ -1465,6 +1752,10 @@ async def create_arrival_report(
 
     ar = ArrivalReport(**ar_dict)
     db.add(ar)
+    await db.flush()
+
+    # Synchronize double-entry Debit Note / Credit Note vouchers to Vendor's Ledger
+    await sync_arrival_report_accounting_vouchers(db, ar)
 
     # Automatic State Transition: LR -> ARRIVED (or DELIVERED)
     if lr.status in (LRStatus.IN_TRANSIT.value, LRStatus.LOADED.value, LRStatus.BOOKED.value, LRStatus.DRAFT.value):
@@ -1493,6 +1784,12 @@ async def update_arrival_report(
         if hasattr(ar, field) and value is not None:
             setattr(ar, field, value)
 
+    # Sync vendor name if vendor_id was updated
+    if update_data.get("vendor_id"):
+        v = await db.get(Vendor, update_data["vendor_id"])
+        if v:
+            ar.vendor_name = v.name
+
     # Re-calculate totals if financial columns changed
     d_short = Decimal(str(ar.deduction_shortage or 0))
     d_oth = Decimal(str(ar.deduction_others or 0))
@@ -1512,6 +1809,9 @@ async def update_arrival_report(
     ar.packages_damaged = ar.damage_packages or 0
     ar.packages_short = ar.shortage_packages or 0
 
+    # Synchronize double-entry Debit Note / Credit Note vouchers to Vendor's Ledger
+    await sync_arrival_report_accounting_vouchers(db, ar)
+
     await db.commit()
     return await get_arrival_report_by_id(db, ar.id)
 
@@ -1520,6 +1820,22 @@ async def delete_arrival_report(db: AsyncSession, report_id: int) -> bool:
     ar = await db.get(ArrivalReport, report_id)
     if not ar:
         raise AppException(status_code=404, error_code="NOT_FOUND", message="Arrival report not found.")
+
+    # Void linked accounting vouchers
+    if ar.debit_note_voucher_id:
+        dn = await db.get(Voucher, ar.debit_note_voucher_id)
+        if dn and not dn.is_void:
+            dn.is_void = True
+            dn.void_reason = f"Voided due to deletion of Arrival Report {ar.report_number}"
+            await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == dn.id))
+
+    if ar.credit_note_voucher_id:
+        cn = await db.get(Voucher, ar.credit_note_voucher_id)
+        if cn and not cn.is_void:
+            cn.is_void = True
+            cn.void_reason = f"Voided due to deletion of Arrival Report {ar.report_number}"
+            await db.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == cn.id))
+
     await db.delete(ar)
     await db.commit()
     return True

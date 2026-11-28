@@ -1631,12 +1631,32 @@ def _build_arrival_report_response(r: ArrivalReport) -> ArrivalReportResponse:
     # Safely extract relations from __dict__ to avoid async MissingGreenlet on unloaded relationships
     lr = r.__dict__.get("lr")
     hc = r.__dict__.get("hire_challan")
+    vendor = r.__dict__.get("vendor")
+    dn = r.__dict__.get("debit_note_voucher")
+    cn = r.__dict__.get("credit_note_voucher")
+
+    resolved_vendor_name = r.vendor_name or (getattr(vendor, "name", None) if vendor else None)
+    if not resolved_vendor_name and hc:
+        resolved_vendor_name = (getattr(hc, "created_by_user_name", None) if getattr(hc, "created_by_user_name", None) else None)
+        if hasattr(hc, "vendor") and hc.vendor:
+            resolved_vendor_name = hc.vendor.name
+        elif hasattr(hc, "owner") and hc.owner:
+            resolved_vendor_name = hc.owner.name
+
     return ArrivalReportResponse(
         id=r.id,
         report_number=r.report_number,
         series_id=r.series_id,
         arrival_date=arr_date,
         delivered_date=del_date,
+        delivered_time=r.delivered_time,
+        goods_condition=r.goods_condition or "CORRECT",
+        vendor_id=r.vendor_id,
+        vendor_name=resolved_vendor_name,
+        debit_note_voucher_id=r.debit_note_voucher_id,
+        credit_note_voucher_id=r.credit_note_voucher_id,
+        debit_note_number=getattr(dn, "voucher_number", None) if dn else None,
+        credit_note_number=getattr(cn, "voucher_number", None) if cn else None,
         lr_id=r.lr_id,
         hire_challan_id=r.hire_challan_id,
         job_id=r.job_id,

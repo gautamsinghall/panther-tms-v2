@@ -30,12 +30,20 @@ export interface ArrivalReportRecord {
   series_id?: number | null;
   arrival_date: string;
   delivered_date: string;
+  delivered_time?: string | null;
+  goods_condition?: string | null;
   lr_id: number;
   hire_challan_id?: number | null;
   job_id?: number | null;
   issuing_office_id?: number | null;
 
   customer_name?: string | null;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
+  debit_note_voucher_id?: number | null;
+  credit_note_voucher_id?: number | null;
+  debit_note_number?: string | null;
+  credit_note_number?: string | null;
   from_location?: string | null;
   to_location?: string | null;
   lr_date?: string | null;
@@ -613,12 +621,21 @@ export function ArrivalReportViewModal({
                   <span className="font-bold text-slate-900">{formatDateDMY(report.arrival_date)}</span>
                 </div>
                 <div className="p-2 border-r border-slate-300">
-                  <span className="text-[10px] text-slate-500 uppercase block font-semibold">Delivered Date</span>
-                  <span className="font-semibold text-slate-900">{formatDateDMY(report.delivered_date || report.arrival_date)}</span>
+                  <span className="text-[10px] text-slate-500 uppercase block font-semibold">Delivered Date &amp; Time</span>
+                  <span className="font-semibold text-slate-900">
+                    {formatDateDMY(report.delivered_date || report.arrival_date)}
+                    {report.delivered_time ? ` • ${report.delivered_time}` : ""}
+                  </span>
                 </div>
                 <div className="p-2">
-                  <span className="text-[10px] text-slate-500 uppercase block font-semibold">Inspection Status</span>
-                  <span className="font-mono font-bold text-emerald-700 uppercase">{report.status || "VERIFIED"}</span>
+                  <span className="text-[10px] text-slate-500 uppercase block font-semibold">Goods Condition</span>
+                  <span className={`font-mono font-bold uppercase ${
+                    (report.goods_condition || "CORRECT") === "CORRECT"
+                      ? "text-emerald-700"
+                      : (report.goods_condition === "SHORTAGE" ? "text-amber-700" : "text-rose-700")
+                  }`}>
+                    {report.goods_condition || "CORRECT"}
+                  </span>
                 </div>
               </div>
 
@@ -627,7 +644,7 @@ export function ArrivalReportViewModal({
                 {/* Column Left: Consignment & Vehicle */}
                 <div className="p-3 border-b sm:border-b-0 sm:border-r border-slate-300 space-y-1.5">
                   <div className="text-[11px] font-bold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1 flex items-center justify-between">
-                    <span>1. Consignment & Carrier Linking</span>
+                    <span>1. Consignment &amp; Carrier Linking</span>
                     <span className="text-[10px] font-mono text-slate-500">ORIGIN REF</span>
                   </div>
                   <div className="flex justify-between items-baseline pt-1">
@@ -660,16 +677,16 @@ export function ArrivalReportViewModal({
                   </div>
                 </div>
 
-                {/* Column Right: Billing Client & Corridor */}
+                {/* Column Right: Vendor Name & Corridor */}
                 <div className="p-3 space-y-1.5">
                   <div className="text-[11px] font-bold text-slate-900 uppercase tracking-wide border-b border-slate-200 pb-1 flex items-center justify-between">
-                    <span>2. Customer & Corridor Details</span>
+                    <span>2. Vendor &amp; Corridor Details</span>
                     <span className="text-[10px] font-mono text-slate-500">TRANSIT</span>
                   </div>
                   <div className="flex justify-between items-baseline pt-1">
-                    <span className="text-slate-600 font-medium">Billing Client:</span>
-                    <span className="font-semibold text-slate-900 text-right max-w-[200px] truncate">
-                      {report.customer_name || "—"}
+                    <span className="text-slate-600 font-medium">Vendor Name:</span>
+                    <span className="font-bold text-slate-900 text-right max-w-[200px] truncate" title={report.vendor_name || report.customer_name || ""}>
+                      {report.vendor_name || report.customer_name || "—"}
                     </span>
                   </div>
                   <div className="flex justify-between items-baseline">
@@ -770,6 +787,12 @@ export function ArrivalReportViewModal({
                     <span>Other Deductions:</span>
                     <span className="font-mono font-medium">{formatCurrency(Number(report.deduction_others) || 0)}</span>
                   </div>
+                  {report.debit_note_number && (
+                    <div className="text-[10px] text-rose-700 font-semibold pt-1 border-t border-rose-200 flex items-center justify-between">
+                      <span>Posted Debit Note:</span>
+                      <span className="font-mono font-bold">{report.debit_note_number}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Right: Additional Payables */}
@@ -794,6 +817,12 @@ export function ArrivalReportViewModal({
                     <span>MIS / Other Allowances:</span>
                     <span className="font-mono font-medium">{formatCurrency(Number(report.payable_mis_others) || 0)}</span>
                   </div>
+                  {report.credit_note_number && (
+                    <div className="text-[10px] text-emerald-700 font-semibold pt-1 border-t border-emerald-200 flex items-center justify-between">
+                      <span>Posted Credit Note:</span>
+                      <span className="font-mono font-bold">{report.credit_note_number}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -280,6 +280,12 @@ async def lifespan(app: FastAPI):
                             "payable_border_expense NUMERIC(12, 2) DEFAULT 0.00",
                             "total_additional_payable NUMERIC(12, 2) DEFAULT 0.00",
                             "net_amount NUMERIC(12, 2) DEFAULT 0.00",
+                            "vendor_id INTEGER REFERENCES general_vendors(id)",
+                            "vendor_name VARCHAR(255)",
+                            "delivered_time VARCHAR(20)",
+                            "goods_condition VARCHAR(50) DEFAULT 'CORRECT'",
+                            "debit_note_voucher_id INTEGER REFERENCES accounts_vouchers(id)",
+                            "credit_note_voucher_id INTEGER REFERENCES accounts_vouchers(id)",
                         ]:
                             await t_conn.execute(text(f"ALTER TABLE transport_arrival_reports ADD COLUMN IF NOT EXISTS {ar_col};"))
                         await t_conn.execute(text("ALTER TABLE transport_arrival_reports ALTER COLUMN vehicle_number TYPE VARCHAR(30);"))

@@ -953,6 +953,12 @@ class ArrivalReport(TenantBase):
 
     # Consignment Details (Auto-filled from LR & HC)
     customer_name = Column(String(255), nullable=True)
+    vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
+    vendor_name = Column(String(255), nullable=True)
+    delivered_time = Column(String(20), nullable=True)
+    goods_condition = Column(String(50), default="CORRECT", nullable=False)
+    debit_note_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    credit_note_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
     from_location = Column(String(150), nullable=True)
     to_location = Column(String(150), nullable=True)
     lr_date = Column(Date, nullable=True)
@@ -1008,6 +1014,9 @@ class ArrivalReport(TenantBase):
 
     lr = relationship("LR", lazy="selectin")
     hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
+    debit_note_voucher = relationship("Voucher", foreign_keys=[debit_note_voucher_id], lazy="selectin")
+    credit_note_voucher = relationship("Voucher", foreign_keys=[credit_note_voucher_id], lazy="selectin")
     series = relationship("SeriesMaster", foreign_keys=[series_id], lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
 

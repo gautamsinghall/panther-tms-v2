@@ -49,6 +49,8 @@ export interface LinkedHireChallan {
   driver_phone?: string | null;
   issued_by: string;
   challan_date?: string | null;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
 }
 
 export interface ArrivalLROption {
@@ -56,6 +58,8 @@ export interface ArrivalLROption {
   lr_number: string;
   lr_date?: string | null;
   customer_name: string;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
   from_location: string;
   to_location: string;
   transit_days: number;
@@ -63,6 +67,12 @@ export interface ArrivalLROption {
   package_count: number;
   weight: number;
   hcs: LinkedHireChallan[];
+}
+
+export interface VendorOption {
+  id: number;
+  name: string;
+  pan?: string | null;
 }
 
 export interface SeriesCheckInfo {
@@ -85,6 +95,7 @@ export interface SeriesCheckInfo {
 export default function ArrivalReportsPage() {
   const [data, setData] = useState<ArrivalReportRecord[]>([]);
   const [lrOptions, setLrOptions] = useState<ArrivalLROption[]>([]);
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [seriesInfo, setSeriesInfo] = useState<SeriesCheckInfo | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -101,6 +112,8 @@ export default function ArrivalReportsPage() {
   const [selectedSeriesId, setSelectedSeriesId] = useState<number | undefined>(undefined);
   const [selectedLrId, setSelectedLrId] = useState<string>("");
   const [selectedHcId, setSelectedHcId] = useState<string>("");
+  const [selectedVendorId, setSelectedVendorId] = useState<string>("");
+  const [selectedGoodsCondition, setSelectedGoodsCondition] = useState<string>("CORRECT");
 
   // Deductions & Payables tracking for live computation badges
   const [dedShortage, setDedShortage] = useState<string>("0");
@@ -125,13 +138,15 @@ export default function ArrivalReportsPage() {
     setIsError(false);
     setErrorMessage(null);
     try {
-      const [reportsRes, lrOptsRes, seriesRes] = await Promise.all([
+      const [reportsRes, lrOptsRes, seriesRes, vendorsRes] = await Promise.all([
         apiClient<ArrivalReportRecord[]>("/api/v1/transport/arrival-reports").catch(() => []),
         apiClient<ArrivalLROption[]>("/api/v1/transport/arrival-reports/lr-options").catch(() => []),
         apiClient<SeriesCheckInfo>("/api/v1/transport/arrival-reports/next-number").catch(() => null),
+        apiClient<VendorOption[]>("/api/v1/general/vendors").catch(() => []),
       ]);
       setData(Array.isArray(reportsRes) ? reportsRes : []);
       setLrOptions(Array.isArray(lrOptsRes) ? lrOptsRes : []);
+      setVendors(Array.isArray(vendorsRes) ? vendorsRes : []);
       if (seriesRes) {
         setSeriesInfo(seriesRes);
         const sid = seriesRes.id || (seriesRes as any).series_id;
@@ -186,7 +201,7 @@ export default function ArrivalReportsPage() {
 
   const hcFieldOptions: FormFieldOption[] = useMemo(() => {
     const opts: FormFieldOption[] = availableHCs.map((h) => ({
-      label: `${h.challan_number} • Truck: ${h.vehicle_number} • Issued By: ${h.issued_by}`,
+      label: `${h.challan_number} • Truck: ${h.vehicle_number} • Issued By: ${h.issued_by}${h.vendor_name ? ` • Vendor: ${h.vendor_name}` : ""}`,
       value: String(h.id),
     }));
     if (
@@ -201,6 +216,28 @@ export default function ArrivalReportsPage() {
     return opts;
   }, [availableHCs, editingReport]);
 
+  const vendorFieldOptions: FormFieldOption[] = useMemo(() => {
+    const opts: FormFieldOption[] = vendors.map((v) => ({
+      label: v.pan ? `${v.name} (${v.pan})` : v.name,
+      value: String(v.id),
+    }));
+    if (editingReport?.vendor_id && !opts.some((o) => String(o.value) === String(editingReport.vendor_id))) {
+      opts.unshift({
+        label: `${editingReport.vendor_name || `Vendor #${editingReport.vendor_id}`} (Current Record)`,
+        value: String(editingReport.vendor_id),
+      });
+    }
+    return opts;
+  }, [vendors, editingReport]);
+
+  const currentVendorName = useMemo(() => {
+    if (selectedVendorId) {
+      const v = vendors.find((vend) => String(vend.id) === String(selectedVendorId));
+      if (v) return v.name;
+    }
+    return currentHC?.vendor_name || currentLR?.vendor_name || editingReport?.vendor_name || "";
+  }, [selectedVendorId, vendors, currentHC, currentLR, editingReport]);
+
   const handleLrChange = (lrId: string) => {
     setSelectedLrId(lrId);
     const lr = lrOptions.find((l) => String(l.id) === String(lrId));
@@ -210,9 +247,19 @@ export default function ArrivalReportsPage() {
       formSetFieldValueRef.current("shortage_packages", 0);
       formSetFieldValueRef.current("shortage_weight", 0);
 
+      const defaultVendor = lr.hcs?.[0]?.vendor_id || lr.vendor_id;
+      if (defaultVendor) {
+        setSelectedVendorId(String(defaultVendor));
+        formSetFieldValueRef.current("vendor_id", String(defaultVendor));
+      }
+
       if (lr.hcs && lr.hcs.length === 1) {
         setSelectedHcId(String(lr.hcs[0].id));
         formSetFieldValueRef.current("hire_challan_id", String(lr.hcs[0].id));
+        if (lr.hcs[0].vendor_id) {
+          setSelectedVendorId(String(lr.hcs[0].vendor_id));
+          formSetFieldValueRef.current("vendor_id", String(lr.hcs[0].vendor_id));
+        }
       } else {
         setSelectedHcId("");
         formSetFieldValueRef.current("hire_challan_id", "");
@@ -234,6 +281,12 @@ export default function ArrivalReportsPage() {
     }
     if (vals.hire_challan_id !== selectedHcId) {
       setSelectedHcId(vals.hire_challan_id || "");
+    }
+    if (vals.vendor_id !== selectedVendorId) {
+      setSelectedVendorId(vals.vendor_id || "");
+    }
+    if (vals.goods_condition !== selectedGoodsCondition) {
+      setSelectedGoodsCondition(vals.goods_condition || "CORRECT");
     }
     setDedShortage(String(vals.deduction_shortage || 0));
     setDedOthers(String(vals.deduction_others || 0));
@@ -276,6 +329,9 @@ export default function ArrivalReportsPage() {
           : editingReport.arrival_date
           ? editingReport.arrival_date.split("T")[0]
           : new Date().toISOString().split("T")[0],
+        delivered_time: editingReport.delivered_time || new Date().toTimeString().slice(0, 5),
+        goods_condition: editingReport.goods_condition || "CORRECT",
+        vendor_id: editingReport.vendor_id ? String(editingReport.vendor_id) : "",
         report_number: editingReport.report_number || "",
         series_id: editingReport.series_id ? String(editingReport.series_id) : "",
         lr_id: editingReport.lr_id ? String(editingReport.lr_id) : "",
@@ -300,6 +356,9 @@ export default function ArrivalReportsPage() {
     return {
       arrival_date: new Date().toISOString().split("T")[0],
       delivered_date: new Date().toISOString().split("T")[0],
+      delivered_time: new Date().toTimeString().slice(0, 5),
+      goods_condition: "CORRECT",
+      vendor_id: "",
       report_number: seriesInfo?.next_number_formatted || "",
       series_id: selectedSeriesId ? String(selectedSeriesId) : "",
       lr_id: "",
@@ -330,20 +389,20 @@ export default function ArrivalReportsPage() {
     {
       id: "sec_doc_consignment",
       title: "1. Document & Consignment Details",
-      description: "Automatic series sequence allocation, unloading dates, linked LR, and tagged hire challan",
-      columns: 3,
+      description: "Automatic series sequence allocation, unloading dates, linked LR, tagged hire challan, and vendor attribution",
+      columns: 4,
       customContent: (currentLR || editingReport) ? (
         <div className="bg-slate-50 dark:bg-slate-800/40 rounded-xl p-3.5 border border-slate-200 dark:border-slate-700 space-y-2 mt-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
             <Info className="w-3.5 h-3.5 text-indigo-500" />
-            Consignment &amp; Vehicle Snapshot:
+            Consignment &amp; Vendor Snapshot:
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div>
-              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Customer</span>
-              <span className="font-semibold text-gray-900 dark:text-gray-100">
-                {currentLR?.customer_name || editingReport?.customer_name || "—"}
+              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Vendor Name</span>
+              <span className="font-semibold text-gray-900 dark:text-gray-100 block truncate" title={currentVendorName || "—"}>
+                {currentVendorName || "—"}
               </span>
             </div>
 
@@ -399,6 +458,13 @@ export default function ArrivalReportsPage() {
           colSpan: 1,
         },
         {
+          name: "delivered_time",
+          label: "Delivered Time",
+          type: "text",
+          placeholder: "HH:MM (e.g. 14:30)",
+          colSpan: 1,
+        },
+        {
           name: "lr_id",
           label: "Select Consignment (LR)",
           type: "select",
@@ -426,7 +492,39 @@ export default function ArrivalReportsPage() {
             : hcFieldOptions.length === 0
             ? "No Hire Challans tagged to this LR"
             : "Choose Tagged Hire Challan",
-          colSpan: 1,
+          onChange: (newHcId) => {
+            setSelectedHcId(String(newHcId || ""));
+            const hc = availableHCs.find((h) => String(h.id) === String(newHcId));
+            if (hc?.vendor_id && formSetFieldValueRef.current) {
+              setSelectedVendorId(String(hc.vendor_id));
+              formSetFieldValueRef.current("vendor_id", String(hc.vendor_id));
+            }
+          },
+          colSpan: 2,
+        },
+        {
+          name: "vendor_id",
+          label: "Vendor Name",
+          type: "select",
+          options: vendorFieldOptions,
+          placeholder: "Select Vendor / Transporter",
+          helperText: "Deductions & Additions automatically post to this Vendor's Ledger",
+          onChange: (newVId) => {
+            setSelectedVendorId(String(newVId || ""));
+          },
+          colSpan: 2,
+        },
+        {
+          name: "goods_condition",
+          label: "Goods Condition",
+          type: "select",
+          required: true,
+          options: [
+            { label: "CORRECT - Goods in Perfect Condition", value: "CORRECT" },
+            { label: "SHORTAGE - Quantity Discrepancy", value: "SHORTAGE" },
+            { label: "DAMAGED - Cargo Damage Detected", value: "DAMAGED" },
+          ],
+          colSpan: 2,
         },
       ],
     },
@@ -448,6 +546,10 @@ export default function ArrivalReportsPage() {
               const delivered = parseInt(String(val || 0), 10);
               const diff = Math.max(0, booked - delivered);
               formSetFieldValueRef.current("shortage_packages", diff);
+              if (diff > 0) {
+                formSetFieldValueRef.current("goods_condition", "SHORTAGE");
+                setSelectedGoodsCondition("SHORTAGE");
+              }
             }
           },
         },
@@ -486,6 +588,13 @@ export default function ArrivalReportsPage() {
           type: "number",
           colSpan: 1,
           placeholder: "0",
+          onChange: (val) => {
+            const dmg = parseInt(String(val || 0), 10);
+            if (dmg > 0 && formSetFieldValueRef.current) {
+              formSetFieldValueRef.current("goods_condition", "DAMAGED");
+              setSelectedGoodsCondition("DAMAGED");
+            }
+          },
         },
         {
           name: "damage_remarks",
@@ -499,24 +608,30 @@ export default function ArrivalReportsPage() {
     {
       id: "sec_settlement_commercials",
       title: "3. Deductions & Additional Payables",
-      description: "Transit debits (shortage, damage, delay) and additional operational unloading expenses",
+      description: "Transit debits (shortage, damage, delay) and additional operational unloading expenses (auto-posted to Vendor Ledger)",
       columns: 4,
       customContent: (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-xs mt-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-rose-600 dark:text-rose-400 font-semibold">
-              Total Deductions: -{formatCurrency(totalDeductionsCalc)}
-            </span>
-            <span className="text-gray-300 dark:text-gray-600">|</span>
-            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-              Total Additions: +{formatCurrency(totalAdditionalPayableCalc)}
-            </span>
+        <div className="space-y-2 mt-2">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                Total Deductions: -{formatCurrency(totalDeductionsCalc)}
+              </span>
+              <span className="text-gray-300 dark:text-gray-600">|</span>
+              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                Total Additions: +{formatCurrency(totalAdditionalPayableCalc)}
+              </span>
+            </div>
+            <div className="font-bold">
+              Net Settlement Impact:{" "}
+              <span className={netBalanceCalc >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                {netBalanceCalc >= 0 ? "+" : ""}{formatCurrency(netBalanceCalc)}
+              </span>
+            </div>
           </div>
-          <div className="font-bold">
-            Net Settlement Impact:{" "}
-            <span className={netBalanceCalc >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
-              {netBalanceCalc >= 0 ? "+" : ""}{formatCurrency(netBalanceCalc)}
-            </span>
+          <div className="flex items-center gap-1.5 text-[11px] font-sans text-indigo-700 dark:text-indigo-400 font-medium px-1">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+            <span>Any shortage, damage, or expense adjustment automatically generates and posts balanced Debit/Credit entries directly to the selected Vendor&apos;s Ledger.</span>
           </div>
         </div>
       ),
@@ -592,7 +707,10 @@ export default function ArrivalReportsPage() {
     currentHC,
     lrFieldOptions,
     hcFieldOptions,
+    vendorFieldOptions,
     selectedLrId,
+    currentVendorName,
+    availableHCs,
     totalDeductionsCalc,
     totalAdditionalPayableCalc,
     netBalanceCalc,
@@ -603,6 +721,8 @@ export default function ArrivalReportsPage() {
     setEditingReport(null);
     setSelectedLrId("");
     setSelectedHcId("");
+    setSelectedVendorId("");
+    setSelectedGoodsCondition("CORRECT");
     setDedShortage("0");
     setDedOthers("0");
     setDedDamage("0");
@@ -637,6 +757,8 @@ export default function ArrivalReportsPage() {
     }
     setSelectedLrId(String(report.lr_id));
     setSelectedHcId(report.hire_challan_id ? String(report.hire_challan_id) : "");
+    setSelectedVendorId(report.vendor_id ? String(report.vendor_id) : "");
+    setSelectedGoodsCondition(report.goods_condition || "CORRECT");
 
     setDedShortage(String(report.deduction_shortage ?? 0));
     setDedOthers(String(report.deduction_others ?? 0));
@@ -670,11 +792,15 @@ export default function ArrivalReportsPage() {
       const payload = {
         arrival_date: values.arrival_date,
         delivered_date: values.delivered_date || values.arrival_date,
+        delivered_time: values.delivered_time ? String(values.delivered_time).trim() : undefined,
+        goods_condition: values.goods_condition || selectedGoodsCondition || "CORRECT",
         report_number: values.report_number ? String(values.report_number).trim() : undefined,
         series_id: selectedSeriesId ? Number(selectedSeriesId) : undefined,
         lr_id: parseInt(values.lr_id, 10),
         hire_challan_id: values.hire_challan_id ? parseInt(values.hire_challan_id, 10) : undefined,
 
+        vendor_id: values.vendor_id ? parseInt(values.vendor_id, 10) : (currentHC?.vendor_id || currentLR?.vendor_id || editingReport?.vendor_id || undefined),
+        vendor_name: currentVendorName || currentHC?.vendor_name || currentLR?.vendor_name || editingReport?.vendor_name || undefined,
         customer_name: currentLR?.customer_name || editingReport?.customer_name,
         from_location: currentLR?.from_location || editingReport?.from_location,
         to_location: currentLR?.to_location || editingReport?.to_location,
@@ -760,7 +886,9 @@ export default function ArrivalReportsPage() {
         r.report_number.toLowerCase().includes(q) ||
         (r.lr_number && r.lr_number.toLowerCase().includes(q)) ||
         (r.challan_number && r.challan_number.toLowerCase().includes(q)) ||
+        (r.vendor_name && r.vendor_name.toLowerCase().includes(q)) ||
         (r.customer_name && r.customer_name.toLowerCase().includes(q)) ||
+        (r.goods_condition && r.goods_condition.toLowerCase().includes(q)) ||
         (r.vehicle_number && r.vehicle_number.toLowerCase().includes(q)) ||
         (r.from_location && r.from_location.toLowerCase().includes(q)) ||
         (r.to_location && r.to_location.toLowerCase().includes(q)) ||
@@ -819,7 +947,7 @@ export default function ArrivalReportsPage() {
           </div>
           <span className="block text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 flex items-center gap-1">
             <Calendar className="w-3 h-3 text-gray-400" />
-            {formatDate(row.arrival_date)}
+            {formatDate(row.arrival_date)} {row.delivered_time ? `• ${row.delivered_time}` : ""}
           </span>
         </div>
       ),
@@ -863,12 +991,12 @@ export default function ArrivalReportsPage() {
       ),
     },
     {
-      key: "route_customer",
-      header: "Customer & Route",
+      key: "route_vendor",
+      header: "Vendor & Route",
       cell: (row) => (
         <div className="max-w-[200px]">
-          <span className="text-xs font-medium text-gray-900 dark:text-gray-100 block truncate" title={row.customer_name || ""}>
-            {row.customer_name || "—"}
+          <span className="text-xs font-bold text-gray-900 dark:text-gray-100 block truncate" title={row.vendor_name || row.customer_name || ""}>
+            {row.vendor_name || row.customer_name || "—"}
           </span>
           {(row.from_location || row.to_location) && (
             <span className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1 mt-0.5">
@@ -899,30 +1027,31 @@ export default function ArrivalReportsPage() {
     },
     {
       key: "exceptions",
-      header: "Shortage / Damage",
+      header: "Condition & Exceptions",
       align: "center",
       cell: (row) => {
+        const cond = row.goods_condition || "CORRECT";
         const hasShort = (row.shortage_packages || 0) > 0;
         const hasDmg = (row.damage_packages || 0) > 0;
-        if (!hasShort && !hasDmg) {
-          return (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              100% Intact
-            </span>
-          );
-        }
         return (
           <div className="flex flex-col gap-1 items-center">
+            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+              cond === "CORRECT"
+                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                : cond === "SHORTAGE"
+                ? "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                : "bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
+            }`}>
+              {cond === "CORRECT" ? <CheckCircle2 className="w-2.5 h-2.5" /> : <AlertTriangle className="w-2.5 h-2.5" />}
+              {cond}
+            </span>
             {hasShort && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                <AlertTriangle className="w-2.5 h-2.5" />
+              <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
                 {row.shortage_packages} Short
               </span>
             )}
             {hasDmg && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                <AlertTriangle className="w-2.5 h-2.5" />
+              <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
                 {row.damage_packages} Damaged
               </span>
             )}
@@ -953,6 +1082,16 @@ export default function ArrivalReportsPage() {
             )}
             {pay === 0 && ded === 0 && (
               <span className="text-gray-400 text-[11px]">₹0.00</span>
+            )}
+            {row.debit_note_number && (
+              <span className="block text-[9.5px] font-mono font-semibold text-rose-700 dark:text-rose-400 mt-0.5">
+                DN: {row.debit_note_number}
+              </span>
+            )}
+            {row.credit_note_number && (
+              <span className="block text-[9.5px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                CN: {row.credit_note_number}
+              </span>
             )}
           </div>
         );
@@ -1052,7 +1191,7 @@ export default function ArrivalReportsPage() {
       <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search by report #, LR, hire challan, customer, vehicle..."
+        searchPlaceholder="Search by report #, LR, hire challan, vendor, vehicle, condition..."
         onClear={() => setSearchQuery("")}
       />
 
