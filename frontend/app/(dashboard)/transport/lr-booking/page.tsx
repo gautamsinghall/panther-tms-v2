@@ -765,7 +765,7 @@ export default function LRBookingPage() {
       .map((c: any) => ({
         label: c.name || `Consignor #${c.id}`,
         value: String(c.id),
-        subLabel: [c.city, c.state].filter(Boolean).join(", "),
+        subLabel: (c as any).location_display || (c as any).location_name || [c.city, c.state].filter(Boolean).join(", "),
       })),
   ], [consigners, editingLrRecord]);
 
@@ -776,7 +776,7 @@ export default function LRBookingPage() {
       .map((c: any) => ({
         label: c.name || `Consignee #${c.id}`,
         value: String(c.id),
-        subLabel: [c.city, c.state].filter(Boolean).join(", "),
+        subLabel: (c as any).location_display || (c as any).location_name || [c.city, c.state].filter(Boolean).join(", "),
       })),
   ], [consignees, editingLrRecord]);
 
@@ -804,16 +804,16 @@ export default function LRBookingPage() {
   // Selected addresses for Consignor & Consignee preview
   const selectedConsignerAddress = useMemo(() => {
     if (!selectedConsignerId) return "";
-    const party = consigners.find((c) => String(c.id) === String(selectedConsignerId));
+    const party: any = consigners.find((c) => String(c.id) === String(selectedConsignerId));
     if (!party) return "";
-    return [party.address, party.city, party.state, party.pincode].filter(Boolean).join(", ");
+    return [party.address, party.location_display || party.location_name || [party.city, party.state, party.pincode].filter(Boolean).join(", ")].filter(Boolean).join(", ");
   }, [selectedConsignerId, consigners]);
 
   const selectedConsigneeAddress = useMemo(() => {
     if (!selectedConsigneeId) return "";
-    const party = consignees.find((c) => String(c.id) === String(selectedConsigneeId));
+    const party: any = consignees.find((c) => String(c.id) === String(selectedConsigneeId));
     if (!party) return "";
-    return [party.address, party.city, party.state, party.pincode].filter(Boolean).join(", ");
+    return [party.address, party.location_display || party.location_name || [party.city, party.state, party.pincode].filter(Boolean).join(", ")].filter(Boolean).join(", ");
   }, [selectedConsigneeId, consignees]);
 
   // Office display string

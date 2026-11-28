@@ -209,6 +209,7 @@ class Consignee(TenantBase):
     gstin = Column(String(15), nullable=True)
     pan = Column(String(10), nullable=True)
     address = Column(Text, nullable=True)
+    location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True, index=True)
     city = Column(String(100), nullable=True)
     state = Column(String(100), nullable=True)
     pincode = Column(String(20), nullable=True)
@@ -224,6 +225,23 @@ class Consignee(TenantBase):
     )
 
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id])
+    location = relationship("Location", foreign_keys=[location_id])
+
+    @property
+    def location_name(self) -> Optional[str]:
+        if self.location:
+            return self.location.name
+        if self.city and self.state:
+            return f"{self.city}, {self.state}"
+        return self.city or None
+
+    @property
+    def location_display(self) -> Optional[str]:
+        if self.location:
+            parts = [self.location.city_name, self.location.state, self.location.pincode]
+            return ", ".join(p for p in parts if p) or None
+        parts = [self.city, self.state, self.pincode]
+        return ", ".join(p for p in parts if p) or None
 
 
 class Consigner(TenantBase):
@@ -239,6 +257,7 @@ class Consigner(TenantBase):
     gstin = Column(String(15), nullable=True)
     pan = Column(String(10), nullable=True)
     address = Column(Text, nullable=True)
+    location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True, index=True)
     city = Column(String(100), nullable=True)
     state = Column(String(100), nullable=True)
     pincode = Column(String(20), nullable=True)
@@ -254,6 +273,23 @@ class Consigner(TenantBase):
     )
 
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id])
+    location = relationship("Location", foreign_keys=[location_id])
+
+    @property
+    def location_name(self) -> Optional[str]:
+        if self.location:
+            return self.location.name
+        if self.city and self.state:
+            return f"{self.city}, {self.state}"
+        return self.city or None
+
+    @property
+    def location_display(self) -> Optional[str]:
+        if self.location:
+            parts = [self.location.city_name, self.location.state, self.location.pincode]
+            return ", ".join(p for p in parts if p) or None
+        parts = [self.city, self.state, self.pincode]
+        return ", ".join(p for p in parts if p) or None
 
 
 class Location(TenantBase):

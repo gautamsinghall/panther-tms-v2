@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast } from "@/lib/toast";
 import { scrollToMissedField } from "@/lib/form-utils";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -19,7 +19,6 @@ import {
   Lock,
   IndianRupee,
   X,
-  CreditCard,
   Edit2,
   Printer,
 } from "lucide-react";
@@ -1407,28 +1406,6 @@ export default function HireChallansPage() {
     }
   };
 
-  // Settle Challan Action
-  const handleSettle = async (row: HireChallanRecord) => {
-    const ok = await confirmModal({
-      title: "Settle Hire Challan",
-      description: `Settle final balance of ${formatCurrency(row.balance_amount)} for challan ${row.challan_number}?`,
-      confirmText: "Settle Challan",
-      variant: "primary",
-    });
-    if (!ok) {
-      return;
-    }
-    try {
-      await apiClient(`/api/v1/transport/hire-challans/${row.id}/settle`, {
-        method: "POST",
-        body: JSON.stringify({ settlement_notes: "Settled via banking channel" }),
-      });
-      await fetchChallans(true);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to settle challan.");
-    }
-  };
-
   // KPI Calculations
   const stats = useMemo(() => {
     const total = data.length;
@@ -1694,15 +1671,6 @@ export default function HireChallansPage() {
       icon: <Edit2 className="w-3.5 h-3.5" />,
       onClick: (row) => openEditDrawer(row),
     },
-    {
-      label: "Settle Balance",
-      icon: <CreditCard className="w-3.5 h-3.5" />,
-      disabled: (row) =>
-        row.status === "SETTLED" ||
-        row.status === "CANCELLED" ||
-        parseFloat(String(row.balance_amount)) <= 0,
-      onClick: handleSettle,
-    },
   ];
 
   return (
@@ -1710,7 +1678,7 @@ export default function HireChallansPage() {
       {/* 1. Standard TMS PageHeader */}
       <PageHeader
         title="Hire Challans"
-        description="Issue hire challans for market vehicles, track advances, and settlements."
+        description="Issue hire challans for market vehicles, track advances, and lorry balances."
         breadcrumbs={[
           { label: "Transport", href: "/transport/jobs" },
           { label: "Hire Challans" },
@@ -1737,7 +1705,7 @@ export default function HireChallansPage() {
           icon={<Truck className="w-4 h-4 text-blue-600" />}
         />
         <KpiCard
-          title="Pending Settlements"
+          title="Pending Balances"
           value={isInitialLoading && data.length === 0 ? "..." : stats.pendingSettlement.toLocaleString()}
           subtext="Lorry balances awaiting payout"
           icon={<Clock className="w-4 h-4 text-amber-600" />}
@@ -2494,7 +2462,7 @@ export default function HireChallansPage() {
           <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
             <div className="border-b border-slate-100 pb-2.5">
               <h3 className="text-sm font-bold text-slate-900">
-                5. Commercial Terms &amp; Settlement
+                5. Commercial Terms &amp; Balance Calculation
               </h3>
               <p className="text-xs text-slate-500">
                 TDS deduction, advance payment, and final balance calculation.
@@ -2682,7 +2650,6 @@ export default function HireChallansPage() {
         isOpen={selectedChallanDetail !== null}
         challan={selectedChallanDetail}
         onClose={() => setSelectedChallanDetail(null)}
-        onSettle={handleSettle}
       />
     </div>
   );

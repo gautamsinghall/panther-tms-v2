@@ -29,16 +29,23 @@ export interface LRViewRecord {
   issuing_office_name?: string;
   issuing_office_code?: string;
   job_number?: string;
+  billing_customer_id?: number;
+  billing_customer_name?: string;
+  billing_client_name?: string;
+  client_name?: string;
   consigner_id?: number;
   consigner_name?: string;
+  consigner_address?: string;
   consignee_id?: number;
   consignee_name?: string;
+  consignee_address?: string;
   origin_city?: string;
   origin_location_display?: string;
   destination_city?: string;
   destination_location_display?: string;
   vehicle_source: string;
   vehicle_number: string;
+  vehicle_type?: string;
   driver_name?: string;
   driver_phone?: string;
   eway_bill_number?: string;
@@ -122,6 +129,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
   const [mounted, setMounted] = useState(false);
   const [company, setCompany] = useState<CompanySettingData | null>(null);
   const [issuingBranch, setIssuingBranch] = useState<BranchData | null>(null);
+  const [fullLr, setFullLr] = useState<LRViewRecord | null>(null);
   const [selectedCopy, setSelectedCopy] = useState<"Consignor" | "Consignee" | "Driver" | "Office">("Consignor");
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isDownloadingAllPdf, setIsDownloadingAllPdf] = useState(false);
@@ -132,6 +140,22 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!isOpen || !lr) {
+      setFullLr(null);
+      return;
+    }
+    if (lr.id) {
+      apiClient<LRViewRecord>(`/api/v1/transport/lrs/${lr.id}`)
+        .then((data) => {
+          if (data) setFullLr(data);
+        })
+        .catch(() => {});
+    }
+  }, [isOpen, lr?.id]);
+
+  const activeLr: LRViewRecord = fullLr && lr ? { ...lr, ...fullLr } : (lr || ({} as LRViewRecord));
 
   useEffect(() => {
     const handleAfterPrint = () => {
@@ -473,7 +497,6 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
   const officePan = company?.pan?.trim() || issuingBranch?.pan?.trim() || "—";
   const officeAddress = issuingBranch?.address?.trim() || (officeCity.toLowerCase() !== (company?.city || "").toLowerCase() ? `${officeName} Branch Office` : company?.address?.trim()) || "Corporate Branch Office";
   const jurisdictionText = issuingBranch?.document_notes?.trim() || `Subject to ${officeCity} Jurisdiction only`;
-  const issuingOfficeState = issuingBranch?.state?.trim() || issuingBranch?.city?.trim() || activeOffice?.state?.trim() || activeOffice?.city?.trim() || (officeCode === "MUM" ? "Maharashtra" : company?.state?.trim() || "Delhi");
 
   const ALL_COPIES = ["Consignor", "Consignee", "Driver", "Office"] as const;
 
@@ -481,6 +504,9 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
     copyType: "Consignor" | "Consignee" | "Driver" | "Office",
     isAllPage = false
   ) => {
+    const lr = activeLr;
+    const billingCustomer = lr.billing_customer_name || (lr as any).billing_client_name || (lr as any).client_name || "";
+    const vehicleType = lr.vehicle_type || "";
     const docId = isAllPage
       ? `lr-printable-document-${copyType.toLowerCase()}`
       : "lr-printable-document";
@@ -601,13 +627,16 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </div>
         </div>
 
-        {/* 4. Consignor and Consignee Row */}
-        <div className="grid grid-cols-2 border-b border-slate-300 text-[11px] divide-x divide-slate-300">
+        {/* 4. Parties: Consignor, Consignee & Billing Customer Row */}
+        <div className="grid grid-cols-3 border-b border-slate-300 text-[11px] divide-x divide-slate-300">
           <div className="bg-[#f8fafc] px-3 py-0.5 font-bold text-[9px] uppercase tracking-wider text-slate-600 border-b border-slate-200">
             CONSIGNOR (SHIPPER)
           </div>
           <div className="bg-[#f8fafc] px-3 py-0.5 font-bold text-[9px] uppercase tracking-wider text-slate-600 border-b border-slate-200">
             CONSIGNEE (RECEIVER)
+          </div>
+          <div className="bg-[#f8fafc] px-3 py-0.5 font-bold text-[9px] uppercase tracking-wider text-slate-600 border-b border-slate-200">
+            BILLING CUSTOMER
           </div>
           <div className="py-1.5 px-3">
             <div className="font-bold text-sm text-slate-900">
@@ -616,6 +645,11 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
             <div className="text-[10.5px] text-slate-600 mt-1">
               Place of Booking: {lr.origin_location_display || lr.origin_city || officeCity}
             </div>
+            {lr.consigner_address && (
+              <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={lr.consigner_address}>
+                {lr.consigner_address}
+              </div>
+            )}
           </div>
           <div className="py-1.5 px-3">
             <div className="font-bold text-sm text-slate-900">
@@ -624,22 +658,39 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
             <div className="text-[10.5px] text-slate-600 mt-1">
               Delivery Destination: {lr.destination_location_display || lr.destination_city || "As per order"}
             </div>
+            {lr.consignee_address && (
+              <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={lr.consignee_address}>
+                {lr.consignee_address}
+              </div>
+            )}
+          </div>
+          <div className="py-1.5 px-3">
+            <div className="font-bold text-sm text-slate-900">
+              {billingCustomer || "—"}
+            </div>
+            <div className="text-[10.5px] text-slate-600 mt-1">
+              Payment Terms: <span className="font-semibold text-slate-800">{lr.payment_type || "To Be Billed"}</span>
+            </div>
           </div>
         </div>
 
         {/* 5. Assigned Vehicle & Driver */}
         <div className="grid grid-cols-12 border-b border-slate-300 text-[11px] divide-x divide-slate-300">
-          <div className="col-span-4 py-1 px-3">
+          <div className="col-span-3 py-1 px-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">VEHICLE NUMBER</span>
             <span className="font-mono font-bold text-xs text-slate-900 block mt-0.5">
-              {lr.vehicle_number} {lr.vehicle_source ? `(${lr.vehicle_source.toUpperCase()})` : ""}
+              {lr.vehicle_number || "—"} {lr.vehicle_source ? `(${lr.vehicle_source.toUpperCase()})` : ""}
             </span>
           </div>
-          <div className="col-span-4 py-1 px-3">
+          <div className="col-span-3 py-1 px-3">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">VEHICLE TYPE</span>
+            <span className="font-bold text-xs text-slate-900 block mt-0.5">{vehicleType || "—"}</span>
+          </div>
+          <div className="col-span-3 py-1 px-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">DRIVER NAME</span>
             <span className="font-bold text-xs text-slate-900 block mt-0.5">{lr.driver_name || "Assigned Driver"}</span>
           </div>
-          <div className="col-span-4 py-1 px-3">
+          <div className="col-span-3 py-1 px-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">DRIVER CONTACT</span>
             <span className="font-mono font-semibold text-xs text-slate-900 block mt-0.5">{lr.driver_phone || "—"}</span>
           </div>
@@ -880,9 +931,9 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </div>
         </div>
 
-        {/* 9. Bottom Footer Bar with Dynamic Issuing Office State */}
+        {/* 9. Bottom Footer Bar */}
         <div className="bg-black text-white text-center py-1.5 px-3 text-[10px] sm:text-[11px] font-medium tracking-wide">
-          This Lorry Receipt / Goods Consignment Note is electronically generated from {issuingOfficeState}.
+          This LR is computer generated, hence no need to signature and stamp.
         </div>
       </div>
     );
@@ -1159,9 +1210,9 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               size="sm"
               onClick={() => {
                 if (onEdit) {
-                  onEdit(lr);
-                } else if (lr?.id) {
-                  router.push(`/transport/lr-booking?id=${lr.id}`);
+                  onEdit(activeLr);
+                } else if (activeLr?.id) {
+                  router.push(`/transport/lr-booking?id=${activeLr.id}`);
                 }
                 onClose();
               }}

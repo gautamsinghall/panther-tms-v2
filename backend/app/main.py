@@ -161,7 +161,9 @@ async def lifespan(app: FastAPI):
                         for gc_col in ["smart_ledger_group", "legal_name", "cin", "gstin", "pan", "registered_address"]:
                             await t_conn.execute(text(f"ALTER TABLE general_group_companies DROP COLUMN IF EXISTS {gc_col};"))
                         await t_conn.execute(text("ALTER TABLE general_consignees ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India';"))
+                        await t_conn.execute(text("ALTER TABLE general_consignees ADD COLUMN IF NOT EXISTS location_id INTEGER REFERENCES general_locations(id);"))
                         await t_conn.execute(text("ALTER TABLE general_consigners ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India';"))
+                        await t_conn.execute(text("ALTER TABLE general_consigners ADD COLUMN IF NOT EXISTS location_id INTEGER REFERENCES general_locations(id);"))
                         await t_conn.execute(text("ALTER TABLE general_vendors ADD COLUMN IF NOT EXISTS country VARCHAR(100) DEFAULT 'India';"))
                         for v_col in [
                             "incorporation_date DATE",

@@ -145,28 +145,61 @@ async def list_consignees(
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[Consignee]:
-    return await _get_all(db, Consignee, office_id=office_id, include_unassigned=include_unassigned)
+    stmt = select(Consignee).options(selectinload(Consignee.location)).order_by(Consignee.id.desc())
+    if office_id and hasattr(Consignee, "issuing_office_id"):
+        if include_unassigned:
+            stmt = stmt.where(or_(Consignee.issuing_office_id == office_id, Consignee.issuing_office_id.is_(None)))
+        else:
+            stmt = stmt.where(Consignee.issuing_office_id == office_id)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
 
 async def get_consignee(db: AsyncSession, cid: int) -> Consignee:
-    return await _get_by_id(db, Consignee, cid)
+    stmt = select(Consignee).options(selectinload(Consignee.location)).where(Consignee.id == cid)
+    result = await db.execute(stmt)
+    entity = result.scalar_one_or_none()
+    if not entity:
+        raise AppException(
+            status_code=404,
+            error_code="CONSIGNEE_NOT_FOUND",
+            message=f"Consignee with ID {cid} not found."
+        )
+    return entity
 
 async def create_consignee(db: AsyncSession, data, office_id: Optional[int] = None) -> Consignee:
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    if data_dict.get("location_id"):
+        loc = await db.get(Location, data_dict["location_id"])
+        if loc:
+            if not data_dict.get("city"):
+                data_dict["city"] = loc.city_name
+            if not data_dict.get("state"):
+                data_dict["state"] = loc.state
+            if not data_dict.get("pincode"):
+                data_dict["pincode"] = loc.pincode
     entity = Consignee(**data_dict)
     db.add(entity)
     await db.commit()
-    await db.refresh(entity)
-    return entity
+    return await get_consignee(db, entity.id)
 
 async def update_consignee(db: AsyncSession, cid: int, data) -> Consignee:
     entity = await _get_by_id(db, Consignee, cid)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    dump = data.model_dump(exclude_unset=True)
+    if "location_id" in dump:
+        if dump["location_id"]:
+            loc = await db.get(Location, dump["location_id"])
+            if loc:
+                dump["city"] = loc.city_name
+                dump["state"] = loc.state
+                dump["pincode"] = loc.pincode
+        else:
+            dump["location_id"] = None
+    for k, v in dump.items():
         setattr(entity, k, v)
     await db.commit()
-    await db.refresh(entity)
-    return entity
+    return await get_consignee(db, cid)
 
 async def delete_consignee(db: AsyncSession, cid: int) -> Consignee:
     return await _soft_delete(db, Consignee, cid)
@@ -177,28 +210,61 @@ async def list_consigners(
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[Consigner]:
-    return await _get_all(db, Consigner, office_id=office_id, include_unassigned=include_unassigned)
+    stmt = select(Consigner).options(selectinload(Consigner.location)).order_by(Consigner.id.desc())
+    if office_id and hasattr(Consigner, "issuing_office_id"):
+        if include_unassigned:
+            stmt = stmt.where(or_(Consigner.issuing_office_id == office_id, Consigner.issuing_office_id.is_(None)))
+        else:
+            stmt = stmt.where(Consigner.issuing_office_id == office_id)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
 
 async def get_consigner(db: AsyncSession, cid: int) -> Consigner:
-    return await _get_by_id(db, Consigner, cid)
+    stmt = select(Consigner).options(selectinload(Consigner.location)).where(Consigner.id == cid)
+    result = await db.execute(stmt)
+    entity = result.scalar_one_or_none()
+    if not entity:
+        raise AppException(
+            status_code=404,
+            error_code="CONSIGNER_NOT_FOUND",
+            message=f"Consigner with ID {cid} not found."
+        )
+    return entity
 
 async def create_consigner(db: AsyncSession, data, office_id: Optional[int] = None) -> Consigner:
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    if data_dict.get("location_id"):
+        loc = await db.get(Location, data_dict["location_id"])
+        if loc:
+            if not data_dict.get("city"):
+                data_dict["city"] = loc.city_name
+            if not data_dict.get("state"):
+                data_dict["state"] = loc.state
+            if not data_dict.get("pincode"):
+                data_dict["pincode"] = loc.pincode
     entity = Consigner(**data_dict)
     db.add(entity)
     await db.commit()
-    await db.refresh(entity)
-    return entity
+    return await get_consigner(db, entity.id)
 
 async def update_consigner(db: AsyncSession, cid: int, data) -> Consigner:
     entity = await _get_by_id(db, Consigner, cid)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    dump = data.model_dump(exclude_unset=True)
+    if "location_id" in dump:
+        if dump["location_id"]:
+            loc = await db.get(Location, dump["location_id"])
+            if loc:
+                dump["city"] = loc.city_name
+                dump["state"] = loc.state
+                dump["pincode"] = loc.pincode
+        else:
+            dump["location_id"] = None
+    for k, v in dump.items():
         setattr(entity, k, v)
     await db.commit()
-    await db.refresh(entity)
-    return entity
+    return await get_consigner(db, cid)
 
 async def delete_consigner(db: AsyncSession, cid: int) -> Consigner:
     return await _soft_delete(db, Consigner, cid)

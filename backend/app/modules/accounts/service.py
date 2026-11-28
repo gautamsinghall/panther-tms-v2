@@ -3824,6 +3824,16 @@ async def create_payment_voucher(
             credit_amount=Decimal("0.00"),
             narration=f"Truck hire settlement for Challan {data.reference_number or hire_challan_id} ({party_name})",
         ))
+        if hire_challan_id:
+            hc = await session.get(HireChallan, hire_challan_id)
+            if hc:
+                if (data.hire_challan_payment_type or "").upper() == "ATH":
+                    hc.advance_amount = (hc.advance_amount or Decimal("0.00")) + gross_disbursement_val
+                    hc.balance_amount = max(Decimal("0.00"), (hc.hire_rate or Decimal("0.00")) - hc.advance_amount)
+                else:
+                    hc.balance_amount = max(Decimal("0.00"), (hc.balance_amount or Decimal("0.00")) - gross_disbursement_val)
+                if hc.balance_amount == Decimal("0.00"):
+                    hc.status = "SETTLED"
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -4242,6 +4252,16 @@ async def update_payment_voucher(
             credit_amount=Decimal("0.00"),
             narration=f"Truck hire settlement for Challan {data.reference_number or hire_challan_id} ({party_name})",
         ))
+        if hire_challan_id:
+            hc = await session.get(HireChallan, hire_challan_id)
+            if hc:
+                if (data.hire_challan_payment_type or "").upper() == "ATH":
+                    hc.advance_amount = (hc.advance_amount or Decimal("0.00")) + gross_disbursement_val
+                    hc.balance_amount = max(Decimal("0.00"), (hc.hire_rate or Decimal("0.00")) - hc.advance_amount)
+                else:
+                    hc.balance_amount = max(Decimal("0.00"), (hc.balance_amount or Decimal("0.00")) - gross_disbursement_val)
+                if hc.balance_amount == Decimal("0.00"):
+                    hc.status = "SETTLED"
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,

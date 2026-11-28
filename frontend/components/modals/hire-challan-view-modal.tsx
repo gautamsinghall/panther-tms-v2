@@ -106,14 +106,12 @@ interface HireChallanViewModalProps {
   isOpen: boolean;
   challan: HireChallanRecord | null;
   onClose: () => void;
-  onSettle?: (challan: HireChallanRecord) => void;
 }
 
 export function HireChallanViewModal({
   isOpen,
   challan,
   onClose,
-  onSettle,
 }: HireChallanViewModalProps) {
   const [mounted, setMounted] = useState(false);
   const [company, setCompany] = useState<CompanySettingData | null>(null);
@@ -944,23 +942,6 @@ export function HireChallanViewModal({
             >
               Close
             </Button>
-            {challan.status !== "SETTLED" &&
-              parseFloat(String(challan.balance_amount)) > 0 &&
-              onSettle && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    const c = challan;
-                    onClose();
-                    onSettle(c);
-                  }}
-                  className="text-xs cursor-pointer"
-                >
-                  Settle Balance Now
-                </Button>
-              )}
           </div>
         </div>
       </div>

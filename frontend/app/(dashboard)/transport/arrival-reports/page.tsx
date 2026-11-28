@@ -1,51 +1,42 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Plus,
   PackageCheck,
   AlertTriangle,
-  Clock,
   Printer,
   Pencil,
   Trash2,
-  Eye,
-  RefreshCw,
-  Search,
   Truck,
-  FileText,
-  DollarSign,
   TrendingDown,
   TrendingUp,
   MapPin,
   Calendar,
-  Building,
   User,
-  Hash,
-  Scale,
   Package,
   CheckCircle2,
-  SlidersHorizontal,
-  ChevronRight,
   Info,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
-import { StatusBadge, Badge } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { Button } from "@/components/ui/button";
-import { ColumnDef } from "@/types/table";
+import { ColumnDef, RowAction } from "@/types/table";
+import { Form } from "@/components/forms/form";
+import { FormSectionDef, FormFieldOption } from "@/types/form";
 import {
   ArrivalReportViewModal,
   ArrivalReportRecord,
 } from "@/components/modals/arrival-report-view-modal";
 import { apiClient } from "@/lib/api-client";
-import { formatDate, formatCurrency, cn } from "@/lib/utils";
+import { formatDate, formatCurrency } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
 // ------------------------------------------------------------------------------
-// Types
+// Types & Interfaces
 // ------------------------------------------------------------------------------
 
 export type { ArrivalReportRecord };
@@ -107,39 +98,23 @@ export default function ArrivalReportsPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   // Form State
-  const [formDate, setFormDate] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [formArrivalNo, setFormArrivalNo] = useState<string>("");
   const [selectedSeriesId, setSelectedSeriesId] = useState<number | undefined>(undefined);
-
   const [selectedLrId, setSelectedLrId] = useState<string>("");
   const [selectedHcId, setSelectedHcId] = useState<string>("");
 
-  const [formDeliveredDate, setFormDeliveredDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
-  );
-
-  // Delivery details
-  const [deliveredPkg, setDeliveredPkg] = useState<string>("0");
-  const [deliveredWt, setDeliveredWt] = useState<string>("0.000");
-  const [shortagePkg, setShortagePkg] = useState<string>("0");
-  const [shortageWt, setShortageWt] = useState<string>("0.000");
-  const [damagePkg, setDamagePkg] = useState<string>("0");
-  const [damageRemarks, setDamageRemarks] = useState<string>("");
-
-  // Deductions
+  // Deductions & Payables tracking for live computation badges
   const [dedShortage, setDedShortage] = useState<string>("0");
   const [dedOthers, setDedOthers] = useState<string>("0");
   const [dedDamage, setDedDamage] = useState<string>("0");
   const [dedDelay, setDedDelay] = useState<string>("0");
 
-  // Additional payable
   const [payDetention, setPayDetention] = useState<string>("0");
   const [payMisOthers, setPayMisOthers] = useState<string>("0");
   const [payLabour, setPayLabour] = useState<string>("0");
   const [payBorderExpense, setPayBorderExpense] = useState<string>("0");
 
-  // General remarks
-  const [conditionRemarks, setConditionRemarks] = useState<string>("");
+  const formSetFieldValueRef = useRef<((name: string, value: any) => void) | null>(null);
+  const currentFormValuesRef = useRef<Record<string, any>>({});
 
   // ----------------------------------------------------------------------------
   // Data Loaders
@@ -159,9 +134,6 @@ export default function ArrivalReportsPage() {
       setLrOptions(Array.isArray(lrOptsRes) ? lrOptsRes : []);
       if (seriesRes) {
         setSeriesInfo(seriesRes);
-        if (seriesRes.next_number_formatted) {
-          setFormArrivalNo(seriesRes.next_number_formatted);
-        }
         const sid = seriesRes.id || (seriesRes as any).series_id;
         if (sid) {
           setSelectedSeriesId(Number(sid));
@@ -198,50 +170,80 @@ export default function ArrivalReportsPage() {
     return availableHCs.find((h) => String(h.id) === String(selectedHcId)) || null;
   }, [selectedHcId, availableHCs]);
 
-  // When LR is selected:
-  // 1. Autofill default delivered pkg and weight
-  // 2. Filter HC dropdown to only tagged HCs
-  // 3. Auto-select if only 1 HC tagged
+  const lrFieldOptions: FormFieldOption[] = useMemo(() => {
+    const opts: FormFieldOption[] = lrOptions.map((l) => ({
+      label: `${l.lr_number} • ${l.customer_name || "Client"} • ${l.from_location} → ${l.to_location} (${l.package_count} pkgs)`,
+      value: String(l.id),
+    }));
+    if (editingReport && !opts.some((o) => String(o.value) === String(editingReport.lr_id))) {
+      opts.unshift({
+        label: `${editingReport.lr_number || `LR #${editingReport.lr_id}`} • ${editingReport.customer_name || "Client"} (Current Record)`,
+        value: String(editingReport.lr_id),
+      });
+    }
+    return opts;
+  }, [lrOptions, editingReport]);
+
+  const hcFieldOptions: FormFieldOption[] = useMemo(() => {
+    const opts: FormFieldOption[] = availableHCs.map((h) => ({
+      label: `${h.challan_number} • Truck: ${h.vehicle_number} • Issued By: ${h.issued_by}`,
+      value: String(h.id),
+    }));
+    if (
+      editingReport?.hire_challan_id &&
+      !opts.some((o) => String(o.value) === String(editingReport.hire_challan_id))
+    ) {
+      opts.unshift({
+        label: `${editingReport.challan_number || `HC #${editingReport.hire_challan_id}`} • Truck: ${editingReport.vehicle_number || "—"} (Current Record)`,
+        value: String(editingReport.hire_challan_id),
+      });
+    }
+    return opts;
+  }, [availableHCs, editingReport]);
+
   const handleLrChange = (lrId: string) => {
     setSelectedLrId(lrId);
     const lr = lrOptions.find((l) => String(l.id) === String(lrId));
-    if (lr) {
-      setDeliveredPkg(String(lr.package_count || 0));
-      setDeliveredWt(String(lr.weight || 0));
-      setShortagePkg("0");
-      setShortageWt("0");
+    if (lr && formSetFieldValueRef.current) {
+      formSetFieldValueRef.current("delivered_packages", lr.package_count || 0);
+      formSetFieldValueRef.current("delivered_weight", lr.weight || 0);
+      formSetFieldValueRef.current("shortage_packages", 0);
+      formSetFieldValueRef.current("shortage_weight", 0);
 
       if (lr.hcs && lr.hcs.length === 1) {
         setSelectedHcId(String(lr.hcs[0].id));
+        formSetFieldValueRef.current("hire_challan_id", String(lr.hcs[0].id));
       } else {
         setSelectedHcId("");
+        formSetFieldValueRef.current("hire_challan_id", "");
       }
-    } else {
+    } else if (formSetFieldValueRef.current) {
       setSelectedHcId("");
-      setDeliveredPkg("0");
-      setDeliveredWt("0");
+      formSetFieldValueRef.current("hire_challan_id", "");
+      formSetFieldValueRef.current("delivered_packages", 0);
+      formSetFieldValueRef.current("delivered_weight", "0.000");
+      formSetFieldValueRef.current("shortage_packages", 0);
+      formSetFieldValueRef.current("shortage_weight", "0.000");
     }
   };
 
-  // Re-calculate shortages when delivered values change
-  const handleDeliveredPkgChange = (val: string) => {
-    setDeliveredPkg(val);
-    if (currentLR) {
-      const booked = currentLR.package_count || 0;
-      const delivered = parseInt(val, 10) || 0;
-      const diff = Math.max(0, booked - delivered);
-      setShortagePkg(String(diff));
+  const handleFormValuesChange = (vals: Record<string, any>) => {
+    currentFormValuesRef.current = vals;
+    if (vals.lr_id !== selectedLrId) {
+      setSelectedLrId(vals.lr_id || "");
     }
-  };
+    if (vals.hire_challan_id !== selectedHcId) {
+      setSelectedHcId(vals.hire_challan_id || "");
+    }
+    setDedShortage(String(vals.deduction_shortage || 0));
+    setDedOthers(String(vals.deduction_others || 0));
+    setDedDamage(String(vals.deduction_damage || 0));
+    setDedDelay(String(vals.deduction_delay || 0));
 
-  const handleDeliveredWtChange = (val: string) => {
-    setDeliveredWt(val);
-    if (currentLR) {
-      const booked = currentLR.weight || 0;
-      const delivered = parseFloat(val) || 0;
-      const diff = Math.max(0, parseFloat((booked - delivered).toFixed(3)));
-      setShortageWt(String(diff));
-    }
+    setPayDetention(String(vals.payable_detention || 0));
+    setPayMisOthers(String(vals.payable_mis_others || 0));
+    setPayLabour(String(vals.payable_labour || 0));
+    setPayBorderExpense(String(vals.payable_border_expense || 0));
   };
 
   // Financial Sums
@@ -265,19 +267,342 @@ export default function ArrivalReportsPage() {
     return totalAdditionalPayableCalc - totalDeductionsCalc;
   }, [totalAdditionalPayableCalc, totalDeductionsCalc]);
 
+  const formInitialValues = useMemo(() => {
+    if (editingReport) {
+      return {
+        arrival_date: editingReport.arrival_date ? editingReport.arrival_date.split("T")[0] : new Date().toISOString().split("T")[0],
+        delivered_date: editingReport.delivered_date
+          ? editingReport.delivered_date.split("T")[0]
+          : editingReport.arrival_date
+          ? editingReport.arrival_date.split("T")[0]
+          : new Date().toISOString().split("T")[0],
+        report_number: editingReport.report_number || "",
+        series_id: editingReport.series_id ? String(editingReport.series_id) : "",
+        lr_id: editingReport.lr_id ? String(editingReport.lr_id) : "",
+        hire_challan_id: editingReport.hire_challan_id ? String(editingReport.hire_challan_id) : "",
+        delivered_packages: editingReport.delivered_packages ?? 0,
+        delivered_weight: editingReport.delivered_weight ?? "0.000",
+        shortage_packages: editingReport.shortage_packages ?? 0,
+        shortage_weight: editingReport.shortage_weight ?? "0.000",
+        damage_packages: editingReport.damage_packages ?? 0,
+        damage_remarks: editingReport.damage_remarks || "",
+        deduction_shortage: editingReport.deduction_shortage ?? 0,
+        deduction_damage: editingReport.deduction_damage ?? 0,
+        deduction_delay: editingReport.deduction_delay ?? 0,
+        deduction_others: editingReport.deduction_others ?? 0,
+        payable_detention: editingReport.payable_detention ?? 0,
+        payable_mis_others: editingReport.payable_mis_others ?? 0,
+        payable_labour: editingReport.payable_labour ?? 0,
+        payable_border_expense: editingReport.payable_border_expense ?? 0,
+        condition_remarks: editingReport.condition_remarks || "",
+      };
+    }
+    return {
+      arrival_date: new Date().toISOString().split("T")[0],
+      delivered_date: new Date().toISOString().split("T")[0],
+      report_number: seriesInfo?.next_number_formatted || "",
+      series_id: selectedSeriesId ? String(selectedSeriesId) : "",
+      lr_id: "",
+      hire_challan_id: "",
+      delivered_packages: 0,
+      delivered_weight: "0.000",
+      shortage_packages: 0,
+      shortage_weight: "0.000",
+      damage_packages: 0,
+      damage_remarks: "",
+      deduction_shortage: 0,
+      deduction_damage: 0,
+      deduction_delay: 0,
+      deduction_others: 0,
+      payable_detention: 0,
+      payable_mis_others: 0,
+      payable_labour: 0,
+      payable_border_expense: 0,
+      condition_remarks: "",
+    };
+  }, [editingReport, seriesInfo, selectedSeriesId]);
+
+  // ----------------------------------------------------------------------------
+  // Standardized Global Form Sections (4 Canonical Enterprise Groups)
+  // ----------------------------------------------------------------------------
+
+  const formSections: FormSectionDef[] = useMemo(() => [
+    {
+      id: "sec_doc_consignment",
+      title: "1. Document & Consignment Details",
+      description: "Automatic series sequence allocation, unloading dates, linked LR, and tagged hire challan",
+      columns: 3,
+      customContent: (currentLR || editingReport) ? (
+        <div className="bg-slate-50 dark:bg-slate-800/40 rounded-xl p-3.5 border border-slate-200 dark:border-slate-700 space-y-2 mt-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <Info className="w-3.5 h-3.5 text-indigo-500" />
+            Consignment &amp; Vehicle Snapshot:
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div>
+              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Customer</span>
+              <span className="font-semibold text-gray-900 dark:text-gray-100">
+                {currentLR?.customer_name || editingReport?.customer_name || "—"}
+              </span>
+            </div>
+
+            <div>
+              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Route (From → To)</span>
+              <span className="font-semibold text-gray-900 dark:text-gray-100">
+                {currentLR?.from_location || editingReport?.from_location || "Origin"} → {currentLR?.to_location || editingReport?.to_location || "Dest"}
+              </span>
+            </div>
+
+            <div>
+              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Booked Cargo</span>
+              <span className="font-mono font-bold text-gray-900 dark:text-gray-100">
+                {currentLR?.package_count ?? editingReport?.booked_packages ?? 0} Pkgs • {currentLR?.weight ?? editingReport?.booked_weight ?? 0} MT
+              </span>
+            </div>
+
+            <div>
+              <span className="block text-[11px] text-gray-500 dark:text-gray-400">Truck &amp; Issued By</span>
+              <span className="font-mono font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1">
+                <Truck className="w-3 h-3 text-gray-500" />
+                {currentHC?.vehicle_number || currentLR?.hcs?.[0]?.vehicle_number || editingReport?.vehicle_number || "Direct"}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null,
+      fields: [
+        {
+          name: "report_number",
+          label: "Arrival No. (Auto)",
+          type: "text",
+          disabled: true,
+          disabledReason: "Auto-generated automatically from the configured Arrival Report series.",
+          placeholder: seriesInfo?.next_number_formatted || "Auto-generated from series",
+          helperText: `Next: ${seriesInfo?.next_number_formatted || "Auto-allocated upon save"}`,
+          colSpan: 1,
+        },
+        {
+          name: "arrival_date",
+          label: "Arrival Date",
+          type: "date",
+          required: true,
+          defaultValue: new Date().toISOString().split("T")[0],
+          colSpan: 1,
+        },
+        {
+          name: "delivered_date",
+          label: "Delivered Date",
+          type: "date",
+          required: true,
+          defaultValue: new Date().toISOString().split("T")[0],
+          colSpan: 1,
+        },
+        {
+          name: "lr_id",
+          label: "Select Consignment (LR)",
+          type: "select",
+          required: true,
+          options: lrFieldOptions,
+          placeholder: "Choose Consignment (LR/GR)",
+          onChange: (newLrId) => {
+            handleLrChange(String(newLrId || ""));
+          },
+          colSpan: 2,
+        },
+        {
+          name: "hire_challan_id",
+          label: "Tagged Hire Challan (HC)",
+          type: "select",
+          options: hcFieldOptions,
+          disabled: !selectedLrId || (hcFieldOptions.length === 0 && !editingReport?.hire_challan_id),
+          disabledReason: !selectedLrId
+            ? "Please select a Consignment (LR) first"
+            : hcFieldOptions.length === 0
+            ? "No Hire Challans tagged to this LR (Direct/Company vehicle)"
+            : undefined,
+          placeholder: !selectedLrId
+            ? "Please select LR first"
+            : hcFieldOptions.length === 0
+            ? "No Hire Challans tagged to this LR"
+            : "Choose Tagged Hire Challan",
+          colSpan: 1,
+        },
+      ],
+    },
+    {
+      id: "sec_cargo_inspection",
+      title: "2. Cargo Unloading & Inspection",
+      description: "Delivered package tally, scale weight reconciliation, and transit shortage or damage detection",
+      columns: 4,
+      fields: [
+        {
+          name: "delivered_packages",
+          label: "Delivered Packages",
+          type: "number",
+          required: true,
+          colSpan: 1,
+          onChange: (val) => {
+            if (currentLR && formSetFieldValueRef.current) {
+              const booked = currentLR.package_count || 0;
+              const delivered = parseInt(String(val || 0), 10);
+              const diff = Math.max(0, booked - delivered);
+              formSetFieldValueRef.current("shortage_packages", diff);
+            }
+          },
+        },
+        {
+          name: "delivered_weight",
+          label: "Delivered Weight (MT)",
+          type: "number",
+          required: true,
+          colSpan: 1,
+          onChange: (val) => {
+            if (currentLR && formSetFieldValueRef.current) {
+              const booked = currentLR.weight || 0;
+              const delivered = parseFloat(String(val || 0));
+              const diff = Math.max(0, parseFloat((booked - delivered).toFixed(3)));
+              formSetFieldValueRef.current("shortage_weight", diff);
+            }
+          },
+        },
+        {
+          name: "shortage_packages",
+          label: "Shortage Packages",
+          type: "number",
+          colSpan: 1,
+          helperText: "Auto-calculated: Booked - Delivered",
+        },
+        {
+          name: "shortage_weight",
+          label: "Shortage Weight (MT)",
+          type: "number",
+          colSpan: 1,
+          helperText: "Auto-calculated: Booked - Delivered",
+        },
+        {
+          name: "damage_packages",
+          label: "Damaged Package Count",
+          type: "number",
+          colSpan: 1,
+          placeholder: "0",
+        },
+        {
+          name: "damage_remarks",
+          label: "Damage Remarks / Seal Notes",
+          type: "text",
+          colSpan: 3,
+          placeholder: "e.g. Moisture damage on 1 box, seal intact upon arrival",
+        },
+      ],
+    },
+    {
+      id: "sec_settlement_commercials",
+      title: "3. Deductions & Additional Payables",
+      description: "Transit debits (shortage, damage, delay) and additional operational unloading expenses",
+      columns: 4,
+      customContent: (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 font-mono text-xs mt-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-rose-600 dark:text-rose-400 font-semibold">
+              Total Deductions: -{formatCurrency(totalDeductionsCalc)}
+            </span>
+            <span className="text-gray-300 dark:text-gray-600">|</span>
+            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+              Total Additions: +{formatCurrency(totalAdditionalPayableCalc)}
+            </span>
+          </div>
+          <div className="font-bold">
+            Net Settlement Impact:{" "}
+            <span className={netBalanceCalc >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+              {netBalanceCalc >= 0 ? "+" : ""}{formatCurrency(netBalanceCalc)}
+            </span>
+          </div>
+        </div>
+      ),
+      fields: [
+        {
+          name: "deduction_shortage",
+          label: "Shortage (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "deduction_damage",
+          label: "Damage (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "deduction_delay",
+          label: "Delay in Transit (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "deduction_others",
+          label: "Other Deductions (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "payable_detention",
+          label: "Detention (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "payable_mis_others",
+          label: "MIS / Others (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "payable_labour",
+          label: "Labour at Unloading (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+        {
+          name: "payable_border_expense",
+          label: "Border Expense (₹)",
+          type: "number",
+          placeholder: "0.00",
+        },
+      ],
+    },
+    {
+      id: "sec_remarks",
+      title: "4. Remarks & Observations",
+      description: "Warehouse bay notes, receiver acknowledgement, and general unloading observations",
+      columns: 1,
+      fields: [
+        {
+          name: "condition_remarks",
+          label: "General Unloading & Gate Remarks",
+          type: "textarea",
+          placeholder: "Unloading supervisor notes, warehouse bay, vehicle detention log...",
+        },
+      ],
+    },
+  ], [
+    seriesInfo,
+    currentLR,
+    editingReport,
+    currentHC,
+    lrFieldOptions,
+    hcFieldOptions,
+    selectedLrId,
+    totalDeductionsCalc,
+    totalAdditionalPayableCalc,
+    netBalanceCalc,
+  ]);
+
   // Reset form when drawer opens/closes
   const resetForm = () => {
     setEditingReport(null);
-    setFormDate(new Date().toISOString().split("T")[0]);
-    setFormDeliveredDate(new Date().toISOString().split("T")[0]);
     setSelectedLrId("");
     setSelectedHcId("");
-    setDeliveredPkg("0");
-    setDeliveredWt("0.000");
-    setShortagePkg("0");
-    setShortageWt("0.000");
-    setDamagePkg("0");
-    setDamageRemarks("");
     setDedShortage("0");
     setDedOthers("0");
     setDedDamage("0");
@@ -286,24 +611,15 @@ export default function ArrivalReportsPage() {
     setPayMisOthers("0");
     setPayLabour("0");
     setPayBorderExpense("0");
-    setConditionRemarks("");
-
-    if (seriesInfo?.next_number_formatted) {
-      setFormArrivalNo(seriesInfo.next_number_formatted);
-    }
   };
 
   const handleOpenCreate = async () => {
     resetForm();
     setIsDrawerOpen(true);
-    // Refresh series number
     try {
       const s = await apiClient<SeriesCheckInfo>("/api/v1/transport/arrival-reports/next-number");
       if (s) {
         setSeriesInfo(s);
-        if (s.next_number_formatted) {
-          setFormArrivalNo(s.next_number_formatted);
-        }
         const sid = s.id || (s as any).series_id;
         if (sid) {
           setSelectedSeriesId(Number(sid));
@@ -316,27 +632,11 @@ export default function ArrivalReportsPage() {
 
   const openEditDrawer = (report: ArrivalReportRecord) => {
     setEditingReport(report);
-    setFormDate(report.arrival_date ? report.arrival_date.split("T")[0] : new Date().toISOString().split("T")[0]);
-    setFormDeliveredDate(
-      report.delivered_date
-        ? report.delivered_date.split("T")[0]
-        : report.arrival_date
-        ? report.arrival_date.split("T")[0]
-        : new Date().toISOString().split("T")[0]
-    );
-    setFormArrivalNo(report.report_number);
     if (report.series_id) {
       setSelectedSeriesId(report.series_id);
     }
     setSelectedLrId(String(report.lr_id));
     setSelectedHcId(report.hire_challan_id ? String(report.hire_challan_id) : "");
-
-    setDeliveredPkg(String(report.delivered_packages ?? 0));
-    setDeliveredWt(String(report.delivered_weight ?? "0.000"));
-    setShortagePkg(String(report.shortage_packages ?? 0));
-    setShortageWt(String(report.shortage_weight ?? "0.000"));
-    setDamagePkg(String(report.damage_packages ?? 0));
-    setDamageRemarks(report.damage_remarks || "");
 
     setDedShortage(String(report.deduction_shortage ?? 0));
     setDedOthers(String(report.deduction_others ?? 0));
@@ -348,7 +648,6 @@ export default function ArrivalReportsPage() {
     setPayLabour(String(report.payable_labour ?? 0));
     setPayBorderExpense(String(report.payable_border_expense ?? 0));
 
-    setConditionRemarks(report.condition_remarks || "");
     setIsDrawerOpen(true);
   };
 
@@ -356,13 +655,12 @@ export default function ArrivalReportsPage() {
   // Submit Handler
   // ----------------------------------------------------------------------------
 
-  const handleSaveArrivalReport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedLrId) {
+  const handleSaveArrivalReport = async (values: Record<string, any>) => {
+    if (!values.lr_id) {
       toast.error("Please select a Consignment (LR) first.");
       return;
     }
-    if (!formDate) {
+    if (!values.arrival_date) {
       toast.error("Arrival Date is required.");
       return;
     }
@@ -370,14 +668,13 @@ export default function ArrivalReportsPage() {
     setIsSubmitting(true);
     try {
       const payload = {
-        arrival_date: formDate,
-        delivered_date: formDeliveredDate || formDate,
-        report_number: formArrivalNo ? formArrivalNo.trim() : undefined,
+        arrival_date: values.arrival_date,
+        delivered_date: values.delivered_date || values.arrival_date,
+        report_number: values.report_number ? String(values.report_number).trim() : undefined,
         series_id: selectedSeriesId ? Number(selectedSeriesId) : undefined,
-        lr_id: parseInt(selectedLrId, 10),
-        hire_challan_id: selectedHcId ? parseInt(selectedHcId, 10) : undefined,
+        lr_id: parseInt(values.lr_id, 10),
+        hire_challan_id: values.hire_challan_id ? parseInt(values.hire_challan_id, 10) : undefined,
 
-        // Auto-filled snapshot from selected LR & HC (fallback to existing report data if editing)
         customer_name: currentLR?.customer_name || editingReport?.customer_name,
         from_location: currentLR?.from_location || editingReport?.from_location,
         to_location: currentLR?.to_location || editingReport?.to_location,
@@ -389,27 +686,27 @@ export default function ArrivalReportsPage() {
         issued_by: currentHC?.issued_by || editingReport?.issued_by || "Operations Executive",
         vehicle_number: currentHC?.vehicle_number || currentLR?.hcs?.[0]?.vehicle_number || editingReport?.vehicle_number || "",
 
-        // Delivery details
-        delivered_packages: parseInt(deliveredPkg, 10) || 0,
-        delivered_weight: parseFloat(deliveredWt) || 0,
-        shortage_packages: parseInt(shortagePkg, 10) || 0,
-        shortage_weight: parseFloat(shortageWt) || 0,
-        damage_packages: parseInt(damagePkg, 10) || 0,
-        damage_remarks: damageRemarks || undefined,
+        delivered_packages: parseInt(values.delivered_packages, 10) || 0,
+        delivered_weight: parseFloat(values.delivered_weight) || 0,
+        shortage_packages: parseInt(values.shortage_packages, 10) || 0,
+        shortage_weight: parseFloat(values.shortage_weight) || 0,
+        damage_packages: parseInt(values.damage_packages, 10) || 0,
+        damage_remarks: values.damage_remarks ? String(values.damage_remarks).trim() : undefined,
 
-        // Deductions
-        deduction_shortage: parseFloat(dedShortage) || 0,
-        deduction_others: parseFloat(dedOthers) || 0,
-        deduction_damage: parseFloat(dedDamage) || 0,
-        deduction_delay: parseFloat(dedDelay) || 0,
+        deduction_shortage: parseFloat(values.deduction_shortage) || 0,
+        deduction_damage: parseFloat(values.deduction_damage) || 0,
+        deduction_delay: parseFloat(values.deduction_delay) || 0,
+        deduction_others: parseFloat(values.deduction_others) || 0,
+        total_deductions: totalDeductionsCalc,
 
-        // Additional Payable
-        payable_detention: parseFloat(payDetention) || 0,
-        payable_mis_others: parseFloat(payMisOthers) || 0,
-        payable_labour: parseFloat(payLabour) || 0,
-        payable_border_expense: parseFloat(payBorderExpense) || 0,
+        payable_detention: parseFloat(values.payable_detention) || 0,
+        payable_mis_others: parseFloat(values.payable_mis_others) || 0,
+        payable_labour: parseFloat(values.payable_labour) || 0,
+        payable_border_expense: parseFloat(values.payable_border_expense) || 0,
+        total_additional_payable: totalAdditionalPayableCalc,
 
-        condition_remarks: conditionRemarks || undefined,
+        net_amount: netBalanceCalc,
+        condition_remarks: values.condition_remarks ? String(values.condition_remarks).trim() : undefined,
       };
 
       if (editingReport) {
@@ -427,17 +724,17 @@ export default function ArrivalReportsPage() {
       }
 
       setIsDrawerOpen(false);
-      setEditingReport(null);
+      resetForm();
       loadData();
     } catch (err: any) {
-      toast.error(err.message || (editingReport ? "Failed to update arrival report." : "Failed to record arrival report."));
+      toast.error(err.message || "Failed to save arrival report.");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDelete = async (id: number, repNo: string) => {
-    if (!confirm(`Are you sure you want to delete Arrival Report ${repNo}?`)) {
+    if (!confirm(`Are you sure you want to delete Arrival Report ${repNo}? This will revert cargo status.`)) {
       return;
     }
     try {
@@ -498,7 +795,7 @@ export default function ArrivalReportsPage() {
   }, [data]);
 
   // ----------------------------------------------------------------------------
-  // Table Columns
+  // Table Columns & Standard Row Actions
   // ----------------------------------------------------------------------------
 
   const columns: ColumnDef<ArrivalReportRecord>[] = [
@@ -662,6 +959,12 @@ export default function ArrivalReportsPage() {
       },
     },
     {
+      key: "status",
+      header: "Status",
+      align: "center",
+      cell: (row) => <StatusBadge status={row.status || "COMPLETED"} />,
+    },
+    {
       key: "issued_by",
       header: "Issued By",
       cell: (row) => (
@@ -673,42 +976,24 @@ export default function ArrivalReportsPage() {
         </div>
       ),
     },
+  ];
+
+  const actions: RowAction<ArrivalReportRecord>[] = [
     {
-      key: "actions",
-      header: "Actions",
-      align: "right",
-      cell: (row) => (
-        <div className="flex items-center justify-end gap-1">
-          <button
-            onClick={() => setSelectedReport(row)}
-            className="p-1 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 rounded transition-colors"
-            title="View Details & Print Preview"
-          >
-            <Eye className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setSelectedReport(row)}
-            className="p-1 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 rounded transition-colors"
-            title="Print Arrival Slip"
-          >
-            <Printer className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => openEditDrawer(row)}
-            className="p-1 text-gray-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950 rounded transition-colors"
-            title="Edit Arrival Report"
-          >
-            <Pencil className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => handleDelete(row.id, row.report_number)}
-            className="p-1 text-gray-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded transition-colors"
-            title="Delete Arrival Report"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      ),
+      label: "Print Preview",
+      icon: <Printer className="w-4 h-4 text-emerald-600" />,
+      onClick: (row) => setSelectedReport(row),
+    },
+    {
+      label: "Edit Arrival Report",
+      icon: <Pencil className="w-4 h-4 text-blue-600" />,
+      onClick: (row) => openEditDrawer(row),
+    },
+    {
+      label: "Delete",
+      icon: <Trash2 className="w-4 h-4 text-rose-600" />,
+      variant: "danger",
+      onClick: (row) => handleDelete(row.id, row.report_number),
     },
   ];
 
@@ -719,7 +1004,7 @@ export default function ArrivalReportsPage() {
         title="Destination Arrival Reports"
         description="Inspect destination vehicle arrivals, record physical unloading counts, log shortages/damages, and compute transit deductions & extra payables."
         breadcrumbs={[
-          { label: "Transport", href: "/transport/jobs" },
+          { label: "Transport", href: "/transport/arrival-reports" },
           { label: "Arrival Reports" },
         ]}
         primaryAction={{
@@ -763,40 +1048,13 @@ export default function ArrivalReportsPage() {
         />
       </div>
 
-      {/* Search & Actions Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-gray-900 p-3 rounded-xl border border-gray-200 dark:border-gray-800 shadow-sm">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search Arrival No, LR, Hire Challan, Customer, Vehicle..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadData}
-            isLoading={isLoading}
-            className="text-xs flex items-center gap-1.5"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
-          </Button>
-        </div>
-      </div>
+      {/* Standardized Filter & Search Bar */}
+      <FilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search by report #, LR, hire challan, customer, vehicle..."
+        onClear={() => setSearchQuery("")}
+      />
 
       {/* Main Data Table */}
       <DataTable
@@ -806,7 +1064,8 @@ export default function ArrivalReportsPage() {
         isError={isError}
         errorMessage={errorMessage}
         onRetry={loadData}
-        searchPlaceholder="Filter arrival records..."
+        actions={actions}
+        searchable={false}
         emptyMessage="No arrival reports filed yet"
         emptySubtext="Record cargo arrival at destination hub to track unloading counts, transit shortages, damages, and detention deductions."
         emptyAction={{
@@ -815,9 +1074,7 @@ export default function ArrivalReportsPage() {
         }}
       />
 
-      {/* ========================================================================= */}
       {/* Create / Edit Arrival Report Form Drawer */}
-      {/* ========================================================================= */}
       <EntityDrawer
         isOpen={isDrawerOpen}
         onClose={() => {
@@ -832,548 +1089,23 @@ export default function ArrivalReportsPage() {
         }
         width="xl"
       >
-        <form onSubmit={handleSaveArrivalReport} className="space-y-6 pb-20">
-          {/* Card 1: Header / Document Series Info */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2">
-                <Hash className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                  1. Document & Series Information
-                </h3>
-              </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                Automatic Series Active
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Arrival Date <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={formDate}
-                  onChange={(e) => setFormDate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Arrival No <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    value={formArrivalNo}
-                    onChange={(e) => setFormArrivalNo(e.target.value)}
-                    placeholder="e.g. AR-2026-0001 (Auto-generated)"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/80 font-mono font-bold text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-gray-400">
-                    Auto Sequential
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 2: Consignment Selection & Tagged HC Dropdown */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2">
-                <Truck className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                  2. Select Consignment & Tagged Hire Challan
-                </h3>
-              </div>
-              <span className="text-xs text-gray-400">
-                HC strictly filtered by selected LR
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* LR Dropdown */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Select Consignment (LR) <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  required
-                  value={selectedLrId}
-                  onChange={(e) => handleLrChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium"
-                >
-                  <option value="">-- Choose Consignment (LR/GR) --</option>
-                  {editingReport && !lrOptions.some((l) => String(l.id) === String(editingReport.lr_id)) && (
-                    <option value={editingReport.lr_id}>
-                      {editingReport.lr_number || `LR #${editingReport.lr_id}`} • {editingReport.customer_name || "Client"} (Current Record)
-                    </option>
-                  )}
-                  {lrOptions.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.lr_number} • {l.customer_name || "Client"} • {l.from_location} → {l.to_location} ({l.package_count} pkgs)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Tagged HC Dropdown (Only shows HCs tagged with that LR) */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Tagged Hire Challan (HC)
-                </label>
-                <select
-                  value={selectedHcId}
-                  disabled={!selectedLrId || (availableHCs.length === 0 && !editingReport?.hire_challan_id)}
-                  onChange={(e) => setSelectedHcId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:opacity-50 disabled:bg-gray-100 dark:disabled:bg-gray-800/50"
-                >
-                  {!selectedLrId ? (
-                    <option value="">Please select LR first</option>
-                  ) : availableHCs.length === 0 && !editingReport?.hire_challan_id ? (
-                    <option value="">No Hire Challans tagged to this LR (Direct/Company vehicle)</option>
-                  ) : (
-                    <>
-                      <option value="">-- Choose Tagged Hire Challan --</option>
-                      {editingReport &&
-                        editingReport.hire_challan_id &&
-                        !availableHCs.some((h) => String(h.id) === String(editingReport.hire_challan_id)) && (
-                          <option value={editingReport.hire_challan_id}>
-                            {editingReport.challan_number || `HC #${editingReport.hire_challan_id}`} • Truck: {editingReport.vehicle_number || "—"} (Current Record)
-                          </option>
-                        )}
-                      {availableHCs.map((h) => (
-                        <option key={h.id} value={h.id}>
-                          {h.challan_number} • Truck: {h.vehicle_number} • Issued By: {h.issued_by}
-                        </option>
-                      ))}
-                    </>
-                  )}
-                </select>
-              </div>
-            </div>
-
-            {/* Auto-filled Snapshot Overview Grid Card */}
-            {(currentLR || editingReport) && (
-              <div className="bg-slate-50 dark:bg-slate-800/40 rounded-xl p-4 border border-slate-200 dark:border-slate-700 space-y-3 mt-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  <Info className="w-3.5 h-3.5 text-indigo-500" />
-                  Auto-filled from Selected Consignment & Hire Challan:
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Customer</span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {currentLR?.customer_name || editingReport?.customer_name || "—"}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Route (From → To)</span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {currentLR?.from_location || editingReport?.from_location || "Origin"} → {currentLR?.to_location || editingReport?.to_location || "Dest"}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">LR Date</span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {currentLR?.lr_date ? formatDate(currentLR.lr_date) : editingReport?.lr_date ? formatDate(editingReport.lr_date) : "—"}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Transit Days / ETA</span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {currentLR?.transit_days ?? editingReport?.transit_days ?? 0} Days {currentLR?.eta || editingReport?.eta ? `(ETA: ${currentLR?.eta || editingReport?.eta})` : ""}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Booked Package Count</span>
-                    <span className="font-mono font-bold text-gray-900 dark:text-gray-100">
-                      {currentLR?.package_count ?? editingReport?.booked_packages ?? 0} Pkgs
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Booked Weight</span>
-                    <span className="font-mono font-bold text-gray-900 dark:text-gray-100">
-                      {currentLR?.weight ?? editingReport?.booked_weight ?? 0} MT
-                    </span>
-                  </div>
-
-                  {/* Issued By - Autofilled by full name of HC creator */}
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Issued By (HC Creator)</span>
-                    <span className="font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
-                      <User className="w-3 h-3" />
-                      {currentHC?.issued_by || currentLR?.hcs?.[0]?.issued_by || editingReport?.issued_by || "Operations Executive"}
-                    </span>
-                  </div>
-
-                  {/* Vehicle No - Auto fetched from selected HC, non-editable */}
-                  <div>
-                    <span className="block text-[11px] text-gray-500 dark:text-gray-400">Vehicle No (Non-editable)</span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-700 font-mono font-bold text-gray-900 dark:text-gray-100 text-xs">
-                      <Truck className="w-3 h-3 text-gray-600 dark:text-gray-400" />
-                      {currentHC?.vehicle_number || currentLR?.hcs?.[0]?.vehicle_number || editingReport?.vehicle_number || "Direct"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Card 3: Delivered Date */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-3 shadow-sm">
-            <div className="flex items-center gap-2 pb-3 border-b border-gray-100 dark:border-gray-800">
-              <Calendar className="w-4 h-4 text-indigo-600" />
-              <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                3. Delivered Date
-              </h3>
-            </div>
-
-            <div className="max-w-xs">
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                Actual Delivered Date <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="date"
-                required
-                value={formDeliveredDate}
-                onChange={(e) => setFormDeliveredDate(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          {/* Card 4: Delivery Details (Tally & Condition) */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2">
-                <PackageCheck className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                  4. Delivery Details (Physical Cargo Inspection)
-                </h3>
-              </div>
-              <span className="text-xs text-gray-400">
-                Delivered Pkg, Delivered Wt, Shortage Pkg, Shortage Wt, Damage
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Delivered Pkg <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={deliveredPkg}
-                  onChange={(e) => handleDeliveredPkgChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono font-bold text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Delivered Wt (MT) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  step="0.001"
-                  min="0"
-                  required
-                  value={deliveredWt}
-                  onChange={(e) => handleDeliveredWtChange(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono font-bold text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Shortage Pkg (Auto-calc)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={shortagePkg}
-                  onChange={(e) => setShortagePkg(e.target.value)}
-                  className={cn(
-                    "w-full px-3 py-2 text-xs rounded-lg border font-mono font-bold focus:outline-none",
-                    parseInt(shortagePkg, 10) > 0
-                      ? "border-amber-300 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
-                      : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                  )}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Shortage Wt (MT)
-                </label>
-                <input
-                  type="number"
-                  step="0.001"
-                  min="0"
-                  value={shortageWt}
-                  onChange={(e) => setShortageWt(e.target.value)}
-                  className={cn(
-                    "w-full px-3 py-2 text-xs rounded-lg border font-mono font-bold focus:outline-none",
-                    parseFloat(shortageWt) > 0
-                      ? "border-amber-300 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
-                      : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                  )}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Damaged Pkg Count
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={damagePkg}
-                  onChange={(e) => setDamagePkg(e.target.value)}
-                  className={cn(
-                    "w-full px-3 py-2 text-xs rounded-lg border font-mono font-bold focus:outline-none",
-                    parseInt(damagePkg, 10) > 0
-                      ? "border-rose-300 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
-                      : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                  )}
-                />
-              </div>
-
-              <div className="md:col-span-3">
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Damage Particulars / Seal Inspection Notes
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Moisture damage on 1 box, seal intact upon arrival"
-                  value={damageRemarks}
-                  onChange={(e) => setDamageRemarks(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 5: Deduction Section */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2">
-                <TrendingDown className="w-4 h-4 text-rose-600" />
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                  5. Deductions (Debit to Transporter / Vehicle Hire)
-                </h3>
-              </div>
-              <span className="font-mono font-bold text-rose-600 dark:text-rose-400 text-xs">
-                Total Deductions: {formatCurrency(totalDeductionsCalc)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Shortage (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={dedShortage}
-                  onChange={(e) => setDedShortage(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Damage (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={dedDamage}
-                  onChange={(e) => setDedDamage(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Delay in Transit (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={dedDelay}
-                  onChange={(e) => setDedDelay(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Others (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={dedOthers}
-                  onChange={(e) => setDedOthers(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 6: Additional Payable For */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-5 border border-gray-200 dark:border-gray-800 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                  6. Additional Payable For (Unloading Expenses)
-                </h3>
-              </div>
-              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs">
-                Total Additional: {formatCurrency(totalAdditionalPayableCalc)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Detention (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={payDetention}
-                  onChange={(e) => setPayDetention(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  MIS / Others (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={payMisOthers}
-                  onChange={(e) => setPayMisOthers(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Labour at Unloading (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={payLabour}
-                  onChange={(e) => setPayLabour(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                  Border Expense (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={payBorderExpense}
-                  onChange={(e) => setPayBorderExpense(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 7: Overall Remarks & Net Balance Strip */}
-          <div className="bg-gray-50 dark:bg-gray-800/60 rounded-xl p-5 border border-gray-200 dark:border-gray-700 space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                General Unloading & Gate Remarks
-              </label>
-              <textarea
-                rows={2}
-                placeholder="Unloading supervisor notes, warehouse bay, vehicle detention log..."
-                value={conditionRemarks}
-                onChange={(e) => setConditionRemarks(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-gray-200 dark:border-gray-700 font-mono">
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                <span>Additions: <strong className="text-emerald-600">+{formatCurrency(totalAdditionalPayableCalc)}</strong></span>
-                <span className="mx-2">•</span>
-                <span>Deductions: <strong className="text-rose-600">-{formatCurrency(totalDeductionsCalc)}</strong></span>
-              </div>
-
-              <div className="text-sm font-bold">
-                Net Impact on Transporter Settlement:{" "}
-                <span className={netBalanceCalc >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                  {netBalanceCalc >= 0 ? "+" : ""}{formatCurrency(netBalanceCalc)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Form Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-800">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setIsDrawerOpen(false);
-                setEditingReport(null);
-              }}
-              disabled={isSubmitting}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              isLoading={isSubmitting}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs px-6"
-            >
-              {editingReport ? "Update Arrival Report" : "Record Arrival Report"}
-            </Button>
-          </div>
-        </form>
+        <Form
+          key={editingReport ? `edit-${editingReport.id}` : `create-${selectedSeriesId || 'new'}`}
+          sections={formSections}
+          initialValues={formInitialValues}
+          setFieldValueRef={formSetFieldValueRef}
+          onChange={handleFormValuesChange}
+          onSubmit={handleSaveArrivalReport}
+          onCancel={() => {
+            setIsDrawerOpen(false);
+            setEditingReport(null);
+          }}
+          submitLabel={editingReport ? 'Update Arrival Report' : 'Record Arrival Report'}
+          isLoading={isSubmitting}
+        />
       </EntityDrawer>
 
-      {/* ========================================================================= */}
       {/* View Detail Modal / Printable Arrival Slip */}
-      {/* ========================================================================= */}
       <ArrivalReportViewModal
         isOpen={Boolean(selectedReport)}
         report={selectedReport}

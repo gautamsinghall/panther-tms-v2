@@ -93,6 +93,7 @@ class ConsigneeBase(BaseModel):
     gstin: Optional[str] = None
     pan: Optional[str] = None
     address: Optional[str] = None
+    location_id: Optional[int] = None
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
@@ -119,6 +120,7 @@ class ConsigneeUpdate(BaseModel):
     gstin: Optional[str] = None
     pan: Optional[str] = None
     address: Optional[str] = None
+    location_id: Optional[int] = None
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
@@ -137,6 +139,9 @@ class ConsigneeUpdate(BaseModel):
 class ConsigneeResponse(ConsigneeBase):
     id: int
     is_active: bool
+    location_id: Optional[int] = None
+    location_name: Optional[str] = None
+    location_display: Optional[str] = None
     issuing_office_id: Optional[int] = None
     issuing_office_name: Optional[str] = None
     created_at: datetime
@@ -154,6 +159,7 @@ class ConsignerBase(BaseModel):
     gstin: Optional[str] = None
     pan: Optional[str] = None
     address: Optional[str] = None
+    location_id: Optional[int] = None
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
@@ -180,6 +186,7 @@ class ConsignerUpdate(BaseModel):
     gstin: Optional[str] = None
     pan: Optional[str] = None
     address: Optional[str] = None
+    location_id: Optional[int] = None
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
@@ -198,6 +205,9 @@ class ConsignerUpdate(BaseModel):
 class ConsignerResponse(ConsignerBase):
     id: int
     is_active: bool
+    location_id: Optional[int] = None
+    location_name: Optional[str] = None
+    location_display: Optional[str] = None
     issuing_office_id: Optional[int] = None
     issuing_office_name: Optional[str] = None
     created_at: datetime

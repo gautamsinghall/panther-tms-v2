@@ -1,7 +1,7 @@
 "use client";
 import { toast, confirmModal } from "@/lib/toast";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Plus, Trash2, Pencil, Building2, CheckCircle2 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -13,6 +13,7 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from "@/lib/countries";
+import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 
 interface ConsigneeRecord {
   id: number;
@@ -24,6 +25,9 @@ interface ConsigneeRecord {
   email?: string;
   gstin?: string;
   pan?: string;
+  location_id?: number | string;
+  location_name?: string;
+  location_display?: string;
   city?: string;
   state?: string;
   pincode?: string;
@@ -38,7 +42,11 @@ export interface ConsigneePageProps {
 }
 
 export default function ConsigneePage({ embedded = false, onCreated, onCancel }: ConsigneePageProps = {}) {
+  const { openMasterTab } = useWorkspaceTabs();
+  const formSetFieldValueRef = useRef<((name: string, value: any) => void) | null>(null);
+
   const [data, setData] = useState<ConsigneeRecord[]>([]);
+  const [locations, setLocations] = useState<Array<{ id: number; city_name: string; state?: string; pincode?: string }>>([]);
   const [isLoading, setIsLoading] = useState(!embedded);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -68,6 +76,12 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
 
   useEffect(() => {
     loadData();
+    apiClient<Array<{ id: number; city_name: string; state?: string; pincode?: string }>>("/api/v1/general/locations")
+      .then((res) => {
+        if (Array.isArray(res)) setLocations(res);
+      })
+      .catch(() => {});
+
     if (typeof window !== "undefined" && window.location.search.includes("add=true")) {
       setIsDrawerOpen(true);
     }
@@ -76,6 +90,78 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
     };
     window.addEventListener("panther_office_changed", handleOfficeChange);
     return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
+  }, []);
+
+  // Ensure locations array contains current editing record's location
+  useEffect(() => {
+    if (editingRecord?.location_id && !locations.some((l) => String(l.id) === String(editingRecord.location_id))) {
+      setLocations((prev) => [
+        ...prev,
+        {
+          id: Number(editingRecord.location_id),
+          city_name: editingRecord.location_display || editingRecord.location_name || editingRecord.city || `Location #${editingRecord.location_id}`,
+          state: editingRecord.state,
+          pincode: editingRecord.pincode,
+        },
+      ]);
+    }
+  }, [editingRecord]);
+
+  const locationOptions = useMemo(() => [
+    { label: "Select Location Hub...", value: "" },
+    ...locations
+      .filter((l: any) => l.is_active !== false || String(l.id) === String(editingRecord?.location_id))
+      .map((l: any) => ({
+        label: [l.city_name, l.state, l.pincode].filter(Boolean).join(", ") || `Location #${l.id}`,
+        value: String(l.id),
+      })),
+  ], [locations, editingRecord]);
+
+  const searchLocationOptions = useCallback(async (query: string) => {
+    const results = await apiClient<Array<{ id: number; city_name: string; state?: string; pincode?: string }>>(
+      `/api/v1/general/locations/search?q=${encodeURIComponent(query)}`
+    );
+    if (Array.isArray(results) && results.length > 0) {
+      setLocations((prev) => {
+        const existingIds = new Set(prev.map((l) => String(l.id)));
+        const newItems = results.filter((r) => !existingIds.has(String(r.id)));
+        return newItems.length > 0 ? [...prev, ...newItems] : prev;
+      });
+    }
+    return results.filter((loc) => loc.city_name).map((loc) => ({
+      label: [loc.city_name, loc.state, loc.pincode].filter(Boolean).join(", "),
+      value: String(loc.id),
+      subLabel: loc.state,
+      keywords: [loc.pincode || ""],
+    }));
+  }, []);
+
+  const handleLocationCreated = (newLoc: { id: number | string; city_name?: string; label?: string; state?: string; pincode?: string }) => {
+    const locId = Number(newLoc.id);
+    const locObj = {
+      id: locId,
+      city_name: newLoc.city_name || newLoc.label || `Location #${locId}`,
+      state: newLoc.state,
+      pincode: newLoc.pincode,
+    };
+    setLocations((prev) => [locObj, ...prev.filter((l) => String(l.id) !== String(locId))]);
+    formSetFieldValueRef.current?.("location_id", String(locId));
+  };
+
+  useEffect(() => {
+    const handleLocationAdded = () => {
+      try {
+        const lastCreatedRaw = localStorage.getItem("panther_party_created");
+        if (lastCreatedRaw) {
+          const parsed = JSON.parse(lastCreatedRaw);
+          if (parsed.type === "location" && parsed.id) {
+            handleLocationCreated({ id: parsed.id, city_name: parsed.name });
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener("panther_location_created", handleLocationAdded);
+    return () => window.removeEventListener("panther_location_created", handleLocationAdded);
   }, []);
 
   const filteredData = useMemo(() => {
@@ -91,6 +177,8 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
           item.address?.toLowerCase().includes(term) ||
           item.gstin?.toLowerCase().includes(term) ||
           item.pan?.toLowerCase().includes(term) ||
+          item.location_display?.toLowerCase().includes(term) ||
+          item.location_name?.toLowerCase().includes(term) ||
           item.city?.toLowerCase().includes(term) ||
           item.state?.toLowerCase().includes(term) ||
           item.pincode?.toLowerCase().includes(term) ||
@@ -144,18 +232,21 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
     {
       key: "city",
       header: "Location",
-      cell: (row) => (
-        <div>
-          <span className="text-xs text-[#101828] font-medium block">
-            {row.city || "-"}{row.state ? `, ${row.state}` : ""}
-          </span>
-          {(row.pincode || row.country) && (
-            <span className="text-[11px] text-[#667085]">
-              {[row.pincode, row.country || "India"].filter(Boolean).join(", ")}
+      cell: (row) => {
+        const display = row.location_display || [row.city, row.state].filter(Boolean).join(", ") || "-";
+        return (
+          <div>
+            <span className="text-xs text-[#101828] font-medium block">
+              {display}
             </span>
-          )}
-        </div>
-      ),
+            {row.country && row.country !== "India" && (
+              <span className="text-[11px] text-[#667085]">
+                {row.country}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "gstin",
@@ -307,21 +398,16 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
           colSpan: 2,
         },
         {
-          name: "pincode",
-          label: "Pincode",
-          type: "text",
-          placeholder: "e.g. 410501",
-        },
-        {
-          name: "city",
-          label: "City",
-          placeholder: "e.g. Pune",
-        },
-        {
-          name: "state",
-          label: "State / UT",
-          type: "state",
-          placeholder: "Select State / UT",
+          name: "location_id",
+          label: "Location",
+          type: "select",
+          options: locationOptions,
+          onSearch: searchLocationOptions,
+          placeholder: "Select location hub",
+          onAddNew: () => openMasterTab({ type: "location", title: "Add Location", onSuccess: handleLocationCreated }),
+          addNewLabel: "+ New Location",
+          addNewTitle: "Opens Location creation in a new TMS tab without losing form progress",
+          colSpan: 2,
         },
         {
           name: "country",
@@ -333,6 +419,14 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
     },
   ];
 
+  const formInitialValues = useMemo(() => {
+    if (!editingRecord) return { country: DEFAULT_COUNTRY };
+    return {
+      ...editingRecord,
+      location_id: editingRecord.location_id ? String(editingRecord.location_id) : "",
+    };
+  }, [editingRecord]);
+
   const handleCreate = async (values: Record<string, any>) => {
     setIsSubmitting(true);
     try {
@@ -340,6 +434,7 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
         method: "POST",
         body: JSON.stringify({
           ...values,
+          location_id: values.location_id ? parseInt(values.location_id, 10) : null,
           country: values.country || "India",
         }),
       });
@@ -370,6 +465,7 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
         method: "PUT",
         body: JSON.stringify({
           ...values,
+          location_id: values.location_id ? parseInt(values.location_id, 10) : null,
           country: values.country || "India",
         }),
       });
@@ -476,7 +572,8 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
         <Form
           key={editingRecord ? `edit-${editingRecord.id}` : "new"}
           sections={formSections}
-          initialValues={editingRecord || undefined}
+          initialValues={formInitialValues}
+          setFieldValueRef={formSetFieldValueRef}
           onSubmit={editingRecord ? handleUpdate : handleCreate}
           onCancel={handleClose}
           submitLabel={editingRecord ? "Save Changes" : "Create Consignee"}
