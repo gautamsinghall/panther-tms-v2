@@ -1,10 +1,11 @@
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime, date
 from decimal import Decimal
 from fastapi import APIRouter, Depends, status, UploadFile, File, Query, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.core.errors import AppException, ForbiddenException, ResourceNotFoundException as NotFoundException
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import require_permission, get_current_user, check_entitlement_limit, get_current_office
@@ -25,6 +26,7 @@ from app.modules.transport.schemas import (
     CompanyVehicleCreate, CompanyVehicleUpdate, CompanyVehicleResponse,
     JobCreate, JobUpdate, JobResponse, JobStatusTransitionRequest,
     LRCreate, LRUpdate, LRResponse, LRStatusTransitionRequest, LRSearchResult,
+    LRShipmentStatusUpdateRequest, LRShipmentStatusRecipientsResponse,
     HireChallanCreate, HireChallanUpdate, HireChallanResponse, HireChallanSettleRequest,
     ArrivalReportCreate, ArrivalReportResponse, ArrivalReportUpdate,
     PODRecordCreate, PODRecordVerifyRequest, PODRecordResponse,
@@ -808,6 +810,9 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         advance_amount=l.advance_amount,
         balance_amount=l.balance_amount,
         is_billed=l.is_billed,
+        shipment_status=getattr(l, "shipment_status", None) or "Pending",
+        shipment_status_history=getattr(l, "shipment_status_history", None) or [],
+        billing_customer_email=l.billing_customer.email if getattr(l, "billing_customer", None) else None,
         status=l.status,
         remarks=l.remarks,
         created_by_user_id=l.created_by_user_id,
@@ -1104,6 +1109,291 @@ async def transition_lr_status(
         details=f"Transitioned LR {lr.lr_number} status to {req.target_status}" + (f" ({req.remarks})" if req.remarks else ""),
         details_json={"target_status": req.target_status, "remarks": req.remarks},
     )
+    return _build_lr_response(lr)
+
+
+def _build_shipment_status_email_html(lr: LR, new_status: str, remarks: str, eta: str, updated_by: str) -> str:
+    status_lower = (new_status or "pending").strip().lower()
+    if status_lower == "delivered":
+        status_color = "#12B76A"
+        status_bg = "#ECFDF3"
+        status_text = "#027A48"
+    elif status_lower == "in transit":
+        status_color = "#2E90FA"
+        status_bg = "#EFF8FF"
+        status_text = "#175CD3"
+    else:
+        status_color = "#F79009"
+        status_bg = "#FFFAEB"
+        status_text = "#B54708"
+
+    origin_display = lr.origin_location.city_name if lr.origin_location else "N/A"
+    dest_display = lr.destination_location.city_name if lr.destination_location else "N/A"
+    consigner_name = lr.consigner.name if lr.consigner else "N/A"
+    consignee_name = lr.consignee.name if lr.consignee else "N/A"
+    billing_client_name = lr.billing_customer.name if lr.billing_customer else "N/A"
+    vehicle_num = lr.vehicle_number or "N/A"
+    dispatch_dt = str(lr.dispatch_date or lr.lr_date or date.today())
+    now_str = datetime.now().strftime("%d-%m-%Y %I:%M %p")
+
+    remarks_html = ""
+    if remarks:
+        remarks_html = f"""<div style="margin-top: 14px; padding: 12px 16px; background-color: #F8F9FB; border-left: 4px solid #4F46E5; border-radius: 4px;">
+            <span style="font-size: 12px; font-weight: 600; color: #344054; display: block;">Milestone Remarks:</span>
+            <span style="font-size: 14px; color: #101828; margin-top: 2px; display: block;">{remarks}</span>
+          </div>"""
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Shipment Status Update — LR #{lr.lr_number}</title>
+</head>
+<body style="margin: 0; padding: 24px; background-color: #F8F9FB; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #101828;">
+  <table width="100%" border="0" cellspacing="0" cellpadding="0">
+    <tr>
+      <td align="center">
+        <table width="600" border="0" cellspacing="0" cellpadding="0" style="max-width: 600px; width: 100%; background-color: #FFFFFF; border-radius: 12px; border: 1px solid #E4E7EC; overflow: hidden;">
+          <tr>
+            <td style="padding: 24px 32px; background: linear-gradient(135deg, #312E81 0%, #4338CA 50%, #4F46E5 100%);">
+              <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(255,255,255,0.8);">PantherTMS Dispatch Alert</span>
+                    <h1 style="margin: 6px 0 0 0; font-size: 22px; font-weight: 700; color: #FFFFFF;">Shipment Status Update</h1>
+                  </td>
+                  <td align="right">
+                    <span style="padding: 6px 14px; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.25); border-radius: 8px; font-family: monospace; font-size: 13px; font-weight: 700; color: #FFFFFF;">LR #{lr.lr_number}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 28px 32px 20px 32px; border-bottom: 1px solid #E4E7EC;">
+              <span style="font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #667085; display: block; margin-bottom: 8px;">Current Transit Status</span>
+              <div style="display: inline-block; padding: 8px 16px; border-radius: 9999px; background-color: {status_bg}; border: 1px solid {status_color};">
+                <span style="font-size: 14px; font-weight: 700; color: {status_text}; text-transform: uppercase;">● {new_status}</span>
+              </div>
+              {remarks_html}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 24px 32px;">
+              <h2 style="margin: 0 0 16px 0; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #344054;">Consignment Specification</h2>
+              <table width="100%" border="0" cellspacing="0" cellpadding="8" style="font-size: 13px;">
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td width="35%" style="color: #667085; font-weight: 500;">Route (Origin → Destination)</td>
+                  <td width="65%" style="color: #101828; font-weight: 600;">{origin_display} &rarr; {dest_display}</td>
+                </tr>
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td style="color: #667085; font-weight: 500;">Vehicle Registration</td>
+                  <td style="color: #101828; font-weight: 600; font-family: monospace;">{vehicle_num}</td>
+                </tr>
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td style="color: #667085; font-weight: 500;">Dispatch Date</td>
+                  <td style="color: #101828; font-weight: 600;">{dispatch_dt}</td>
+                </tr>
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td style="color: #667085; font-weight: 500;">Estimated Delivery (ETA)</td>
+                  <td style="color: #101828; font-weight: 600;">{eta or 'As scheduled'}</td>
+                </tr>
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td style="color: #667085; font-weight: 500;">Consignor (Sender)</td>
+                  <td style="color: #101828; font-weight: 500;">{consigner_name}</td>
+                </tr>
+                <tr style="border-bottom: 1px solid #F1F3F6;">
+                  <td style="color: #667085; font-weight: 500;">Consignee (Recipient)</td>
+                  <td style="color: #101828; font-weight: 500;">{consignee_name}</td>
+                </tr>
+                <tr>
+                  <td style="color: #667085; font-weight: 500;">Billing Client</td>
+                  <td style="color: #101828; font-weight: 600;">{billing_client_name}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 20px 32px; background-color: #F8F9FB; border-top: 1px solid #E4E7EC; font-size: 11px; color: #667085; line-height: 1.5;">
+              <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    <span>Updated by: <strong>{updated_by}</strong> on {now_str}</span><br>
+                    <span>This is an automated dispatch notification from PantherTMS.</span>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="font-weight: 700; color: #4F46E5;">PantherTMS &bull; Logistics OS</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+@router.get("/lrs/{id}/shipment-status-recipients", response_model=LRShipmentStatusRecipientsResponse)
+async def get_lr_shipment_status_recipients(
+    id: int,
+    current_user: User = Depends(require_permission("transport", "lr_booking", "view")),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    stmt = (
+        select(LR)
+        .where(LR.id == id)
+        .options(
+            selectinload(LR.billing_customer),
+            selectinload(LR.consigner),
+            selectinload(LR.consignee),
+            selectinload(LR.origin_location),
+            selectinload(LR.destination_location),
+        )
+    )
+    lr = (await db.execute(stmt)).scalar_one_or_none()
+    if not lr:
+        raise NotFoundException(message=f"LR #{id} not found")
+
+    from app.modules.settings import service as settings_service
+    email_setting = await settings_service.get_email_setting(db)
+    staff_list = await settings_service.list_staff_recipients(db)
+    active_staff = [s for s in staff_list if s.get("is_active")]
+
+    return LRShipmentStatusRecipientsResponse(
+        lr_id=lr.id,
+        lr_number=lr.lr_number,
+        billing_client_name=lr.billing_customer.name if lr.billing_customer else None,
+        billing_client_email=lr.billing_customer.email if lr.billing_customer else None,
+        staff_recipients=active_staff,
+        smtp_configured=bool(email_setting and email_setting.smtp_host and email_setting.is_active),
+        smtp_sender=email_setting.sender_email if email_setting else None,
+    )
+
+
+@router.post("/lrs/{id}/shipment-status", response_model=LRResponse)
+async def update_lr_shipment_status(
+    id: int,
+    req: LRShipmentStatusUpdateRequest,
+    current_user: User = Depends(require_permission("transport", "lr_booking", "edit")),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    stmt = (
+        select(LR)
+        .where(LR.id == id)
+        .options(
+            selectinload(LR.billing_customer),
+            selectinload(LR.consigner),
+            selectinload(LR.consignee),
+            selectinload(LR.origin_location),
+            selectinload(LR.destination_location),
+            selectinload(LR.issuing_office),
+            selectinload(LR.job),
+            selectinload(LR.hire_challan),
+            selectinload(LR.load_type_rel),
+            selectinload(LR.packing_method),
+        )
+    )
+    lr = (await db.execute(stmt)).scalar_one_or_none()
+    if not lr:
+        raise NotFoundException(message=f"LR #{id} not found")
+
+    clean_status = req.status.strip()
+    lr.shipment_status = clean_status
+    if req.remarks:
+        lr.remarks = req.remarks.strip()
+    if req.eta:
+        lr.eta = req.eta.strip()
+    if clean_status.lower() == "delivered" and lr.status not in ["DELIVERED", "BILLED", "CLOSED"]:
+        lr.status = "DELIVERED"
+
+    from app.modules.settings import service as settings_service
+    from app.services.email_service import send_smtp_email
+    import logging
+    logger = logging.getLogger("panther.shipment_status")
+
+    email_setting = await settings_service.get_email_setting(db)
+    recipients_to_send: List[Tuple[str, str]] = []
+
+    if req.notify_billing_client and lr.billing_customer and lr.billing_customer.email:
+        clean_email = str(lr.billing_customer.email).strip()
+        if clean_email and "@" in clean_email:
+            recipients_to_send.append((lr.billing_customer.name, clean_email))
+
+    if req.notify_staff:
+        staff_list = await settings_service.list_staff_recipients(db)
+        for s in staff_list:
+            if s.get("is_active") and s.get("email"):
+                st_email = str(s["email"]).strip()
+                if st_email and "@" in st_email and not any(r[1] == st_email for r in recipients_to_send):
+                    recipients_to_send.append((s.get("name") or "Staff", st_email))
+
+    dispatched_to: List[str] = []
+    if recipients_to_send and email_setting and email_setting.is_active and email_setting.smtp_host:
+        subject = f"Shipment Update: LR #{lr.lr_number} is now {clean_status}"
+        html_body = _build_shipment_status_email_html(
+            lr=lr,
+            new_status=clean_status,
+            remarks=req.remarks or "",
+            eta=req.eta or lr.eta or "",
+            updated_by=current_user.full_name or current_user.email,
+        )
+        for rc_name, rc_email in recipients_to_send:
+            try:
+                ok, msg = await send_smtp_email(
+                    smtp_host=email_setting.smtp_host,
+                    smtp_port=email_setting.smtp_port,
+                    sender_email=email_setting.sender_email or "notifications@panthertms.com",
+                    to_email=rc_email,
+                    subject=subject,
+                    html_content=html_body,
+                    text_content=f"Shipment Update for LR #{lr.lr_number}: Status is {clean_status}. Remarks: {req.remarks or 'N/A'}. ETA: {req.eta or lr.eta or 'N/A'}.",
+                    sender_name=email_setting.sender_name or "PantherTMS Dispatch",
+                    smtp_user=email_setting.smtp_user,
+                    smtp_password=email_setting.smtp_password,
+                    use_tls=email_setting.use_tls,
+                    use_ssl=email_setting.use_ssl,
+                    timeout=10,
+                )
+                if ok:
+                    dispatched_to.append(rc_email)
+                else:
+                    logger.warning(f"SMTP delivery error for {rc_email}: {msg}")
+            except Exception as exc:
+                logger.warning(f"Failed to dispatch shipment status email to {rc_email}: {exc}")
+
+    history = list(lr.shipment_status_history or [])
+    new_entry = {
+        "id": len(history) + 1,
+        "status": clean_status,
+        "remarks": req.remarks or "",
+        "eta": req.eta or lr.eta or "",
+        "dispatch_date": str(lr.dispatch_date or lr.lr_date or date.today()),
+        "updated_at": datetime.now().strftime("%d-%m-%Y (%I:%M:%S %p)").lower(),
+        "updated_by": current_user.full_name or current_user.email,
+        "email_triggered": len(dispatched_to) > 0,
+        "recipients": dispatched_to,
+    }
+    history.append(new_entry)
+    lr.shipment_status_history = history
+    await db.commit()
+    await db.refresh(lr)
+
+    await log_activity(
+        db=db,
+        user=current_user,
+        action="LR_SHIPMENT_STATUS_UPDATED",
+        module="transport",
+        entity_type="LR",
+        entity_id=str(lr.id),
+        entity_identifier=lr.lr_number,
+        office_id=lr.issuing_office_id,
+        details=f"Updated shipment status for LR {lr.lr_number} to {clean_status}" + (f" ({req.remarks})" if req.remarks else ""),
+        details_json={"status": clean_status, "remarks": req.remarks, "eta": req.eta, "emails_sent": dispatched_to},
+    )
+
     return _build_lr_response(lr)
 
 @router.delete("/lrs/{id}", status_code=status.HTTP_403_FORBIDDEN)

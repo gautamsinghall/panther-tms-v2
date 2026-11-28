@@ -70,6 +70,8 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   // Transport
   "/transport/jobs": { title: "Job Creation", icon: FileText },
   "/transport/lr-booking": { title: "Lorry Receipts (GR / LR)", icon: FileText },
+  "/transport/lr-booking/status": { title: "Shipment Status", icon: Truck },
+  "/transport/lr-status": { title: "Shipment Status", icon: Truck },
   "/transport/hire-challan": { title: "Hire Challans", icon: FileSpreadsheet },
   "/transport/drivers": { title: "Manage Driver", icon: Users },
   "/transport/company-vehicles": { title: "Company Vehicle", icon: Truck },

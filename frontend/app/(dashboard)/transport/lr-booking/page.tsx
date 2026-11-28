@@ -25,6 +25,7 @@ import {
   FileSpreadsheet,
   ScanSearch,
   Check,
+  RefreshCw,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -108,6 +109,8 @@ interface LRRecord {
   payment_type?: string;
   show_amounts_in_print?: boolean;
   eta?: string;
+  shipment_status?: string;
+  shipment_status_history?: any[];
   particulars?: string;
   remarks?: string;
   freight_rate?: string | number;
@@ -2000,6 +2003,41 @@ export default function LRBookingPage() {
       ),
     },
     {
+      key: "shipment_status",
+      header: "Shipment Status",
+      sortable: true,
+      minWidth: "185px",
+      defaultVisible: true,
+      cell: (row) => {
+        const sStatus = row.shipment_status || "Pending";
+        const badgeColor =
+          sStatus === "Delivered"
+            ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+            : sStatus === "In Transit"
+            ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+            : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
+        return (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className={cn("inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border", badgeColor)}>
+              {sStatus}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                window.open(`/transport/lr-booking/status?id=${row.id}`, "_blank");
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer whitespace-nowrap"
+              title={`Update Shipment Status for LR #${row.lr_number}`}
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Update Status</span>
+            </button>
+          </div>
+        );
+      },
+    },
+    {
       key: "fastag_tracking",
       header: "FASTag Tracking",
       align: "center",
@@ -2453,6 +2491,13 @@ export default function LRBookingPage() {
       icon: <FileText className="w-3.5 h-3.5" />,
       onClick: (row) => {
         router.push(`/accounts/transport-invoice?lr_id=${row.id}`);
+      },
+    },
+    {
+      label: "Update Shipment Status",
+      icon: <Truck className="w-3.5 h-3.5" />,
+      onClick: (row) => {
+        window.open(`/transport/lr-booking/status?id=${row.id}`, "_blank");
       },
     },
   ];

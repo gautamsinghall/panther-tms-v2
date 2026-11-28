@@ -824,6 +824,8 @@ class LR(TenantBase):
     balance_amount = Column(Numeric(12, 2), default=0, nullable=False)
     
     status = Column(String(50), default=LRStatus.DRAFT.value, nullable=False, index=True)
+    shipment_status = Column(String(50), default="Pending", nullable=True)
+    shipment_status_history = Column(JSON, default=list, nullable=True)
     remarks = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

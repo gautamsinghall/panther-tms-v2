@@ -65,6 +65,8 @@ async def run_migration():
                     "particulars TEXT",
                     "lr_series_id INTEGER REFERENCES settings_series_masters(id)",
                     "invoice_items JSONB DEFAULT '[]'::jsonb",
+                    "shipment_status VARCHAR(50) DEFAULT 'Pending'",
+                    "shipment_status_history JSONB DEFAULT '[]'::jsonb",
                 ]:
                     await conn.execute(text(f"ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS {lr_col};"))
                 await conn.execute(text("ALTER TABLE transport_lrs DROP COLUMN IF EXISTS payment_terms;"))

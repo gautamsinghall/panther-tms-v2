@@ -485,6 +485,8 @@ class LRBase(BaseModel):
     particulars: Optional[str] = None
     lr_series_id: Optional[int] = None
     invoice_items: Optional[List[LRInvoiceItem]] = Field(default_factory=list)
+    shipment_status: Optional[str] = "Pending"
+    shipment_status_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
     
     # Financials (Numeric(12, 2) fixed point)
     freight_rate: Decimal = Decimal("0.00")
@@ -622,6 +624,24 @@ class LRStatusTransitionRequest(BaseModel):
     remarks: Optional[str] = None
 
 
+class LRShipmentStatusUpdateRequest(BaseModel):
+    status: str = Field(..., description="Shipment status: Pending, In Transit, Delivered")
+    remarks: Optional[str] = Field(None, description="Milestone details or remarks")
+    eta: Optional[str] = Field(None, description="Estimated time of arrival")
+    notify_billing_client: bool = Field(True, description="Send email alert to billing client")
+    notify_staff: bool = Field(True, description="Send email alert to configured staff recipients")
+
+
+class LRShipmentStatusRecipientsResponse(BaseModel):
+    lr_id: int
+    lr_number: str
+    billing_client_name: Optional[str] = None
+    billing_client_email: Optional[str] = None
+    staff_recipients: List[Dict[str, Any]] = Field(default_factory=list)
+    smtp_configured: bool = False
+    smtp_sender: Optional[str] = None
+
+
 class LRSearchResult(BaseModel):
     id: int
     lr_number: str
@@ -638,6 +658,9 @@ class LRResponse(LRBase):
     lr_number: str
     status: str
     is_billed: bool = False
+    shipment_status: Optional[str] = "Pending"
+    shipment_status_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
+    billing_customer_email: Optional[str] = None
     booking_status: Optional[str] = "Booked"
     created_by_user_id: Optional[int] = None
     consigner_name: Optional[str] = None
