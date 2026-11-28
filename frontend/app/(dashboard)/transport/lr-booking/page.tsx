@@ -125,6 +125,7 @@ interface LRRecord {
   lr_series_id?: number;
   challan_id?: number;
   challan_number?: string;
+  is_billed?: boolean;
   invoice_id?: number;
   is_invoiced?: boolean;
   invoice_number?: string;
@@ -145,6 +146,9 @@ interface SelectOption {
   state?: string;
   pincode?: string;
   is_active?: boolean;
+  capacity_mt?: number | string;
+  phone?: string;
+  license_number?: string;
 }
 
 interface SeriesRangeItem {
@@ -2487,9 +2491,21 @@ export default function LRBookingPage() {
       },
     },
     {
-      label: "Generate Invoice",
-      icon: <FileText className="w-3.5 h-3.5" />,
-      onClick: (row) => {
+      label: (row: LRRecord) => {
+        const isBilled = Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number);
+        if (isBilled) {
+          return row.invoice_number ? `Bill Generated (${row.invoice_number})` : "Bill Generated";
+        }
+        return "Generate Invoice";
+      },
+      icon: (row: LRRecord) => {
+        const isBilled = Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number);
+        return isBilled ? <CheckCircle2 className="w-3.5 h-3.5 text-slate-400" /> : <FileText className="w-3.5 h-3.5" />;
+      },
+      disabled: (row: LRRecord) => Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number),
+      onClick: (row: LRRecord) => {
+        const isBilled = Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number);
+        if (isBilled) return;
         router.push(`/accounts/transport-invoice?lr_id=${row.id}`);
       },
     },

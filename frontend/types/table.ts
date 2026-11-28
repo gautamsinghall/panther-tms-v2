@@ -18,8 +18,8 @@ export interface ColumnDef<T> {
 }
 
 export interface RowAction<T> {
-  label: string;
-  icon?: React.ReactNode;
+  label: string | ((row: T) => string);
+  icon?: React.ReactNode | ((row: T) => React.ReactNode);
   onClick: (row: T) => void;
   variant?: "default" | "danger";
   danger?: boolean; // alias for variant="danger"

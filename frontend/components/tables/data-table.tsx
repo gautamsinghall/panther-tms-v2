@@ -857,6 +857,8 @@ export function DataTable<T extends Record<string, any>>({
                                 .filter((a) => (a.hidden ? !a.hidden(row) : true))
                                 .map((a, aIdx) => {
                                   const isDisabled = a.disabled ? a.disabled(row) : false;
+                                  const actionLabel = typeof a.label === "function" ? a.label(row) : a.label;
+                                  const actionIcon = typeof a.icon === "function" ? (a.icon as any)(row) : a.icon;
                                   return (
                                     <button
                                       key={aIdx}
@@ -866,8 +868,8 @@ export function DataTable<T extends Record<string, any>>({
                                         e.stopPropagation();
                                         if (!isDisabled) a.onClick(row);
                                       }}
-                                      title={a.label}
-                                      aria-label={a.label}
+                                      title={actionLabel}
+                                      aria-label={actionLabel}
                                       className={cn(
                                         "p-1.5 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center",
                                         isDisabled
@@ -875,7 +877,7 @@ export function DataTable<T extends Record<string, any>>({
                                           : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                                       )}
                                     >
-                                      {a.icon}
+                                      {actionIcon}
                                     </button>
                                   );
                                 })}
@@ -895,13 +897,17 @@ export function DataTable<T extends Record<string, any>>({
                               }
                               items={actions
                                 .filter((a) => (a.hidden ? !a.hidden(row) : true))
-                                .map((a) => ({
-                                  label: a.label,
-                                  icon: a.icon,
-                                  disabled: a.disabled ? a.disabled(row) : false,
-                                  variant: a.variant === "danger" || (a as any).danger ? "danger" : "default",
-                                  onClick: () => a.onClick(row),
-                                }))}
+                                .map((a) => {
+                                  const actionLabel = typeof a.label === "function" ? a.label(row) : a.label;
+                                  const actionIcon = typeof a.icon === "function" ? (a.icon as any)(row) : a.icon;
+                                  return {
+                                    label: actionLabel,
+                                    icon: actionIcon,
+                                    disabled: a.disabled ? a.disabled(row) : false,
+                                    variant: a.variant === "danger" || (a as any).danger ? "danger" : "default",
+                                    onClick: () => a.onClick(row),
+                                  };
+                                })}
                             />
                           )}
                         </td>

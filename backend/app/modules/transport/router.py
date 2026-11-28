@@ -745,6 +745,10 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         else:
             inv_num = mapping
         is_invoiced = True
+    elif getattr(l, "is_billed", False):
+        is_invoiced = True
+
+    billed_flag = bool(getattr(l, "is_billed", False) or is_invoiced)
 
     return LRResponse(
         id=l.id,
@@ -809,7 +813,7 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         total_freight_amount=l.total_freight_amount,
         advance_amount=l.advance_amount,
         balance_amount=l.balance_amount,
-        is_billed=l.is_billed,
+        is_billed=billed_flag,
         shipment_status=getattr(l, "shipment_status", None) or "Pending",
         shipment_status_history=getattr(l, "shipment_status_history", None) or [],
         billing_customer_email=l.billing_customer.email if getattr(l, "billing_customer", None) else None,
@@ -821,7 +825,7 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         challan_id=hc.id if hc else None,
         challan_number=hc.challan_number if hc else None,
         invoice_id=inv_id,
-        is_invoiced=is_invoiced,
+        is_invoiced=billed_flag,
         invoice_number=inv_num,
         created_at=l.created_at,
         updated_at=l.updated_at,
