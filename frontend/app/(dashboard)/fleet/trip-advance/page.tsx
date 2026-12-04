@@ -236,8 +236,16 @@ export default function TripAdvancePage() {
     ]);
   };
 
+  const refreshNextSeries = useCallback(async () => {
+    const activeOff = getActiveOffice();
+    const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
+    const serRes = await apiClient<any>(`/api/v1/settings/series/check/TRIP_ADVANCE${officeParam}`).catch(() => null);
+    setNextSeriesNumber(serRes?.next_number_formatted || "");
+  }, []);
+
   const openCreateForm = () => {
     resetForm();
+    refreshNextSeries();
     setIsFormOpen(true);
   };
 
@@ -496,7 +504,7 @@ export default function TripAdvancePage() {
       }
       setIsFormOpen(false);
       resetForm();
-      await fetchData();
+      await Promise.all([fetchData(), refreshNextSeries()]);
       setViewItem(saved);
     } catch (err: any) {
       toast.error(err.message || "Failed to save trip advance.");
@@ -905,13 +913,15 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Voucher #</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Voucher # (Auto)</label>
                 <Input
-                  value={formData.advance_number}
-                  disabled={Boolean(editingItem)}
-                  placeholder={nextSeriesNumber ? `Auto (${nextSeriesNumber})` : "Auto-generated"}
-                  onChange={(e) => setFormData({ ...formData, advance_number: e.target.value })}
+                  value={editingItem ? editingItem.advance_number : nextSeriesNumber || "Auto-generated"}
+                  disabled
+                  readOnly
+                  tabIndex={-1}
+                  className="bg-slate-100 dark:bg-[#151620] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-[#27272E] font-mono cursor-not-allowed select-none"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">Auto-generated from Series Master</p>
               </div>
 
               <div>

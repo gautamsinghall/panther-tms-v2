@@ -350,6 +350,9 @@ from app.modules.settings.series_service import (
 
 async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = None) -> List[dict]:
     await ensure_series_table_schema(db)
+    from app.modules.settings.series_service import _auto_provision_automatic_series
+    from app.tenant_db.models import Branch
+
     stmt = (
         select(SeriesMaster)
         .options(
@@ -361,7 +364,36 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
     if office_id:
         stmt = stmt.where(SeriesMaster.issuing_office_id == office_id)
     result = await db.execute(stmt)
-    series_list = result.scalars().all()
+    series_list = list(result.scalars().all())
+
+    # Heal any mistakenly auto-provisioned JOB- prefixes for TRIP_ADVANCE / TRIP_EXPENSE
+    healed = False
+    for s in series_list:
+        doc_u = (s.document_type or "").upper()
+        if doc_u in ("TRIP_ADVANCE", "TRIP_EXPENSE") and (s.prefix or "").startswith("JOB-") and (s.current_number or 0) == 0:
+            br_code = ""
+            if s.issuing_office_id:
+                br_obj = await db.get(Branch, s.issuing_office_id)
+                if br_obj and br_obj.code:
+                    br_code = f"{br_obj.code.upper().strip()}-"
+            tag = "ADV" if doc_u == "TRIP_ADVANCE" else "EXP"
+            s.prefix = f"{br_code}{tag}-"
+            s.series_name = f"{br_code.rstrip('-')} {tag}".strip()
+            healed = True
+
+    # Ensure automatic series for TRIP_ADVANCE & TRIP_EXPENSE exist when series are configured
+    if series_list:
+        existing_types = {(s.document_type or "").upper() for s in series_list}
+        target_office = office_id or series_list[0].issuing_office_id
+        for req_doc in ("TRIP_ADVANCE", "TRIP_EXPENSE"):
+            if req_doc not in existing_types:
+                await _auto_provision_automatic_series(db, req_doc, issuing_office_id=target_office)
+                healed = True
+
+    if healed:
+        await db.commit()
+        result = await db.execute(stmt)
+        series_list = list(result.scalars().all())
 
     out = []
     now_utc = datetime.now(timezone.utc)

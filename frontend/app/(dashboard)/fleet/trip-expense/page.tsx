@@ -225,8 +225,16 @@ export default function TripExpensePage() {
     setLines([{ ...EMPTY_LINE }]);
   };
 
+  const refreshNextSeries = useCallback(async () => {
+    const activeOff = getActiveOffice();
+    const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
+    const serRes = await apiClient<any>(`/api/v1/settings/series/check/TRIP_EXPENSE${officeParam}`).catch(() => null);
+    setNextSeriesNumber(serRes?.next_number_formatted || "");
+  }, []);
+
   const openCreateForm = (mode: "SETTLEMENT" | "QUICK" = "SETTLEMENT") => {
     resetForm(mode);
+    refreshNextSeries();
     setIsFormOpen(true);
   };
 
@@ -471,7 +479,7 @@ export default function TripExpensePage() {
       }
       setIsFormOpen(false);
       resetForm();
-      await fetchData();
+      await Promise.all([fetchData(), refreshNextSeries()]);
       setViewItem(saved);
     } catch (err: any) {
       toast.error(err.message || "Failed to save trip expense.");
@@ -926,13 +934,15 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Trip Exp No</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Trip Exp No (Auto)</label>
                 <Input
-                  value={formData.expense_number}
-                  disabled={Boolean(editingItem)}
-                  placeholder={nextSeriesNumber ? `Auto (${nextSeriesNumber})` : "Auto-generated"}
-                  onChange={(e) => setFormData({ ...formData, expense_number: e.target.value })}
+                  value={editingItem ? editingItem.expense_number : nextSeriesNumber || "Auto-generated"}
+                  disabled
+                  readOnly
+                  tabIndex={-1}
+                  className="bg-slate-100 dark:bg-[#151620] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-[#27272E] font-mono cursor-not-allowed select-none"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">Auto-generated from Series Master</p>
               </div>
 
               <div>

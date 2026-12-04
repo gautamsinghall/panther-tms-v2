@@ -244,6 +244,26 @@ const STANDARD_VOUCHERS = [
     defaultSuffix: "",
     description: "Internal fund transfer between company bank accounts and cash drawers.",
   },
+  {
+    code: "TRIP_ADVANCE",
+    name: "Trip Advance Voucher (TADV)",
+    category: "ACCOUNTS",
+    categoryLabel: "Accounting Vouchers",
+    isMandatoryManual: false,
+    defaultPrefix: "ADV-",
+    defaultSuffix: "",
+    description: "Driver and vehicle trip advance disbursement voucher.",
+  },
+  {
+    code: "TRIP_EXPENSE",
+    name: "Trip Expense Voucher (TEXP)",
+    category: "ACCOUNTS",
+    categoryLabel: "Accounting Vouchers",
+    isMandatoryManual: false,
+    defaultPrefix: "EXP-",
+    defaultSuffix: "",
+    description: "On-road trip expense and settlement sheet voucher.",
+  },
 ];
 
 export default function SeriesMasterPage() {

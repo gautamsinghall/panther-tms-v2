@@ -150,6 +150,13 @@ async def test_series_allocation_and_manual_enforcement():
         assert te_status["prefix"] == "EXP-"
         assert te_status["next_number_formatted"] == "EXP-0001"
 
+        # Case 5: get_all_series_masters ensures TRIP_ADVANCE and TRIP_EXPENSE appear automatically
+        from app.modules.settings.service import get_all_series_masters
+        all_masters = await get_all_series_masters(session)
+        master_types = {m["document_type"] for m in all_masters}
+        assert "TRIP_ADVANCE" in master_types
+        assert "TRIP_EXPENSE" in master_types
+
     await engine.dispose()
 
 
