@@ -209,6 +209,14 @@ async def _has_chart_of_accounts(session: AsyncSession) -> bool:
     return acc_id is not None
 
 
+async def _existing_fk(session: AsyncSession, model_cls: Any, obj_id: Optional[int]) -> Optional[int]:
+    """Return obj_id only if that row actually exists in DB (guards against stale/rolled-back FKs)."""
+    if not obj_id:
+        return None
+    row = await session.get(model_cls, obj_id)
+    return obj_id if row is not None else None
+
+
 async def _resolve_driver_info(
     session: AsyncSession,
     driver_id: Optional[int],
@@ -219,16 +227,25 @@ async def _resolve_driver_info(
     resolved_name = driver_name.strip() if driver_name else None
     resolved_acc_id = driver_account_id
 
-    if resolved_acc_id and not resolved_id:
-        acc = await session.get(models.Account, resolved_acc_id)
-        if acc and acc.driver_id:
-            resolved_id = acc.driver_id
-
     if resolved_id:
         drv = await session.get(models.Driver, resolved_id)
         if drv:
             resolved_name = resolved_name or drv.name
-    elif resolved_name:
+        else:
+            resolved_id = None
+
+    if resolved_acc_id:
+        acc = await session.get(models.Account, resolved_acc_id)
+        if not acc:
+            # Discard stale or rolled-back account ID so we cleanly resolve/create a persisted Account row.
+            resolved_acc_id = None
+        elif not resolved_id and acc.driver_id:
+            resolved_id = acc.driver_id
+            drv = await session.get(models.Driver, resolved_id)
+            if drv:
+                resolved_name = resolved_name or drv.name
+
+    if not resolved_id and resolved_name:
         drv = (
             await session.execute(select(models.Driver).where(models.Driver.name.ilike(resolved_name)).limit(1))
         ).scalar_one_or_none()
@@ -899,7 +916,7 @@ async def get_trip_context_by_hc(
         existing_set_q = existing_set_q.where(models.TripExpense.id != exclude_expense_id)
     existing_set = (await session.execute(existing_set_q.limit(1))).scalar_one_or_none()
 
-    return TripContextByHCResponse(
+    resp = TripContextByHCResponse(
         hc_id=hc.id,
         challan_number=hc.challan_number,
         challan_date=hc.challan_date,
@@ -937,6 +954,10 @@ async def get_trip_context_by_hc(
         existing_settlement_expense_id=existing_set.id if existing_set else None,
         existing_settlement_expense_number=existing_set.expense_number if existing_set else None,
     )
+    # Persist any auto-created party ledger accounts (session.new/dirty are empty after flush()).
+    if session.in_transaction():
+        await session.commit()
+    return resp
 
 
 # ==============================================================================
@@ -961,6 +982,7 @@ async def _build_and_validate_advance_lines(
     Returns (final_advance_amount, resolved_debit_account_id, [(acc_id, dr, cr, ref_no, dr_cr), ...]).
     """
     has_coa = await _has_chart_of_accounts(session)
+    debit_account_id = await _existing_fk(session, models.Account, debit_account_id)
     if data_lines:
         dr_tot = Decimal("0.00")
         cr_tot = Decimal("0.00")
@@ -973,14 +995,24 @@ async def _build_and_validate_advance_lines(
             amt = Decimal(str(ln.amount or "0.00"))
             if amt <= Decimal("0.00"):
                 raise AppException(status_code=400, error_code="INVALID_AMOUNT", message="Line amount must be greater than zero.")
+            eff_acc_id = ln.account_id
+            if not await session.get(models.Account, eff_acc_id):
+                if side == "DR" and driver_account_id and await session.get(models.Account, driver_account_id):
+                    eff_acc_id = driver_account_id
+                else:
+                    raise AppException(
+                        status_code=400,
+                        error_code="INVALID_ACCOUNT",
+                        message=f"Selected ledger account #{ln.account_id} does not exist. Please refresh and try again.",
+                    )
             if side == "DR":
                 dr_tot += amt
                 if not first_dr_acc:
-                    first_dr_acc = ln.account_id
-                parsed.append((ln.account_id, amt, Decimal("0.00"), ln.ref_no, "DR"))
+                    first_dr_acc = eff_acc_id
+                parsed.append((eff_acc_id, amt, Decimal("0.00"), ln.ref_no, "DR"))
             else:
                 cr_tot += amt
-                parsed.append((ln.account_id, Decimal("0.00"), amt, ln.ref_no, "CR"))
+                parsed.append((eff_acc_id, Decimal("0.00"), amt, ln.ref_no, "CR"))
         if dr_tot <= Decimal("0.00") or cr_tot <= Decimal("0.00") or abs(dr_tot - cr_tot) >= Decimal("0.01"):
             raise AppException(
                 status_code=400,
@@ -1023,11 +1055,16 @@ async def create_trip_advance(
     await ensure_fleet_trip_schema(session)
     target_office_id = data.issuing_office_id or office_id
 
-    # Auto-enrich from HC / LR if linked
+    # Auto-enrich from HC / LR if linked & sanitize optional FKs
     hc = await session.get(models.HireChallan, data.hire_challan_id) if data.hire_challan_id else None
+    eff_hc_id = hc.id if hc else None
     lr = await session.get(models.LR, data.lr_id) if data.lr_id else (hc.lr if hc and hc.lr else None)
-    eff_lr_id = data.lr_id or (hc.lr_id if hc else None)
-    eff_vendor_id = data.vendor_id or (hc.vendor_id if hc else None)
+    eff_lr_id = lr.id if lr else None
+    eff_vendor_id = await _existing_fk(session, models.Vendor, data.vendor_id or (hc.vendor_id if hc else None))
+    eff_series_id = await _existing_fk(session, models.SeriesMaster, data.series_id)
+    eff_employee_id = await _existing_fk(session, models.EmployeeMaster, data.employee_id)
+    eff_bank_acc_id = await _existing_fk(session, models.CompanyBankAccount, data.company_bank_account_id)
+    target_office_id = await _existing_fk(session, models.Branch, target_office_id)
     eff_vehicle = (data.vehicle_number or (hc.vehicle_number if hc else (lr.vehicle_number if lr else ""))).strip().upper()
     if not eff_vehicle:
         raise AppException(status_code=400, error_code="VEHICLE_REQUIRED", message="Vehicle number is required.")
@@ -1058,8 +1095,8 @@ async def create_trip_advance(
         vendor_id=eff_vendor_id,
         transaction_type=tx_type,
         payment_mode=pmode,
-        employee_id=data.employee_id,
-        company_bank_account_id=data.company_bank_account_id,
+        employee_id=eff_employee_id,
+        company_bank_account_id=eff_bank_acc_id,
         ref_no=instr_no or (hc.challan_number if hc else None),
         narration=f"Trip Advance | Vehicle {eff_vehicle}",
     )
@@ -1069,7 +1106,7 @@ async def create_trip_advance(
         document_type="TRIP_ADVANCE",
         manual_number=data.advance_number,
         issuing_office_id=target_office_id,
-        series_id=data.series_id,
+        series_id=eff_series_id,
         fallback_prefix="ADV",
         model_cls=models.TripAdvance,
         number_col=models.TripAdvance.advance_number,
@@ -1085,17 +1122,17 @@ async def create_trip_advance(
     advance = models.TripAdvance(
         advance_number=adv_no[:50],
         issuing_office_id=target_office_id,
-        series_id=data.series_id,
+        series_id=eff_series_id,
         lr_id=eff_lr_id,
-        hire_challan_id=data.hire_challan_id,
+        hire_challan_id=eff_hc_id,
         vendor_id=eff_vendor_id,
         vehicle_number=eff_vehicle[:20],
         driver_id=eff_driver_id,
         driver_name=eff_driver_name[:150] if eff_driver_name else None,
         driver_account_id=eff_driver_acc_id,
         debit_account_id=resolved_dr_acc_id,
-        employee_id=data.employee_id,
-        company_bank_account_id=data.company_bank_account_id,
+        employee_id=eff_employee_id,
+        company_bank_account_id=eff_bank_acc_id,
         payment_type=(data.payment_type or "TRIP_ADVANCE").strip().upper()[:50],
         transaction_type=tx_type[:50],
         instrument_type=instr_type[:30] if instr_type else None,
@@ -1672,13 +1709,14 @@ async def create_trip_expense(
     target_office_id = data.issuing_office_id or office_id
 
     hc = await session.get(models.HireChallan, data.hire_challan_id) if data.hire_challan_id else None
-    is_settlement = bool(data.is_settlement or (data.hire_challan_id and len(data.lines) > 0))
+    eff_hc_id = hc.id if hc else None
+    is_settlement = bool(data.is_settlement or (eff_hc_id and len(data.lines) > 0))
 
-    if is_settlement and data.hire_challan_id:
+    if is_settlement and eff_hc_id:
         dup_hc = (
             await session.execute(
                 select(models.TripExpense).where(
-                    models.TripExpense.hire_challan_id == data.hire_challan_id,
+                    models.TripExpense.hire_challan_id == eff_hc_id,
                     models.TripExpense.is_settlement == True,
                     models.TripExpense.is_void == False,
                 )
@@ -1691,8 +1729,13 @@ async def create_trip_expense(
                 message=f"Hire Challan already has an active Trip Expense settlement ({dup_hc.expense_number}). Edit it instead.",
             )
 
-    eff_lr_id = data.lr_id or (hc.lr_id if hc else None) or (data.lines[0].lr_id if data.lines and data.lines[0].lr_id else None)
-    eff_vendor_id = data.vendor_id or (hc.vendor_id if hc else None)
+    raw_lr_id = data.lr_id or (hc.lr_id if hc else None) or (data.lines[0].lr_id if data.lines and data.lines[0].lr_id else None)
+    eff_lr_id = await _existing_fk(session, models.LR, raw_lr_id)
+    eff_job_id = await _existing_fk(session, models.Job, data.job_id)
+    eff_vendor_id = await _existing_fk(session, models.Vendor, data.vendor_id or (hc.vendor_id if hc else None))
+    eff_series_id = await _existing_fk(session, models.SeriesMaster, data.series_id)
+    eff_credit_acc_id = await _existing_fk(session, models.Account, data.credit_account_id)
+    target_office_id = await _existing_fk(session, models.Branch, target_office_id)
     eff_vehicle = (data.vehicle_number or (hc.vehicle_number if hc else "")).strip().upper()
     if not eff_vehicle:
         raise AppException(status_code=400, error_code="VEHICLE_REQUIRED", message="Vehicle number is required.")
@@ -1709,7 +1752,7 @@ async def create_trip_expense(
         document_type="TRIP_EXPENSE",
         manual_number=data.expense_number,
         issuing_office_id=target_office_id,
-        series_id=data.series_id,
+        series_id=eff_series_id,
         fallback_prefix="EXP",
         model_cls=models.TripExpense,
         number_col=models.TripExpense.expense_number,
@@ -1728,16 +1771,16 @@ async def create_trip_expense(
     expense = models.TripExpense(
         expense_number=exp_no,
         issuing_office_id=target_office_id,
-        series_id=data.series_id,
+        series_id=eff_series_id,
         lr_id=eff_lr_id,
-        job_id=data.job_id,
-        hire_challan_id=data.hire_challan_id,
+        job_id=eff_job_id,
+        hire_challan_id=eff_hc_id,
         vendor_id=eff_vendor_id,
         vehicle_number=eff_vehicle,
         driver_id=eff_driver_id,
         driver_name=eff_driver_name,
         driver_account_id=eff_driver_acc_id,
-        credit_account_id=data.credit_account_id,
+        credit_account_id=eff_credit_acc_id,
         expense_category=(data.expense_category or "SETTLEMENT").strip().upper(),
         amount=tot_amt,
         payment_mode=(data.payment_mode or "PETROCARD").strip().upper(),
@@ -1769,14 +1812,15 @@ async def create_trip_expense(
         exp_amt = Decimal(str(ln.expense_amount if ln.expense_amount is not None else amt_rel))
         ln_km = (ln.closing_km - ln.opening_km) if (ln.opening_km is not None and ln.closing_km is not None) else None
         ln_lr_num = ln.lr_number
-        if ln.lr_id and not ln_lr_num:
-            lr_obj = await session.get(models.LR, ln.lr_id)
+        eff_ln_lr_id = await _existing_fk(session, models.LR, ln.lr_id)
+        if eff_ln_lr_id and not ln_lr_num:
+            lr_obj = await session.get(models.LR, eff_ln_lr_id)
             if lr_obj:
                 ln_lr_num = lr_obj.lr_number
         session.add(
             models.TripExpenseLine(
                 trip_expense_id=expense.id,
-                lr_id=ln.lr_id,
+                lr_id=eff_ln_lr_id,
                 lr_number=ln_lr_num,
                 expense_category=(ln.expense_category or "MISC").strip().upper(),
                 advance_amount=Decimal(str(ln.advance_amount or "0.00")),
@@ -1975,14 +2019,15 @@ async def update_trip_expense(
             exp_amt = Decimal(str(ln.expense_amount if ln.expense_amount is not None else amt_rel))
             ln_km = (ln.closing_km - ln.opening_km) if (ln.opening_km is not None and ln.closing_km is not None) else None
             ln_lr_num = ln.lr_number
-            if ln.lr_id and not ln_lr_num:
-                lr_obj = await session.get(models.LR, ln.lr_id)
+            eff_ln_lr_id = await _existing_fk(session, models.LR, ln.lr_id)
+            if eff_ln_lr_id and not ln_lr_num:
+                lr_obj = await session.get(models.LR, eff_ln_lr_id)
                 if lr_obj:
                     ln_lr_num = lr_obj.lr_number
             session.add(
                 models.TripExpenseLine(
                     trip_expense_id=exp.id,
-                    lr_id=ln.lr_id,
+                    lr_id=eff_ln_lr_id,
                     lr_number=ln_lr_num,
                     expense_category=(ln.expense_category or "MISC").strip().upper(),
                     advance_amount=Decimal(str(ln.advance_amount or "0.00")),
