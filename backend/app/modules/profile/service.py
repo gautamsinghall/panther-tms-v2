@@ -399,7 +399,7 @@ async def calculate_monthly_pnl(db: AsyncSession, month: Optional[str] = None) -
     vouchers = (await db.execute(v_stmt)).scalars().all()
 
     # Query trip expenses
-    te_stmt = select(TripExpense)
+    te_stmt = select(TripExpense).where(TripExpense.is_void == False, TripExpense.status != "REJECTED")
     trip_expenses = (await db.execute(te_stmt)).scalars().all()
 
     # Group by YYYY-MM

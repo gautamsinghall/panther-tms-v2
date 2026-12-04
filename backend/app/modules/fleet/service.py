@@ -61,186 +61,25 @@ async def _generate_job_card_number(session: AsyncSession) -> str:
 
 
 # ==============================================================================
-# 1. Trip Expense Service
+# 1 & 2. Trip Expense & Trip Advance Services (delegated to trip_service)
 # ==============================================================================
-
-async def create_trip_expense(session: AsyncSession, data: TripExpenseCreate) -> models.TripExpense:
-    exp_no = data.expense_number or await _generate_expense_number(session)
-    
-    # Check uniqueness
-    chk_stmt = select(models.TripExpense).where(models.TripExpense.expense_number == exp_no)
-    chk_res = await session.execute(chk_stmt)
-    if chk_res.scalar_one_or_none():
-        exp_no = f"{exp_no}-{uuid.uuid4().hex[:4].upper()}"
-
-    expense = models.TripExpense(
-        expense_number=exp_no,
-        lr_id=data.lr_id,
-        job_id=data.job_id,
-        vehicle_number=data.vehicle_number.strip().upper(),
-        driver_id=data.driver_id,
-        driver_name=data.driver_name,
-        expense_category=data.expense_category.strip().upper(),
-        amount=data.amount,
-        payment_mode=data.payment_mode.strip().upper(),
-        expense_date=data.expense_date,
-        receipt_number=data.receipt_number,
-        odometer_km=data.odometer_km,
-        fuel_liters=data.fuel_liters,
-        plaza_name=data.plaza_name,
-        status=data.status.strip().upper(),
-        remarks=data.remarks,
-    )
-    session.add(expense)
-
-    # If odometer is reported, update vehicle health odometer if greater
-    if data.odometer_km:
-        vh_stmt = select(models.VehicleHealthRecord).where(
-            models.VehicleHealthRecord.vehicle_number == data.vehicle_number.strip().upper()
-        )
-        vh_res = await session.execute(vh_stmt)
-        vh = vh_res.scalar_one_or_none()
-        if vh and data.odometer_km > vh.odometer_km:
-            vh.odometer_km = data.odometer_km
-
-    await session.commit()
-    await session.refresh(expense)
-    return expense
-
-
-async def list_trip_expenses(
-    session: AsyncSession,
-    lr_id: Optional[int] = None,
-    vehicle_number: Optional[str] = None,
-    category: Optional[str] = None,
-    status: Optional[str] = None,
-    paid_by: Optional[str] = None,
-    is_fastag: Optional[bool] = None,
-    is_pending: Optional[bool] = None,
-    from_date: Optional[date] = None,
-    to_date: Optional[date] = None,
-) -> List[models.TripExpense]:
-    stmt = select(models.TripExpense).order_by(desc(models.TripExpense.expense_date), desc(models.TripExpense.id))
-    
-    if lr_id:
-        stmt = stmt.where(models.TripExpense.lr_id == lr_id)
-    if vehicle_number:
-        stmt = stmt.where(models.TripExpense.vehicle_number == vehicle_number.strip().upper())
-    if category:
-        stmt = stmt.where(models.TripExpense.expense_category == category.strip().upper())
-    if status:
-        stmt = stmt.where(models.TripExpense.status == status.strip().upper())
-    if paid_by:
-        stmt = stmt.where(models.TripExpense.payment_mode == paid_by.strip().upper())
-    if is_fastag:
-        stmt = stmt.where(or_(models.TripExpense.payment_mode == "FASTAG", models.TripExpense.expense_category == "TOLL"))
-    if is_pending:
-        stmt = stmt.where(models.TripExpense.status == "PENDING")
-    if from_date:
-        stmt = stmt.where(models.TripExpense.expense_date >= from_date)
-    if to_date:
-        stmt = stmt.where(models.TripExpense.expense_date <= to_date)
-
-    res = await session.execute(stmt)
-    return res.scalars().all()
-
-
-async def get_trip_expense(session: AsyncSession, expense_id: int) -> models.TripExpense:
-    stmt = select(models.TripExpense).where(models.TripExpense.id == expense_id)
-    res = await session.execute(stmt)
-    exp = res.scalar_one_or_none()
-    if not exp:
-        raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip expense #{expense_id} not found.")
-    return exp
-
-
-async def update_trip_expense(session: AsyncSession, expense_id: int, data: TripExpenseUpdate) -> models.TripExpense:
-    exp = await get_trip_expense(session, expense_id)
-    for field, val in data.model_dump(exclude_unset=True).items():
-        if val is not None:
-            setattr(exp, field, val)
-    await session.commit()
-    await session.refresh(exp)
-    return exp
-
-
-async def delete_trip_expense(session: AsyncSession, expense_id: int) -> None:
-    exp = await get_trip_expense(session, expense_id)
-    await session.delete(exp)
-    await session.commit()
-
-
-# ==============================================================================
-# 2. Trip Advance Service
-# ==============================================================================
-
-async def create_trip_advance(session: AsyncSession, data: TripAdvanceCreate) -> models.TripAdvance:
-    adv_no = data.advance_number or await _generate_advance_number(session)
-    
-    advance = models.TripAdvance(
-        advance_number=adv_no,
-        lr_id=data.lr_id,
-        vehicle_number=data.vehicle_number.strip().upper(),
-        driver_id=data.driver_id,
-        driver_name=data.driver_name,
-        advance_amount=data.advance_amount,
-        settled_amount=Decimal("0.00"),
-        balance_due=data.advance_amount,
-        payment_mode=data.payment_mode.strip().upper(),
-        advance_date=data.advance_date,
-        status="OPEN",
-        remarks=data.remarks,
-    )
-    session.add(advance)
-    await session.commit()
-    await session.refresh(advance)
-    return advance
-
-
-async def list_trip_advances(
-    session: AsyncSession,
-    vehicle_number: Optional[str] = None,
-    driver_id: Optional[int] = None,
-    status: Optional[str] = None,
-) -> List[models.TripAdvance]:
-    stmt = select(models.TripAdvance).order_by(desc(models.TripAdvance.advance_date), desc(models.TripAdvance.id))
-    if vehicle_number:
-        stmt = stmt.where(models.TripAdvance.vehicle_number == vehicle_number.strip().upper())
-    if driver_id:
-        stmt = stmt.where(models.TripAdvance.driver_id == driver_id)
-    if status:
-        stmt = stmt.where(models.TripAdvance.status == status.strip().upper())
-    
-    res = await session.execute(stmt)
-    return res.scalars().all()
-
-
-async def settle_trip_advance(session: AsyncSession, advance_id: int, data: TripAdvanceSettle) -> models.TripAdvance:
-    stmt = select(models.TripAdvance).where(models.TripAdvance.id == advance_id)
-    res = await session.execute(stmt)
-    adv = res.scalar_one_or_none()
-    if not adv:
-        raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip advance #{advance_id} not found.")
-
-    new_settled = adv.settled_amount + data.settled_amount
-    if new_settled > adv.advance_amount:
-        new_settled = adv.advance_amount
-
-    adv.settled_amount = new_settled
-    adv.balance_due = max(Decimal("0.00"), adv.advance_amount - new_settled)
-    adv.settlement_date = data.settlement_date or date.today()
-
-    if adv.balance_due <= Decimal("0.00"):
-        adv.status = "SETTLED"
-    else:
-        adv.status = "PARTIALLY_SETTLED"
-
-    if data.remarks:
-        adv.remarks = f"{adv.remarks or ''}\n[Settlement]: {data.remarks}".strip()
-
-    await session.commit()
-    await session.refresh(adv)
-    return adv
+from app.modules.fleet.trip_service import (
+    ensure_fleet_trip_schema,
+    get_trip_context_by_lr,
+    get_trip_context_by_hc,
+    create_trip_expense,
+    list_trip_expenses,
+    get_trip_expense,
+    update_trip_expense,
+    void_trip_expense,
+    delete_trip_expense,
+    create_trip_advance,
+    list_trip_advances,
+    get_trip_advance,
+    update_trip_advance,
+    void_trip_advance,
+    settle_trip_advance,
+)
 
 
 # ==============================================================================
@@ -642,11 +481,18 @@ async def get_truck_pnl(
         for v in v_res.scalars().all():
             vouchers_map.setdefault(v.lr_id, []).append(v)
 
-    # 4. Trip Expenses for these vehicles / LRs
-    exp_stmt = select(models.TripExpense).where(
-        or_(
-            models.TripExpense.vehicle_number.in_(all_v_numbers),
-            models.TripExpense.lr_id.in_(lr_ids) if lr_ids else False
+    # 4. Trip Expenses for these vehicles / LRs (excluding void/rejected)
+    await ensure_fleet_trip_schema(session)
+    exp_stmt = (
+        select(models.TripExpense)
+        .options(selectinload(models.TripExpense.lines))
+        .where(
+            models.TripExpense.is_void == False,
+            models.TripExpense.status != "REJECTED",
+            or_(
+                models.TripExpense.vehicle_number.in_(all_v_numbers),
+                models.TripExpense.lr_id.in_(lr_ids) if lr_ids else False,
+            ),
         )
     )
     if from_date:
@@ -732,11 +578,7 @@ async def get_truck_pnl(
 
             # Trip expenses specifically linked to this LR
             lr_exp_list = lr_expenses.get(lr.id, [])
-            fuel = sum(e.amount for e in lr_exp_list if e.expense_category == "DIESEL")
-            toll = sum(e.amount for e in lr_exp_list if e.expense_category in ("TOLL", "FASTAG"))
-            driver = sum(e.amount for e in lr_exp_list if e.expense_category == "DRIVER_ALLOWANCE")
-            maint = sum(e.amount for e in lr_exp_list if e.expense_category == "MAINTENANCE")
-            other = sum(e.amount for e in lr_exp_list if e.expense_category not in ("DIESEL", "TOLL", "FASTAG", "DRIVER_ALLOWANCE", "MAINTENANCE"))
+            fuel, toll, driver, maint, other = _sum_expense_buckets(lr_exp_list)
 
             # Hire challan for market vehicle
             hcs = lr_hcs.get(lr.id, [])
@@ -776,11 +618,12 @@ async def get_truck_pnl(
 
         # Add unlinked vehicle expenses (expenses without LR_ID)
         unlinked_expenses = [e for e in v_expenses.get(v_num, []) if not e.lr_id]
-        v_fuel += sum(e.amount for e in unlinked_expenses if e.expense_category == "DIESEL")
-        v_toll += sum(e.amount for e in unlinked_expenses if e.expense_category in ("TOLL", "FASTAG"))
-        v_driver += sum(e.amount for e in unlinked_expenses if e.expense_category == "DRIVER_ALLOWANCE")
-        v_maint_direct += sum(e.amount for e in unlinked_expenses if e.expense_category == "MAINTENANCE")
-        v_other += sum(e.amount for e in unlinked_expenses if e.expense_category not in ("DIESEL", "TOLL", "FASTAG", "DRIVER_ALLOWANCE", "MAINTENANCE"))
+        u_fuel, u_toll, u_driver, u_maint, u_other = _sum_expense_buckets(unlinked_expenses)
+        v_fuel += u_fuel
+        v_toll += u_toll
+        v_driver += u_driver
+        v_maint_direct += u_maint
+        v_other += u_other
 
         # Add workshop repairs for this vehicle
         workshop_repairs_total = sum(r.total_cost for r in v_repairs.get(v_num, []))
@@ -840,6 +683,40 @@ async def get_truck_pnl(
     )
 
 
+def _sum_expense_buckets(exp_list: List[models.TripExpense]) -> Tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """Break down trip expenses into (fuel, toll, driver, maint, other), using line categories when present."""
+    fuel = Decimal("0.00")
+    toll = Decimal("0.00")
+    driver = Decimal("0.00")
+    maint = Decimal("0.00")
+    other = Decimal("0.00")
+
+    def _add(cat: str, amt: Decimal) -> None:
+        nonlocal fuel, toll, driver, maint, other
+        c = (cat or "MISC").upper()
+        if c == "DIESEL":
+            fuel += amt
+        elif c in ("TOLL", "FASTAG"):
+            toll += amt
+        elif c == "DRIVER_ALLOWANCE":
+            driver += amt
+        elif c == "MAINTENANCE":
+            maint += amt
+        else:
+            other += amt
+
+    for e in exp_list:
+        lines = getattr(e, "lines", None) or []
+        if lines:
+            for ln in lines:
+                _add(ln.expense_category, Decimal(str(ln.expense_amount or ln.amount_release or "0.00")))
+            if Decimal(str(getattr(e, "fastag_amount", 0) or "0.00")) > Decimal("0.00"):
+                toll += Decimal(str(e.fastag_amount))
+        else:
+            _add(e.expense_category, Decimal(str(e.amount or "0.00")))
+    return fuel, toll, driver, maint, other
+
+
 async def get_trip_expense_register(
     session: AsyncSession,
     vehicle_number: Optional[str] = None,
@@ -863,16 +740,6 @@ async def get_trip_expense_register(
         to_date=to_date,
     )
 
-    # Fetch LR map for trip number
-    lr_ids = [e.lr_id for e in expenses if e.lr_id]
-    lr_map = {}
-    if lr_ids:
-        lr_stmt = select(models.LR).where(models.LR.id.in_(lr_ids))
-        lr_res = await session.execute(lr_stmt)
-        for l in lr_res.scalars().all():
-            lr_map[l.id] = l.lr_number
-
-    # Category subtotals
     cat_totals: Dict[str, Decimal] = {}
     cat_counts: Dict[str, int] = {}
     total_amt = Decimal("0.00")
@@ -881,24 +748,55 @@ async def get_trip_expense_register(
     maint_tot = Decimal("0.00")
     driver_tot = Decimal("0.00")
     other_tot = Decimal("0.00")
+    total_adv_adj = Decimal("0.00")
+    total_drv_exp = Decimal("0.00")
+    total_ft = Decimal("0.00")
+    total_km_sum = 0
 
     items: List[TripExpenseRegisterItem] = []
     for e in expenses:
-        cat = e.expense_category.upper()
-        cat_totals[cat] = cat_totals.get(cat, Decimal("0.00")) + e.amount
-        cat_counts[cat] = cat_counts.get(cat, 0) + 1
-        total_amt += e.amount
+        amt = Decimal(str(e.amount or "0.00"))
+        total_amt += amt
+        total_adv_adj += Decimal(str(e.advance_total or "0.00"))
+        total_drv_exp += Decimal(str(e.driver_expense_total or "0.00"))
+        total_ft += Decimal(str(e.fastag_amount or "0.00"))
+        total_km_sum += int(e.total_km or 0)
 
-        if cat == "DIESEL":
-            fuel_tot += e.amount
-        elif cat in ("TOLL", "FASTAG"):
-            toll_tot += e.amount
-        elif cat == "MAINTENANCE":
-            maint_tot += e.amount
-        elif cat == "DRIVER_ALLOWANCE":
-            driver_tot += e.amount
+        if e.lines:
+            for ln in e.lines:
+                lcat = (ln.expense_category or "MISC").upper()
+                lamt = Decimal(str(ln.expense_amount or ln.amount_release or "0.00"))
+                cat_totals[lcat] = cat_totals.get(lcat, Decimal("0.00")) + lamt
+                cat_counts[lcat] = cat_counts.get(lcat, 0) + 1
+                if lcat == "DIESEL":
+                    fuel_tot += lamt
+                elif lcat in ("TOLL", "FASTAG"):
+                    toll_tot += lamt
+                elif lcat == "MAINTENANCE":
+                    maint_tot += lamt
+                elif lcat == "DRIVER_ALLOWANCE":
+                    driver_tot += lamt
+                else:
+                    other_tot += lamt
+            ft_amt = Decimal(str(e.fastag_amount or "0.00"))
+            if ft_amt > Decimal("0.00"):
+                cat_totals["TOLL"] = cat_totals.get("TOLL", Decimal("0.00")) + ft_amt
+                cat_counts["TOLL"] = cat_counts.get("TOLL", 0) + 1
+                toll_tot += ft_amt
         else:
-            other_tot += e.amount
+            cat = (e.expense_category or "MISC").upper()
+            cat_totals[cat] = cat_totals.get(cat, Decimal("0.00")) + amt
+            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+            if cat == "DIESEL":
+                fuel_tot += amt
+            elif cat in ("TOLL", "FASTAG"):
+                toll_tot += amt
+            elif cat == "MAINTENANCE":
+                maint_tot += amt
+            elif cat == "DRIVER_ALLOWANCE":
+                driver_tot += amt
+            else:
+                other_tot += amt
 
         items.append(
             TripExpenseRegisterItem(
@@ -906,11 +804,18 @@ async def get_trip_expense_register(
                 expense_number=e.expense_number,
                 expense_date=e.expense_date,
                 vehicle_number=e.vehicle_number,
-                vehicle_type="COMPANY",  # Default or derived
-                trip_no=lr_map.get(e.lr_id),
+                vehicle_type="COMPANY",
+                trip_no=e.lr_number,
+                hc_number=e.hc_number,
+                vendor_name=e.vendor_name,
                 driver_name=e.driver_name,
                 expense_category=e.expense_category,
-                amount=e.amount,
+                amount=amt,
+                advance_total=Decimal(str(e.advance_total or "0.00")),
+                driver_expense_total=Decimal(str(e.driver_expense_total or "0.00")),
+                fastag_amount=Decimal(str(e.fastag_amount or "0.00")),
+                net_settlement_amount=Decimal(str(e.net_settlement_amount or "0.00")),
+                total_km=e.total_km,
                 payment_mode=e.payment_mode,
                 receipt_number=e.receipt_number,
                 odometer_km=e.odometer_km,
@@ -934,6 +839,10 @@ async def get_trip_expense_register(
         maintenance_total=maint_tot,
         driver_allowance_total=driver_tot,
         other_total=other_tot,
+        total_advance_adjusted=total_adv_adj,
+        total_driver_expense=total_drv_exp,
+        total_fastag_amount=total_ft,
+        total_km_sum=total_km_sum,
         category_subtotals=subtotals,
         items=items,
     )

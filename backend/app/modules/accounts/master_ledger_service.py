@@ -1968,7 +1968,7 @@ async def list_driver_ledgers(
     res = await session.execute(stmt)
     drivers = list(res.scalars().all())
 
-    # Fetch trip advances with scalar fields and pre-index
+    # Fetch trip advances with scalar fields and pre-index (exclude voided)
     adv_stmt = select(
         TripAdvance.id,
         TripAdvance.driver_id,
@@ -1976,41 +1976,50 @@ async def list_driver_ledgers(
         TripAdvance.advance_amount,
         TripAdvance.settled_amount,
         TripAdvance.advance_date,
-    )
+        TripAdvance.trip_expense_id,
+    ).where(TripAdvance.is_void == False)
     adv_res = await session.execute(adv_stmt)
     adv_rows = adv_res.all()
     adv_by_id = defaultdict(list)
     adv_by_name = defaultdict(list)
     for row in adv_rows:
-        aid, did, dname, a_amt, s_amt, a_date = row
+        aid, did, dname, a_amt, s_amt, a_date, te_id = row
         item = {
             "id": aid,
             "advance_amount": Decimal(str(a_amt or "0.00")),
             "settled_amount": Decimal(str(s_amt or "0.00")),
             "date": a_date,
+            "trip_expense_id": te_id,
         }
         if did:
             adv_by_id[did].append(item)
         if dname:
             adv_by_name[dname.strip().lower()].append(item)
 
-    # Fetch trip expenses with scalar fields and pre-index
+    # Fetch trip expenses with scalar fields and pre-index (exclude void/rejected)
     exp_stmt = select(
         TripExpense.id,
         TripExpense.driver_id,
         TripExpense.driver_name,
         TripExpense.amount,
+        TripExpense.driver_expense_total,
+        TripExpense.is_settlement,
         TripExpense.expense_date,
-    )
+    ).where(TripExpense.is_void == False, TripExpense.status != "REJECTED")
     exp_res = await session.execute(exp_stmt)
     exp_rows = exp_res.all()
     exp_by_id = defaultdict(list)
     exp_by_name = defaultdict(list)
     for row in exp_rows:
-        eid, did, dname, e_amt, e_date = row
+        eid, did, dname, e_amt, drv_exp_amt, is_set, e_date = row
+        eff_amt = (
+            Decimal(str(drv_exp_amt or "0.00"))
+            if is_set and Decimal(str(drv_exp_amt or "0.00")) > Decimal("0.00")
+            else Decimal(str(e_amt or "0.00"))
+        )
         item = {
             "id": eid,
-            "amount": Decimal(str(e_amt or "0.00")),
+            "amount": eff_amt,
             "date": e_date,
         }
         if did:
@@ -2018,7 +2027,7 @@ async def list_driver_ledgers(
         if dname:
             exp_by_name[dname.strip().lower()].append(item)
 
-    # Fetch vouchers linked to drivers with scalar fields and pre-index
+    # Fetch direct vouchers linked to drivers (excluding vouchers auto-posted by TripAdvance/TripExpense)
     v_stmt = select(
         Voucher.id,
         Voucher.driver_id,
@@ -2026,7 +2035,11 @@ async def list_driver_ledgers(
         Voucher.voucher_type,
         Voucher.net_amount,
         Voucher.voucher_date,
-    ).where(Voucher.is_void == False, Voucher.driver_id.is_not(None))
+    ).where(
+        Voucher.is_void == False,
+        Voucher.driver_id.is_not(None),
+        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
+    )
     v_res = await session.execute(v_stmt)
     v_rows = v_res.all()
     v_by_id = defaultdict(list)
@@ -2078,7 +2091,8 @@ async def list_driver_ledgers(
             adv_amt = adv["advance_amount"]
             settled_amt = adv["settled_amount"]
             total_advances += adv_amt
-            if settled_amt > Decimal("0.00"):
+            # Only credit direct/manual settlements not already backed by a TripExpense record
+            if settled_amt > Decimal("0.00") and not adv.get("trip_expense_id"):
                 total_expenses += settled_amt
             if not last_date or (adv["date"] and adv["date"] > last_date):
                 last_date = adv["date"]
@@ -2191,8 +2205,9 @@ async def get_driver_ledger_detail(
     initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
     initial_cr = initial_bal if account.opening_balance_type == "CR" else Decimal("0.00")
 
-    # Fetch Trip Advances
+    # Fetch Trip Advances (exclude voided)
     adv_stmt = select(TripAdvance).options(selectinload(TripAdvance.lr)).where(
+        TripAdvance.is_void == False,
         or_(
             TripAdvance.driver_id == driver.id,
             TripAdvance.driver_name.ilike(driver.name),
@@ -2201,8 +2216,10 @@ async def get_driver_ledger_detail(
     adv_res = await session.execute(adv_stmt)
     advances = list(adv_res.scalars().all())
 
-    # Fetch Trip Expenses
+    # Fetch Trip Expenses (exclude void/rejected)
     exp_stmt = select(TripExpense).options(selectinload(TripExpense.lr)).where(
+        TripExpense.is_void == False,
+        TripExpense.status != "REJECTED",
         or_(
             TripExpense.driver_id == driver.id,
             TripExpense.driver_name.ilike(driver.name),
@@ -2211,8 +2228,9 @@ async def get_driver_ledger_detail(
     exp_res = await session.execute(exp_stmt)
     expenses = list(exp_res.scalars().all())
 
-    # Fetch Direct Vouchers
+    # Fetch Direct Vouchers (excluding auto-posted TRIP_ADVANCE / TRIP_EXPENSE vouchers)
     v_stmt = select(Voucher).options(selectinload(Voucher.lr)).where(
+        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
         or_(
             Voucher.driver_id == driver.id,
             Voucher.account_id == account.id,
@@ -2244,8 +2262,8 @@ async def get_driver_ledger_detail(
             "source_type": "TRIP_ADVANCE",
             "source_id": adv.id,
         })
-        # If there is direct advance settlement recorded
-        if settled_amt > Decimal("0.00"):
+        # If there is direct advance settlement recorded (not via TripExpense)
+        if settled_amt > Decimal("0.00") and not getattr(adv, "trip_expense_id", None):
             raw_txs.append({
                 "id": f"adv-set-{adv.id}",
                 "date": adv.settlement_date or adv.advance_date,
@@ -2264,7 +2282,9 @@ async def get_driver_ledger_detail(
 
     # 2. Trip Expenses
     for exp in expenses:
-        exp_amt = Decimal(str(exp.amount or "0.00"))
+        is_set = bool(getattr(exp, "is_settlement", False))
+        drv_exp = Decimal(str(getattr(exp, "driver_expense_total", 0) or "0.00"))
+        exp_amt = drv_exp if (is_set and drv_exp > Decimal("0.00")) else Decimal(str(exp.amount or "0.00"))
         cat = exp.expense_category or "GENERAL"
         raw_txs.append({
             "id": f"exp-{exp.id}",
@@ -3189,6 +3209,7 @@ async def list_company_vehicle_ledgers(
         ).where(
             TripExpense.vehicle_number.in_(veh_numbers),
             TripExpense.status == "APPROVED",
+            TripExpense.is_void == False,
         ).group_by(TripExpense.vehicle_number, TripExpense.expense_category)
         for row in (await session.execute(exp_q)).all():
             exp_batch_data[row[0]][row[1]] = row[2]
@@ -3370,7 +3391,11 @@ async def get_company_vehicle_ledger_detail(
     te_stmt = (
         select(TripExpense)
         .options(selectinload(TripExpense.lr), selectinload(TripExpense.driver))
-        .where(TripExpense.vehicle_number == v.vehicle_number)
+        .where(
+            TripExpense.vehicle_number == v.vehicle_number,
+            TripExpense.is_void == False,
+            TripExpense.status != "REJECTED",
+        )
         .order_by(TripExpense.expense_date.asc(), TripExpense.id.asc())
     )
     if from_date:

@@ -15,11 +15,13 @@ from app.modules.settings.series_service import (
 
 @pytest.mark.asyncio
 async def test_standard_vouchers_catalog_and_mandatory_rules():
-    # 1. Total standard vouchers should be 18 (including LOADING_SLIP and ARRIVAL_REPORT)
-    assert len(STANDARD_VOUCHER_METADATA) == 18
+    # 1. Total standard vouchers should be 20 (including LOADING_SLIP, ARRIVAL_REPORT, TRIP_ADVANCE, TRIP_EXPENSE)
+    assert len(STANDARD_VOUCHER_METADATA) == 20
     doc_types = {m["document_type"] for m in STANDARD_VOUCHER_METADATA}
     assert "LOADING_SLIP" in doc_types
     assert "ARRIVAL_REPORT" in doc_types
+    assert "TRIP_ADVANCE" in doc_types
+    assert "TRIP_EXPENSE" in doc_types
 
     for meta in STANDARD_VOUCHER_METADATA:
         assert meta["series_mode"] == "AUTOMATIC", f"{meta['document_type']} should default to AUTOMATIC"
@@ -150,7 +152,7 @@ async def test_initialize_all_standard_series():
 
     async with async_session() as session:
         created = await initialize_all_standard_series(session, financial_year="2026-2027", exclude_manual=False)
-        assert len(created) == 18
+        assert len(created) == 20
 
         for item in created:
             assert item["series_mode"] == "AUTOMATIC"

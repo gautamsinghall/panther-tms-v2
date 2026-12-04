@@ -1598,6 +1598,8 @@ class VoucherType(str, enum.Enum):
     GENERAL_VOUCHER = "GENERAL_VOUCHER"
     CONTRA_VOUCHER = "CONTRA_VOUCHER"
     JOURNAL_VOUCHER = "JOURNAL_VOUCHER"
+    TRIP_ADVANCE = "TRIP_ADVANCE"
+    TRIP_EXPENSE = "TRIP_EXPENSE"
 
 
 class Voucher(TenantBase):
@@ -1792,27 +1794,48 @@ class EInvoiceRecord(TenantBase):
 
 class TripExpense(TenantBase):
     """
-    On-road trip expense voucher (Diesel, Toll, Fastag, Driver Allowance, etc.)
-    Linked to Phase 2's trips/vehicles.
+    On-road trip expense voucher & full trip settlement sheet (Diesel, Toll/FASTag, Driver Allowance, etc.).
+    Linked to Hire Challan, LR, Vehicle, Vendor, Driver, and balanced double-entry Voucher.
     """
     __tablename__ = "fleet_trip_expenses"
 
     id = Column(Integer, primary_key=True, index=True)
     expense_number = Column(String(50), unique=True, nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True, index=True)
+    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
     driver_name = Column(String(150), nullable=True)
-    expense_category = Column(String(50), nullable=False, index=True)  # DIESEL, TOLL, MAINTENANCE, DRIVER_ALLOWANCE, POLICE_RTO, LOADING_UNLOADING, MISC
+    driver_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+    credit_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+    expense_category = Column(String(50), nullable=False, index=True)  # DIESEL, TOLL, MAINTENANCE, DRIVER_ALLOWANCE, POLICE_RTO, LOADING_UNLOADING, MISC, SETTLEMENT
     amount = Column(Numeric(12, 2), default=0, nullable=False)
     payment_mode = Column(String(50), default="PETROCARD", nullable=False)  # PETROCARD, FASTAG, CASH, BANK, UPI
     expense_date = Column(Date, default=date.today, nullable=False)
+    from_date = Column(Date, nullable=True)
+    to_date = Column(Date, nullable=True)
     receipt_number = Column(String(100), nullable=True)
     odometer_km = Column(Integer, nullable=True)
+    opening_km = Column(Integer, nullable=True)
+    closing_km = Column(Integer, nullable=True)
+    total_km = Column(Integer, nullable=True)
     fuel_liters = Column(Numeric(10, 2), nullable=True)
     plaza_name = Column(String(150), nullable=True)  # For FASTag/Toll expenses
-    status = Column(String(50), default="APPROVED", nullable=False, index=True)  # APPROVED, PENDING, REJECTED
+    advance_total = Column(Numeric(12, 2), default=0, nullable=False)
+    driver_expense_total = Column(Numeric(12, 2), default=0, nullable=False)
+    fastag_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    net_settlement_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    driver_outstanding_balance = Column(Numeric(12, 2), default=0, nullable=False)
+    is_settlement = Column(Boolean, default=False, nullable=False)
+    settlement_allocations = Column(JSON, default=list, nullable=True)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    status = Column(String(50), default="APPROVED", nullable=False, index=True)  # APPROVED, PENDING, REJECTED, VOIDED
+    is_void = Column(Boolean, default=False, nullable=False, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
     remarks = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(
@@ -1824,29 +1847,76 @@ class TripExpense(TenantBase):
 
     lr = relationship("LR", lazy="selectin")
     job = relationship("Job", lazy="selectin")
+    hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
     driver = relationship("Driver", lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+    driver_account = relationship("Account", foreign_keys=[driver_account_id], lazy="selectin")
+    credit_account = relationship("Account", foreign_keys=[credit_account_id], lazy="selectin")
+    voucher = relationship("Voucher", foreign_keys=[voucher_id], lazy="selectin")
+    lines = relationship("TripExpenseLine", back_populates="trip_expense", cascade="all, delete-orphan", lazy="selectin", order_by="TripExpenseLine.id")
+
+
+class TripExpenseLine(TenantBase):
+    """
+    Itemized LR/GR expense & KM rows for a Trip Expense Settlement / Voucher.
+    """
+    __tablename__ = "fleet_trip_expense_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    trip_expense_id = Column(Integer, ForeignKey("fleet_trip_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    lr_number = Column(String(50), nullable=True)
+    expense_category = Column(String(50), default="MISC", nullable=False)
+    advance_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    amount_release = Column(Numeric(12, 2), default=0, nullable=False)
+    particulars = Column(String(255), nullable=True)
+    expense_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    opening_km = Column(Integer, nullable=True)
+    closing_km = Column(Integer, nullable=True)
+    total_km = Column(Integer, nullable=True)
+    remarks = Column(String(255), nullable=True)
+
+    trip_expense = relationship("TripExpense", back_populates="lines")
+    lr = relationship("LR", lazy="selectin")
 
 
 class TripAdvance(TenantBase):
     """
-    Driver Trip Advance and disbursement record.
+    Driver / Trip Advance Voucher (TADV) with HC/LR/Vendor linkage and balanced Dr/Cr lines.
     Settles against trip expenses and vouchers.
     """
     __tablename__ = "fleet_trip_advances"
 
     id = Column(Integer, primary_key=True, index=True)
     advance_number = Column(String(50), unique=True, nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
     driver_name = Column(String(150), nullable=True)
+    driver_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+    debit_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+    employee_id = Column(Integer, ForeignKey("misc_employees.id"), nullable=True)
+    company_bank_account_id = Column(Integer, ForeignKey("company_bank_accounts.id"), nullable=True)
+    payment_type = Column(String(50), default="TRIP_ADVANCE", nullable=False)  # TRIP_ADVANCE, DRIVER_FOODING, OWNED_VEHICLE_FUEL, FASTAG, OTHERS
+    transaction_type = Column(String(50), default="BANK_PAYMENT", nullable=False)  # BANK_PAYMENT, CASH_PAYMENT, STAFF_PAYMENT
+    instrument_type = Column(String(30), nullable=True)  # Cheque, NEFT, RTGS, UPI
+    instrument_number = Column(String(100), nullable=True)
     advance_amount = Column(Numeric(12, 2), default=0, nullable=False)
     settled_amount = Column(Numeric(12, 2), default=0, nullable=False)
     balance_due = Column(Numeric(12, 2), default=0, nullable=False)
-    payment_mode = Column(String(50), default="BANK_TRANSFER", nullable=False)  # BANK_TRANSFER, CASH, UPI, PETROCARD
+    payment_mode = Column(String(50), default="BANK_TRANSFER", nullable=False)  # BANK_TRANSFER, CASH, UPI, PETROCARD, STAFF_IMPREST
     advance_date = Column(Date, default=date.today, nullable=False)
     settlement_date = Column(Date, nullable=True)
-    status = Column(String(50), default="OPEN", nullable=False, index=True)  # OPEN, PARTIALLY_SETTLED, SETTLED
+    trip_expense_id = Column(Integer, ForeignKey("fleet_trip_expenses.id"), nullable=True, index=True)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    status = Column(String(50), default="OPEN", nullable=False, index=True)  # OPEN, PARTIALLY_SETTLED, SETTLED, VOIDED
+    is_void = Column(Boolean, default=False, nullable=False, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
     remarks = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(
@@ -1857,7 +1927,34 @@ class TripAdvance(TenantBase):
     )
 
     lr = relationship("LR", lazy="selectin")
+    hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
     driver = relationship("Driver", lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+    debit_account = relationship("Account", foreign_keys=[debit_account_id], lazy="selectin")
+    driver_account = relationship("Account", foreign_keys=[driver_account_id], lazy="selectin")
+    employee = relationship("EmployeeMaster", foreign_keys=[employee_id], lazy="selectin")
+    company_bank_account = relationship("CompanyBankAccount", foreign_keys=[company_bank_account_id], lazy="selectin")
+    voucher = relationship("Voucher", foreign_keys=[voucher_id], lazy="selectin")
+    lines = relationship("TripAdvanceLine", back_populates="trip_advance", cascade="all, delete-orphan", lazy="selectin", order_by="TripAdvanceLine.id")
+
+
+class TripAdvanceLine(TenantBase):
+    """
+    Double-entry Dr/Cr ledger lines for a Trip Advance Voucher (TADV).
+    """
+    __tablename__ = "fleet_trip_advance_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    trip_advance_id = Column(Integer, ForeignKey("fleet_trip_advances.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=False, index=True)
+    ref_no = Column(String(100), nullable=True)
+    dr_cr = Column(String(5), nullable=False)  # DR or CR
+    amount = Column(Numeric(12, 2), default=0, nullable=False)
+    narration = Column(String(255), nullable=True)
+
+    trip_advance = relationship("TripAdvance", back_populates="lines")
+    account = relationship("Account", lazy="selectin")
 
 
 class VehicleDocument(TenantBase):

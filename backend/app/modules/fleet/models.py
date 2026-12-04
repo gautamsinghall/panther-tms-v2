@@ -1,6 +1,8 @@
 from app.tenant_db.models import (
     TripExpense,
+    TripExpenseLine,
     TripAdvance,
+    TripAdvanceLine,
     VehicleDocument,
     VehicleHealthRecord,
     TyreRecord,
@@ -15,7 +17,9 @@ from app.tenant_db.models import (
 
 __all__ = [
     "TripExpense",
+    "TripExpenseLine",
     "TripAdvance",
+    "TripAdvanceLine",
     "VehicleDocument",
     "VehicleHealthRecord",
     "TyreRecord",

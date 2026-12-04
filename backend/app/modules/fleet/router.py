@@ -3,17 +3,21 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user, require_permission
+from app.auth.dependencies import get_current_user, get_current_office, require_permission
 from app.tenant_db.session import get_tenant_db
-from app.tenant_db.models import User
+from app.tenant_db.models import User, Branch
 import app.modules.fleet.service as fleet_service
 from app.modules.fleet.schemas import (
     TripExpenseCreate,
     TripExpenseUpdate,
     TripExpenseResponse,
     TripAdvanceCreate,
+    TripAdvanceUpdate,
     TripAdvanceSettle,
     TripAdvanceResponse,
+    TripVoidRequest,
+    TripContextByLRResponse,
+    TripContextByHCResponse,
     VehicleDocumentCreate,
     VehicleDocumentUpdate,
     VehicleDocumentResponse,
@@ -38,38 +42,81 @@ router = APIRouter(
 
 
 # ==============================================================================
+# Trip Context Lookup Endpoints (LR <-> HC <-> Advances <-> FASTag)
+# ==============================================================================
+
+@router.get(
+    "/trip-context/by-lr/{lr_id}",
+    response_model=TripContextByLRResponse,
+    summary="Resolve Hire Challans and vehicle/driver info for a selected LR",
+)
+async def get_trip_context_by_lr(
+    lr_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.get_trip_context_by_lr(session=db, lr_id=lr_id)
+
+
+@router.get(
+    "/trip-context/by-hc/{hc_id}",
+    response_model=TripContextByHCResponse,
+    summary="Resolve LRs, Vendor, Driver, Advances, FASTag Tolls, and Odometer for a Hire Challan",
+)
+async def get_trip_context_by_hc(
+    hc_id: int,
+    exclude_expense_id: Optional[int] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.get_trip_context_by_hc(
+        session=db,
+        hc_id=hc_id,
+        exclude_expense_id=exclude_expense_id,
+    )
+
+
+# ==============================================================================
 # Trip Expense Endpoints
 # ==============================================================================
 
 @router.get(
     "/trip-expenses",
     response_model=List[TripExpenseResponse],
-    summary="List on-road trip expense vouchers with filters",
+    summary="List on-road trip expense vouchers and settlement sheets with filters",
 )
 async def list_trip_expenses(
     lr_id: Optional[int] = Query(None),
+    hire_challan_id: Optional[int] = Query(None),
     vehicle_number: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     paid_by: Optional[str] = Query(None),
     is_fastag: Optional[bool] = Query(None),
     is_pending: Optional[bool] = Query(None),
+    is_settlement: Optional[bool] = Query(None),
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
+    voucher_number: Optional[str] = Query(None),
+    include_void: bool = Query(False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     return await fleet_service.list_trip_expenses(
         session=db,
         lr_id=lr_id,
+        hire_challan_id=hire_challan_id,
         vehicle_number=vehicle_number,
         category=category,
         status=status,
         paid_by=paid_by,
         is_fastag=is_fastag,
         is_pending=is_pending,
+        is_settlement=is_settlement,
         from_date=from_date,
         to_date=to_date,
+        voucher_number=voucher_number,
+        include_void=include_void,
     )
 
 
@@ -77,14 +124,20 @@ async def list_trip_expenses(
     "/trip-expenses",
     response_model=TripExpenseResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Record new trip expense voucher (Diesel, Toll, Fastag, etc.)",
+    summary="Record new trip expense voucher or HC trip settlement sheet",
 )
 async def create_trip_expense(
     data: TripExpenseCreate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await fleet_service.create_trip_expense(session=db, data=data)
+    return await fleet_service.create_trip_expense(
+        session=db,
+        data=data,
+        office_id=current_office.id if current_office else None,
+        user_id=current_user.id,
+    )
 
 
 @router.get(
@@ -114,6 +167,20 @@ async def update_trip_expense(
     return await fleet_service.update_trip_expense(session=db, expense_id=expense_id, data=data)
 
 
+@router.post(
+    "/trip-expenses/{expense_id}/void",
+    response_model=TripExpenseResponse,
+    summary="Void trip expense and reverse linked advance settlements and ledger entries",
+)
+async def void_trip_expense(
+    expense_id: int,
+    data: TripVoidRequest = TripVoidRequest(),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.void_trip_expense(session=db, expense_id=expense_id, reason=data.reason or "Voided by user")
+
+
 @router.delete(
     "/trip-expenses/{expense_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -139,7 +206,14 @@ async def delete_trip_expense(
 async def list_trip_advances(
     vehicle_number: Optional[str] = Query(None),
     driver_id: Optional[int] = Query(None),
+    hire_challan_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
+    transaction_type: Optional[str] = Query(None),
+    payment_type: Optional[str] = Query(None),
+    from_date: Optional[date] = Query(None),
+    to_date: Optional[date] = Query(None),
+    voucher_number: Optional[str] = Query(None),
+    include_void: bool = Query(False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -147,22 +221,76 @@ async def list_trip_advances(
         session=db,
         vehicle_number=vehicle_number,
         driver_id=driver_id,
+        hire_challan_id=hire_challan_id,
         status=status,
+        transaction_type=transaction_type,
+        payment_type=payment_type,
+        from_date=from_date,
+        to_date=to_date,
+        voucher_number=voucher_number,
+        include_void=include_void,
     )
+
+
+@router.get(
+    "/trip-advances/{advance_id}",
+    response_model=TripAdvanceResponse,
+    summary="Get single trip advance voucher with Dr/Cr accounting lines",
+)
+async def get_trip_advance(
+    advance_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.get_trip_advance(session=db, advance_id=advance_id)
 
 
 @router.post(
     "/trip-advances",
     response_model=TripAdvanceResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Disburse new trip advance to driver",
+    summary="Disburse new trip advance voucher (TADV) with balanced double-entry ledger lines",
 )
 async def create_trip_advance(
     data: TripAdvanceCreate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await fleet_service.create_trip_advance(session=db, data=data)
+    return await fleet_service.create_trip_advance(
+        session=db,
+        data=data,
+        office_id=current_office.id if current_office else None,
+        user_id=current_user.id,
+    )
+
+
+@router.put(
+    "/trip-advances/{advance_id}",
+    response_model=TripAdvanceResponse,
+    summary="Update trip advance voucher and resync balanced double-entry ledger entries",
+)
+async def update_trip_advance(
+    advance_id: int,
+    data: TripAdvanceUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.update_trip_advance(session=db, advance_id=advance_id, data=data)
+
+
+@router.post(
+    "/trip-advances/{advance_id}/void",
+    response_model=TripAdvanceResponse,
+    summary="Void an unsettled trip advance voucher and create reversing ledger entries",
+)
+async def void_trip_advance(
+    advance_id: int,
+    data: TripVoidRequest = TripVoidRequest(),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.void_trip_advance(session=db, advance_id=advance_id, reason=data.reason or "Voided by user")
 
 
 @router.post(

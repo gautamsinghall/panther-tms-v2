@@ -28,6 +28,10 @@ DOC_TYPE_ALIASES = {
     "ATH_PAYMENT": "PAYMENT_ATH",
     "BTH_PAYMENT": "PAYMENT_BTH",
     "JV": "GENERAL_VOUCHER",
+    "TADV": "TRIP_ADVANCE",
+    "TRIP_ADVANCE": "TRIP_ADVANCE",
+    "TEXP": "TRIP_EXPENSE",
+    "TRIP_EXPENSE": "TRIP_EXPENSE",
 }
 
 # Complete catalog of all 17 voucher & document types across Panther TMS
@@ -287,6 +291,34 @@ STANDARD_VOUCHER_METADATA: List[Dict[str, Any]] = [
         "is_mandatory_manual": False,
         "description": "Internal fund transfer between company bank accounts and cash drawers.",
     },
+    {
+        "document_type": "TRIP_ADVANCE",
+        "code": "ADV",
+        "name": "Trip Advance Voucher (TADV)",
+        "category_code": "ACCOUNTS",
+        "category_name": "Accounting Vouchers",
+        "prefix": "ADV-",
+        "suffix": "",
+        "starting_number": 1,
+        "current_number": 0,
+        "series_mode": "AUTOMATIC",
+        "is_mandatory_manual": False,
+        "description": "Driver and vehicle trip advance disbursement voucher.",
+    },
+    {
+        "document_type": "TRIP_EXPENSE",
+        "code": "EXP",
+        "name": "Trip Expense Voucher (TEXP)",
+        "category_code": "ACCOUNTS",
+        "category_name": "Accounting Vouchers",
+        "prefix": "EXP-",
+        "suffix": "",
+        "starting_number": 1,
+        "current_number": 0,
+        "series_mode": "AUTOMATIC",
+        "is_mandatory_manual": False,
+        "description": "On-road trip expense and settlement sheet voucher.",
+    },
 ]
 
 
@@ -405,6 +437,30 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
                 stmt = stmt.where(ArrivalReport.report_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(ArrivalReport.report_number.ilike(f"{prefix}%"))
             stmt = stmt.order_by(ArrivalReport.id.desc()).limit(1)
+            res = await db.execute(stmt)
+            last_voucher_no = res.scalar_one_or_none()
+            cnt_res = await db.execute(cnt_stmt)
+            real_count = cnt_res.scalar() or 0
+        elif norm == "TRIP_ADVANCE":
+            from app.tenant_db.models import TripAdvance
+            stmt = select(TripAdvance.advance_number)
+            cnt_stmt = select(func.count(TripAdvance.id))
+            if prefix:
+                stmt = stmt.where(TripAdvance.advance_number.ilike(f"{prefix}%"))
+                cnt_stmt = cnt_stmt.where(TripAdvance.advance_number.ilike(f"{prefix}%"))
+            stmt = stmt.order_by(TripAdvance.id.desc()).limit(1)
+            res = await db.execute(stmt)
+            last_voucher_no = res.scalar_one_or_none()
+            cnt_res = await db.execute(cnt_stmt)
+            real_count = cnt_res.scalar() or 0
+        elif norm == "TRIP_EXPENSE":
+            from app.tenant_db.models import TripExpense
+            stmt = select(TripExpense.expense_number)
+            cnt_stmt = select(func.count(TripExpense.id))
+            if prefix:
+                stmt = stmt.where(TripExpense.expense_number.ilike(f"{prefix}%"))
+                cnt_stmt = cnt_stmt.where(TripExpense.expense_number.ilike(f"{prefix}%"))
+            stmt = stmt.order_by(TripExpense.id.desc()).limit(1)
             res = await db.execute(stmt)
             last_voucher_no = res.scalar_one_or_none()
             cnt_res = await db.execute(cnt_stmt)
@@ -601,6 +657,18 @@ async def get_all_used_numbers_for_doc(db: AsyncSession, document_type: str) -> 
         elif norm in ("ARRIVAL_REPORT", "AR"):
             from app.tenant_db.models import ArrivalReport
             res = await db.execute(select(ArrivalReport.report_number))
+            for (no,) in res.all():
+                if no:
+                    used_numbers.add(str(no).strip())
+        elif norm == "TRIP_ADVANCE":
+            from app.tenant_db.models import TripAdvance
+            res = await db.execute(select(TripAdvance.advance_number))
+            for (no,) in res.all():
+                if no:
+                    used_numbers.add(str(no).strip())
+        elif norm == "TRIP_EXPENSE":
+            from app.tenant_db.models import TripExpense
+            res = await db.execute(select(TripExpense.expense_number))
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
@@ -1079,7 +1147,7 @@ async def check_series_status(
     res = await db.execute(stmt)
     all_series = res.scalars().all()
 
-    if not all_series and norm_type in ("LOADING_SLIP", "JOB", "ARRIVAL_REPORT"):
+    if not all_series and norm_type in ("LOADING_SLIP", "JOB", "ARRIVAL_REPORT", "TRIP_ADVANCE", "TRIP_EXPENSE"):
         auto_series = await _auto_provision_automatic_series(
             db, norm_type, issuing_office_id=target_office_id
         )

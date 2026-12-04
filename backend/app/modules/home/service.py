@@ -316,15 +316,16 @@ async def get_financial_analysis(
         billed_rev = lr_res.scalar() or Decimal("0.00")
 
     # 2. Trip Expenses Breakdown
-    exp_stmt = select(models.TripExpense)
+    from app.modules.fleet.service import _sum_expense_buckets
+    exp_stmt = (
+        select(models.TripExpense)
+        .options(selectinload(models.TripExpense.lines))
+        .where(models.TripExpense.is_void == False, models.TripExpense.status != "REJECTED")
+    )
     exp_res = await session.execute(exp_stmt)
     expenses = exp_res.scalars().all()
 
-    fuel_tot = sum((e.amount or Decimal("0.00")) for e in expenses if e.expense_category == "DIESEL")
-    toll_tot = sum((e.amount or Decimal("0.00")) for e in expenses if e.expense_category in ("TOLL", "FASTAG"))
-    maint_exp_tot = sum((e.amount or Decimal("0.00")) for e in expenses if e.expense_category == "MAINTENANCE")
-    driver_tot = sum((e.amount or Decimal("0.00")) for e in expenses if e.expense_category == "DRIVER_ALLOWANCE")
-    other_tot = sum((e.amount or Decimal("0.00")) for e in expenses if e.expense_category not in ("DIESEL", "TOLL", "FASTAG", "MAINTENANCE", "DRIVER_ALLOWANCE"))
+    fuel_tot, toll_tot, driver_tot, maint_exp_tot, other_tot = _sum_expense_buckets(expenses)
 
     # 3. Workshop Repairs
     srv_stmt = select(models.RepairServiceRecord)
