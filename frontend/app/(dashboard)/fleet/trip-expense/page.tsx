@@ -862,11 +862,9 @@ export default function TripExpensePage() {
         title={
           editingItem
             ? `Edit Trip Expense · ${editingItem.expense_number}`
-            : entryMode === "SETTLEMENT"
-            ? "New HC Trip Expense Settlement"
-            : "Quick On-Road Trip Expense"
+            : "New Trip Expense & Settlement"
         }
-        description="Link Hire Challan & Advances, record LR-wise expenses and odometer readings, and post balanced accounting entries."
+        description="Link Hire Challan & Advances, record LR-wise expenses and odometer readings, or log quick on-road expenses."
         badge={editingItem ? editingItem.status : nextSeriesNumber || "AUTO"}
       >
         <form id="trip-expense-form" onSubmit={handleSubmit} className="space-y-5">
@@ -942,6 +940,7 @@ export default function TripExpensePage() {
                   HC No. {entryMode === "SETTLEMENT" ? "(Auto-loads Advances & LRs)" : "(Optional)"}
                 </label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.hire_challan_id}
                   onChange={(val) => loadHcContext(String(val), editingItem?.id, true)}
@@ -959,6 +958,8 @@ export default function TripExpensePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vehicle No *</label>
                 <SearchableSelect
+                  portal
+                  allowCustom
                   size="sm"
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
@@ -973,6 +974,7 @@ export default function TripExpensePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vendor Account (Debit)</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.vendor_id}
                   onChange={(val) => setFormData({ ...formData, vendor_id: String(val) })}
@@ -987,6 +989,7 @@ export default function TripExpensePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Driver (Credit)</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.driver_id}
                   onChange={(val) => {
@@ -1032,6 +1035,7 @@ export default function TripExpensePage() {
                   <div>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">LR No. (Optional)</label>
                     <SearchableSelect
+                      portal
                       size="sm"
                       value={formData.lr_id}
                       onChange={(val) => setFormData({ ...formData, lr_id: String(val) })}
@@ -1042,6 +1046,7 @@ export default function TripExpensePage() {
                   <div>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Approval Status</label>
                     <SearchableSelect
+                      portal
                       size="sm"
                       value={formData.status}
                       onChange={(val) => setFormData({ ...formData, status: String(val) })}
@@ -1202,6 +1207,7 @@ export default function TripExpensePage() {
                         Approval Status
                       </label>
                       <SearchableSelect
+                        portal
                         size="sm"
                         value={formData.status}
                         onChange={(val) => setFormData({ ...formData, status: String(val) })}
@@ -1243,6 +1249,7 @@ export default function TripExpensePage() {
                         <tr key={idx} className="border-b border-slate-100 dark:border-[#27272E]">
                           <td className="p-1.5">
                             <SearchableSelect
+                              portal
                               size="sm"
                               value={row.lr_id}
                               onChange={(val) => {
@@ -1262,6 +1269,7 @@ export default function TripExpensePage() {
                           </td>
                           <td className="p-1.5">
                             <SearchableSelect
+                              portal
                               size="sm"
                               value={row.expense_category}
                               onChange={(val) =>
@@ -1437,6 +1445,7 @@ export default function TripExpensePage() {
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Category *</label>
                   <SearchableSelect
+                    portal
                     size="sm"
                     value={formData.expense_category}
                     onChange={(val) => setFormData({ ...formData, expense_category: String(val) })}
@@ -1459,6 +1468,7 @@ export default function TripExpensePage() {
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Payment Mode</label>
                   <SearchableSelect
+                    portal
                     size="sm"
                     value={formData.payment_mode}
                     onChange={(val) => setFormData({ ...formData, payment_mode: String(val) })}

@@ -139,6 +139,17 @@ async def test_series_allocation_and_manual_enforcement():
         assert pv_display2["next_number"] == 102
         assert pv_display2["next_number_formatted"] == "PV/26/0102/HO"
 
+        # Case 4: Auto-provisioning TRIP_ADVANCE and TRIP_EXPENSE uses ADV- and EXP- prefixes
+        ta_status = await check_series_status(session, "TRIP_ADVANCE")
+        assert ta_status["configured"] is True
+        assert ta_status["prefix"] == "ADV-"
+        assert ta_status["next_number_formatted"] == "ADV-0001"
+
+        te_status = await check_series_status(session, "TRIP_EXPENSE")
+        assert te_status["configured"] is True
+        assert te_status["prefix"] == "EXP-"
+        assert te_status["next_number_formatted"] == "EXP-0001"
+
     await engine.dispose()
 
 

@@ -850,12 +850,13 @@ async def _auto_provision_automatic_series(
         if br_obj and br_obj.code:
             br_code = f"{br_obj.code.upper().strip()}-"
 
-    cat = (await db.execute(select(SeriesCategory).where(SeriesCategory.code == "TRANSPORT"))).scalar_one_or_none()
+    cat_code = "ACCOUNTS" if doc_type in ("TRIP_ADVANCE", "TRIP_EXPENSE") else "TRANSPORT"
+    cat = (await db.execute(select(SeriesCategory).where(SeriesCategory.code == cat_code))).scalar_one_or_none()
     if not cat:
         cat = SeriesCategory(
-            name="Transport Documents",
-            code="TRANSPORT",
-            description="LR, Hire Challan, Loading Slip, POD, Dispatch",
+            name="Accounting Vouchers" if cat_code == "ACCOUNTS" else "Transport Documents",
+            code=cat_code,
+            description="Accounting vouchers & trip settlements" if cat_code == "ACCOUNTS" else "LR, Hire Challan, Loading Slip, POD, Dispatch",
             is_active=True,
         )
         db.add(cat)
@@ -867,6 +868,12 @@ async def _auto_provision_automatic_series(
     elif doc_type == "ARRIVAL_REPORT":
         prefix = f"{br_code}AR-" if br_code else "AR-"
         series_name = f"{br_code.rstrip('-')} Arrival Report".strip() if br_code else "Standard Arrival Report Series"
+    elif doc_type == "TRIP_ADVANCE":
+        prefix = f"{br_code}ADV-" if br_code else "ADV-"
+        series_name = f"{br_code.rstrip('-')} ADV".strip() if br_code else "Standard Trip Advance Series"
+    elif doc_type == "TRIP_EXPENSE":
+        prefix = f"{br_code}EXP-" if br_code else "EXP-"
+        series_name = f"{br_code.rstrip('-')} EXP".strip() if br_code else "Standard Trip Expense Series"
     else:
         prefix = f"JOB-{br_code}" if br_code else "JOB-2026-"
         series_name = f"Standard Job Series {br_code}".strip()
@@ -1146,6 +1153,24 @@ async def check_series_status(
 
     res = await db.execute(stmt)
     all_series = res.scalars().all()
+
+    # Heal any TRIP_ADVANCE / TRIP_EXPENSE series mistakenly auto-provisioned with a JOB- prefix
+    if norm_type in ("TRIP_ADVANCE", "TRIP_EXPENSE") and all_series:
+        from app.tenant_db.models import Branch
+        healed_any = False
+        for s in all_series:
+            if (s.prefix or "").startswith("JOB-") and (s.current_number or 0) == 0:
+                br_code = ""
+                if s.issuing_office_id:
+                    br_obj = await db.get(Branch, s.issuing_office_id)
+                    if br_obj and br_obj.code:
+                        br_code = f"{br_obj.code.upper().strip()}-"
+                tag = "ADV" if norm_type == "TRIP_ADVANCE" else "EXP"
+                s.prefix = f"{br_code}{tag}-"
+                s.series_name = f"{br_code.rstrip('-')} {tag}".strip()
+                healed_any = True
+        if healed_any:
+            await db.commit()
 
     if not all_series and norm_type in ("LOADING_SLIP", "JOB", "ARRIVAL_REPORT", "TRIP_ADVANCE", "TRIP_EXPENSE"):
         auto_series = await _auto_provision_automatic_series(

@@ -917,6 +917,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Payment Type *</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.payment_type}
                   onChange={(val) => setFormData({ ...formData, payment_type: String(val) })}
@@ -929,6 +930,7 @@ export default function TripAdvancePage() {
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Company Bank</label>
                   <SearchableSelect
+                    portal
                     size="sm"
                     value={formData.company_bank_account_id}
                     onChange={(val) => {
@@ -950,6 +952,7 @@ export default function TripAdvancePage() {
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Staff Imprest Account</label>
                   <SearchableSelect
+                    portal
                     size="sm"
                     value={formData.employee_id}
                     onChange={(val) => {
@@ -973,6 +976,7 @@ export default function TripAdvancePage() {
                 <div>
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Cheque / NEFT / RTGS / UPI</label>
                   <SearchableSelect
+                    portal
                     size="sm"
                     value={formData.instrument_type}
                     onChange={(val) => setFormData({ ...formData, instrument_type: String(val) })}
@@ -1020,6 +1024,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">LR No. (Optional Cascade)</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.lr_id}
                   onChange={(val) => handleSelectLR(String(val))}
@@ -1037,6 +1042,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">HC No. (Auto-fills Party & Truck)</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.hire_challan_id}
                   onChange={(val) => handleSelectHC(String(val))}
@@ -1054,6 +1060,8 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vehicle No *</label>
                 <SearchableSelect
+                  portal
+                  allowCustom
                   size="sm"
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
@@ -1068,6 +1076,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vendor (Debit)</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.vendor_id}
                   onChange={(val) => setFormData({ ...formData, vendor_id: String(val) })}
@@ -1082,6 +1091,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Driver</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.driver_id}
                   onChange={(val) => {
@@ -1110,6 +1120,7 @@ export default function TripAdvancePage() {
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Acc Name (Dr) · Syncs Row 1 *</label>
                 <SearchableSelect
+                  portal
                   size="sm"
                   value={formData.debit_account_id}
                   onChange={(val) => handleDebitAccountChange(String(val))}
@@ -1165,6 +1176,7 @@ export default function TripAdvancePage() {
                     <tr key={idx} className="border-b border-slate-100 dark:border-[#27272E]">
                       <td className="p-2">
                         <SearchableSelect
+                          portal
                           size="sm"
                           value={row.account_id}
                           onChange={(val) => {
