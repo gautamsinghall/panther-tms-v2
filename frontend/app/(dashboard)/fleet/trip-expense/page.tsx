@@ -16,6 +16,11 @@ import {
   AlertTriangle,
   Wallet,
   Calculator,
+  Lock,
+  Receipt,
+  Clock,
+  Truck,
+  Copy,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { PageHeader } from "@/components/ui/page-header";
@@ -34,8 +39,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TripExpenseViewModal } from "@/components/modals/trip-expense-view-modal";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import { TripContextByHC, TripExpenseRecord } from "@/types/fleet-trip";
+import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { TripContextByHC, TripExpenseRecord, numberToIndianWords } from "@/types/fleet-trip";
 
 interface ExpenseLineRow {
   lr_id: string;
@@ -625,11 +630,16 @@ export default function TripExpensePage() {
           <button
             type="button"
             onClick={() => setViewItem(row)}
-            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-left"
+            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-left cursor-pointer"
           >
             {row.expense_number}
           </button>
-          <div className="text-[11px] text-slate-500">{formatDate(row.expense_date)}</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+            <span>{formatDate(row.expense_date)}</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-[#202028] text-slate-600 dark:text-slate-400 font-medium">
+              {row.is_settlement ? "Sheet" : row.expense_category.replaceAll("_", " ")}
+            </span>
+          </div>
         </div>
       ),
     },
@@ -712,6 +722,31 @@ export default function TripExpensePage() {
       cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-white">{formatCurrency(row.amount)}</span>,
     },
     {
+      key: "net_settlement_amount",
+      header: "Net Balance",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => {
+        if (!row.is_settlement) return <span className="text-xs text-slate-400">—</span>;
+        const net = Number(row.net_settlement_amount || 0);
+        if (net > 0) {
+          return (
+            <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              +{formatCurrency(net)}
+            </span>
+          );
+        }
+        if (net < 0) {
+          return (
+            <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400">
+              -{formatCurrency(Math.abs(net))}
+            </span>
+          );
+        }
+        return <span className="font-mono text-xs text-slate-400">₹0.00</span>;
+      },
+    },
+    {
       key: "status",
       header: "Status",
       cell: (row) => (
@@ -787,34 +822,75 @@ export default function TripExpensePage() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-        <KpiCard title="Total Trip Expenses" value={formatCurrency(totalAmount)} subtext={`${filteredData.length} records`} />
-        <KpiCard title="Fuel / Diesel Cost" value={formatCurrency(dieselAmount)} subtext="Line & direct fuel entries" />
-        <KpiCard title="FASTag & Tolls" value={formatCurrency(totalFastag)} subtext="Highway toll plaza debits" />
-        <KpiCard title="Advances Adjusted" value={formatCurrency(totalAdvances)} subtext="Settled against trip sheets" />
-        <KpiCard title="Pending Approvals" value={`${pendingCount}`} subtext="Awaiting manager audit" />
+        <KpiCard
+          title="Total Trip Expenses"
+          value={formatCurrency(totalAmount)}
+          subtext={`${filteredData.length} records`}
+          icon={<Receipt className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+        />
+        <KpiCard
+          title="Fuel / Diesel Cost"
+          value={formatCurrency(dieselAmount)}
+          subtext="Line & direct fuel entries"
+          icon={<Fuel className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+        />
+        <KpiCard
+          title="FASTag & Tolls"
+          value={formatCurrency(totalFastag)}
+          subtext="Highway toll plaza debits"
+          icon={<CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
+        />
+        <KpiCard
+          title="Advances Adjusted"
+          value={formatCurrency(totalAdvances)}
+          subtext="Settled against trip sheets"
+          icon={<Wallet className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
+        />
+        <KpiCard
+          title="Pending Approvals"
+          value={`${pendingCount}`}
+          subtext="Awaiting manager audit"
+          icon={<Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+        />
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-[#303036] pb-2">
+      {/* Segmented View Tabs */}
+      <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-100/90 dark:bg-[#101013] border border-slate-200/80 dark:border-[#303036] shadow-2xs gap-1">
         {[
-          { id: "ALL", label: `All Records (${data.length})` },
+          { id: "ALL", label: "All Records", count: data.length },
           { id: "SETTLEMENTS", label: "HC Trip Settlements" },
           { id: "FASTAG", label: "FASTag & Tolls" },
           { id: "PENDING", label: "Pending Audit" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setActiveTab(t.id as any)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-              activeTab === t.id
-                ? "bg-indigo-600 text-white shadow-2xs"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1F2133]"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+        ].map((t) => {
+          const isActive = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as any)}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                isActive
+                  ? "bg-white dark:bg-[#17171B] text-slate-900 dark:text-white shadow-2xs border border-slate-200/60 dark:border-[#303036]"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-[#17171B]/50"
+              )}
+            >
+              <span>{t.label}</span>
+              {t.count !== undefined && (
+                <span
+                  className={cn(
+                    "px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold",
+                    isActive
+                      ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60"
+                      : "bg-slate-200/70 dark:bg-[#202028] text-slate-600 dark:text-slate-400"
+                  )}
+                >
+                  {t.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <FilterBar
@@ -836,9 +912,27 @@ export default function TripExpensePage() {
         ]}
         extraControls={
           <div className="flex items-center gap-2">
-            <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 w-36 text-xs" />
-            <span className="text-xs text-slate-400">to</span>
-            <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 w-36 text-xs" />
+            <div className="w-36">
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-9 text-xs"
+                title="From Date"
+                aria-label="From Date"
+              />
+            </div>
+            <span className="text-xs text-slate-400 font-medium">to</span>
+            <div className="w-36">
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-9 text-xs"
+                title="To Date"
+                aria-label="To Date"
+              />
+            </div>
           </div>
         }
         onClear={() => {
@@ -858,6 +952,33 @@ export default function TripExpensePage() {
         searchable={false}
         enableColumnToggle
         tableId="fleet-trip-expenses"
+        emptyMessage={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? "No matching Trip Expense records"
+            : "No Trip Expenses or Settlements yet"
+        }
+        emptySubtext={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? "Try adjusting your active filters or switching tabs."
+            : "Create a Hire Challan Trip Settlement Sheet or record a Quick On-Road Expense."
+        }
+        emptyAction={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? {
+                label: "Reset Filters",
+                onClick: () => {
+                  setActiveTab("ALL");
+                  setSearchQuery("");
+                  setCategoryFilter("ALL");
+                  setFromDate("");
+                  setToDate("");
+                },
+              }
+            : {
+                label: "New Trip Settlement",
+                onClick: () => openCreateForm("SETTLEMENT"),
+              }
+        }
       />
 
       {/* Create / Edit Workspace */}
@@ -870,36 +991,100 @@ export default function TripExpensePage() {
         title={
           editingItem
             ? `Edit Trip Expense · ${editingItem.expense_number}`
-            : "New Trip Expense & Settlement"
+            : entryMode === "SETTLEMENT"
+            ? "New Trip Settlement Sheet"
+            : "Quick On-Road Trip Expense"
         }
         description="Link Hire Challan & Advances, record LR-wise expenses and odometer readings, or log quick on-road expenses."
         badge={editingItem ? editingItem.status : nextSeriesNumber || "AUTO"}
+        contextLabel={
+          editingItem
+            ? "Edit Expense"
+            : entryMode === "SETTLEMENT"
+            ? "Trip Settlement Sheet"
+            : "On-Road Expense"
+        }
+        icon={entryMode === "SETTLEMENT" ? <FileSpreadsheet className="w-4 h-4" /> : <Fuel className="w-4 h-4" />}
+        width="full"
+        footer={
+          <FormActionBar
+            submitForm="trip-expense-form"
+            onCancel={() => {
+              setIsFormOpen(false);
+              resetForm();
+            }}
+            submitLabel={editingItem ? "Update & Print Sheet" : "Save Trip Expense"}
+            isSubmitting={isSaving}
+            summary={
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                <span>
+                  Total Trip Expense:{" "}
+                  <strong className="font-mono text-sm text-slate-900 dark:text-white">
+                    {formatCurrency(calc.grandTotal)}
+                  </strong>
+                </span>
+                {entryMode === "SETTLEMENT" && (
+                  <span>
+                    Net Driver Balance:{" "}
+                    <strong
+                      className={cn(
+                        "font-mono",
+                        calc.netBalance > 0
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : calc.netBalance < 0
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-slate-600 dark:text-slate-300"
+                      )}
+                    >
+                      {calc.netBalance > 0
+                        ? `Payable ${formatCurrency(calc.netBalance)}`
+                        : calc.netBalance < 0
+                        ? `Recoverable ${formatCurrency(Math.abs(calc.netBalance))}`
+                        : "Settled (₹0.00)"}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            }
+          />
+        }
       >
-        <form id="trip-expense-form" onSubmit={handleSubmit} className="space-y-5">
+        <form id="trip-expense-form" onSubmit={handleSubmit} className="space-y-6">
           {!editingItem && (
-            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-[#101013] p-1 border border-slate-200 dark:border-[#303036]">
-              <button
-                type="button"
-                onClick={() => setEntryMode("SETTLEMENT")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  entryMode === "SETTLEMENT"
-                    ? "bg-white dark:bg-[#17171B] text-indigo-600 dark:text-indigo-400 shadow-2xs"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
-              >
-                HC Trip Settlement Sheet
-              </button>
-              <button
-                type="button"
-                onClick={() => setEntryMode("QUICK")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  entryMode === "QUICK"
-                    ? "bg-white dark:bg-[#17171B] text-indigo-600 dark:text-indigo-400 shadow-2xs"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
-              >
-                Quick On-Road Expense
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex rounded-xl bg-slate-100/90 dark:bg-[#101013] p-1 border border-slate-200/80 dark:border-[#303036] shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setEntryMode("SETTLEMENT")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                    entryMode === "SETTLEMENT"
+                      ? "bg-white dark:bg-[#17171B] text-indigo-600 dark:text-indigo-400 shadow-2xs border border-slate-200/60 dark:border-[#303036]"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  )}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  HC Trip Settlement Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryMode("QUICK")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                    entryMode === "QUICK"
+                      ? "bg-white dark:bg-[#17171B] text-indigo-600 dark:text-indigo-400 shadow-2xs border border-slate-200/60 dark:border-[#303036]"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  )}
+                >
+                  <Fuel className="w-3.5 h-3.5" />
+                  Quick On-Road Expense
+                </button>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {entryMode === "SETTLEMENT"
+                  ? "Reconcile Hire Challan advances, FASTag tolls, and LR-wise expenses."
+                  : "Log a single fuel, toll, maintenance, or border voucher quickly."}
+              </span>
             </div>
           )}
 
@@ -917,14 +1102,36 @@ export default function TripExpensePage() {
             )}
 
           {/* Card 1: Header & Trip Linkage */}
-          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-[#27272E] pb-3">
-              1. Trip, Vehicle & Party Header
-            </h4>
+          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                  1
+                </span>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    Trip, Vehicle &amp; Party Header
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {entryMode === "SETTLEMENT"
+                      ? "Choose a Hire Challan to automatically load linked LRs, Advances, FASTag tolls, and odometer reading."
+                      : "Specify date, vehicle, driver, and optional HC / LR reference."}
+                  </p>
+                </div>
+              </div>
+              {nextSeriesNumber && !editingItem && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036] text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300">
+                  <Lock className="w-3 h-3 text-slate-400" />
+                  Series Next: {nextSeriesNumber}
+                </span>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Expense Date *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Expense Date <span className="text-rose-500">*</span>
+                </label>
                 <Input
                   type="date"
                   required
@@ -934,24 +1141,32 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Trip Exp No (Auto)</label>
-                <Input
-                  value={editingItem ? editingItem.expense_number : nextSeriesNumber || "Auto-generated"}
-                  disabled
-                  readOnly
-                  tabIndex={-1}
-                  className="bg-slate-100 dark:bg-[#151620] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-[#27272E] font-mono cursor-not-allowed select-none"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">Auto-generated from Series Master</p>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Trip Exp No
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#101013] px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2B2E42]">
+                    <Lock className="w-2.5 h-2.5" /> Auto / Locked
+                  </span>
+                </div>
+                <div className="relative">
+                  <Input
+                    value={editingItem ? editingItem.expense_number : nextSeriesNumber || "Auto-generated"}
+                    disabled
+                    readOnly
+                    tabIndex={-1}
+                    className="pr-9 bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#27272E] font-mono font-bold cursor-not-allowed select-none"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                   HC No. {entryMode === "SETTLEMENT" ? "(Auto-loads Advances & LRs)" : "(Optional)"}
                 </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.hire_challan_id}
                   onChange={(val) => loadHcContext(String(val), editingItem?.id, true)}
                   options={[
@@ -966,11 +1181,12 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vehicle No *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Vehicle No <span className="text-rose-500">*</span>
+                </label>
                 <SearchableSelect
                   portal
                   allowCustom
-                  size="sm"
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
                   options={Array.from(new Set(vehicles.map((v) => v.vehicle_number))).map((vn) => ({
@@ -982,10 +1198,11 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vendor Account (Debit)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Vendor Account (Debit)
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.vendor_id}
                   onChange={(val) => setFormData({ ...formData, vendor_id: String(val) })}
                   options={[
@@ -997,10 +1214,11 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Driver (Credit)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Driver (Credit)
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.driver_id}
                   onChange={(val) => {
                     const dId = String(val);
@@ -1024,7 +1242,7 @@ export default function TripExpensePage() {
               {entryMode === "SETTLEMENT" ? (
                 <>
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">From Date</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">From Date</label>
                     <Input
                       type="date"
                       value={formData.from_date}
@@ -1032,7 +1250,7 @@ export default function TripExpensePage() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">To Date</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">To Date</label>
                     <Input
                       type="date"
                       value={formData.to_date}
@@ -1043,10 +1261,9 @@ export default function TripExpensePage() {
               ) : (
                 <>
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">LR No. (Optional)</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">LR No. (Optional)</label>
                     <SearchableSelect
                       portal
-                      size="sm"
                       value={formData.lr_id}
                       onChange={(val) => setFormData({ ...formData, lr_id: String(val) })}
                       options={lrSelectOptions}
@@ -1054,10 +1271,9 @@ export default function TripExpensePage() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Approval Status</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">Approval Status</label>
                     <SearchableSelect
                       portal
-                      size="sm"
                       value={formData.status}
                       onChange={(val) => setFormData({ ...formData, status: String(val) })}
                       options={[
@@ -1069,128 +1285,185 @@ export default function TripExpensePage() {
                 </>
               )}
             </div>
+
+            {hcContext && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200 dark:border-[#2B2E42] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                    <Truck className="w-3.5 h-3.5 text-indigo-500" />
+                    HC {hcContext.challan_number}
+                  </span>
+                  {(hcContext.from_location || hcContext.to_location) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-medium">
+                      <Route className="w-3 h-3" />
+                      {hcContext.from_location || "Origin"} → {hcContext.to_location || "Destination"}
+                    </span>
+                  )}
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Linked LRs: <strong className="font-mono text-slate-800 dark:text-slate-200">{hcContext.lrs.length}</strong>
+                  </span>
+                  {hcContext.last_odometer_km != null && (
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Last Odometer: <strong className="font-mono text-slate-800 dark:text-slate-200">{hcContext.last_odometer_km.toLocaleString()} km</strong>
+                    </span>
+                  )}
+                </div>
+                {hcContext.driver_id && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Driver Ledger:{" "}
+                    <strong className="font-mono text-slate-900 dark:text-white">
+                      {formatCurrency(hcContext.driver_ledger_balance)} {hcContext.driver_ledger_balance_type}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {entryMode === "SETTLEMENT" ? (
             <>
               {/* Card 2: Connected Trip Advances & FASTag Tolls */}
-              <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
+              <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-[#27272E] pb-3">
-                  <div className="flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-amber-600" />
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                      2. Linked Trip Advances & FASTag Tolls
-                    </h4>
-                    {hcContext && (hcContext.from_location || hcContext.to_location) && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                        <Route className="w-3 h-3" />
-                        {hcContext.from_location || "Origin"} → {hcContext.to_location || "Destination"}
-                      </span>
-                    )}
-                  </div>
-
-                  {hcContext && hcContext.driver_id && (
-                    <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036]">
-                      Driver Ledger: <strong>{formatCurrency(hcContext.driver_ledger_balance)} {hcContext.driver_ledger_balance_type}</strong>
+                  <div className="flex items-start gap-2.5">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                      2
                     </span>
-                  )}
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>Linked Trip Advances &amp; FASTag Tolls</span>
+                        <Wallet className="w-4 h-4 text-amber-500" />
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Select advance vouchers to offset against this trip sheet and verify FASTag plaza tolls.
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   {/* Advances Table */}
-                  <div className="lg:col-span-2 border border-slate-200 dark:border-[#303036] rounded-xl overflow-hidden">
-                    <div className="px-3.5 py-2 bg-amber-50/80 dark:bg-amber-950/30 border-b border-slate-200 dark:border-[#303036] flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-800 dark:text-slate-200">TRIP ADVANCE VOUCHERS</span>
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={autoSettleAdvances}
-                          onChange={(e) => setAutoSettleAdvances(e.target.checked)}
-                          className="rounded border-slate-300 text-indigo-600"
-                        />
-                        Auto-settle selected advances on save
-                      </label>
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="bg-slate-50 dark:bg-[#101013] text-[10px] uppercase text-slate-500 border-b border-slate-200 dark:border-[#303036]">
-                            <th className="p-2 text-center w-8">Use</th>
-                            <th className="p-2 text-left">Voucher No.</th>
-                            <th className="p-2 text-left">Date</th>
-                            <th className="p-2 text-left">Mode / Type</th>
-                            <th className="p-2 text-right">Amount</th>
-                            <th className="p-2 text-right">Due</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {hcContext && hcContext.advances.length > 0 ? (
-                            hcContext.advances.map((adv) => {
-                              const checked = selectedAdvanceIds.includes(adv.id);
-                              return (
-                                <tr key={adv.id} className="border-b border-slate-100 dark:border-[#27272E]">
-                                  <td className="p-2 text-center">
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) =>
-                                        setSelectedAdvanceIds((prev) =>
-                                          e.target.checked ? [...prev, adv.id] : prev.filter((id) => id !== adv.id)
-                                        )
-                                      }
-                                    />
-                                  </td>
-                                  <td className="p-2 font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                                    {adv.advance_number}
-                                  </td>
-                                  <td className="p-2">{formatDate(adv.advance_date)}</td>
-                                  <td className="p-2 text-[11px] text-slate-600 dark:text-slate-400">
-                                    {adv.payment_type.replaceAll("_", " ")} · {adv.payment_mode}
-                                  </td>
-                                  <td className="p-2 text-right font-mono font-semibold">
-                                    {formatCurrency(adv.advance_amount)}
-                                  </td>
-                                  <td className="p-2 text-right font-mono text-amber-600">
-                                    {formatCurrency(adv.balance_due)}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          ) : (
-                            <tr>
-                              <td colSpan={6} className="p-4 text-center text-slate-500">
-                                {formData.hire_challan_id
-                                  ? "No Trip Advances found for this Hire Challan."
-                                  : "Select an HC No. above to automatically fetch Trip Advances."}
-                              </td>
-                            </tr>
+                  <div className="lg:col-span-2 border border-slate-200 dark:border-[#303036] rounded-xl overflow-hidden flex flex-col justify-between">
+                    <div>
+                      <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-[#101013] border-b border-slate-200 dark:border-[#303036] flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-800 dark:text-slate-200 tracking-tight">
+                            TRIP ADVANCE VOUCHERS
+                          </span>
+                          {hcContext && hcContext.advances.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allIds = hcContext.advances.map((a) => a.id);
+                                setSelectedAdvanceIds((prev) => (prev.length === allIds.length ? [] : allIds));
+                              }}
+                              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                            >
+                              {selectedAdvanceIds.length === hcContext.advances.length ? "Clear All" : "Select All"}
+                            </button>
                           )}
-                        </tbody>
-                        <tfoot>
-                          <tr className="bg-slate-50 dark:bg-[#101013] font-bold">
-                            <td colSpan={4} className="p-2 text-left">TOTAL ADVANCES SELECTED</td>
-                            <td colSpan={2} className="p-2 text-right font-mono">{formatCurrency(calc.advTotal)}</td>
-                          </tr>
-                        </tfoot>
-                      </table>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={autoSettleAdvances}
+                            onChange={(e) => setAutoSettleAdvances(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 accent-indigo-600"
+                          />
+                          Auto-settle selected advances on save
+                        </label>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-50/70 dark:bg-[#13141A] text-[10px] uppercase text-slate-500 border-b border-slate-200 dark:border-[#303036]">
+                              <th className="p-2.5 text-center w-10">Use</th>
+                              <th className="p-2.5 text-left">Voucher No.</th>
+                              <th className="p-2.5 text-left">Date</th>
+                              <th className="p-2.5 text-left">Mode / Type</th>
+                              <th className="p-2.5 text-right">Amount</th>
+                              <th className="p-2.5 text-right">Due</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-[#27272E]">
+                            {hcContext && hcContext.advances.length > 0 ? (
+                              hcContext.advances.map((adv) => {
+                                const checked = selectedAdvanceIds.includes(adv.id);
+                                const toggleRow = () =>
+                                  setSelectedAdvanceIds((prev) =>
+                                    checked ? prev.filter((id) => id !== adv.id) : [...prev, adv.id]
+                                  );
+                                return (
+                                  <tr
+                                    key={adv.id}
+                                    onClick={toggleRow}
+                                    className={cn(
+                                      "transition-colors cursor-pointer",
+                                      checked
+                                        ? "bg-indigo-50/50 dark:bg-indigo-950/25"
+                                        : "hover:bg-slate-50/70 dark:hover:bg-[#1C1D24]"
+                                    )}
+                                  >
+                                    <td className="p-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={toggleRow}
+                                        className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 accent-indigo-600 cursor-pointer"
+                                      />
+                                    </td>
+                                    <td className="p-2.5 font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                                      {adv.advance_number}
+                                    </td>
+                                    <td className="p-2.5">{formatDate(adv.advance_date)}</td>
+                                    <td className="p-2.5 text-[11px] text-slate-600 dark:text-slate-400">
+                                      {adv.payment_type.replaceAll("_", " ")} · {adv.payment_mode}
+                                    </td>
+                                    <td className="p-2.5 text-right font-mono font-semibold">
+                                      {formatCurrency(adv.advance_amount)}
+                                    </td>
+                                    <td className="p-2.5 text-right font-mono text-amber-600 dark:text-amber-400">
+                                      {formatCurrency(adv.balance_due)}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            ) : (
+                              <tr>
+                                <td colSpan={6} className="p-6 text-center text-slate-500">
+                                  {formData.hire_challan_id
+                                    ? "No Trip Advances found for this Hire Challan."
+                                    : "Select an HC No. above to automatically fetch Trip Advances."}
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                    <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-[#101013] border-t border-slate-200 dark:border-[#303036] flex items-center justify-between text-xs font-bold">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        TOTAL ADVANCES SELECTED ({selectedAdvanceIds.length})
+                      </span>
+                      <span className="font-mono text-slate-900 dark:text-white">{formatCurrency(calc.advTotal)}</span>
                     </div>
                   </div>
 
                   {/* FASTag Summary Box */}
-                  <div className="border border-slate-200 dark:border-[#303036] rounded-xl p-3.5 bg-slate-50/70 dark:bg-[#101013] space-y-3">
+                  <div className="border border-slate-200 dark:border-[#303036] rounded-xl p-4 bg-slate-50/70 dark:bg-[#101013] space-y-3.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
-                        <CreditCard className="w-3.5 h-3.5 text-blue-600" />
+                        <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                         FASTag Tolls
                       </div>
                       {hcContext?.fastag_trips && hcContext.fastag_trips.length > 0 && (
-                        <span className="text-[11px] font-mono text-blue-600 font-semibold">
-                          {hcContext.fastag_trips.reduce((s, t) => s + t.toll_count, 0)} plazas crossed
+                        <span className="text-[11px] font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded-md font-semibold">
+                          {hcContext.fastag_trips.reduce((s, t) => s + t.toll_count, 0)} plazas
                         </span>
                       )}
                     </div>
                     <div>
-                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block mb-1">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                         FASTag Toll Amount (₹)
                       </label>
                       <Input
@@ -1199,26 +1472,25 @@ export default function TripExpensePage() {
                         min="0"
                         value={formData.fastag_amount}
                         onChange={(e) => setFormData({ ...formData, fastag_amount: e.target.value })}
-                        className="h-9 font-mono font-semibold text-right"
+                        className="font-mono font-semibold text-right"
                       />
                     </div>
                     {hcContext?.fastag_trips && hcContext.fastag_trips.length > 0 && (
-                      <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-400 max-h-24 overflow-y-auto">
+                      <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400 max-h-24 overflow-y-auto pt-1">
                         {hcContext.fastag_trips.map((ft) => (
-                          <div key={ft.id} className="flex justify-between border-t border-slate-200/70 dark:border-[#27272E] pt-1">
+                          <div key={ft.id} className="flex justify-between border-t border-slate-200/70 dark:border-[#27272E] pt-1.5">
                             <span className="truncate">{ft.trip_number}: {ft.origin_name} → {ft.destination_name}</span>
-                            <span className="font-mono shrink-0 ml-2">{ft.toll_count} tolls</span>
+                            <span className="font-mono shrink-0 ml-2 font-semibold">{ft.toll_count} tolls</span>
                           </div>
                         ))}
                       </div>
                     )}
                     <div>
-                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 block mb-1">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                         Approval Status
                       </label>
                       <SearchableSelect
                         portal
-                        size="sm"
                         value={formData.status}
                         onChange={(val) => setFormData({ ...formData, status: String(val) })}
                         options={[
@@ -1232,231 +1504,365 @@ export default function TripExpensePage() {
               </div>
 
               {/* Card 3: Expense & KM Grid */}
-              <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#27272E] pb-3">
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">3. GR/LR Expense & Odometer Details</h4>
-                  <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036]">
-                    Total KMs: <strong>{calc.totalKm} km</strong>
-                  </span>
+              <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                      3
+                    </span>
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                        GR/LR Expense &amp; Odometer Details
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Itemize trip expenses per GR/LR and log start/end odometer readings.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-mono">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036]">
+                      Lines: <strong>{lines.length}</strong>
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036]">
+                      Total KMs: <strong>{calc.totalKm} km</strong>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse min-w-[880px]">
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#303036]">
+                  <table className="w-full text-xs border-collapse min-w-[980px]">
                     <thead>
-                      <tr className="bg-slate-50 dark:bg-[#101013] text-[10px] uppercase text-slate-500 border-b border-slate-200 dark:border-[#303036]">
-                        <th className="p-2 text-left w-[17%]">GR/LR No</th>
-                        <th className="p-2 text-left w-[16%]">Category</th>
-                        <th className="p-2 text-left w-[18%]">Particulars</th>
-                        <th className="p-2 text-right w-[12%]">Amt Release (₹)</th>
-                        <th className="p-2 text-right w-[10%]">Opening KM</th>
-                        <th className="p-2 text-right w-[10%]">Closing KM</th>
-                        <th className="p-2 text-left w-[13%]">Remarks</th>
-                        <th className="p-2 w-[4%]"></th>
+                      <tr className="bg-slate-50 dark:bg-[#101013] text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-[#303036]">
+                        <th className="p-2.5 text-left w-[17%]">GR/LR No</th>
+                        <th className="p-2.5 text-left w-[16%]">Category</th>
+                        <th className="p-2.5 text-left w-[17%]">Particulars</th>
+                        <th className="p-2.5 text-right w-[12%]">Amt Release (₹)</th>
+                        <th className="p-2.5 text-right w-[9%]">Open KM</th>
+                        <th className="p-2.5 text-right w-[9%]">Close KM</th>
+                        <th className="p-2.5 text-right w-[7%]">Net KM</th>
+                        <th className="p-2.5 text-left w-[8%]">Remarks</th>
+                        <th className="p-2.5 w-[5%]"></th>
                       </tr>
                     </thead>
-                    <tbody>
-                      {lines.map((row, idx) => (
-                        <tr key={idx} className="border-b border-slate-100 dark:border-[#27272E]">
-                          <td className="p-1.5">
-                            <SearchableSelect
-                              portal
-                              size="sm"
-                              value={row.lr_id}
-                              onChange={(val) => {
-                                const idStr = String(val);
-                                const found =
-                                  hcContext?.lrs.find((l) => String(l.id) === idStr) ||
-                                  lrs.find((l) => String(l.id) === idStr);
-                                setLines((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx ? { ...r, lr_id: idStr, lr_number: found?.lr_number || "" } : r
+                    <tbody className="divide-y divide-slate-100 dark:divide-[#27272E] bg-white dark:bg-[#17171B]">
+                      {lines.map((row, idx) => {
+                        const openVal = parseInt(row.opening_km, 10);
+                        const closeVal = parseInt(row.closing_km, 10);
+                        const hasBothKms = !isNaN(openVal) && !isNaN(closeVal);
+                        const kmInvalid = hasBothKms && closeVal < openVal;
+                        const rowKm = hasBothKms && !kmInvalid ? closeVal - openVal : null;
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50/70 dark:hover:bg-[#1D1D24] transition-colors">
+                            <td className="p-2">
+                              <SearchableSelect
+                                portal
+                                size="sm"
+                                value={row.lr_id}
+                                onChange={(val) => {
+                                  const idStr = String(val);
+                                  const found =
+                                    hcContext?.lrs.find((l) => String(l.id) === idStr) ||
+                                    lrs.find((l) => String(l.id) === idStr);
+                                  setLines((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, lr_id: idStr, lr_number: found?.lr_number || "" } : r
+                                    )
+                                  );
+                                }}
+                                options={lrSelectOptions}
+                                placeholder="GR/LR..."
+                              />
+                            </td>
+                            <td className="p-2">
+                              <SearchableSelect
+                                portal
+                                size="sm"
+                                value={row.expense_category}
+                                onChange={(val) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, expense_category: String(val) } : r))
                                   )
-                                );
-                              }}
-                              options={lrSelectOptions}
-                              placeholder="GR/LR..."
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <SearchableSelect
-                              portal
-                              size="sm"
-                              value={row.expense_category}
-                              onChange={(val) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, expense_category: String(val) } : r))
-                                )
-                              }
-                              options={EXPENSE_CATEGORIES}
-                              placeholder="Category..."
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              placeholder="Diesel, Fooding, etc."
-                              value={row.particulars}
-                              onChange={(e) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, particulars: e.target.value } : r))
-                                )
-                              }
-                              className="h-9 text-xs"
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              placeholder="0.00"
-                              value={row.amount_release}
-                              onChange={(e) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, amount_release: e.target.value } : r))
-                                )
-                              }
-                              className="h-9 text-xs text-right font-mono font-semibold"
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              type="number"
-                              min="0"
-                              placeholder="Start"
-                              value={row.opening_km}
-                              onChange={(e) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, opening_km: e.target.value } : r))
-                                )
-                              }
-                              className="h-9 text-xs text-right font-mono"
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              type="number"
-                              min="0"
-                              placeholder="End"
-                              value={row.closing_km}
-                              onChange={(e) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, closing_km: e.target.value } : r))
-                                )
-                              }
-                              className="h-9 text-xs text-right font-mono"
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              placeholder="Notes..."
-                              value={row.remarks}
-                              onChange={(e) =>
-                                setLines((prev) =>
-                                  prev.map((r, i) => (i === idx ? { ...r, remarks: e.target.value } : r))
-                                )
-                              }
-                              className="h-9 text-xs"
-                            />
-                          </td>
-                          <td className="p-1.5 text-center">
-                            {lines.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                                className="p-1 text-slate-400 hover:text-rose-600"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                                }
+                                options={EXPENSE_CATEGORIES}
+                                placeholder="Category..."
+                              />
+                            </td>
+                            <td className="p-2">
+                              <Input
+                                placeholder="Diesel, Fooding, etc."
+                                value={row.particulars}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, particulars: e.target.value } : r))
+                                  )
+                                }
+                                className="h-9 text-xs"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                placeholder="0.00"
+                                value={row.amount_release}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, amount_release: e.target.value } : r))
+                                  )
+                                }
+                                className="h-9 text-xs text-right font-mono font-semibold"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <Input
+                                type="number"
+                                min="0"
+                                placeholder="Start"
+                                value={row.opening_km}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, opening_km: e.target.value } : r))
+                                  )
+                                }
+                                className="h-9 text-xs text-right font-mono"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <Input
+                                type="number"
+                                min="0"
+                                placeholder="End"
+                                value={row.closing_km}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, closing_km: e.target.value } : r))
+                                  )
+                                }
+                                className={cn(
+                                  "h-9 text-xs text-right font-mono",
+                                  kmInvalid && "border-rose-400 focus-visible:border-rose-500"
+                                )}
+                              />
+                            </td>
+                            <td className="p-2 text-right font-mono">
+                              {kmInvalid ? (
+                                <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                                  Invalid
+                                </span>
+                              ) : rowKm != null ? (
+                                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                  {rowKm} km
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="p-2">
+                              <Input
+                                placeholder="Notes..."
+                                value={row.remarks}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, remarks: e.target.value } : r))
+                                  )
+                                }
+                                className="h-9 text-xs"
+                              />
+                            </td>
+                            <td className="p-2 text-center">
+                              <div className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLines((prev) => {
+                                      const copy = {
+                                        ...row,
+                                        opening_km: row.closing_km || row.opening_km,
+                                        closing_km: "",
+                                      };
+                                      const next = [...prev];
+                                      next.splice(idx + 1, 0, copy);
+                                      return next;
+                                    })
+                                  }
+                                  className="p-1 text-slate-400 hover:text-indigo-600 rounded cursor-pointer"
+                                  title="Duplicate row"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                {lines.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                                    className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
+                                    title="Remove row"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      setLines((prev) => [
-                        ...prev,
-                        {
-                          ...EMPTY_LINE,
-                          lr_id: prev[0]?.lr_id || "",
-                          lr_number: prev[0]?.lr_number || "",
-                          expense_category: "DRIVER_ALLOWANCE",
-                        },
-                      ])
+                      setLines((prev) => {
+                        const last = prev[prev.length - 1];
+                        return [
+                          ...prev,
+                          {
+                            ...EMPTY_LINE,
+                            lr_id: last?.lr_id || prev[0]?.lr_id || "",
+                            lr_number: last?.lr_number || prev[0]?.lr_number || "",
+                            opening_km: last?.closing_km || "",
+                            expense_category: "DRIVER_ALLOWANCE",
+                          },
+                        ];
+                      })
                     }
                   >
                     <Plus className="w-3.5 h-3.5 mr-1" /> Add Expense Row
                   </Button>
-                  <div className="flex-1 max-w-md">
+                  <div className="flex-1 max-w-xl">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                      Overall Trip Settlement Remarks
+                    </label>
                     <Input
-                      placeholder="Overall trip settlement remarks..."
+                      placeholder="Route summary, driver settlement notes, or audit remarks..."
                       value={formData.remarks}
                       onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
-                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Card 4: Live Settlement Reconciliation */}
-              <div className="bg-slate-50 dark:bg-[#101013] rounded-2xl border border-slate-200 dark:border-[#303036] p-4 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Total Advances</div>
-                  <div className="text-sm font-mono font-bold mt-0.5">{formatCurrency(calc.advTotal)}</div>
+              <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                      4
+                    </span>
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>Live Settlement Reconciliation</span>
+                        <Calculator className="w-4 h-4 text-indigo-500" />
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Driver Balance = Driver Trip Expenses − Selected Advances. FASTag tolls are summed into Total Trip Expense.
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Driver Trip Exp</div>
-                  <div className="text-sm font-mono font-bold mt-0.5">{formatCurrency(calc.driverExpTotal)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">FASTag Tolls</div>
-                  <div className="text-sm font-mono font-bold text-blue-600 mt-0.5">{formatCurrency(calc.fastagTotal)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Total Trip Expense</div>
-                  <div className="text-sm font-mono font-bold text-indigo-600 mt-0.5">{formatCurrency(calc.grandTotal)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
-                    <Calculator className="w-3 h-3" /> Net Driver Balance
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Total Advances</div>
+                    <div className="text-base font-mono font-bold text-slate-900 dark:text-white mt-1">
+                      {formatCurrency(calc.advTotal)}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Driver Trip Exp</div>
+                    <div className="text-base font-mono font-bold text-slate-900 dark:text-white mt-1">
+                      {formatCurrency(calc.driverExpTotal)}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">FASTag Tolls</div>
+                    <div className="text-base font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
+                      {formatCurrency(calc.fastagTotal)}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60">
+                    <div className="text-[10px] font-bold uppercase text-indigo-700 dark:text-indigo-300">
+                      Total Trip Expense
+                    </div>
+                    <div className="text-base font-mono font-bold text-indigo-700 dark:text-indigo-300 mt-1">
+                      {formatCurrency(calc.grandTotal)}
+                    </div>
                   </div>
                   <div
-                    className={`text-sm font-mono font-bold mt-0.5 ${
+                    className={cn(
+                      "p-3.5 rounded-xl border",
                       calc.netBalance > 0
-                        ? "text-emerald-600"
+                        ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/60"
                         : calc.netBalance < 0
-                        ? "text-amber-600"
-                        : "text-slate-600"
-                    }`}
+                        ? "bg-amber-50/70 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/60"
+                        : "bg-slate-50 dark:bg-[#101013] border-slate-200/80 dark:border-[#2B2E42]"
+                    )}
                   >
-                    {calc.netBalance > 0
-                      ? `Payable ${formatCurrency(calc.netBalance)}`
-                      : calc.netBalance < 0
-                      ? `Recoverable ${formatCurrency(Math.abs(calc.netBalance))}`
-                      : "₹0.00 (Settled)"}
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Net Driver Balance</div>
+                    <div
+                      className={cn(
+                        "text-sm font-mono font-bold mt-1",
+                        calc.netBalance > 0
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : calc.netBalance < 0
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-slate-700 dark:text-slate-300"
+                      )}
+                    >
+                      {calc.netBalance > 0
+                        ? `Payable ${formatCurrency(calc.netBalance)}`
+                        : calc.netBalance < 0
+                        ? `Recoverable ${formatCurrency(Math.abs(calc.netBalance))}`
+                        : "₹0.00 (Settled)"}
+                    </div>
                   </div>
                 </div>
+
+                {calc.grandTotal > 0 && (
+                  <div className="text-xs text-slate-600 dark:text-slate-400">
+                    Total Expense in Words:{" "}
+                    <strong className="text-slate-900 dark:text-slate-200">{numberToIndianWords(calc.grandTotal)}</strong>
+                  </div>
+                )}
               </div>
             </>
           ) : (
             /* Quick On-Road Expense Form */
-            <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-[#27272E] pb-3">
-                2. Expense Voucher Details
-              </h4>
+            <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <div>
+                    <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                      Expense Voucher Details
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Enter category, amount, payment mode, and supporting receipt or odometer metrics.
+                    </p>
+                  </div>
+                </div>
+                {formData.expense_category === "DIESEL" &&
+                  (parseFloat(formData.amount) || 0) > 0 &&
+                  (parseFloat(formData.fuel_liters) || 0) > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                      Avg Rate: {formatCurrency((parseFloat(formData.amount) || 0) / (parseFloat(formData.fuel_liters) || 1))} / L
+                    </span>
+                  )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Category *</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Category <span className="text-rose-500">*</span>
+                  </label>
                   <SearchableSelect
                     portal
-                    size="sm"
                     value={formData.expense_category}
                     onChange={(val) => setFormData({ ...formData, expense_category: String(val) })}
                     options={EXPENSE_CATEGORIES}
@@ -1464,7 +1870,9 @@ export default function TripExpensePage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Amount (₹) *</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Amount (₹) <span className="text-rose-500">*</span>
+                  </label>
                   <Input
                     required
                     type="number"
@@ -1473,20 +1881,24 @@ export default function TripExpensePage() {
                     placeholder="0.00"
                     value={formData.amount}
                     onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
+                    className="font-mono font-semibold"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Payment Mode</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Payment Mode
+                  </label>
                   <SearchableSelect
                     portal
-                    size="sm"
                     value={formData.payment_mode}
                     onChange={(val) => setFormData({ ...formData, payment_mode: String(val) })}
                     options={PAYMENT_MODES}
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Receipt / Bill #</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Receipt / Bill #
+                  </label>
                   <Input
                     placeholder="Enter receipt / bill number"
                     value={formData.receipt_number}
@@ -1494,29 +1906,37 @@ export default function TripExpensePage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Odometer (KM)</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Odometer (KM)
+                  </label>
                   <Input
                     type="number"
                     placeholder="Odometer reading"
                     value={formData.odometer_km}
                     onChange={(e) => setFormData({ ...formData, odometer_km: e.target.value })}
+                    className="font-mono"
                   />
                 </div>
                 {formData.expense_category === "DIESEL" && (
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Fuel Liters</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                      Fuel Liters
+                    </label>
                     <Input
                       type="number"
                       step="0.01"
                       placeholder="Liters"
                       value={formData.fuel_liters}
                       onChange={(e) => setFormData({ ...formData, fuel_liters: e.target.value })}
+                      className="font-mono"
                     />
                   </div>
                 )}
                 {formData.expense_category === "TOLL" && (
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Toll Plaza Name</label>
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                      Toll Plaza Name
+                    </label>
                     <Input
                       placeholder="Toll plaza name"
                       value={formData.plaza_name}
@@ -1525,7 +1945,9 @@ export default function TripExpensePage() {
                   </div>
                 )}
                 <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Remarks</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Remarks
+                  </label>
                   <Input
                     placeholder="Route, fuel station, or audit notes..."
                     value={formData.remarks}
@@ -1535,21 +1957,6 @@ export default function TripExpensePage() {
               </div>
             </div>
           )}
-
-          <FormActionBar
-            submitForm="trip-expense-form"
-            onCancel={() => {
-              setIsFormOpen(false);
-              resetForm();
-            }}
-            submitLabel={editingItem ? "Update & Print Sheet" : "Save Trip Expense"}
-            isSubmitting={isSaving}
-            summary={
-              <div className="text-xs text-slate-600 dark:text-slate-400">
-                Total Trip Expense: <strong className="font-mono text-slate-900 dark:text-white">{formatCurrency(calc.grandTotal)}</strong>
-              </div>
-            }
-          />
         </form>
       </EntityDrawer>
 

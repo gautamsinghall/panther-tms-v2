@@ -33,6 +33,15 @@ export function TripExpenseViewModal({
   }, []);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
     if (!isOpen || !expense) return;
     let active = true;
     Promise.all([
@@ -103,16 +112,23 @@ export function TripExpenseViewModal({
   const netSet = Number(expense.net_settlement_amount || 0);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-[#303036] bg-slate-50 dark:bg-[#101013]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-[#303036] bg-slate-50 dark:bg-[#12131A]">
           <div className="flex items-center gap-2.5">
-            <Receipt className="w-5 h-5 text-indigo-600" />
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+              <Receipt className="w-4 h-4" />
+            </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {expense.is_settlement ? "Trip Expense Settlement Sheet" : "Trip Expense Voucher"} · {expense.expense_number}
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Vehicle {expense.vehicle_number} {expense.hc_number ? `· HC ${expense.hc_number}` : ""}
               </p>
             </div>
@@ -129,7 +145,8 @@ export function TripExpenseViewModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+              aria-label="Close modal"
+              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-[#26262D] cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>

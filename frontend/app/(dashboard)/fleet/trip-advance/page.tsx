@@ -4,16 +4,22 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Plus,
   CheckCircle,
+  CheckCircle2,
   RefreshCw,
   Eye,
   Pencil,
   Ban,
   FileSpreadsheet,
+  FileText,
   Trash2,
   Scale,
   Landmark,
   Wallet,
   Banknote,
+  Lock,
+  Route,
+  Clock,
+  Truck,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { PageHeader } from "@/components/ui/page-header";
@@ -32,11 +38,12 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TripAdvanceViewModal } from "@/components/modals/trip-advance-view-modal";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import {
   TripAdvanceRecord,
   TripContextByHC,
   TripContextByLR,
+  numberToIndianWords,
 } from "@/types/fleet-trip";
 
 interface DrCrRow {
@@ -99,6 +106,7 @@ export default function TripAdvancePage() {
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
   const [nextSeriesNumber, setNextSeriesNumber] = useState<string>("");
+  const [linkedHcContext, setLinkedHcContext] = useState<TripContextByHC | null>(null);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -211,6 +219,7 @@ export default function TripAdvancePage() {
   const resetForm = () => {
     const crAcc = resolveCreditAccountForTx("BANK_PAYMENT", defaultBankAccId, "");
     setEditingItem(null);
+    setLinkedHcContext(null);
     setFormData({
       advance_date: new Date().toISOString().split("T")[0],
       transaction_type: "BANK_PAYMENT",
@@ -251,6 +260,12 @@ export default function TripAdvancePage() {
 
   const openEditForm = (adv: TripAdvanceRecord) => {
     setEditingItem(adv);
+    setLinkedHcContext(null);
+    if (adv.hire_challan_id) {
+      apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${adv.hire_challan_id}`)
+        .then((ctx) => setLinkedHcContext(ctx))
+        .catch(() => {});
+    }
     setFormData({
       advance_date: adv.advance_date,
       transaction_type: adv.transaction_type || "BANK_PAYMENT",
@@ -337,9 +352,13 @@ export default function TripAdvancePage() {
 
   const handleSelectHC = async (hcIdStr: string, preserveLrId?: string) => {
     setFormData((prev) => ({ ...prev, hire_challan_id: hcIdStr }));
-    if (!hcIdStr) return;
+    if (!hcIdStr) {
+      setLinkedHcContext(null);
+      return;
+    }
     try {
       const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${hcIdStr}`);
+      setLinkedHcContext(ctx);
       const suggestedDrAcc = ctx.driver_account_id
         ? String(ctx.driver_account_id)
         : ctx.vendor_account_id
@@ -409,6 +428,19 @@ export default function TripAdvancePage() {
         }
       }
       return next;
+    });
+  };
+
+  const applyQuickAdvanceAmount = (val: number, mode: "set" | "add" = "set") => {
+    setLines((prev) => {
+      const currentDr = parseFloat(prev[0]?.amount || "0") || 0;
+      const nextVal = mode === "add" ? currentDr + val : val;
+      const formatted = nextVal > 0 ? String(Number(nextVal.toFixed(2))) : "";
+      return prev.map((row, idx) => {
+        if (idx === 0) return { ...row, amount: formatted };
+        if (idx === 1 && prev.length === 2) return { ...row, amount: formatted };
+        return row;
+      });
     });
   };
 
@@ -667,17 +699,32 @@ export default function TripAdvancePage() {
     {
       key: "transaction_type",
       header: "Trans & Mode",
-      cell: (row) => (
-        <div className="text-xs">
-          <div className="font-semibold text-slate-800 dark:text-slate-200">
-            {(row.transaction_type || "BANK_PAYMENT").replaceAll("_", " ")}
+      cell: (row) => {
+        const txLabel =
+          row.transaction_type === "CASH_PAYMENT"
+            ? "Cash Payment"
+            : row.transaction_type === "STAFF_PAYMENT"
+            ? "Staff Imprest"
+            : "Bank Payment";
+        const TxIcon =
+          row.transaction_type === "CASH_PAYMENT"
+            ? Banknote
+            : row.transaction_type === "STAFF_PAYMENT"
+            ? Wallet
+            : Landmark;
+        return (
+          <div className="text-xs">
+            <div className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+              <TxIcon className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              <span>{txLabel}</span>
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+              {(row.payment_type || "TRIP_ADVANCE").replaceAll("_", " ")}
+              {row.instrument_number ? ` · ${row.instrument_number}` : ""}
+            </div>
           </div>
-          <div className="text-[11px] text-slate-500 font-mono">
-            {(row.payment_type || "TRIP_ADVANCE").replaceAll("_", " ")}
-            {row.instrument_number ? ` · ${row.instrument_number}` : ""}
-          </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       key: "advance_amount",
@@ -786,13 +833,29 @@ export default function TripAdvancePage() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <KpiCard title="Total Advances Disbursed" value={formatCurrency(totalDisbursed)} subtext={`${activeRows.length} active vouchers`} />
-        <KpiCard title="Settled via Trip Sheets" value={formatCurrency(totalSettled)} subtext="Adjusted against trip expenses" />
-        <KpiCard title="Open / Recoverable Due" value={formatCurrency(totalOutstanding)} subtext="Pending driver settlement" />
+        <KpiCard
+          title="Total Advances Disbursed"
+          value={formatCurrency(totalDisbursed)}
+          subtext={`${activeRows.length} active vouchers`}
+          icon={<Wallet className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+        />
+        <KpiCard
+          title="Settled via Trip Sheets"
+          value={formatCurrency(totalSettled)}
+          subtext="Adjusted against trip expenses"
+          icon={<CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+        />
+        <KpiCard
+          title="Open / Recoverable Due"
+          value={formatCurrency(totalOutstanding)}
+          subtext="Pending driver settlement"
+          icon={<Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+        />
         <KpiCard
           title="Open Vouchers"
           value={`${activeRows.filter((a) => a.status !== "SETTLED").length}`}
           subtext="Awaiting trip expense settlement"
+          icon={<FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
         />
       </div>
 
@@ -824,21 +887,27 @@ export default function TripAdvancePage() {
         ]}
         extraControls={
           <div className="flex items-center gap-2">
-            <Input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="h-9 w-36 text-xs"
-              title="From Date"
-            />
-            <span className="text-xs text-slate-400">to</span>
-            <Input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="h-9 w-36 text-xs"
-              title="To Date"
-            />
+            <div className="w-36">
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-9 text-xs"
+                title="From Date"
+                aria-label="From Date"
+              />
+            </div>
+            <span className="text-xs text-slate-400 font-medium">to</span>
+            <div className="w-36">
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-9 text-xs"
+                title="To Date"
+                aria-label="To Date"
+              />
+            </div>
           </div>
         }
         onClear={() => {
@@ -859,6 +928,33 @@ export default function TripAdvancePage() {
         searchable={false}
         enableColumnToggle
         tableId="fleet-trip-advances"
+        emptyMessage={
+          searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate
+            ? "No matching Trip Advance vouchers"
+            : "No Trip Advance vouchers yet"
+        }
+        emptySubtext={
+          searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate
+            ? "Try broadening your search terms or clearing active date and status filters."
+            : "Disburse advances against Hire Challans or LRs via Bank, Cash, or Staff Imprest."
+        }
+        emptyAction={
+          searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate
+            ? {
+                label: "Reset Filters",
+                onClick: () => {
+                  setSearchQuery("");
+                  setTxFilter("ALL");
+                  setStatusFilter("ALL");
+                  setFromDate("");
+                  setToDate("");
+                },
+              }
+            : {
+                label: "New Trip Advance",
+                onClick: openCreateForm,
+              }
+        }
       />
 
       {/* Create / Edit Trip Advance Voucher Workspace */}
@@ -871,39 +967,124 @@ export default function TripAdvancePage() {
         title={editingItem ? `Edit Trip Advance · ${editingItem.advance_number}` : "New Trip Advance Voucher (TADV)"}
         description="Link Hire Challan / LR, select payment source, and post balanced Dr/Cr ledger entries."
         badge={editingItem ? editingItem.status : nextSeriesNumber || "AUTO"}
-      >
-        <form id="trip-advance-form" onSubmit={handleSubmit} className="space-y-5">
-          {/* Card 1: Voucher Header & Mode */}
-          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">1. Voucher Details & Payment Source</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {TRANSACTION_TYPE_OPTIONS.map((opt) => {
-                  const active = formData.transaction_type === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => handleTransactionTypeChange(opt.value)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                        active
-                          ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
-                          : "bg-slate-50 dark:bg-[#101013] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#303036] hover:bg-slate-100"
-                      }`}
-                    >
-                      {opt.value === "BANK_PAYMENT" && <Landmark className="w-3.5 h-3.5" />}
-                      {opt.value === "CASH_PAYMENT" && <Banknote className="w-3.5 h-3.5" />}
-                      {opt.value === "STAFF_PAYMENT" && <Wallet className="w-3.5 h-3.5" />}
-                      {opt.label}
-                    </button>
-                  );
-                })}
+        contextLabel={editingItem ? "Edit Voucher" : "Trip Advance Voucher"}
+        icon={<Wallet className="w-4 h-4" />}
+        width="full"
+        footer={
+          <FormActionBar
+            submitForm="trip-advance-form"
+            onCancel={() => {
+              setIsFormOpen(false);
+              resetForm();
+            }}
+            submitLabel={editingItem ? "Update & Print Voucher" : "Generate Advance Voucher"}
+            isSubmitting={isSaving}
+            submitDisabled={!isBalanced}
+            summary={
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                <span>
+                  Voucher Total:{" "}
+                  <strong className="font-mono text-sm text-slate-900 dark:text-white">
+                    {formatCurrency(drTotal)}
+                  </strong>
+                </span>
+                {drTotal > 0 && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    ({numberToIndianWords(drTotal)})
+                  </span>
+                )}
+                {!isBalanced && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
+                    Balance Dr &amp; Cr to save
+                  </span>
+                )}
               </div>
+            }
+          />
+        }
+      >
+        <form id="trip-advance-form" onSubmit={handleSubmit} className="space-y-6">
+          {/* Card 1: Voucher Header & Payment Source */}
+          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-[#27272E] pb-3">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                  1
+                </span>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    Payment Source &amp; Voucher Details
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Select how funds are disbursed and verify the auto-allocated voucher sequence.
+                  </p>
+                </div>
+              </div>
+              {nextSeriesNumber && !editingItem && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036] text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300">
+                  <Lock className="w-3 h-3 text-slate-400" />
+                  Series Next: {nextSeriesNumber}
+                </span>
+              )}
+            </div>
+
+            {/* Payment Source Selector Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {TRANSACTION_TYPE_OPTIONS.map((opt) => {
+                const active = formData.transaction_type === opt.value;
+                const hint =
+                  opt.value === "BANK_PAYMENT"
+                    ? "NEFT, RTGS, UPI or Cheque from company bank"
+                    : opt.value === "CASH_PAYMENT"
+                    ? "Disburse directly from cash / petty cash ledger"
+                    : "Pay from employee staff imprest float";
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleTransactionTypeChange(opt.value)}
+                    className={cn(
+                      "p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3 shadow-2xs",
+                      active
+                        ? "bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-500 dark:border-indigo-500/80 ring-1 ring-indigo-500/20"
+                        : "bg-slate-50/60 dark:bg-[#101013] border-slate-200 dark:border-[#2B2E42] hover:bg-slate-100/70 dark:hover:bg-[#1A1D2B]"
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border",
+                        active
+                          ? "bg-indigo-600 text-white border-indigo-700"
+                          : "bg-white dark:bg-[#17171B] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-[#303036]"
+                      )}
+                    >
+                      {opt.value === "BANK_PAYMENT" && <Landmark className="w-4 h-4" />}
+                      {opt.value === "CASH_PAYMENT" && <Banknote className="w-4 h-4" />}
+                      {opt.value === "STAFF_PAYMENT" && <Wallet className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div
+                        className={cn(
+                          "text-xs font-bold",
+                          active ? "text-indigo-900 dark:text-indigo-200" : "text-slate-800 dark:text-slate-200"
+                        )}
+                      >
+                        {opt.label}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                        {hint}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Voucher Date *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Voucher Date <span className="text-rose-500">*</span>
+                </label>
                 <Input
                   type="date"
                   required
@@ -913,22 +1094,32 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Voucher # (Auto)</label>
-                <Input
-                  value={editingItem ? editingItem.advance_number : nextSeriesNumber || "Auto-generated"}
-                  disabled
-                  readOnly
-                  tabIndex={-1}
-                  className="bg-slate-100 dark:bg-[#151620] text-slate-500 dark:text-slate-400 border-slate-200 dark:border-[#27272E] font-mono cursor-not-allowed select-none"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">Auto-generated from Series Master</p>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Voucher #
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#101013] px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2B2E42]">
+                    <Lock className="w-2.5 h-2.5" /> Auto / Locked
+                  </span>
+                </div>
+                <div className="relative">
+                  <Input
+                    value={editingItem ? editingItem.advance_number : nextSeriesNumber || "Auto-generated"}
+                    disabled
+                    readOnly
+                    tabIndex={-1}
+                    className="pr-9 bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#27272E] font-mono font-bold cursor-not-allowed select-none"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Payment Type *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Payment Type <span className="text-rose-500">*</span>
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.payment_type}
                   onChange={(val) => setFormData({ ...formData, payment_type: String(val) })}
                   options={PAYMENT_TYPE_OPTIONS}
@@ -938,10 +1129,11 @@ export default function TripAdvancePage() {
 
               {formData.transaction_type === "BANK_PAYMENT" && (
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Company Bank</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Company Bank
+                  </label>
                   <SearchableSelect
                     portal
-                    size="sm"
                     value={formData.company_bank_account_id}
                     onChange={(val) => {
                       const bId = String(val);
@@ -958,12 +1150,28 @@ export default function TripAdvancePage() {
                 </div>
               )}
 
+              {formData.transaction_type === "CASH_PAYMENT" && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Cash Ledger (Auto Cr)
+                  </label>
+                  <Input
+                    value={accounts.find((a) => String(a.id) === cashAccountId)?.name || "Cash in Hand (ACC_CASH)"}
+                    disabled
+                    readOnly
+                    tabIndex={-1}
+                    className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#27272E] font-medium cursor-not-allowed"
+                  />
+                </div>
+              )}
+
               {formData.transaction_type === "STAFF_PAYMENT" && (
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Staff Imprest Account</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Staff Imprest Account
+                  </label>
                   <SearchableSelect
                     portal
-                    size="sm"
                     value={formData.employee_id}
                     onChange={(val) => {
                       const eId = String(val);
@@ -974,6 +1182,9 @@ export default function TripAdvancePage() {
                     options={employees.map((emp) => ({
                       value: String(emp.id),
                       label: `${emp.name}${emp.employee_code ? ` (${emp.employee_code})` : ""}`,
+                      subLabel: emp.is_imprest_active
+                        ? `Bal: ${formatCurrency(emp.current_imprest_balance || 0)}`
+                        : "No Imprest",
                     }))}
                     placeholder="Select staff..."
                   />
@@ -981,13 +1192,14 @@ export default function TripAdvancePage() {
               )}
             </div>
 
-            {formData.transaction_type === "BANK_PAYMENT" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+            {formData.transaction_type === "BANK_PAYMENT" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Cheque / NEFT / RTGS / UPI</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Instrument Mode
+                  </label>
                   <SearchableSelect
                     portal
-                    size="sm"
                     value={formData.instrument_type}
                     onChange={(val) => setFormData({ ...formData, instrument_type: String(val) })}
                     options={INSTRUMENT_OPTIONS}
@@ -995,29 +1207,33 @@ export default function TripAdvancePage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Instrument / UTR No.</label>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Instrument / UTR No.
+                  </label>
                   <Input
                     placeholder="Cheque / UTR / Ref No."
                     value={formData.instrument_number}
                     onChange={(e) => setFormData({ ...formData, instrument_number: e.target.value })}
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Remarks</label>
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Remarks / Purpose
+                  </label>
                   <Input
-                    placeholder="Purpose, route, or notes"
+                    placeholder="Purpose, transit corridor, fuel stop, or voucher notes..."
                     value={formData.remarks}
                     onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
                   />
                 </div>
               </div>
-            )}
-
-            {formData.transaction_type !== "BANK_PAYMENT" && (
+            ) : (
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Remarks</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Remarks / Purpose
+                </label>
                 <Input
-                  placeholder="Purpose, route, or notes"
+                  placeholder="Purpose, transit corridor, fuel stop, or voucher notes..."
                   value={formData.remarks}
                   onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
                 />
@@ -1026,16 +1242,30 @@ export default function TripAdvancePage() {
           </div>
 
           {/* Card 2: Trip & Account Linkage */}
-          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-[#27272E] pb-3">
-              2. Trip, Vehicle & Party Linkage
-            </h4>
+          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-[#27272E] pb-3">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                  2
+                </span>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    Trip, Vehicle &amp; Party Linkage
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Selecting an LR or Hire Challan automatically populates vehicle, vendor, driver, and debit ledger.
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">LR No. (Optional Cascade)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  LR No. (Optional Cascade)
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.lr_id}
                   onChange={(val) => handleSelectLR(String(val))}
                   options={[
@@ -1050,10 +1280,11 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">HC No. (Auto-fills Party & Truck)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  HC No. (Auto-fills Party &amp; Truck)
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.hire_challan_id}
                   onChange={(val) => handleSelectHC(String(val))}
                   options={[
@@ -1068,11 +1299,12 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vehicle No *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Vehicle No <span className="text-rose-500">*</span>
+                </label>
                 <SearchableSelect
                   portal
                   allowCustom
-                  size="sm"
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
                   options={Array.from(new Set(vehicles.map((v) => v.vehicle_number))).map((vn) => ({
@@ -1084,10 +1316,11 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Vendor (Debit)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Vendor (Debit)
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.vendor_id}
                   onChange={(val) => setFormData({ ...formData, vendor_id: String(val) })}
                   options={[
@@ -1099,10 +1332,11 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Driver</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Driver
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.driver_id}
                   onChange={(val) => {
                     const dId = String(val);
@@ -1128,10 +1362,11 @@ export default function TripAdvancePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Acc Name (Dr) · Syncs Row 1 *</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Acc Name (Dr) · Syncs Row 1 <span className="text-rose-500">*</span>
+                </label>
                 <SearchableSelect
                   portal
-                  size="sm"
                   value={formData.debit_account_id}
                   onChange={(val) => handleDebitAccountChange(String(val))}
                   options={accounts.map((a) => ({
@@ -1142,16 +1377,57 @@ export default function TripAdvancePage() {
                 />
               </div>
             </div>
+
+            {linkedHcContext && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200 dark:border-[#2B2E42] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                    <Truck className="w-3.5 h-3.5 text-indigo-500" />
+                    HC {linkedHcContext.challan_number}
+                  </span>
+                  {(linkedHcContext.from_location || linkedHcContext.to_location) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-medium">
+                      <Route className="w-3 h-3" />
+                      {linkedHcContext.from_location || "Origin"} → {linkedHcContext.to_location || "Destination"}
+                    </span>
+                  )}
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Prior Advances:{" "}
+                    <strong className="font-mono text-slate-800 dark:text-slate-200">
+                      {linkedHcContext.advances.length} ({formatCurrency(linkedHcContext.total_advance_amount || 0)})
+                    </strong>
+                  </span>
+                </div>
+                {linkedHcContext.driver_id && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Driver Ledger Balance:{" "}
+                    <strong className="font-mono text-amber-600 dark:text-amber-400">
+                      {formatCurrency(linkedHcContext.driver_ledger_balance || 0)} {linkedHcContext.driver_ledger_balance_type}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Card 3: Balanced Double-Entry Grid */}
-          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs space-y-4">
+          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-[#27272E] pb-3">
-              <div className="flex items-center gap-2">
-                <Scale className="w-4 h-4 text-indigo-600" />
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white">3. Double-Entry Accounting Lines</h4>
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/60 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                  3
+                </span>
+                <div>
+                  <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>Double-Entry Accounting Lines</span>
+                    <Scale className="w-4 h-4 text-indigo-500" />
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Row 1 debits the receiver; Row 2+ credit your payment source(s).
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#101013] border border-slate-200 dark:border-[#303036]">
                   Dr: <strong>{formatCurrency(drTotal)}</strong>
                 </span>
@@ -1159,31 +1435,69 @@ export default function TripAdvancePage() {
                   Cr: <strong>{formatCurrency(crTotal)}</strong>
                 </span>
                 <span
-                  className={`px-2.5 py-1 rounded-lg font-bold border ${
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg font-bold border",
                     isBalanced
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
                       : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                  }`}
+                  )}
                 >
                   {isBalanced ? "Balanced" : `Diff: ${formatCurrency(balanceDiff)}`}
                 </span>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Quick Advance Amount Bar */}
+            <div className="p-3.5 rounded-xl bg-slate-50/90 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  Quick Amount (₹):
+                </span>
+                <div className="w-40">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={lines[0]?.amount ?? ""}
+                    onChange={(e) => applyQuickAdvanceAmount(parseFloat(e.target.value) || 0, "set")}
+                    className="h-9 text-sm font-mono font-bold text-right"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[1000, 2000, 5000, 10000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => applyQuickAdvanceAmount(preset, "add")}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] text-slate-700 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+                    >
+                      +₹{(preset / 1000).toFixed(0)}k
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {drTotal > 0 && (
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">
+                  In Words: <strong className="text-slate-900 dark:text-slate-200">{numberToIndianWords(drTotal)}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#303036]">
               <table className="w-full text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 dark:bg-[#101013] text-slate-600 dark:text-slate-400 uppercase text-[10px] tracking-wider">
-                    <th className="p-2.5 text-left border-b border-slate-200 dark:border-[#303036] w-[42%]">Account Ledger (A/C of)</th>
-                    <th className="p-2.5 text-left border-b border-slate-200 dark:border-[#303036] w-[22%]">Ref No.</th>
-                    <th className="p-2.5 text-center border-b border-slate-200 dark:border-[#303036] w-[12%]">Dr / Cr</th>
-                    <th className="p-2.5 text-right border-b border-slate-200 dark:border-[#303036] w-[18%]">Amount (₹)</th>
-                    <th className="p-2.5 border-b border-slate-200 dark:border-[#303036] w-[6%]"></th>
+                  <tr className="bg-slate-50 dark:bg-[#101013] text-slate-600 dark:text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-200 dark:border-[#303036]">
+                    <th className="p-2.5 text-left w-[42%]">Account Ledger (A/C of)</th>
+                    <th className="p-2.5 text-left w-[22%]">Ref No.</th>
+                    <th className="p-2.5 text-center w-[12%]">Dr / Cr</th>
+                    <th className="p-2.5 text-right w-[18%]">Amount (₹)</th>
+                    <th className="p-2.5 w-[6%]"></th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#27272E] bg-white dark:bg-[#17171B]">
                   {lines.map((row, idx) => (
-                    <tr key={idx} className="border-b border-slate-100 dark:border-[#27272E]">
+                    <tr key={idx} className="hover:bg-slate-50/70 dark:hover:bg-[#1D1D24] transition-colors">
                       <td className="p-2">
                         <SearchableSelect
                           portal
@@ -1198,7 +1512,7 @@ export default function TripAdvancePage() {
                             value: String(a.id),
                             label: `${a.name}${a.code ? ` [${a.code}]` : ""}`,
                           }))}
-                          placeholder={idx === 0 ? "Debit Account..." : "Credit Account (Bank / Cash / Imprest)..."}
+                          placeholder={idx === 0 ? "Debit Account (Receiver)..." : "Credit Account (Bank / Cash / Imprest)..."}
                         />
                       </td>
                       <td className="p-2">
@@ -1211,11 +1525,12 @@ export default function TripAdvancePage() {
                       </td>
                       <td className="p-2 text-center">
                         <span
-                          className={`inline-block px-2.5 py-1 rounded-md font-mono font-bold text-[11px] ${
+                          className={cn(
+                            "inline-block px-2.5 py-1 rounded-md font-mono font-bold text-[11px]",
                             row.dr_cr === "DR"
                               ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
                               : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          }`}
+                          )}
                         >
                           {row.dr_cr}
                         </span>
@@ -1236,7 +1551,7 @@ export default function TripAdvancePage() {
                           <button
                             type="button"
                             onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
                             title="Remove credit row"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1249,7 +1564,7 @@ export default function TripAdvancePage() {
               </table>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Button
                 type="button"
                 variant="outline"
@@ -1260,28 +1575,11 @@ export default function TripAdvancePage() {
               >
                 <Plus className="w-3.5 h-3.5 mr-1" /> Add Credit Split Row
               </Button>
-              <span className="text-[11px] text-slate-500">
-                Row 1 is Debit (Receiver); Row 2+ are Credit (Payment source(s)).
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Split advances across multiple sources (e.g. Bank + Cash) using additional Credit rows.
               </span>
             </div>
           </div>
-
-          <FormActionBar
-            submitForm="trip-advance-form"
-            onCancel={() => {
-              setIsFormOpen(false);
-              resetForm();
-            }}
-            submitLabel={editingItem ? "Update & Print Voucher" : "Generate Advance Voucher"}
-            isSubmitting={isSaving}
-            submitDisabled={!isBalanced}
-            summary={
-              <div className="text-xs text-slate-600 dark:text-slate-400">
-                Voucher Total: <strong className="font-mono text-slate-900 dark:text-white">{formatCurrency(drTotal)}</strong>
-                {!isBalanced && <span className="ml-2 text-amber-600 font-medium">· Balance Dr & Cr to save</span>}
-              </div>
-            }
-          />
         </form>
       </EntityDrawer>
 
@@ -1289,43 +1587,99 @@ export default function TripAdvancePage() {
       <EntityDrawer
         isOpen={Boolean(settleItem)}
         onClose={() => setSettleItem(null)}
-        title={settleItem ? `Settle Advance #${settleItem.advance_number}` : "Settle Advance"}
+        title={settleItem ? `Settle Advance · ${settleItem.advance_number}` : "Settle Advance"}
         description="Reconcile and adjust driver trip advance against cash return or trip expenses."
+        badge={settleItem?.status}
+        contextLabel="Advance Settlement"
+        icon={<CheckCircle2 className="w-4 h-4" />}
+        footer={
+          settleItem ? (
+            <FormActionBar
+              submitForm="trip-advance-settle-form"
+              onCancel={() => setSettleItem(null)}
+              submitLabel="Confirm Settlement"
+              summary={
+                <div className="text-xs text-slate-600 dark:text-slate-400">
+                  Remaining Due After Settlement:{" "}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {formatCurrency(
+                      Math.max(0, Number(settleItem.balance_due || 0) - (parseFloat(settleAmount) || 0))
+                    )}
+                  </strong>
+                </div>
+              }
+            />
+          ) : undefined
+        }
       >
         {settleItem && (
-          <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-6 shadow-2xs max-w-xl">
-            <form onSubmit={handleSettle} className="space-y-4">
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#303036] text-xs space-y-1.5 font-medium">
-                <div><span className="text-slate-500">Vehicle:</span> <strong className="text-slate-900 dark:text-white">{settleItem.vehicle_number}</strong> ({settleItem.driver_name || "Unassigned"})</div>
-                <div><span className="text-slate-500">Original Advance:</span> <strong className="font-mono">{formatCurrency(settleItem.advance_amount)}</strong></div>
-                <div><span className="text-slate-500">Already Settled:</span> <strong className="font-mono">{formatCurrency(settleItem.settled_amount)}</strong></div>
-                <div><span className="text-slate-500">Current Balance Due:</span> <strong className="text-amber-600 font-mono font-bold">{formatCurrency(settleItem.balance_due)}</strong></div>
+          <form id="trip-advance-settle-form" onSubmit={handleSettle} className="space-y-5">
+            <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-5 max-w-2xl">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Vehicle</div>
+                  <div className="text-xs font-mono font-bold text-slate-900 dark:text-white mt-1">
+                    {settleItem.vehicle_number}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">{settleItem.driver_name || "Unassigned"}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Original Advance</div>
+                  <div className="text-sm font-mono font-bold text-slate-900 dark:text-white mt-1">
+                    {formatCurrency(settleItem.advance_amount)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/80 dark:border-[#2B2E42]">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Already Settled</div>
+                  <div className="text-sm font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                    {formatCurrency(settleItem.settled_amount)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60">
+                  <div className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">Balance Due</div>
+                  <div className="text-sm font-mono font-bold text-amber-700 dark:text-amber-300 mt-1">
+                    {formatCurrency(settleItem.balance_due)}
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Settlement Amount (₹) *</label>
-                <Input
-                  required
-                  type="number"
-                  step="0.01"
-                  value={settleAmount}
-                  onChange={(e) => setSettleAmount(e.target.value)}
-                />
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Settlement Amount (₹) <span className="text-rose-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setSettleAmount(String(settleItem.balance_due))}
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      Fill Full Due ({formatCurrency(settleItem.balance_due)})
+                    </button>
+                  </div>
+                  <Input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={settleAmount}
+                    onChange={(e) => setSettleAmount(e.target.value)}
+                    className="font-mono font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Audit Notes / Voucher References
+                  </label>
+                  <Input
+                    placeholder="Enter cash receipt #, trip sheet #, or adjustment remarks..."
+                    value={settleNotes}
+                    onChange={(e) => setSettleNotes(e.target.value)}
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">Audit Notes / Voucher References</label>
-                <Input
-                  placeholder="Enter audit notes / voucher references"
-                  value={settleNotes}
-                  onChange={(e) => setSettleNotes(e.target.value)}
-                />
-              </div>
-              <FormActionBar
-                onCancel={() => setSettleItem(null)}
-                submitLabel="Confirm Settlement"
-              />
-            </form>
-          </div>
+            </div>
+          </form>
         )}
       </EntityDrawer>
 
