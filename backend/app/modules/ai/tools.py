@@ -40,6 +40,10 @@ from app.tenant_db.models import (
     VehicleDocument,
     VehicleHealthRecord,
     EInvoiceRecord,
+    TripAdvance,
+    TripExpense,
+    LoadingSlip,
+    ArrivalReport,
 )
 from app.modules.ai.schemas import StructuredCard
 from app.auth.dependencies import _matches_permission
@@ -426,6 +430,10 @@ async def execute_lr_tool(
             items.append({
                 "primary": f"Hire Memo: {lr.hire_challan.challan_number}",
                 "secondary": f"Agreed Rate: ₹{float(lr.hire_challan.hire_rate or 0):,.2f} • Balance: ₹{float(lr.hire_challan.balance_amount or 0):,.2f}",
+                "href": "/transport/hire-challan",
+                "print_type": "hire_challan",
+                "entity_id": lr.hire_challan.id,
+                "entity_number": lr.hire_challan.challan_number,
             })
         if telematics_text:
             items.append({
@@ -445,7 +453,13 @@ async def execute_lr_tool(
                 {"label": "Payment Type", "value": lr.payment_type or "To Be Billed"},
             ],
             items=items,
-            action={"label": f"Open LR {lr.lr_number}", "href": f"/transport/lr-booking?lr_number={lr.lr_number}"},
+            action={
+                "label": f"View / Print LR {lr.lr_number}",
+                "href": f"/transport/lr-booking?lr_number={lr.lr_number}",
+                "print_type": "lr",
+                "entity_id": lr.id,
+                "entity_number": lr.lr_number,
+            },
         )
 
         if field_focus == "status":
@@ -529,6 +543,10 @@ async def execute_lr_tool(
             "date": lr.lr_date.strftime("%Y-%m-%d") if lr.lr_date else None,
             "amount": f"₹{freight:,.2f}",
             "balance": f"₹{float(lr.balance_amount or 0.0):,.2f}",
+            "href": f"/transport/lr-booking?lr_number={lr.lr_number}",
+            "print_type": "lr",
+            "entity_id": lr.id,
+            "entity_number": lr.lr_number,
         })
 
     title = f"Recent LRs ({len(lrs)})" if not search_term else f"LR Search Results ({len(lrs)})"
@@ -623,6 +641,10 @@ async def execute_lr_tool(
             "date": lr.lr_date.strftime("%Y-%m-%d") if lr.lr_date else None,
             "amount": f"₹{freight:,.2f}",
             "balance": f"₹{float(lr.balance_amount or 0.0):,.2f}",
+            "href": f"/transport/lr-booking?lr_number={lr.lr_number}",
+            "print_type": "lr",
+            "entity_id": lr.id,
+            "entity_number": lr.lr_number,
         })
 
     office_label = current_office.name if current_office else "All Offices"
@@ -835,6 +857,10 @@ async def execute_hire_challan_tool(
         items.append({
             "primary": f"Linked LR: {hc.lr.lr_number}",
             "secondary": f"Cargo Freight: ₹{float(hc.lr.total_freight_amount or 0):,.2f}",
+            "href": f"/transport/lr-booking?lr_number={hc.lr.lr_number}",
+            "print_type": "lr",
+            "entity_id": hc.lr.id,
+            "entity_number": hc.lr.lr_number,
         })
     if telematics_text:
         items.append({
@@ -854,7 +880,13 @@ async def execute_hire_challan_tool(
             {"label": "Status", "value": hc.status or "Issued"},
         ],
         items=items,
-        action={"label": f"Open Challan {hc.challan_number}", "href": "/transport/hire-challan"},
+        action={
+            "label": f"View / Print Challan {hc.challan_number}",
+            "href": "/transport/hire-challan",
+            "print_type": "hire_challan",
+            "entity_id": hc.id,
+            "entity_number": hc.challan_number,
+        },
     )
 
     if lang == "hinglish":
@@ -1610,15 +1642,28 @@ async def execute_invoice_tool(
     lr_str = inv.lr.lr_number if inv.lr else "Direct Transport Billing"
     einvoice_str = "IRN Generated" if inv.einvoice else "Pending IRN"
 
+    inv_vtype = str(inv.voucher_type.value if hasattr(inv.voucher_type, "value") else inv.voucher_type or "TRANSPORT_INVOICE").upper()
+    inv_print_type = "general_invoice" if inv_vtype == "GENERAL_INVOICE" else "transport_invoice"
+    inv_href = "/accounts/general-invoice" if inv_vtype == "GENERAL_INVOICE" else "/accounts/transport-invoice"
+
+    lr_item: Dict[str, Any] = {
+        "primary": f"Linked Consignment (LR): {lr_str}",
+        "secondary": f"Narration: {inv.narration or 'Transport billing memo'}",
+    }
+    if inv.lr:
+        lr_item.update({
+            "href": f"/transport/lr-booking?lr_number={inv.lr.lr_number}",
+            "print_type": "lr",
+            "entity_id": inv.lr.id,
+            "entity_number": inv.lr.lr_number,
+        })
+
     items = [
         {
             "primary": f"Client / Debtor: {party_str}",
             "secondary": f"Issuing Branch: {branch_str} • Voucher Date: {inv.voucher_date}",
         },
-        {
-            "primary": f"Linked Consignment (LR): {lr_str}",
-            "secondary": f"Narration: {inv.narration or 'Transport billing memo'}",
-        },
+        lr_item,
         {
             "primary": f"Freight Base: ₹{base_val:,.2f}",
             "secondary": f"GST / Tax: ₹{tax_val:,.2f}",
@@ -1643,7 +1688,13 @@ async def execute_invoice_tool(
             {"label": "E-Invoice", "value": einvoice_str},
         ],
         items=items,
-        action={"label": "Open Transport Invoices", "href": "/accounts/transport-invoice"},
+        action={
+            "label": f"View / Print Invoice #{inv.voucher_number}",
+            "href": inv_href,
+            "print_type": inv_print_type,
+            "entity_id": inv.id,
+            "entity_number": inv.voucher_number,
+        },
     )
 
     if field_focus in ("amount", "balance"):
@@ -1797,6 +1848,18 @@ async def execute_job_tool(
         weight_str = f"{float(j.weight_mt or 0.0):.2f} MT" if j.weight_mt else "N/A"
         pkgs_str = str(j.packages) if j.packages else "N/A"
 
+        status_item: Dict[str, Any] = {
+            "primary": f"Status: {status_val}",
+            "secondary": f"Conversion: {lr_link} • Job Date: {j.job_date or 'N/A'}",
+        }
+        if j.converted_lr:
+            status_item.update({
+                "href": f"/transport/lr-booking?lr_number={j.converted_lr.lr_number}",
+                "print_type": "lr",
+                "entity_id": j.converted_lr.id,
+                "entity_number": j.converted_lr.lr_number,
+            })
+
         items = [
             {
                 "primary": f"Client: {client_name}",
@@ -1806,10 +1869,7 @@ async def execute_job_tool(
                 "primary": f"Route: {orig} → {dest}",
                 "secondary": f"Cargo: {j.cargo_description or 'General Goods'} • Weight: {weight_str} ({pkgs_str} pkgs)",
             },
-            {
-                "primary": f"Status: {status_val}",
-                "secondary": f"Conversion: {lr_link} • Job Date: {j.job_date or 'N/A'}",
-            },
+            status_item,
         ]
 
         card = StructuredCard(
@@ -1824,7 +1884,13 @@ async def execute_job_tool(
                 {"label": "Converted LR", "value": lr_link},
             ],
             items=items,
-            action={"label": "Open Transport Jobs", "href": "/transport/jobs"},
+            action={
+                "label": f"View / Print Job #{j.job_number or j.id}",
+                "href": "/transport/jobs",
+                "print_type": "job",
+                "entity_id": j.id,
+                "entity_number": j.job_number or str(j.id),
+            },
         )
 
         if field_focus == "status":
@@ -1871,6 +1937,10 @@ async def execute_job_tool(
             "primary": f"Job #{j.job_number or j.id}",
             "secondary": f"Party: {getattr(j, 'billing_party', None) or 'Commercial Party'} • Date: {getattr(j, 'job_date', None) or 'N/A'}",
             "status": j.status.value if hasattr(j.status, 'value') else str(j.status or 'PENDING'),
+            "href": "/transport/jobs",
+            "print_type": "job",
+            "entity_id": j.id,
+            "entity_number": j.job_number or str(j.id),
         }
         for j in matched
     ]
@@ -2824,6 +2894,16 @@ async def execute_pod_tool(
             items=[
                 {"primary": f"Receiver: {target.receiver_name or 'N/A'} (Phone: {target.receiver_phone or 'N/A'})", "secondary": f"Condition: {target.received_condition or 'Intact'}"},
                 {"primary": f"Remarks: {target.remarks or 'No damage/shortage reported'}", "secondary": f"Document: {'Uploaded' if target.document_path else 'Pending Upload'}"},
+                *(
+                    [{
+                        "primary": f"Linked LR: {target.lr.lr_number}",
+                        "secondary": "Click to open printable Lorry Receipt",
+                        "href": f"/transport/lr-booking?lr_number={target.lr.lr_number}",
+                        "print_type": "lr",
+                        "entity_id": target.lr.id,
+                        "entity_number": target.lr.lr_number,
+                    }] if target.lr else []
+                ),
             ],
             action={"label": "Verify in POD Records", "href": "/transport/pod-records"},
         )
@@ -3424,6 +3504,244 @@ async def execute_einvoice_tool(
     return msg, [card]
 
 
+async def execute_document_tool(
+    db: AsyncSession,
+    user: User,
+    tenant: Tenant,
+    current_office: Optional[Branch] = None,
+    doc_type: Optional[str] = None,
+    query: Optional[str] = None,
+    is_latest: bool = False,
+    limit: int = 5,
+    lang: str = "en",
+) -> Tuple[str, List[StructuredCard]]:
+    """Unified lookup for Trip Advance, Trip Expense, Loading Slip, Arrival Report, and Account Vouchers."""
+    eff_office_id = get_effective_office_id(user, current_office)
+    pattern = f"%{query}%" if query else None
+    dt = (doc_type or "").lower()
+
+    if dt == "trip_advance":
+        if not is_user_permitted(user, tenant, "fleet", "trip_advance", "view"):
+            return "You don't have access to view Trip Advances. Please contact your Company Admin if you need access.", []
+        stmt = select(TripAdvance).order_by(desc(TripAdvance.advance_date), desc(TripAdvance.id)).limit(limit)
+        if pattern:
+            stmt = stmt.where(or_(TripAdvance.advance_number.ilike(pattern), TripAdvance.vehicle_number.ilike(pattern), TripAdvance.driver_name.ilike(pattern)))
+        if eff_office_id and eff_office_id != -1:
+            stmt = stmt.where(TripAdvance.issuing_office_id == eff_office_id)
+        rows = list((await db.execute(stmt)).scalars().all())
+        if not rows:
+            return (f"No Trip Advance found matching '{query}'." if query else "No Trip Advance records found."), []
+        adv = rows[0]
+        if len(rows) == 1 or query:
+            card = StructuredCard(
+                card_type="trip_advance_detail",
+                title=f"Trip Advance {adv.advance_number}",
+                subtitle=f"Vehicle: {adv.vehicle_number} • Date: {adv.advance_date}",
+                badge={"text": "VOIDED" if adv.is_void else adv.status, "variant": "danger" if adv.is_void else "success"},
+                metrics=[
+                    {"label": "Advance Amount", "value": f"₹{float(adv.advance_amount or 0):,.2f}"},
+                    {"label": "Balance Due", "value": f"₹{float(adv.balance_due or 0):,.2f}"},
+                    {"label": "Payment Mode", "value": adv.payment_mode or "-"},
+                    {"label": "Driver", "value": adv.driver_name or "-"},
+                ],
+                items=[
+                    {
+                        "primary": f"Advance {adv.advance_number} • {adv.vehicle_number}",
+                        "secondary": f"Mode: {adv.payment_mode} • Status: {adv.status}",
+                        "amount": f"₹{float(adv.advance_amount or 0):,.2f}",
+                        "href": "/fleet/trip-advance",
+                        "print_type": "trip_advance",
+                        "entity_id": adv.id,
+                        "entity_number": adv.advance_number,
+                    }
+                ],
+                action={"label": f"View / Print Advance {adv.advance_number}", "href": "/fleet/trip-advance", "print_type": "trip_advance", "entity_id": adv.id, "entity_number": adv.advance_number},
+            )
+            return f"### 💵 Trip Advance: **{adv.advance_number}**\n\n- **Vehicle**: **{adv.vehicle_number}** | **Driver**: {adv.driver_name or 'N/A'}\n- **Amount**: **₹{float(adv.advance_amount or 0):,.2f}** | **Balance**: ₹{float(adv.balance_due or 0):,.2f} | **Status**: {adv.status}", [card]
+        card = StructuredCard(
+            card_type="trip_advance_list",
+            title=f"Trip Advances ({len(rows)})",
+            subtitle="Recent Fleet Advances",
+            badge={"text": f"{len(rows)} Records", "variant": "primary"},
+            items=[{
+                "primary": r.advance_number,
+                "secondary": f"{r.vehicle_number} • {r.driver_name or '-'} • {r.advance_date}",
+                "amount": f"₹{float(r.advance_amount or 0):,.2f}",
+                "href": "/fleet/trip-advance",
+                "print_type": "trip_advance",
+                "entity_id": r.id,
+                "entity_number": r.advance_number,
+            } for r in rows],
+            action={"label": "Open Trip Advances", "href": "/fleet/trip-advance"},
+        )
+        return f"Found **{len(rows)} Trip Advance(s)**. Click any item below to print.", [card]
+
+    if dt == "trip_expense":
+        if not is_user_permitted(user, tenant, "fleet", "trip_expense", "view"):
+            return "You don't have access to view Trip Expenses. Please contact your Company Admin if you need access.", []
+        stmt = select(TripExpense).order_by(desc(TripExpense.expense_date), desc(TripExpense.id)).limit(limit)
+        if pattern:
+            stmt = stmt.where(or_(TripExpense.expense_number.ilike(pattern), TripExpense.vehicle_number.ilike(pattern), TripExpense.driver_name.ilike(pattern)))
+        if eff_office_id and eff_office_id != -1:
+            stmt = stmt.where(TripExpense.issuing_office_id == eff_office_id)
+        rows = list((await db.execute(stmt)).scalars().all())
+        if not rows:
+            return (f"No Trip Expense found matching '{query}'." if query else "No Trip Expense records found."), []
+        exp = rows[0]
+        if len(rows) == 1 or query:
+            card = StructuredCard(
+                card_type="trip_expense_detail",
+                title=f"Trip Expense {exp.expense_number}",
+                subtitle=f"Vehicle: {exp.vehicle_number} • Date: {exp.expense_date}",
+                badge={"text": "VOIDED" if exp.is_void else exp.status, "variant": "danger" if exp.is_void else "success"},
+                metrics=[
+                    {"label": "Gross Expense", "value": f"₹{float(exp.amount or 0):,.2f}"},
+                    {"label": "Advances Adjusted", "value": f"₹{float(exp.advance_total or 0):,.2f}"},
+                    {"label": "Net Settlement", "value": f"₹{float(exp.net_settlement_amount or 0):,.2f}"},
+                    {"label": "Driver", "value": exp.driver_name or "-"},
+                ],
+                items=[
+                    {
+                        "primary": f"Expense {exp.expense_number} • {exp.expense_category}",
+                        "secondary": f"Vehicle: {exp.vehicle_number} • Status: {exp.status}",
+                        "amount": f"₹{float(exp.amount or 0):,.2f}",
+                        "href": "/fleet/trip-expense",
+                        "print_type": "trip_expense",
+                        "entity_id": exp.id,
+                        "entity_number": exp.expense_number,
+                    }
+                ],
+                action={"label": f"View / Print Expense {exp.expense_number}", "href": "/fleet/trip-expense", "print_type": "trip_expense", "entity_id": exp.id, "entity_number": exp.expense_number},
+            )
+            return f"### 🧾 Trip Expense: **{exp.expense_number}**\n\n- **Vehicle**: **{exp.vehicle_number}** | **Driver**: {exp.driver_name or 'N/A'}\n- **Amount**: **₹{float(exp.amount or 0):,.2f}** | **Net Settlement**: ₹{float(exp.net_settlement_amount or 0):,.2f} | **Status**: {exp.status}", [card]
+        card = StructuredCard(
+            card_type="trip_expense_list",
+            title=f"Trip Expenses ({len(rows)})",
+            subtitle="Recent Fleet Expenses & Settlements",
+            badge={"text": f"{len(rows)} Records", "variant": "primary"},
+            items=[{
+                "primary": r.expense_number,
+                "secondary": f"{r.vehicle_number} • {r.expense_category} • {r.expense_date}",
+                "amount": f"₹{float(r.amount or 0):,.2f}",
+                "href": "/fleet/trip-expense",
+                "print_type": "trip_expense",
+                "entity_id": r.id,
+                "entity_number": r.expense_number,
+            } for r in rows],
+            action={"label": "Open Trip Expenses", "href": "/fleet/trip-expense"},
+        )
+        return f"Found **{len(rows)} Trip Expense(s)**. Click any item below to print.", [card]
+
+    if dt == "loading_slip":
+        if not is_user_permitted(user, tenant, "transport", "loading_slip", "view"):
+            return "You don't have access to view Loading Slips. Please contact your Company Admin if you need access.", []
+        stmt = select(LoadingSlip).order_by(desc(LoadingSlip.slip_date), desc(LoadingSlip.id)).limit(limit)
+        if pattern:
+            stmt = stmt.where(or_(LoadingSlip.slip_number.ilike(pattern), LoadingSlip.vehicle_number.ilike(pattern)))
+        if eff_office_id and eff_office_id != -1:
+            stmt = stmt.where(LoadingSlip.issuing_office_id == eff_office_id)
+        rows = list((await db.execute(stmt)).scalars().all())
+        if not rows:
+            return (f"No Loading Slip found matching '{query}'." if query else "No Loading Slip records found."), []
+        slip = rows[0]
+        card = StructuredCard(
+            card_type="loading_slip_detail",
+            title=f"Loading Slip #{slip.slip_number}",
+            subtitle=f"Vehicle: {slip.vehicle_number} • Date: {slip.slip_date}",
+            badge={"text": "Issued", "variant": "success"},
+            metrics=[
+                {"label": "Total Freight", "value": f"₹{float(slip.total_freight or 0):,.2f}"},
+                {"label": "Advance", "value": f"₹{float(slip.advance_amount or 0):,.2f}"},
+                {"label": "Vehicle", "value": slip.vehicle_number},
+                {"label": "Consigner", "value": slip.consigner_name or "-"},
+            ],
+            items=[{
+                "primary": f"Slip {r.slip_number} • {r.vehicle_number}",
+                "secondary": f"{r.loading_point or '-'} → {r.unloading_point or '-'} • {r.slip_date}",
+                "amount": f"₹{float(r.total_freight or 0):,.2f}",
+                "href": "/transport/loading-slip",
+                "print_type": "loading_slip",
+                "entity_id": r.id,
+                "entity_number": r.slip_number,
+            } for r in rows],
+            action={"label": f"View / Print Slip {slip.slip_number}", "href": "/transport/loading-slip", "print_type": "loading_slip", "entity_id": slip.id, "entity_number": slip.slip_number},
+        )
+        return f"### 📄 Loading Slip: **{slip.slip_number}**\n\n- **Vehicle**: **{slip.vehicle_number}** | **Route**: {slip.loading_point or '-'} → {slip.unloading_point or '-'}\n- **Freight**: **₹{float(slip.total_freight or 0):,.2f}**", [card]
+
+    if dt == "arrival_report":
+        if not is_user_permitted(user, tenant, "transport", "arrival_reports", "view"):
+            return "You don't have access to view Arrival Reports. Please contact your Company Admin if you need access.", []
+        stmt = select(ArrivalReport).order_by(desc(ArrivalReport.delivered_date), desc(ArrivalReport.id)).limit(limit)
+        if pattern:
+            stmt = stmt.where(or_(ArrivalReport.report_number.ilike(pattern), ArrivalReport.vehicle_number.ilike(pattern)))
+        if eff_office_id and eff_office_id != -1:
+            stmt = stmt.where(ArrivalReport.issuing_office_id == eff_office_id)
+        rows = list((await db.execute(stmt)).scalars().all())
+        if not rows:
+            return (f"No Arrival Report found matching '{query}'." if query else "No Arrival Report records found."), []
+        rep = rows[0]
+        card = StructuredCard(
+            card_type="arrival_report_detail",
+            title=f"Arrival Report #{rep.report_number}",
+            subtitle=f"Vehicle: {rep.vehicle_number or '-'} • Delivered: {rep.delivered_date}",
+            badge={"text": rep.goods_condition or "CORRECT", "variant": "success"},
+            metrics=[
+                {"label": "Condition", "value": rep.goods_condition or "CORRECT"},
+                {"label": "Delivered Pkgs", "value": str(rep.delivered_packages or 0)},
+                {"label": "Vehicle", "value": rep.vehicle_number or "-"},
+                {"label": "Customer", "value": rep.customer_name or "-"},
+            ],
+            items=[{
+                "primary": f"Arrival {r.report_number} • {r.vehicle_number or '-'}",
+                "secondary": f"{r.from_location or '-'} → {r.to_location or '-'} • Condition: {r.goods_condition}",
+                "href": "/transport/arrival-reports",
+                "print_type": "arrival_report",
+                "entity_id": r.id,
+                "entity_number": r.report_number,
+            } for r in rows],
+            action={"label": f"View / Print Report {rep.report_number}", "href": "/transport/arrival-reports", "print_type": "arrival_report", "entity_id": rep.id, "entity_number": rep.report_number},
+        )
+        return f"### 📦 Arrival Report: **{rep.report_number}**\n\n- **Customer**: {rep.customer_name or 'N/A'} | **Condition**: **{rep.goods_condition}**\n- **Packages**: {rep.delivered_packages}/{rep.booked_packages}", [card]
+
+    # Account Voucher fallback (PV / RV / JV / CV / DN / CN / Invoice)
+    if not is_user_permitted(user, tenant, "accounts", "vouchers", "view"):
+        return "You don't have access to view Accounting Vouchers. Please contact your Company Admin if you need access.", []
+    stmt = select(Voucher).order_by(desc(Voucher.voucher_date), desc(Voucher.id)).limit(limit)
+    if pattern:
+        stmt = stmt.where(or_(Voucher.voucher_number.ilike(pattern), Voucher.party_name.ilike(pattern)))
+    if eff_office_id and eff_office_id != -1:
+        stmt = stmt.where(Voucher.issuing_office_id == eff_office_id)
+    rows = list((await db.execute(stmt)).scalars().all())
+    if not rows:
+        return (f"No Voucher found matching '{query}'." if query else "No Accounting Vouchers found."), []
+    v = rows[0]
+    vt = str(v.voucher_type.value if hasattr(v.voucher_type, "value") else v.voucher_type or "JOURNAL").upper()
+    ptype = "transport_invoice" if vt == "TRANSPORT_INVOICE" else ("general_invoice" if vt == "GENERAL_INVOICE" else "voucher")
+    card = StructuredCard(
+        card_type="voucher_detail",
+        title=f"Voucher #{v.voucher_number}",
+        subtitle=f"{vt.replace('_', ' ')} • Date: {v.voucher_date}",
+        badge={"text": "VOID" if v.is_void else vt.replace("_", " "), "variant": "danger" if v.is_void else "success"},
+        metrics=[
+            {"label": "Net Amount", "value": f"₹{float(v.net_amount or v.total_amount or 0):,.2f}"},
+            {"label": "Party", "value": v.party_name or "-"},
+            {"label": "Type", "value": vt.replace("_", " ")},
+            {"label": "Date", "value": str(v.voucher_date or "-")},
+        ],
+        items=[{
+            "primary": f"#{r.voucher_number} ({str(r.voucher_type.value if hasattr(r.voucher_type, 'value') else r.voucher_type)})",
+            "secondary": f"{r.party_name or '-'} • {r.voucher_date}",
+            "amount": f"₹{float(r.net_amount or r.total_amount or 0):,.2f}",
+            "href": "/accounts/vouchers",
+            "print_type": "transport_invoice" if str(r.voucher_type).upper() == "TRANSPORT_INVOICE" else ("general_invoice" if str(r.voucher_type).upper() == "GENERAL_INVOICE" else "voucher"),
+            "entity_id": r.id,
+            "entity_number": r.voucher_number,
+        } for r in rows],
+        action={"label": f"View / Print Voucher #{v.voucher_number}", "href": "/accounts/vouchers", "print_type": ptype, "entity_id": v.id, "entity_number": v.voucher_number},
+    )
+    return f"### 🧾 Voucher: **{v.voucher_number}** ({vt.replace('_', ' ')})\n\n- **Party**: {v.party_name or 'N/A'} | **Amount**: **₹{float(v.net_amount or v.total_amount or 0):,.2f}**", [card]
+
+
 # ==============================================================================
 # INTENT CLASSIFICATION & DISPATCH
 # ==============================================================================
@@ -3786,6 +4104,37 @@ def classify_operational_intent(
             "is_latest": entities["is_latest"],
             "field_focus": entities["field_focus"],
         }
+
+    # 5B. Specific Operational / Accounting Print Document Query (Trip Advance, Trip Expense, Loading Slip, Arrival Report, Vouchers)
+    m_doc_num = re.search(
+        r"\b((?:[A-Z]{2,5}-)?(?:TADV|ADV|EXP|TEXP|LS|AR|PV|RV|JV|CV|DN|CN)-?[0-9][A-Za-z0-9_-]*)\b",
+        clean_text,
+        re.IGNORECASE,
+    )
+    if m_doc_num and not entities["vehicle_number"]:
+        tok = m_doc_num.group(1).strip()
+        tok_up = tok.upper()
+        if "ADV" in tok_up:
+            d_type = "trip_advance"
+        elif "EXP" in tok_up:
+            d_type = "trip_expense"
+        elif tok_up.startswith("LS"):
+            d_type = "loading_slip"
+        elif tok_up.startswith("AR"):
+            d_type = "arrival_report"
+        else:
+            d_type = "voucher"
+        return {"tool": "document", "doc_type": d_type, "query": tok, "is_latest": False}
+
+    if any(p in lower for p in ("trip advance", "trip expense", "trip settlement", "loading slip", "arrival report", "payment voucher", "receipt voucher", "journal voucher", "contra voucher", "debit note", "credit note")):
+        d_type = (
+            "trip_advance" if "trip advance" in lower
+            else "trip_expense" if ("trip expense" in lower or "trip settlement" in lower)
+            else "loading_slip" if "loading slip" in lower
+            else "arrival_report" if "arrival report" in lower
+            else "voucher"
+        )
+        return {"tool": "document", "doc_type": d_type, "query": None, "is_latest": entities["is_latest"]}
 
     # 6. Specific Vehicle Query / Assigned Driver Query
     if entities["vehicle_number"] and (entities["is_detail"] or entities["field_focus"] == "driver" or "vehicle" in lower or "gaadi" in lower or "gadi" in lower or "truck" in lower):

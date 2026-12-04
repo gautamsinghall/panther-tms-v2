@@ -27,10 +27,18 @@ import {
   Paperclip,
   Mic,
   MicOff,
+  Printer,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth, getStoredNavigation } from "@/lib/auth";
 import { usePantherAI } from "./panther-ai-context";
+import {
+  AICardTargetInput,
+  AIEntityPrintModal,
+  AIPrintTarget,
+  PrintableEntityType,
+  resolvePrintTarget,
+} from "./ai-entity-print-modal";
 
 interface NavigationSuggestion {
   title: string;
@@ -61,8 +69,17 @@ interface StructuredCard {
     date?: string;
     expiry?: string;
     href?: string;
+    print_type?: PrintableEntityType | string;
+    entity_id?: number;
+    entity_number?: string;
   }>;
-  action?: { label: string; href: string };
+  action?: {
+    label: string;
+    href: string;
+    print_type?: PrintableEntityType | string;
+    entity_id?: number;
+    entity_number?: string;
+  };
   draft_id?: string;
   confirmation_token?: string;
   missing_fields?: string[];
@@ -160,6 +177,8 @@ export function PantherAIPanel() {
   const [showNewChatConfirm, setShowNewChatConfirm] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [printTarget, setPrintTarget] = useState<AIPrintTarget | null>(null);
+  const handleClosePrintModal = useCallback(() => setPrintTarget(null), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const committedSpeechRef = useRef<Set<string>>(new Set());
@@ -819,6 +838,24 @@ export function PantherAIPanel() {
     }, 120);
     if (window.innerWidth < 640) {
       closeAI();
+    }
+  };
+
+  const handleCardTargetClick = (
+    input: AICardTargetInput,
+    card: StructuredCard,
+    fallbackHref?: string
+  ) => {
+    const resolved = resolvePrintTarget(input, card);
+    if (resolved) {
+      const checkHref = input.href || resolved.fallback_href;
+      if (checkHref && !isNavPermitted(checkHref)) return;
+      setPrintTarget(resolved);
+      return;
+    }
+    const tgt = input.href || fallbackHref || "";
+    if (tgt && isNavPermitted(tgt)) {
+      handleNavigate(tgt);
     }
   };
 
@@ -1563,12 +1600,29 @@ export function PantherAIPanel() {
                                 </div>
                               )}
 
-                              {/* Navigation Link Button */}
-                              <div className="pt-2 border-t border-slate-100 dark:border-[#252B46]">
+                              {/* Navigation & Print Link Buttons */}
+                              <div className="pt-2 border-t border-slate-100 dark:border-[#252B46] flex items-center gap-2">
+                                {(() => {
+                                  const createdPrint = resolvePrintTarget(
+                                    card.action || card.items?.[0] || {},
+                                    card
+                                  );
+                                  if (!createdPrint) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPrintTarget(createdPrint)}
+                                      className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors shadow-2xs cursor-pointer flex items-center justify-center gap-1.5"
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                      <span>Print</span>
+                                    </button>
+                                  );
+                                })()}
                                 <button
                                   type="button"
                                   onClick={() => handleNavigate(navRegisterHref)}
-                                  className="w-full py-2 px-3 rounded-xl bg-[#5B50E6] hover:bg-[#4E43D8] text-white font-medium text-xs transition-colors shadow-2xs cursor-pointer text-center"
+                                  className="flex-1 py-2 px-3 rounded-xl bg-[#5B50E6] hover:bg-[#4E43D8] text-white font-medium text-xs transition-colors shadow-2xs cursor-pointer text-center"
                                 >
                                   {navRegisterLabel}
                                 </button>
@@ -1677,10 +1731,13 @@ export function PantherAIPanel() {
                               {card.action && isNavPermitted(card.action.href) && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const tgt = card.action?.href || msg.navigationSuggestions?.[0]?.href || "";
-                                    if (tgt) handleNavigate(tgt);
-                                  }}
+                                  onClick={() =>
+                                    handleCardTargetClick(
+                                      card.action!,
+                                      card,
+                                      msg.navigationSuggestions?.[0]?.href
+                                    )
+                                  }
                                   className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-xs transition-colors flex items-center justify-center gap-1 shadow-2xs cursor-pointer"
                                 >
                                   <span>{card.action.label}</span>
@@ -1732,47 +1789,70 @@ export function PantherAIPanel() {
 
                             {card.items && card.items.length > 0 && (
                               <div className="space-y-1.5 pt-1">
-                                {card.items.map((it, itIdx) => (
-                                  <div
-                                    key={itIdx}
-                                    onClick={() => {
-                                      if (it.href && isNavPermitted(it.href)) handleNavigate(it.href);
-                                    }}
-                                    className={`p-2 rounded-xl bg-slate-50 dark:bg-[#1A1E31] border border-slate-200/60 dark:border-[#2D3452] text-xs ${
-                                      it.href && isNavPermitted(it.href)
-                                        ? "cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-slate-100/80 dark:hover:bg-[#20253d] transition-all"
-                                        : ""
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="font-semibold text-slate-900 dark:text-white truncate">
-                                        {it.primary}
-                                      </span>
-                                      {it.amount && (
-                                        <span className="font-bold text-[#5B50E6] dark:text-violet-400 shrink-0 font-mono text-[11px]">
-                                          {it.amount}
+                                {card.items.map((it, itIdx) => {
+                                  const itPrintTarget = resolvePrintTarget(it, card);
+                                  const itPermitted = !it.href || isNavPermitted(it.href);
+                                  const isItemClickable = Boolean(
+                                    (itPrintTarget && itPermitted) || (it.href && isNavPermitted(it.href))
+                                  );
+                                  return (
+                                    <div
+                                      key={itIdx}
+                                      onClick={() => {
+                                        if (isItemClickable) {
+                                          handleCardTargetClick(it, card);
+                                        }
+                                      }}
+                                      className={`p-2 rounded-xl bg-slate-50 dark:bg-[#1A1E31] border border-slate-200/60 dark:border-[#2D3452] text-xs ${
+                                        isItemClickable
+                                          ? "cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-slate-100/80 dark:hover:bg-[#20253d] transition-all"
+                                          : ""
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="font-semibold text-slate-900 dark:text-white truncate">
+                                          {it.primary}
                                         </span>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {it.amount && (
+                                            <span className="font-bold text-[#5B50E6] dark:text-violet-400 font-mono text-[11px]">
+                                              {it.amount}
+                                            </span>
+                                          )}
+                                          {itPrintTarget && itPermitted ? (
+                                            <Printer
+                                              className="w-3 h-3 text-indigo-500 dark:text-indigo-400"
+                                              aria-label="Open print preview"
+                                            />
+                                          ) : null}
+                                        </div>
+                                      </div>
+                                      {it.secondary && (
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                          {it.secondary}
+                                        </p>
                                       )}
                                     </div>
-                                    {it.secondary && (
-                                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                                        {it.secondary}
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
 
                             {card.action && isNavPermitted(card.action.href) && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const tgt = card.action?.href || msg.navigationSuggestions?.[0]?.href || "";
-                                  if (tgt) handleNavigate(tgt);
-                                }}
+                                onClick={() =>
+                                  handleCardTargetClick(
+                                    card.action!,
+                                    card,
+                                    msg.navigationSuggestions?.[0]?.href
+                                  )
+                                }
                                 className="w-full py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-xs transition-colors flex items-center justify-center gap-1 shadow-2xs cursor-pointer"
                               >
+                                {resolvePrintTarget(card.action, card) ? (
+                                  <Printer className="w-3.5 h-3.5" />
+                                ) : null}
                                 <span>{card.action.label}</span>
                                 <ArrowRight className="w-3.5 h-3.5" />
                               </button>
@@ -1961,6 +2041,8 @@ export function PantherAIPanel() {
           </div>
         </div>
       </div>
+
+      <AIEntityPrintModal target={printTarget} onClose={handleClosePrintModal} />
     </div>
   );
 }

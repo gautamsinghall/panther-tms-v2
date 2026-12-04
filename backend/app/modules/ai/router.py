@@ -96,6 +96,7 @@ from app.modules.ai.tools import (
     execute_consigner_consignee_tool,
     execute_fleet_maintenance_tool,
     execute_einvoice_tool,
+    execute_document_tool,
 )
 from app.modules.ai.intent_router import classify_intent_and_entities, RouterResult
 from app.modules.ai import typed_tools
@@ -3028,6 +3029,12 @@ async def chat_with_copilot(
                             query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False),
                             field_focus=op_intent.get("field_focus"), limit=5, lang=detected_lang,
                         )
+                elif tool_name == "document":
+                    reply_content, cards = await execute_document_tool(
+                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        doc_type=op_intent.get("doc_type"), query=op_intent.get("query"),
+                        is_latest=op_intent.get("is_latest", False), limit=5, lang=detected_lang,
+                    )
                 elif tool_name == "tracking":
                     can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
                     if not can_track:
@@ -3364,6 +3371,8 @@ async def stream_chat_with_copilot(
                         msg = "You don't have access to view Invoices. Please contact your Company Admin if you need access."
                     else:
                         msg, _ = await execute_invoice_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                elif tool_name == "document":
+                    msg, _ = await execute_document_tool(db, current_user, tenant, current_office, doc_type=op_intent.get("doc_type"), query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), lang=detected_lang)
                 elif tool_name == "tracking":
                     can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
                     if not can_track:
@@ -3667,9 +3676,18 @@ def _build_lr_idempotent_response(data: dict) -> LRConfirmationResponse:
                 "amount": f"₹{freight:,.2f}",
                 "status": "Created",
                 "href": f"/transport/lr-booking?lr_number={lr_num}",
+                "print_type": "lr",
+                "entity_id": lr_id,
+                "entity_number": lr_num,
             }
         ],
-        action={"label": f"Open LR {lr_num}", "href": f"/transport/lr-booking?lr_number={lr_num}"},
+        action={
+            "label": f"Open LR {lr_num}",
+            "href": f"/transport/lr-booking?lr_number={lr_num}",
+            "print_type": "lr",
+            "entity_id": lr_id,
+            "entity_number": lr_num,
+        },
     )
 
     job_mention = f" and auto-linked Job {job_num}" if job_num else ""
@@ -3708,9 +3726,18 @@ def _build_job_idempotent_response(data: dict) -> JobConfirmationResponse:
                 "amount": "OPEN",
                 "status": "Created",
                 "href": "/transport/jobs",
+                "print_type": "job",
+                "entity_id": job_id,
+                "entity_number": job_num,
             }
         ],
-        action={"label": "View in Job Register", "href": "/transport/jobs"},
+        action={
+            "label": "View in Job Register",
+            "href": "/transport/jobs",
+            "print_type": "job",
+            "entity_id": job_id,
+            "entity_number": job_num,
+        },
     )
 
     return JobConfirmationResponse(
@@ -3748,10 +3775,19 @@ def _build_hc_idempotent_response(data: dict) -> HireChallanConfirmationResponse
                 "secondary": f"Office: {off_name} • Issued & Hired",
                 "amount": f"₹{hr:,.2f}",
                 "status": "Created",
-                "href": "/transport/hire-challans",
+                "href": "/transport/hire-challan",
+                "print_type": "hire_challan",
+                "entity_id": hc_id,
+                "entity_number": hc_num,
             }
         ],
-        action={"label": "View in Hire Challans", "href": "/transport/hire-challans"},
+        action={
+            "label": "View in Hire Challans",
+            "href": "/transport/hire-challan",
+            "print_type": "hire_challan",
+            "entity_id": hc_id,
+            "entity_number": hc_num,
+        },
     )
 
     return HireChallanConfirmationResponse(
