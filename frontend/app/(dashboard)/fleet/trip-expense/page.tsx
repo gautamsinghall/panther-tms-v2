@@ -1004,7 +1004,7 @@ export default function TripExpensePage() {
             ? "Trip Settlement Sheet"
             : "On-Road Expense"
         }
-        icon={entryMode === "SETTLEMENT" ? <FileSpreadsheet className="w-4 h-4" /> : <Fuel className="w-4 h-4" />}
+        icon={entryMode === "SETTLEMENT" ? FileSpreadsheet : Fuel}
         width="full"
         footer={
           <FormActionBar

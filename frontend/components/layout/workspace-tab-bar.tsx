@@ -126,6 +126,11 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/employee-management/employee-master": { title: "Employee Master", icon: Users },
   "/employee-management/employee-imprest": { title: "Employee Imprest", icon: Wallet },
 
+  // Fleet Management
+  "/fleet/trip-advance": { title: "Trip Advance", icon: Wallet },
+  "/fleet/trip-expense": { title: "Trip Expense", icon: Receipt },
+  "/fleet/trip-expense-register": { title: "Trip Expense Register", icon: FileSpreadsheet },
+
   // Reports
   "/reports/daybook": { title: "Daybook", icon: BarChart3 },
   "/reports/ledger": { title: "Ledger", icon: BarChart3 },
@@ -280,9 +285,13 @@ export function WorkspaceTabBar() {
               />
             )}
             {formTabInfo?.icon ? (
-              React.createElement(formTabInfo.icon, {
-                className: "w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0",
-              })
+              React.isValidElement(formTabInfo.icon) ? (
+                formTabInfo.icon
+              ) : (
+                React.createElement(formTabInfo.icon, {
+                  className: "w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0",
+                })
+              )
             ) : (
               <PlusCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
             )}

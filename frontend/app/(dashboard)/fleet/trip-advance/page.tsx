@@ -968,7 +968,7 @@ export default function TripAdvancePage() {
         description="Link Hire Challan / LR, select payment source, and post balanced Dr/Cr ledger entries."
         badge={editingItem ? editingItem.status : nextSeriesNumber || "AUTO"}
         contextLabel={editingItem ? "Edit Voucher" : "Trip Advance Voucher"}
-        icon={<Wallet className="w-4 h-4" />}
+        icon={Wallet}
         width="full"
         footer={
           <FormActionBar
@@ -1591,7 +1591,7 @@ export default function TripAdvancePage() {
         description="Reconcile and adjust driver trip advance against cash return or trip expenses."
         badge={settleItem?.status}
         contextLabel="Advance Settlement"
-        icon={<CheckCircle2 className="w-4 h-4" />}
+        icon={CheckCircle2}
         footer={
           settleItem ? (
             <FormActionBar

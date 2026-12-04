@@ -731,6 +731,8 @@ async def lifespan(app: FastAPI):
                             "cost_center VARCHAR(100)",
                             "tax_breakup JSONB DEFAULT '{}'::jsonb",
                             "against_voucher_id INTEGER",
+                            "note_category VARCHAR(50)",
+                            "reason_code VARCHAR(50)",
                             "attachment_url TEXT",
                             "itc_eligibility VARCHAR(50) DEFAULT 'ELIGIBLE'",
                             "bank_statement_line_id INTEGER",

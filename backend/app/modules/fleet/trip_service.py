@@ -66,9 +66,11 @@ async def ensure_fleet_trip_schema(session: AsyncSession) -> None:
 
             for stmt in POSTGRES_DDL_STATEMENTS:
                 try:
-                    await session.execute(text(stmt))
-                except Exception:
-                    pass
+                    # Isolate each DDL in a savepoint so a benign failure never poisons the Postgres transaction
+                    async with session.begin_nested():
+                        await session.execute(text(stmt))
+                except Exception as ddl_exc:
+                    logger.warning(f"ensure_fleet_trip_schema DDL notice ({stmt[:60]}): {ddl_exc}")
         elif bind.dialect.name == "sqlite":
             te_cols = {
                 r[1]
@@ -363,12 +365,12 @@ async def _sync_voucher_ledger(
             v_num = f"{v_num}-{uuid.uuid4().hex[:4].upper()}"
 
         voucher = models.Voucher(
-            voucher_number=v_num,
-            voucher_type=voucher_type,
+            voucher_number=v_num[:50],
+            voucher_type=voucher_type[:50],
             voucher_date=voucher_date,
-            party_name=party_name,
-            party_type=party_type,
-            reference_number=reference_number,
+            party_name=party_name[:200] if party_name else None,
+            party_type=party_type[:50] if party_type else None,
+            reference_number=reference_number[:100] if reference_number else None,
             reference_date=voucher_date,
             total_amount=total_amount,
             tax_amount=Decimal("0.00"),
@@ -1081,27 +1083,27 @@ async def create_trip_advance(
     )
 
     advance = models.TripAdvance(
-        advance_number=adv_no,
+        advance_number=adv_no[:50],
         issuing_office_id=target_office_id,
         series_id=data.series_id,
         lr_id=eff_lr_id,
         hire_challan_id=data.hire_challan_id,
         vendor_id=eff_vendor_id,
-        vehicle_number=eff_vehicle,
+        vehicle_number=eff_vehicle[:20],
         driver_id=eff_driver_id,
-        driver_name=eff_driver_name,
+        driver_name=eff_driver_name[:150] if eff_driver_name else None,
         driver_account_id=eff_driver_acc_id,
         debit_account_id=resolved_dr_acc_id,
         employee_id=data.employee_id,
         company_bank_account_id=data.company_bank_account_id,
-        payment_type=(data.payment_type or "TRIP_ADVANCE").strip().upper(),
-        transaction_type=tx_type,
-        instrument_type=instr_type,
-        instrument_number=instr_no,
+        payment_type=(data.payment_type or "TRIP_ADVANCE").strip().upper()[:50],
+        transaction_type=tx_type[:50],
+        instrument_type=instr_type[:30] if instr_type else None,
+        instrument_number=instr_no[:100] if instr_no else None,
         advance_amount=eff_amount,
         settled_amount=Decimal("0.00"),
         balance_due=eff_amount,
-        payment_mode=pmode,
+        payment_mode=pmode[:50],
         advance_date=data.advance_date,
         status="OPEN",
         is_void=False,
@@ -1113,17 +1115,18 @@ async def create_trip_advance(
 
     ledger_entries_input: List[Tuple[int, Decimal, Decimal, str]] = []
     for acc_id, dr, cr, ref_no, side in parsed_lines:
+        clean_ref = ref_no[:100] if ref_no else None
         session.add(
             models.TripAdvanceLine(
                 trip_advance_id=advance.id,
                 account_id=acc_id,
-                ref_no=ref_no,
+                ref_no=clean_ref,
                 dr_cr=side,
                 amount=dr if side == "DR" else cr,
-                narration=narration,
+                narration=narration[:255] if narration else None,
             )
         )
-        ledger_entries_input.append((acc_id, dr, cr, f"{narration}" + (f" [Ref: {ref_no}]" if ref_no else "")))
+        ledger_entries_input.append((acc_id, dr, cr, f"{narration}" + (f" [Ref: {clean_ref}]" if clean_ref else "")))
 
     if ledger_entries_input:
         party_name = eff_driver_name or (hc.vendor.name if hc and hc.vendor else eff_vehicle)
@@ -1311,17 +1314,18 @@ async def update_trip_advance(
 
         ledger_entries_input: List[Tuple[int, Decimal, Decimal, str]] = []
         for acc_id, dr, cr, ref_no, side in parsed_lines:
+            clean_ref = ref_no[:100] if ref_no else None
             session.add(
                 models.TripAdvanceLine(
                     trip_advance_id=adv.id,
                     account_id=acc_id,
-                    ref_no=ref_no,
+                    ref_no=clean_ref,
                     dr_cr=side,
                     amount=dr if side == "DR" else cr,
-                    narration=narration,
+                    narration=narration[:255] if narration else None,
                 )
             )
-            ledger_entries_input.append((acc_id, dr, cr, f"{narration}" + (f" [Ref: {ref_no}]" if ref_no else "")))
+            ledger_entries_input.append((acc_id, dr, cr, f"{narration}" + (f" [Ref: {clean_ref}]" if clean_ref else "")))
 
         if ledger_entries_input:
             party_name = adv.driver_name or (hc.vendor.name if hc and hc.vendor else adv.vehicle_number)
