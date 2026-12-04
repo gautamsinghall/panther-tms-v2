@@ -477,15 +477,31 @@ export function AIEntityPrintModal({ target, onClose }: AIEntityPrintModalProps)
       );
     case "general_invoice":
       return <GeneralInvoicePrintModal isOpen onClose={onClose} invoice={record} />;
-    case "voucher":
+    case "voucher": {
+      const vt = String(record.voucher_type || "").toUpperCase();
+      const voucherTitles: Record<string, string> = {
+        NORMAL_PURCHASE: "Normal Purchase Voucher",
+        GENERAL_PURCHASE: "General Purchase Voucher",
+        PROFORMA_INVOICE: "Proforma Invoice",
+        RECEIPT_VOUCHER: "Receipt Voucher",
+        PAYMENT_VOUCHER: "Payment Voucher",
+        PAYMENT_ATH: "Payment Voucher (ATH)",
+        PAYMENT_BTH: "Payment Voucher (BTH)",
+        CONTRA_VOUCHER: "Contra Voucher",
+        JOURNAL_VOUCHER: "Journal Voucher",
+        DEBIT_NOTE: "Debit Note",
+        CREDIT_NOTE: "Credit Note",
+      };
       return (
         <AccountVoucherPrintModal
           isOpen
           onClose={onClose}
           voucher={record}
+          title={voucherTitles[vt]}
           onEdit={() => navigateFallback("/accounts/vouchers")}
         />
       );
+    }
     case "trip_advance":
       return (
         <TripAdvanceViewModal

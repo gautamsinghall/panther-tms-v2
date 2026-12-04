@@ -97,6 +97,7 @@ from app.modules.ai.tools import (
     execute_fleet_maintenance_tool,
     execute_einvoice_tool,
     execute_document_tool,
+    execute_universal_search_tool,
 )
 from app.modules.ai.intent_router import classify_intent_and_entities, RouterResult
 from app.modules.ai import typed_tools
@@ -1938,6 +1939,31 @@ async def chat_with_copilot(
                 detected_language=detected_lang,
             )
 
+        # 2.0 Follow-up Disambiguation Reply ("Which one would you like to view or print?")
+        _prev_history = [{"role": m.role, "content": m.content} for m in data.messages[:-1]]
+        _prev_asst_text = next((m.content for m in reversed(data.messages[:-1]) if m.role == "assistant"), "")
+        if "Which one would you like to view or print?" in _prev_asst_text:
+            _disambig_intent = classify_operational_intent(last_user_message, conversation_history=_prev_history)
+            if _disambig_intent and _disambig_intent.get("tool") == "universal_search":
+                d_msg, d_cards = await execute_universal_search_tool(
+                    db=db,
+                    user=current_user,
+                    tenant=tenant,
+                    current_office=current_office,
+                    query=_disambig_intent.get("query"),
+                    preferred_kind=_disambig_intent.get("preferred_kind"),
+                    choice_index=_disambig_intent.get("choice_index"),
+                    lang=detected_lang,
+                )
+                return ChatResponse(
+                    content=d_msg,
+                    navigation_suggestions=nav_suggestions if d_cards else [],
+                    citations=[],
+                    cards=d_cards,
+                    provider_configured=is_provider_configured(),
+                    detected_language=detected_lang,
+                )
+
         # 2. Confidence Gate — REMOVED in v3 (reviewer fix, root cause of
         # "book LR on every message"). The old block answered EVERY
         # unrecognised message ("hlo", "what is detention charge?", "explain
@@ -3035,6 +3061,14 @@ async def chat_with_copilot(
                         doc_type=op_intent.get("doc_type"), query=op_intent.get("query"),
                         is_latest=op_intent.get("is_latest", False), limit=5, lang=detected_lang,
                     )
+                elif tool_name == "universal_search":
+                    reply_content, cards = await execute_universal_search_tool(
+                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        query=op_intent.get("query"),
+                        preferred_kind=op_intent.get("preferred_kind"),
+                        choice_index=op_intent.get("choice_index"),
+                        lang=detected_lang,
+                    )
                 elif tool_name == "tracking":
                     can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
                     if not can_track:
@@ -3373,6 +3407,14 @@ async def stream_chat_with_copilot(
                         msg, _ = await execute_invoice_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "document":
                     msg, _ = await execute_document_tool(db, current_user, tenant, current_office, doc_type=op_intent.get("doc_type"), query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), lang=detected_lang)
+                elif tool_name == "universal_search":
+                    msg, _ = await execute_universal_search_tool(
+                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        query=op_intent.get("query"),
+                        preferred_kind=op_intent.get("preferred_kind"),
+                        choice_index=op_intent.get("choice_index"),
+                        lang=detected_lang,
+                    )
                 elif tool_name == "tracking":
                     can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
                     if not can_track:

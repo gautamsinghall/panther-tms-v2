@@ -425,10 +425,10 @@ async def searchLR(
             {"label": "Freight", "value": frt},
         ],
         items=[
-            {"primary": f"LR #{target.lr_number} • {orig} to {dest}", "secondary": f"Consigner: {c_name} • Consignee: {ce_name}", "amount": frt, "status": status_str},
+            {"primary": f"LR #{target.lr_number} • {orig} to {dest}", "secondary": f"Consigner: {c_name} • Consignee: {ce_name}", "amount": frt, "status": status_str, "href": f"/transport/lr-booking?lr_number={target.lr_number}", "print_type": "lr", "entity_id": target.id, "entity_number": target.lr_number},
             {"primary": f"Vehicle: {v_num}", "secondary": f"Driver: {target.driver_name or 'Not Assigned'} ({target.driver_phone or 'N/A'}) • Packages: {target.package_count or 0}"},
         ],
-        action={"label": f"Open LR {target.lr_number}", "href": f"/transport/lr-booking?lr_number={target.lr_number}"},
+        action={"label": f"View / Print LR {target.lr_number}", "href": f"/transport/lr-booking?lr_number={target.lr_number}", "print_type": "lr", "entity_id": target.id, "entity_number": target.lr_number},
     )
 
     if lang == "hi_devanagari":
@@ -970,9 +970,16 @@ async def showBills(
     # Check vouchers or invoice records
     stmt = (
         select(Voucher)
-        .where(Voucher.voucher_type == VoucherType.SALES_VOUCHER.value, Voucher.is_void == False)
-        .order_by(desc(Voucher.voucher_date))
-        .limit(5)
+        .where(
+            Voucher.voucher_type.in_([
+                VoucherType.TRANSPORT_INVOICE.value,
+                VoucherType.GENERAL_INVOICE.value,
+                VoucherType.PROFORMA_INVOICE.value,
+            ]),
+            Voucher.is_void == False,
+        )
+        .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
+        .limit(8)
     )
     res = await db.execute(stmt)
     bills = list(res.scalars().all())
@@ -987,7 +994,15 @@ async def showBills(
         return msg, [], navs
 
     items = [
-        {"primary": f"Bill #{b.voucher_number} • ₹{float(b.net_amount or 0.0):,.2f}", "secondary": f"Date: {b.voucher_date}", "amount": f"₹{float(b.net_amount or 0.0):,.2f}"}
+        {
+            "primary": f"Bill #{b.voucher_number} • ₹{float(b.net_amount or 0.0):,.2f}",
+            "secondary": f"{str(b.voucher_type or '').replace('_', ' ')} • {b.party_name or 'Client'} • Date: {b.voucher_date}",
+            "amount": f"₹{float(b.net_amount or 0.0):,.2f}",
+            "href": "/accounts/general-invoice" if str(b.voucher_type).upper() == "GENERAL_INVOICE" else ("/accounts/proforma-invoice" if str(b.voucher_type).upper() == "PROFORMA_INVOICE" else "/accounts/transport-invoice"),
+            "print_type": "transport_invoice" if str(b.voucher_type).upper() == "TRANSPORT_INVOICE" else ("general_invoice" if str(b.voucher_type).upper() == "GENERAL_INVOICE" else "voucher"),
+            "entity_id": b.id,
+            "entity_number": b.voucher_number,
+        }
         for b in bills
     ]
     card = StructuredCard(
@@ -1064,6 +1079,10 @@ async def search_jobs(
                 "secondary": f"{orig} \u2192 {dest} \u2022 {client_name}"
                 + (f" \u2022 Date: {job_date}" if job_date else ""),
                 "status": status_val,
+                "href": "/transport/jobs",
+                "print_type": "job",
+                "entity_id": j.id,
+                "entity_number": j.job_number or str(j.id),
             }
         )
 
@@ -1074,7 +1093,7 @@ async def search_jobs(
         badge={"text": f"{total} Jobs", "variant": "neutral"},
         metrics=[{"label": "Total Jobs", "value": str(total)}],
         items=items,
-        action={"label": "Open Job Orders", "href": "/transport/job-orders"},
+        action={"label": "Open Job Orders", "href": "/transport/jobs"},
     )
 
     if lang == "hi_devanagari":

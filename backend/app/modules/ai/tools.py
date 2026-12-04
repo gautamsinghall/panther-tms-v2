@@ -1613,12 +1613,14 @@ async def execute_invoice_tool(
 
     if not invoices:
         if clean_inv or query:
-            msg = (
-                "Mujhe aapke tenant / issuing office me wo record nahi mila."
-                if lang in ("hinglish", "hi_devanagari")
-                else "I couldn't find that record in your tenant / issuing office."
+            return await execute_universal_search_tool(
+                db=db,
+                user=user,
+                tenant=tenant,
+                current_office=current_office,
+                query=clean_inv or query,
+                lang=lang,
             )
-            return msg, []
         msg = (
             "Koi Transport Invoice record nahi mila."
             if lang in ("hinglish", "hi_devanagari")
@@ -1767,7 +1769,7 @@ async def execute_job_tool(
             selectinload(Job.consignee),
             selectinload(Job.origin_location),
             selectinload(Job.destination_location),
-            selectinload(Job.converted_lr),
+            selectinload(Job.lrs),
             selectinload(Job.issuing_office),
         )
         .order_by(desc(Job.id))
@@ -1782,8 +1784,9 @@ async def execute_job_tool(
             cast(Job.id, String) == (clean_job or query),
         ))
 
-    if current_office and user.role != "COMPANY_ADMIN":
-        stmt = stmt.where(Job.issuing_office_id == current_office.id)
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id and eff_office_id != -1:
+        stmt = stmt.where(Job.issuing_office_id == eff_office_id)
 
     if is_today:
         today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1803,7 +1806,7 @@ async def execute_job_tool(
                 selectinload(Job.consignee),
                 selectinload(Job.origin_location),
                 selectinload(Job.destination_location),
-                selectinload(Job.converted_lr),
+                selectinload(Job.lrs),
                 selectinload(Job.issuing_office),
             )
             .where(or_(
@@ -1845,8 +1848,8 @@ async def execute_job_tool(
         dest = j.destination_location.name if j.destination_location else "Delivery Point"
         status_val = j.status.value if hasattr(j.status, 'value') else str(j.status or 'PENDING')
         lr_link = f"LR #{j.converted_lr.lr_number}" if j.converted_lr else "Pending LR Conversion"
-        weight_str = f"{float(j.weight_mt or 0.0):.2f} MT" if j.weight_mt else "N/A"
-        pkgs_str = str(j.packages) if j.packages else "N/A"
+        weight_str = f"{float(j.estimated_weight_mt or 0.0):.2f} MT" if j.estimated_weight_mt else "N/A"
+        pkgs_str = str(j.estimated_packages) if j.estimated_packages else "N/A"
 
         status_item: Dict[str, Any] = {
             "primary": f"Status: {status_val}",
@@ -3742,6 +3745,449 @@ async def execute_document_tool(
     return f"### 🧾 Voucher: **{v.voucher_number}** ({vt.replace('_', ' ')})\n\n- **Party**: {v.party_name or 'N/A'} | **Amount**: **₹{float(v.net_amount or v.total_amount or 0):,.2f}**", [card]
 
 
+_VOUCHER_UI_META: Dict[str, Tuple[str, str, str, str]] = {
+    "TRANSPORT_INVOICE": ("Transport Invoice", "transport_invoice", "/accounts/transport-invoice", "transport_invoice"),
+    "GENERAL_INVOICE": ("General Invoice", "general_invoice", "/accounts/general-invoice", "general_invoice"),
+    "PROFORMA_INVOICE": ("Proforma Invoice", "voucher", "/accounts/proforma-invoice", "proforma_invoice"),
+    "NORMAL_PURCHASE": ("Normal Purchase", "voucher", "/accounts/normal-purchase", "normal_purchase"),
+    "GENERAL_PURCHASE": ("General Purchase", "voucher", "/accounts/general-purchase", "general_purchase"),
+    "RECEIPT_VOUCHER": ("Receipt Voucher", "voucher", "/accounts/receipt-voucher", "receipt_voucher"),
+    "PAYMENT_VOUCHER": ("Payment Voucher", "voucher", "/accounts/payment-voucher", "payment_voucher"),
+    "PAYMENT_ATH": ("Payment (ATH)", "voucher", "/accounts/payment-voucher", "payment_voucher"),
+    "PAYMENT_BTH": ("Payment (BTH)", "voucher", "/accounts/payment-voucher", "payment_voucher"),
+    "CONTRA_VOUCHER": ("Contra Voucher", "voucher", "/accounts/contra-voucher", "contra_voucher"),
+    "JOURNAL_VOUCHER": ("Journal Voucher", "voucher", "/accounts/journal-voucher", "journal_voucher"),
+    "DEBIT_NOTE": ("Debit Note", "voucher", "/accounts/vouchers", "vouchers"),
+    "CREDIT_NOTE": ("Credit Note", "voucher", "/accounts/vouchers", "vouchers"),
+}
+
+
+async def execute_universal_search_tool(
+    db: AsyncSession,
+    user: User,
+    tenant: Tenant,
+    current_office: Optional[Branch] = None,
+    query: Optional[str] = None,
+    preferred_kind: Optional[str] = None,
+    choice_index: Optional[int] = None,
+    limit: int = 8,
+    lang: str = "en",
+) -> Tuple[str, List[StructuredCard]]:
+    """
+    Universal cross-TMS record search across Vouchers/Invoices/Purchases, LRs, Hire Challans,
+    Jobs, Trip Advances, Trip Expenses, Loading Slips, Arrival Reports, and PODs.
+    If multiple records link to the same bill/reference number, asks a clarifying counter-question.
+    """
+    raw_q = (query or "").strip()
+    clean_q = re.sub(
+        r"^(?:bill\s*(?:no\.?|number|#)?|invoice\s*(?:no\.?|number|#)?|voucher\s*(?:no\.?|number|#)?|ref(?:erence)?\s*(?:no\.?|number|#)?|search|find|show|open|details?\s+(?:of|for)|#|:|\s)+",
+        "",
+        raw_q,
+        flags=re.IGNORECASE,
+    ).strip() or raw_q
+
+    if not clean_q:
+        return "Please enter a document, bill, LR, challan, job, or voucher number to search.", []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    is_admin = (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
+    pattern = f"%{clean_q}%"
+    q_low = clean_q.lower()
+
+    candidates: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    def _add_candidate(c: Dict[str, Any]):
+        key = (c["kind"], c["id"])
+        if key not in seen_keys:
+            seen_keys.add(key)
+            candidates.append(c)
+
+    async def _run_queries(apply_office_filter: bool):
+        # 1. Accounts Vouchers (Invoices, Purchases, Proforma, Receipts, Payments, Journal, Contra, CN/DN)
+        if any(
+            is_user_permitted(user, tenant, "accounts", feat, "view")
+            for feat in (
+                "vouchers",
+                "transport_invoice",
+                "general_invoice",
+                "proforma_invoice",
+                "normal_purchase",
+                "general_purchase",
+                "receipt_voucher",
+                "payment_voucher",
+                "contra_voucher",
+                "journal_voucher",
+            )
+        ):
+            stmt_v = (
+                select(Voucher)
+                .options(
+                    selectinload(Voucher.lr),
+                    selectinload(Voucher.hire_challan),
+                    selectinload(Voucher.issuing_office),
+                    selectinload(Voucher.billing_client),
+                    selectinload(Voucher.vendor),
+                )
+                .where(
+                    or_(
+                        Voucher.voucher_number.ilike(pattern),
+                        Voucher.reference_number.ilike(pattern),
+                    )
+                )
+                .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_v = stmt_v.where(Voucher.issuing_office_id == eff_office_id)
+            for v in (await db.execute(stmt_v)).scalars().all():
+                vt = str(v.voucher_type.value if hasattr(v.voucher_type, "value") else v.voucher_type or "JOURNAL_VOUCHER").upper()
+                label, ptype, href, feat = _VOUCHER_UI_META.get(
+                    vt, (vt.replace("_", " ").title(), "voucher", "/accounts/vouchers", "vouchers")
+                )
+                if not (is_user_permitted(user, tenant, "accounts", feat, "view") or is_user_permitted(user, tenant, "accounts", "vouchers", "view")):
+                    continue
+                party = v.party_name or (v.billing_client.name if v.billing_client else (v.vendor.name if v.vendor else "Party"))
+                ref_str = f" • Bill/Ref #{v.reference_number}" if v.reference_number else ""
+                net_v = float(v.net_amount or v.total_amount or 0.0)
+                bal_v = float(v.balance_amount or 0.0)
+                branch_str = v.issuing_office.name if v.issuing_office else (current_office.name if current_office else "All Offices")
+                sub_items = [
+                    {"primary": f"Party: {party}", "secondary": f"Branch: {branch_str} • Date: {v.voucher_date}{ref_str}"},
+                    {"primary": f"Net Amount: ₹{net_v:,.2f}", "secondary": f"Base: ₹{float(v.total_amount or 0):,.2f} • Tax: ₹{float(v.tax_amount or 0):,.2f} • Status: {'VOID' if v.is_void else (v.payment_status or 'POSTED')}", "amount": f"₹{net_v:,.2f}"},
+                ]
+                if bal_v > 0:
+                    sub_items.append({"primary": f"Balance Due: ₹{bal_v:,.2f}", "secondary": f"Paid: ₹{float(v.paid_amount or 0):,.2f}", "amount": f"₹{bal_v:,.2f}"})
+                if v.lr:
+                    sub_items.append({
+                        "primary": f"Linked LR: {v.lr.lr_number}",
+                        "secondary": "Click to view/print linked Lorry Receipt",
+                        "href": f"/transport/lr-booking?lr_number={v.lr.lr_number}",
+                        "print_type": "lr",
+                        "entity_id": v.lr.id,
+                        "entity_number": v.lr.lr_number,
+                    })
+                if v.hire_challan:
+                    sub_items.append({
+                        "primary": f"Linked Challan: {v.hire_challan.challan_number}",
+                        "secondary": "Click to view/print linked Hire Challan",
+                        "href": "/transport/hire-challan",
+                        "print_type": "hire_challan",
+                        "entity_id": v.hire_challan.id,
+                        "entity_number": v.hire_challan.challan_number,
+                    })
+                _add_candidate({
+                    "kind": vt.lower(),
+                    "kind_label": label,
+                    "id": v.id,
+                    "number": v.voucher_number,
+                    "ref": v.reference_number,
+                    "party": party,
+                    "date": str(v.voucher_date or ""),
+                    "amount": net_v,
+                    "status": "VOID" if v.is_void else (v.payment_status or "Posted"),
+                    "branch": branch_str,
+                    "print_type": ptype,
+                    "href": href,
+                    "is_exact_primary": (v.voucher_number or "").lower() == q_low,
+                    "metrics": [
+                        {"label": "Document Type", "value": label},
+                        {"label": "Net Amount", "value": f"₹{net_v:,.2f}"},
+                        {"label": "Status", "value": "VOID" if v.is_void else (v.payment_status or "Posted")},
+                        {"label": "Date", "value": str(v.voucher_date or "-")},
+                    ],
+                    "items": sub_items,
+                    "markdown": (
+                        f"### 🧾 {label}: **{v.voucher_number}**\n\n"
+                        f"- **Party / Supplier**: **{party}**\n"
+                        f"- **Date**: {v.voucher_date} | **Branch**: {branch_str}" + (f" | **Bill / Ref #**: `{v.reference_number}`" if v.reference_number else "") + "\n"
+                        f"- **Net Amount**: **₹{net_v:,.2f}** (Base: ₹{float(v.total_amount or 0):,.2f}, Tax: ₹{float(v.tax_amount or 0):,.2f})\n"
+                        f"- **Status**: **{'VOID' if v.is_void else (v.payment_status or 'POSTED')}**" + (f" • Balance Due: ₹{bal_v:,.2f}" if bal_v > 0 else "")
+                    ),
+                })
+
+        # 2. Lorry Receipts (including commercial invoice_no / E-Way bill matches)
+        if is_user_permitted(user, tenant, "transport", "lr_booking", "view"):
+            stmt_lr = (
+                select(LR)
+                .options(selectinload(LR.consigner), selectinload(LR.consignee), selectinload(LR.origin_location), selectinload(LR.destination_location))
+                .where(or_(LR.lr_number.ilike(pattern), LR.invoice_no.ilike(pattern), LR.eway_bill_number.ilike(pattern)))
+                .order_by(desc(LR.lr_date), desc(LR.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_lr = stmt_lr.where(LR.issuing_office_id == eff_office_id)
+            for l in (await db.execute(stmt_lr)).scalars().all():
+                c1 = l.consigner.name if l.consigner else "Consigner"
+                c2 = l.consignee.name if l.consignee else "Consignee"
+                frt = float(l.total_freight_amount or 0.0)
+                _add_candidate({
+                    "kind": "lr",
+                    "kind_label": "Lorry Receipt (LR)",
+                    "id": l.id,
+                    "number": l.lr_number,
+                    "ref": l.invoice_no,
+                    "party": f"{c1} → {c2}",
+                    "date": str(l.lr_date or ""),
+                    "amount": frt,
+                    "status": l.status or "Booked",
+                    "print_type": "lr",
+                    "href": f"/transport/lr-booking?lr_number={l.lr_number}",
+                    "is_exact_primary": (l.lr_number or "").lower() == q_low,
+                    "_lr_obj": l,
+                })
+
+        # 3. Hire Challans
+        if is_user_permitted(user, tenant, "transport", "hire_challan", "view"):
+            stmt_hc = (
+                select(HireChallan)
+                .options(selectinload(HireChallan.owner), selectinload(HireChallan.lr))
+                .where(HireChallan.challan_number.ilike(pattern))
+                .order_by(desc(HireChallan.challan_date), desc(HireChallan.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_hc = stmt_hc.where(HireChallan.issuing_office_id == eff_office_id)
+            for hc in (await db.execute(stmt_hc)).scalars().all():
+                hr = float(hc.hire_rate or 0.0)
+                _add_candidate({
+                    "kind": "hire_challan",
+                    "kind_label": "Hire Challan",
+                    "id": hc.id,
+                    "number": hc.challan_number,
+                    "ref": hc.lr.lr_number if hc.lr else None,
+                    "party": f"{hc.vehicle_number} • {hc.owner.name if hc.owner else (hc.driver_name or 'Market Truck')}",
+                    "date": str(hc.challan_date or ""),
+                    "amount": hr,
+                    "status": hc.status or "Issued",
+                    "print_type": "hire_challan",
+                    "href": "/transport/hire-challan",
+                    "is_exact_primary": (hc.challan_number or "").lower() == q_low,
+                })
+
+        # 4. Jobs
+        if is_user_permitted(user, tenant, "transport", "jobs", "view"):
+            stmt_j = (
+                select(Job)
+                .options(selectinload(Job.billing_client))
+                .where(Job.job_number.ilike(pattern))
+                .order_by(desc(Job.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_j = stmt_j.where(Job.issuing_office_id == eff_office_id)
+            for j in (await db.execute(stmt_j)).scalars().all():
+                _add_candidate({
+                    "kind": "job",
+                    "kind_label": "Transport Job",
+                    "id": j.id,
+                    "number": j.job_number or str(j.id),
+                    "ref": None,
+                    "party": j.billing_client.name if j.billing_client else (j.billing_party or "Client"),
+                    "date": str(j.job_date or ""),
+                    "amount": 0.0,
+                    "status": j.status.value if hasattr(j.status, "value") else str(j.status or "OPEN"),
+                    "print_type": "job",
+                    "href": "/transport/jobs",
+                    "is_exact_primary": (j.job_number or "").lower() == q_low,
+                })
+
+        # 5. Trip Advances
+        if is_user_permitted(user, tenant, "fleet", "trip_advance", "view"):
+            stmt_ta = (
+                select(TripAdvance)
+                .where(or_(TripAdvance.advance_number.ilike(pattern), TripAdvance.instrument_number.ilike(pattern)))
+                .order_by(desc(TripAdvance.advance_date), desc(TripAdvance.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_ta = stmt_ta.where(TripAdvance.issuing_office_id == eff_office_id)
+            for adv in (await db.execute(stmt_ta)).scalars().all():
+                _add_candidate({
+                    "kind": "trip_advance",
+                    "kind_label": "Trip Advance",
+                    "id": adv.id,
+                    "number": adv.advance_number,
+                    "ref": adv.instrument_number,
+                    "party": f"{adv.vehicle_number} • {adv.driver_name or '-'}",
+                    "date": str(adv.advance_date or ""),
+                    "amount": float(adv.advance_amount or 0.0),
+                    "status": "VOIDED" if adv.is_void else adv.status,
+                    "print_type": "trip_advance",
+                    "href": "/fleet/trip-advance",
+                    "is_exact_primary": (adv.advance_number or "").lower() == q_low,
+                })
+
+        # 6. Trip Expenses
+        if is_user_permitted(user, tenant, "fleet", "trip_expense", "view"):
+            stmt_te = (
+                select(TripExpense)
+                .where(or_(TripExpense.expense_number.ilike(pattern), TripExpense.receipt_number.ilike(pattern)))
+                .order_by(desc(TripExpense.expense_date), desc(TripExpense.id))
+                .limit(limit)
+            )
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_te = stmt_te.where(TripExpense.issuing_office_id == eff_office_id)
+            for exp in (await db.execute(stmt_te)).scalars().all():
+                _add_candidate({
+                    "kind": "trip_expense",
+                    "kind_label": "Trip Expense",
+                    "id": exp.id,
+                    "number": exp.expense_number,
+                    "ref": exp.receipt_number,
+                    "party": f"{exp.vehicle_number} • {exp.expense_category}",
+                    "date": str(exp.expense_date or ""),
+                    "amount": float(exp.amount or 0.0),
+                    "status": "VOIDED" if exp.is_void else exp.status,
+                    "print_type": "trip_expense",
+                    "href": "/fleet/trip-expense",
+                    "is_exact_primary": (exp.expense_number or "").lower() == q_low,
+                })
+
+        # 7. Loading Slips & Arrival Reports
+        if is_user_permitted(user, tenant, "transport", "loading_slip", "view"):
+            stmt_ls = select(LoadingSlip).where(LoadingSlip.slip_number.ilike(pattern)).order_by(desc(LoadingSlip.id)).limit(limit)
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_ls = stmt_ls.where(LoadingSlip.issuing_office_id == eff_office_id)
+            for slip in (await db.execute(stmt_ls)).scalars().all():
+                _add_candidate({
+                    "kind": "loading_slip",
+                    "kind_label": "Loading Slip",
+                    "id": slip.id,
+                    "number": slip.slip_number,
+                    "ref": None,
+                    "party": f"{slip.vehicle_number} • {slip.consigner_name or '-'}",
+                    "date": str(slip.slip_date or ""),
+                    "amount": float(slip.total_freight or 0.0),
+                    "status": "Issued",
+                    "print_type": "loading_slip",
+                    "href": "/transport/loading-slip",
+                    "is_exact_primary": (slip.slip_number or "").lower() == q_low,
+                })
+
+        if is_user_permitted(user, tenant, "transport", "arrival_reports", "view"):
+            stmt_ar = select(ArrivalReport).where(ArrivalReport.report_number.ilike(pattern)).order_by(desc(ArrivalReport.id)).limit(limit)
+            if apply_office_filter and eff_office_id and eff_office_id != -1:
+                stmt_ar = stmt_ar.where(ArrivalReport.issuing_office_id == eff_office_id)
+            for rep in (await db.execute(stmt_ar)).scalars().all():
+                _add_candidate({
+                    "kind": "arrival_report",
+                    "kind_label": "Arrival Report",
+                    "id": rep.id,
+                    "number": rep.report_number,
+                    "ref": None,
+                    "party": f"{rep.vehicle_number or '-'} • {rep.customer_name or '-'}",
+                    "date": str(rep.delivered_date or ""),
+                    "amount": 0.0,
+                    "status": rep.goods_condition or "CORRECT",
+                    "print_type": "arrival_report",
+                    "href": "/transport/arrival-reports",
+                    "is_exact_primary": (rep.report_number or "").lower() == q_low,
+                })
+
+    await _run_queries(apply_office_filter=True)
+    if not candidates and is_admin:
+        await _run_queries(apply_office_filter=False)
+
+    if not candidates:
+        return (
+            f"I couldn't find any record matching **`{clean_q}`** in your active Panther TMS records."
+            if lang == "en"
+            else f"Mujhe aapke Panther TMS records me **`{clean_q}`** se judaa koi record nahi mila.",
+            [],
+        )
+
+    # Exact primary match check (skip disambiguation if exact doc number matches uniquely)
+    exact_hits = [c for c in candidates if c.get("is_exact_primary")]
+    if len(exact_hits) == 1 and not preferred_kind and not choice_index:
+        candidates = exact_hits
+
+    # Follow-up counter-question filter resolution
+    if choice_index and 1 <= choice_index <= len(candidates):
+        candidates = [candidates[choice_index - 1]]
+    elif preferred_kind:
+        pk = preferred_kind.lower().replace("-", " ").replace("_", " ")
+        filtered = [
+            c for c in candidates
+            if pk in c["kind_label"].lower()
+            or pk in c["kind"].replace("_", " ")
+            or pk in (c.get("number") or "").lower()
+        ]
+        if filtered:
+            candidates = filtered
+
+    # Single resolved match -> return rich detail card + Print button
+    if len(candidates) == 1:
+        c = candidates[0]
+        if c["kind"] == "lr":
+            return await execute_lr_tool(db, user, tenant, current_office, query=c["number"], is_detail=True, lang=lang)
+        if c["kind"] == "hire_challan":
+            return await execute_hire_challan_tool(db, user, tenant, current_office, query=c["number"], is_detail=True, lang=lang)
+        if c["kind"] == "job":
+            return await execute_job_tool(db, user, tenant, current_office, query=c["number"], is_detail=True, lang=lang)
+        if c["kind"] in ("trip_advance", "trip_expense", "loading_slip", "arrival_report"):
+            return await execute_document_tool(db, user, tenant, current_office, doc_type=c["kind"], query=c["number"], lang=lang)
+
+        # Voucher / Invoice / Purchase / Proforma detail card
+        card = StructuredCard(
+            card_type="voucher_detail",
+            title=f"{c['kind_label']} #{c['number']}",
+            subtitle=f"{c['party']} • Date: {c['date']}",
+            badge={"text": c["status"], "variant": "danger" if c["status"] == "VOID" else "success"},
+            metrics=c.get("metrics") or [],
+            items=c.get("items") or [],
+            action={
+                "label": f"View / Print {c['kind_label']} #{c['number']}",
+                "href": c["href"],
+                "print_type": c["print_type"],
+                "entity_id": c["id"],
+                "entity_number": c["number"],
+            },
+        )
+        return c.get("markdown") or f"### {c['kind_label']}: **{c['number']}**", [card]
+
+    # Multiple matching or linked records -> Ask clarifying counter-question!
+    lines_text = []
+    disambig_items = []
+    for idx, c in enumerate(candidates[:8], 1):
+        amt_str = f"₹{c['amount']:,.2f}" if c.get("amount") else None
+        ref_note = f" (Ref/Bill #{c['ref']})" if c.get("ref") and (c["ref"].lower() != c["number"].lower()) else ""
+        amt_note = f" • {amt_str}" if amt_str else ""
+        lines_text.append(f"{idx}. **{c['kind_label']}**: `{c['number']}`{ref_note} — {c['party']}{amt_note}")
+        disambig_items.append({
+            "primary": f"{c['kind_label']}: {c['number']}",
+            "secondary": f"{c['party']} • Date: {c['date'] or '-'}" + (f" • Ref #{c['ref']}" if c.get("ref") else ""),
+            "amount": amt_str,
+            "status": c.get("status"),
+            "href": c["href"],
+            "print_type": c["print_type"],
+            "entity_id": c["id"],
+            "entity_number": c["number"],
+        })
+
+    if lang in ("hinglish", "hi_devanagari"):
+        msg = (
+            f"Mujhe **`{clean_q}`** se jude **{len(disambig_items)} records** mile hain:\n\n"
+            + "\n".join(lines_text)
+            + "\n\nWhich one would you like to view or print? *(Neeche kisi bhi record par click karein ya uska naam/number likhein)*"
+        )
+    else:
+        msg = (
+            f"I found **{len(disambig_items)} records** linked with **`{clean_q}`**:\n\n"
+            + "\n".join(lines_text)
+            + "\n\nWhich one would you like to view or print? *(Click any record below or reply with the document type / number)*"
+        )
+
+    card = StructuredCard(
+        card_type="disambiguation_list",
+        title=f"Multiple Records Found ({len(disambig_items)})",
+        subtitle=f"Query: {clean_q} — Select which record to print or inspect",
+        badge={"text": "Select Record", "variant": "warning"},
+        items=disambig_items,
+    )
+    return msg, [card]
+
+
 # ==============================================================================
 # INTENT CLASSIFICATION & DISPATCH
 # ==============================================================================
@@ -3974,6 +4420,44 @@ def classify_operational_intent(
     clean_text = text.strip()
     lower = clean_text.lower()
 
+    # 0. Disambiguation Follow-Up Check ("Which one would you like to view or print?")
+    if conversation_history and len(conversation_history) >= 2:
+        prev_asst = next((m.get("content", "") for m in reversed(conversation_history) if m.get("role") == "assistant"), "")
+        if "Which one would you like to view or print?" in prev_asst:
+            # Find the user search message right before that assistant prompt
+            prev_user_q = ""
+            for m_idx in range(len(conversation_history) - 1, -1, -1):
+                if conversation_history[m_idx].get("role") == "assistant" and "Which one would you like to view or print?" in conversation_history[m_idx].get("content", ""):
+                    for k_idx in range(m_idx - 1, -1, -1):
+                        if conversation_history[k_idx].get("role") == "user":
+                            prev_user_q = conversation_history[k_idx].get("content", "").strip()
+                            break
+                    break
+            if prev_user_q:
+                idx_choice = None
+                m_idx_word = re.match(r"^(?:#?\s*([1-9])|first|second|third|fourth|fifth)$", lower)
+                if m_idx_word:
+                    word_map = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+                    idx_choice = int(m_idx_word.group(1)) if m_idx_word.group(1) else word_map.get(lower)
+                kind_choice = None
+                for k_kw in (
+                    "general invoice", "transport invoice", "proforma invoice", "normal purchase",
+                    "general purchase", "receipt voucher", "payment voucher", "contra voucher",
+                    "journal voucher", "debit note", "credit note", "hire challan", "trip advance",
+                    "trip expense", "loading slip", "arrival report", "lorry receipt",
+                    "lr", "challan", "job", "invoice", "purchase", "proforma", "advance", "expense", "voucher"
+                ):
+                    if k_kw in lower:
+                        kind_choice = "lr" if k_kw == "lorry receipt" else k_kw
+                        break
+                if idx_choice or kind_choice or (len(clean_text.split()) <= 3 and any(c.isdigit() for c in clean_text)):
+                    return {
+                        "tool": "universal_search",
+                        "query": prev_user_q,
+                        "preferred_kind": kind_choice or (clean_text if not idx_choice else None),
+                        "choice_index": idx_choice,
+                    }
+
     # P1 GUARD: Conceptual 'how-to', 'what-is', and 'why/purpose' questions must NEVER execute operational record searches!
     # A question starting with 'How do I', 'How to', 'What is', 'Why', 'Explain', 'kaise', 'kyun', 'kya hai' must NEVER run a record search
     # and must NEVER reuse an old LR/vehicle ID.
@@ -4105,15 +4589,17 @@ def classify_operational_intent(
             "field_focus": entities["field_focus"],
         }
 
-    # 5B. Specific Operational / Accounting Print Document Query (Trip Advance, Trip Expense, Loading Slip, Arrival Report, Vouchers)
+    # 5B. Prefixed Accounts / Operations Print Document Query (GI, NP, GP, PI, TI, ADV, EXP, LS, AR, PV, RV, JV, CV, DN, CN)
     m_doc_num = re.search(
-        r"\b((?:[A-Z]{2,5}-)?(?:TADV|ADV|EXP|TEXP|LS|AR|PV|RV|JV|CV|DN|CN)-?[0-9][A-Za-z0-9_-]*)\b",
+        r"\b((?:[A-Z]{2,5}-)?(?:GI|NP|GP|PI|TI|TADV|ADV|EXP|TEXP|LS|AR|PV|RV|JV|CV|DN|CN)-?[0-9][A-Za-z0-9/_-]*)\b",
         clean_text,
         re.IGNORECASE,
     )
     if m_doc_num and not entities["vehicle_number"]:
         tok = m_doc_num.group(1).strip()
         tok_up = tok.upper()
+        if any(tok_up.startswith(p) or f"-{p}" in tok_up for p in ("GI", "NP", "GP", "PI", "TI")):
+            return {"tool": "universal_search", "query": tok}
         if "ADV" in tok_up:
             d_type = "trip_advance"
         elif "EXP" in tok_up:
@@ -4126,6 +4612,12 @@ def classify_operational_intent(
             d_type = "voucher"
         return {"tool": "document", "doc_type": d_type, "query": tok, "is_latest": False}
 
+    if any(p in lower for p in ("general invoice", "normal purchase", "general purchase", "proforma invoice")):
+        m_vtok = re.search(r"\b([A-Za-z0-9/_-]*[0-9][A-Za-z0-9/_-]*)\b", clean_text)
+        if m_vtok:
+            return {"tool": "universal_search", "query": m_vtok.group(1).strip()}
+        return {"tool": "document", "doc_type": "voucher", "query": None, "is_latest": entities["is_latest"]}
+
     if any(p in lower for p in ("trip advance", "trip expense", "trip settlement", "loading slip", "arrival report", "payment voucher", "receipt voucher", "journal voucher", "contra voucher", "debit note", "credit note")):
         d_type = (
             "trip_advance" if "trip advance" in lower
@@ -4137,7 +4629,15 @@ def classify_operational_intent(
         return {"tool": "document", "doc_type": d_type, "query": None, "is_latest": entities["is_latest"]}
 
     # 6. Specific Vehicle Query / Assigned Driver Query
-    if entities["vehicle_number"] and (entities["is_detail"] or entities["field_focus"] == "driver" or "vehicle" in lower or "gaadi" in lower or "gadi" in lower or "truck" in lower):
+    if entities["vehicle_number"] and (
+        len(clean_text.split()) <= 2
+        or entities["is_detail"]
+        or entities["field_focus"] == "driver"
+        or "vehicle" in lower
+        or "gaadi" in lower
+        or "gadi" in lower
+        or "truck" in lower
+    ):
         return {
             "tool": "vehicle",
             "query": entities["vehicle_number"],
@@ -4397,5 +4897,16 @@ def classify_operational_intent(
             "tool": "einvoice",
             "query": entities.get("invoice_number"),
         }
+
+    # 12. Universal Bill / Voucher / Reference Identifier Fallback (e.g. A002212, PBG/26-27/660, 57/2026/27, custom prefixes)
+    if len(clean_text.split()) <= 6:
+        m_any_code = re.search(r"\b([A-Za-z0-9][A-Za-z0-9/_-]*[0-9][A-Za-z0-9/_-]*)\b", clean_text)
+        if m_any_code:
+            cand_tok = m_any_code.group(1).strip()
+            # Ignore 10-digit Indian mobile phones and trivial 1-char numbers without prefix/context
+            is_phone = bool(re.fullmatch(r"[6-9][0-9]{9}", cand_tok))
+            has_doc_kw = any(k in lower for k in ("bill", "voucher", "ref", "reference", "doc", "number", "no", "search", "find", "show", "check", "print"))
+            if not is_phone and (len(cand_tok) >= 3 or has_doc_kw):
+                return {"tool": "universal_search", "query": cand_tok}
 
     return None
