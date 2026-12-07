@@ -2,7 +2,7 @@
 Navigation and Plan Tier configuration.
 Decoupled from database connections to allow fast imports and unit testing.
 """
-from typing import Any
+from typing import Any, Optional
 
 PLAN_TIERS = {
     "FREE": 1,
