@@ -51,13 +51,6 @@ def _suggest_accounts_for_vehicle(
                 dr_acc_id = acc.id
                 break
 
-        if not dr_acc_id:
-            for acc in accounts:
-                clean = _clean_alnum(acc.name)
-                if (company_vehicle_id and acc.company_vehicle_id == company_vehicle_id) or clean == f"vehicle{pure_veh}":
-                    dr_acc_id = acc.id
-                    break
-
         for acc in accounts:
             if acc.id == dr_acc_id:
                 continue
@@ -70,6 +63,13 @@ def _suggest_accounts_for_vehicle(
         toll_acc = next((a for a in accounts if (a.code or "").upper() == "ACC_TOLL_EXP"), None)
         if toll_acc:
             dr_acc_id = toll_acc.id
+
+    if not dr_acc_id and pure_veh:
+        for acc in accounts:
+            clean = _clean_alnum(acc.name)
+            if clean == f"vehicle{pure_veh}":
+                dr_acc_id = acc.id
+                break
 
     if not cr_acc_id:
         ft_acc = next(
