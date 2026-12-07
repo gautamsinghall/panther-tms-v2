@@ -32,6 +32,9 @@ DOC_TYPE_ALIASES = {
     "TRIP_ADVANCE": "TRIP_ADVANCE",
     "TEXP": "TRIP_EXPENSE",
     "TRIP_EXPENSE": "TRIP_EXPENSE",
+    "FE": "FASTAG_EXPENSE",
+    "FTEXP": "FASTAG_EXPENSE",
+    "FASTAG_EXPENSE": "FASTAG_EXPENSE",
 }
 
 # Complete catalog of all 17 voucher & document types across Panther TMS
@@ -318,6 +321,20 @@ STANDARD_VOUCHER_METADATA: List[Dict[str, Any]] = [
         "series_mode": "AUTOMATIC",
         "is_mandatory_manual": False,
         "description": "On-road trip expense and settlement sheet voucher.",
+    },
+    {
+        "document_type": "FASTAG_EXPENSE",
+        "code": "FE",
+        "name": "FASTag Expense Voucher",
+        "category_code": "ACCOUNTS",
+        "category_name": "Accounting Vouchers",
+        "prefix": "FE-",
+        "suffix": "",
+        "starting_number": 1,
+        "current_number": 0,
+        "series_mode": "AUTOMATIC",
+        "is_mandatory_manual": False,
+        "description": "Highway FASTag toll expense booking against company vehicle Hire Challans.",
     },
 ]
 

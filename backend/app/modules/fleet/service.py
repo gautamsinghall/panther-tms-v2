@@ -80,6 +80,16 @@ from app.modules.fleet.trip_service import (
     void_trip_advance,
     settle_trip_advance,
 )
+from app.modules.fleet.fastag_expense_service import (
+    list_eligible_hcs_for_fastag,
+    get_fastag_hc_context,
+    create_fastag_expense,
+    get_fastag_expense,
+    list_fastag_expenses,
+    update_fastag_expense,
+    void_fastag_expense,
+    delete_fastag_expense,
+)
 
 
 # ==============================================================================
@@ -523,10 +533,37 @@ async def get_truck_pnl(
     # Index expenses by vehicle and by LR
     v_expenses: Dict[str, List[models.TripExpense]] = {}
     lr_expenses: Dict[int, List[models.TripExpense]] = {}
+    settled_fastag_hc_ids: set[int] = set()
     for exp in all_expenses:
         v_expenses.setdefault(exp.vehicle_number, []).append(exp)
         if exp.lr_id:
             lr_expenses.setdefault(exp.lr_id, []).append(exp)
+        if exp.hire_challan_id and Decimal(str(getattr(exp, "fastag_amount", 0) or "0.00")) > Decimal("0.00"):
+            settled_fastag_hc_ids.add(exp.hire_challan_id)
+
+    # Dedicated FASTag Expense vouchers not already included via TripExpense.fastag_amount
+    fe_stmt = select(models.FastagExpense).where(
+        models.FastagExpense.is_void == False,
+        or_(
+            models.FastagExpense.vehicle_number.in_(all_v_numbers),
+            models.FastagExpense.lr_id.in_(lr_ids) if lr_ids else False,
+        ),
+    )
+    if from_date:
+        fe_stmt = fe_stmt.where(models.FastagExpense.expense_date >= from_date)
+    if to_date:
+        fe_stmt = fe_stmt.where(models.FastagExpense.expense_date <= to_date)
+    all_fastag_exps = (await session.execute(fe_stmt)).scalars().all()
+    v_fastag_unlinked: Dict[str, Decimal] = {}
+    lr_fastag_extra: Dict[int, Decimal] = {}
+    for fe in all_fastag_exps:
+        if fe.hire_challan_id and fe.hire_challan_id in settled_fastag_hc_ids:
+            continue
+        amt = Decimal(str(fe.amount or "0.00"))
+        if fe.lr_id:
+            lr_fastag_extra[fe.lr_id] = lr_fastag_extra.get(fe.lr_id, Decimal("0.00")) + amt
+        else:
+            v_fastag_unlinked[fe.vehicle_number] = v_fastag_unlinked.get(fe.vehicle_number, Decimal("0.00")) + amt
 
     # Index repairs by vehicle
     v_repairs: Dict[str, List[models.RepairServiceRecord]] = {}
@@ -579,6 +616,7 @@ async def get_truck_pnl(
             # Trip expenses specifically linked to this LR
             lr_exp_list = lr_expenses.get(lr.id, [])
             fuel, toll, driver, maint, other = _sum_expense_buckets(lr_exp_list)
+            toll += lr_fastag_extra.get(lr.id, Decimal("0.00"))
 
             # Hire challan for market vehicle
             hcs = lr_hcs.get(lr.id, [])
@@ -620,7 +658,7 @@ async def get_truck_pnl(
         unlinked_expenses = [e for e in v_expenses.get(v_num, []) if not e.lr_id]
         u_fuel, u_toll, u_driver, u_maint, u_other = _sum_expense_buckets(unlinked_expenses)
         v_fuel += u_fuel
-        v_toll += u_toll
+        v_toll += u_toll + v_fastag_unlinked.get(v_num, Decimal("0.00"))
         v_driver += u_driver
         v_maint_direct += u_maint
         v_other += u_other

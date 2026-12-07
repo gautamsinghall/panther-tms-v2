@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Plus,
   Fuel,
@@ -1451,16 +1452,26 @@ export default function TripExpensePage() {
 
                   {/* FASTag Summary Box */}
                   <div className="border border-slate-200 dark:border-[#303036] rounded-xl p-4 bg-slate-50/70 dark:bg-[#101013] space-y-3.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
                         <CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                         FASTag Tolls
                       </div>
-                      {hcContext?.fastag_trips && hcContext.fastag_trips.length > 0 && (
-                        <span className="text-[11px] font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded-md font-semibold">
-                          {hcContext.fastag_trips.reduce((s, t) => s + t.toll_count, 0)} plazas
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {hcContext?.fastag_trips && hcContext.fastag_trips.length > 0 && (
+                          <span className="text-[11px] font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded-md font-semibold">
+                            {hcContext.fastag_trips.reduce((s, t) => s + t.toll_count, 0)} plazas
+                          </span>
+                        )}
+                        {formData.hire_challan_id && (
+                          <Link
+                            href={`/fleet/fastag-expense?auto_hc=${formData.hire_challan_id}`}
+                            className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            Book FASTag Exp →
+                          </Link>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">

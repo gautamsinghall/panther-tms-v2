@@ -116,6 +116,7 @@ const SUBROUTE_TITLES: Record<string, string> = {
   "opening-balance": "Opening Balance",
   "trip-expense": "Trip Expense",
   "trip-advance": "Trip Advance",
+  "fastag-expense": "FASTag Expense",
   "trip-expense-register": "Trip Expense Register",
   "truck-pnl": "Truck-Wise P&L",
   "vehicle-health": "Vehicle Health",

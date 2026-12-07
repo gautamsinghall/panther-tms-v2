@@ -1137,36 +1137,36 @@ html.dark .bg-\[\#101828\]\/50 {
 }
 
 /* 9. Data Tables (Application UI Tables Only - Excludes Physical Paper Documents) */
-html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not(#printable-tax-invoice):not([id*="printable-tax-invoice"]):not(#lr-printable-document):not([id^="lr-printable-document"]):not(#hire-challan-printable-document):not([id^="hire-challan-printable-document"]):not(#job-order-printable-document):not([id^="job-order-printable-document"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not(#printable-tax-invoice *):not(#lr-printable-document *):not(#hire-challan-printable-document *):not(#job-order-printable-document *):has(> table),
-html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not(#printable-tax-invoice):not([id*="printable-tax-invoice"]):not(#lr-printable-document):not([id^="lr-printable-document"]):not(#hire-challan-printable-document):not([id^="hire-challan-printable-document"]):not(#job-order-printable-document):not([id^="job-order-printable-document"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not(#printable-tax-invoice *):not(#lr-printable-document *):not(#hire-challan-printable-document *):not(#job-order-printable-document *):has(> div > table) {
+html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> table),
+html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> div > table) {
   background-color: #17171B !important;
   border-color: #303036 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) thead th {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th {
   background-color: #131317 !important;
   border-color: #303036 !important;
   color: #898991 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) tbody tr {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr {
   background-color: #17171B !important;
 }
 
 /* Highlight ONLY the specific hovered row without light grey fade */
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) tbody tr:hover {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr:hover {
   background-color: #1C1C22 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) tbody tr.bg-indigo-50\/70 {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70 {
   background-color: rgba(49, 34, 97, 0.40) !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) tbody tr.bg-indigo-50\/70:hover {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70:hover {
   background-color: rgba(49, 34, 97, 0.55) !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not(#printable-tax-invoice table):not([id*="printable-tax-invoice"] table):not(#lr-printable-document table):not(#hire-challan-printable-document table):not(#job-order-printable-document table) tbody td {
+html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td {
   color: #F5F5F7 !important;
   border-color: #303036 !important;
 }
@@ -1630,14 +1630,16 @@ html.dark aside .border-t .text-emerald-600 {
    ========================================================================== */
 html.dark .lr-modal-container,
 html.dark .hc-modal-container,
-html.dark .job-order-modal-container {
+html.dark .job-order-modal-container,
+html.dark .trip-modal-container {
   background-color: #12131A !important;
   border-color: #22232E !important;
 }
 
 html.dark .lr-modal-body,
 html.dark .hc-modal-body,
-html.dark .job-order-modal-body {
+html.dark .job-order-modal-body,
+html.dark .trip-modal-body {
   background-color: #0B0B0E !important;
 }
 
@@ -1656,6 +1658,7 @@ html.dark #hire-challan-printable-document,
 html.dark [id^="hire-challan-printable-document"],
 html.dark #job-order-printable-document,
 html.dark [id^="job-order-printable-document"],
+html.dark #trip-printable-document,
 html.dark #printable-tax-invoice,
 html.dark [id*="printable-tax-invoice"],
 html.dark #receipt-voucher-printable-document,
@@ -1681,6 +1684,7 @@ html.dark #hire-challan-printable-document *,
 html.dark [id^="hire-challan-printable-document"] *,
 html.dark #job-order-printable-document *,
 html.dark [id^="job-order-printable-document"] *,
+html.dark #trip-printable-document *,
 html.dark #printable-tax-invoice *,
 html.dark [id*="printable-tax-invoice"] *,
 html.dark #receipt-voucher-printable-document *,
@@ -2107,6 +2111,128 @@ html.dark .printable-paper-sheet table tbody tr:hover {
   background-color: #f8fafc !important;
 }
 
+/* 8. Universal Paper Protection for Brand Ribbons, Tinted Cells, Semantic Ink & Dividers */
+html.dark .printable-paper-sheet [class*="bg-[#1a365d]"],
+html.dark .printable-document-sheet [class*="bg-[#1a365d]"],
+html.dark [data-printable-sheet] [class*="bg-[#1a365d]"] {
+  background-color: #1a365d !important;
+  background: #1a365d !important;
+  color: #ffffff !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-[#eef4f9]"],
+html.dark .printable-document-sheet [class*="bg-[#eef4f9]"],
+html.dark [data-printable-sheet] [class*="bg-[#eef4f9]"],
+html.dark .printable-paper-sheet table thead tr[class*="bg-[#eef4f9]"] th,
+html.dark .printable-document-sheet table thead tr[class*="bg-[#eef4f9]"] th {
+  background-color: #eef4f9 !important;
+  background: #eef4f9 !important;
+  color: #334155 !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-[#f0fdf4]"],
+html.dark .printable-document-sheet [class*="bg-[#f0fdf4]"],
+html.dark [data-printable-sheet] [class*="bg-[#f0fdf4]"] {
+  background-color: #f0fdf4 !important;
+  background: #f0fdf4 !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-emerald-50"],
+html.dark .printable-document-sheet [class*="bg-emerald-50"] {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-rose-50"],
+html.dark .printable-document-sheet [class*="bg-rose-50"] {
+  background-color: #fff1f2 !important;
+  border-color: #fecdd3 !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-amber-50"],
+html.dark .printable-document-sheet [class*="bg-amber-50"] {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-indigo-50"],
+html.dark .printable-document-sheet [class*="bg-indigo-50"] {
+  background-color: #eef2ff !important;
+  border-color: #c7d2fe !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-sky-50"],
+html.dark .printable-document-sheet [class*="bg-sky-50"] {
+  background-color: #f0f9ff !important;
+  border-color: #bae6fd !important;
+}
+
+html.dark .printable-paper-sheet [class*="bg-blue-50"],
+html.dark .printable-document-sheet [class*="bg-blue-50"] {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+}
+
+html.dark .printable-paper-sheet .text-emerald-700,
+html.dark .printable-paper-sheet .text-emerald-800,
+html.dark .printable-document-sheet .text-emerald-700,
+html.dark .printable-document-sheet .text-emerald-800 {
+  color: #047857 !important;
+}
+
+html.dark .printable-paper-sheet .text-rose-700,
+html.dark .printable-paper-sheet .text-rose-800,
+html.dark .printable-document-sheet .text-rose-700,
+html.dark .printable-document-sheet .text-rose-800 {
+  color: #be123c !important;
+}
+
+html.dark .printable-paper-sheet .text-amber-700,
+html.dark .printable-paper-sheet .text-amber-800,
+html.dark .printable-document-sheet .text-amber-700,
+html.dark .printable-document-sheet .text-amber-800 {
+  color: #b45309 !important;
+}
+
+html.dark .printable-paper-sheet .text-indigo-700,
+html.dark .printable-paper-sheet .text-indigo-800,
+html.dark .printable-document-sheet .text-indigo-700,
+html.dark .printable-document-sheet .text-indigo-800 {
+  color: #4338ca !important;
+}
+
+html.dark .printable-paper-sheet .text-blue-700,
+html.dark .printable-paper-sheet .text-blue-800,
+html.dark .printable-document-sheet .text-blue-700,
+html.dark .printable-document-sheet .text-blue-800 {
+  color: #1d4ed8 !important;
+}
+
+html.dark .printable-paper-sheet .text-sky-700,
+html.dark .printable-paper-sheet .text-sky-800,
+html.dark .printable-document-sheet .text-sky-700,
+html.dark .printable-document-sheet .text-sky-800 {
+  color: #0369a1 !important;
+}
+
+html.dark .printable-paper-sheet .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .printable-paper-sheet .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html.dark .printable-document-sheet .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .printable-document-sheet .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+
+html.dark .printable-paper-sheet .divide-slate-300 > :not([hidden]) ~ :not([hidden]),
+html.dark .printable-document-sheet .divide-slate-300 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #cbd5e1 !important;
+}
+
+html.dark .printable-paper-sheet .bg-slate-900,
+html.dark .printable-document-sheet .bg-slate-900 {
+  background-color: #0f172a !important;
+  color: #ffffff !important;
+}
+
 /* ==========================================================================
    GLOBAL PRINT STYLES: FORCE ZERO-INK-WASTE PURE LIGHT PAPER
    Universal print overrides so browser print dialog always renders 100% white
@@ -2162,9 +2288,30 @@ html.dark .printable-paper-sheet table tbody tr:hover {
   }
 
   html.dark .bg-white,
-  html.dark [class*="bg-white"] {
+  html.dark [class*="bg-white"],
+  html.dark [class*="bg-slate-50"],
+  html.dark [class*="bg-slate-100"] {
     background-color: #ffffff !important;
     background: #ffffff !important;
+  }
+
+  html.dark div:has(> table),
+  html.dark div:has(> div > table),
+  html.dark table,
+  html.dark table tbody,
+  html.dark table tbody tr,
+  html.dark table tbody td {
+    background-color: #ffffff !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  html.dark table thead th {
+    background-color: #f1f5f9 !important;
+    background: #f1f5f9 !important;
+    color: #1e293b !important;
+    border-color: #cbd5e1 !important;
   }
 
   html.dark .text-slate-900,

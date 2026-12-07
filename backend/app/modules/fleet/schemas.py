@@ -647,3 +647,121 @@ class TripExpenseRegisterResponse(BaseModel):
     total_km_sum: int = 0
     category_subtotals: List[TripExpenseCategorySubtotal]
     items: List[TripExpenseRegisterItem]
+
+
+# ==============================================================================
+# FASTag Expense Schemas
+# ==============================================================================
+
+class FastagExpenseLineInput(BaseModel):
+    account_id: int
+    ref_no: Optional[str] = None
+    dr_cr: str = Field(..., description="DR or CR")
+    amount: Decimal = Field(..., gt=0)
+    narration: Optional[str] = None
+
+
+class FastagExpenseLineResponse(BaseModel):
+    id: int
+    account_id: int
+    account_name: Optional[str] = None
+    account_code: Optional[str] = None
+    ref_no: Optional[str] = None
+    dr_cr: str
+    amount: Decimal
+    narration: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class FastagExpenseBase(BaseModel):
+    expense_date: date = Field(default_factory=date.today)
+    issuing_office_id: Optional[int] = None
+    series_id: Optional[int] = None
+    hire_challan_id: Optional[int] = None
+    lr_id: Optional[int] = None
+    trip_expense_id: Optional[int] = None
+    trip_no: Optional[str] = None
+    vehicle_number: Optional[str] = Field(None, max_length=20)
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    remarks: Optional[str] = None
+
+
+class FastagExpenseCreate(FastagExpenseBase):
+    expense_number: Optional[str] = None
+    lines: List[FastagExpenseLineInput] = Field(..., min_length=2)
+
+
+class FastagExpenseUpdate(BaseModel):
+    expense_date: Optional[date] = None
+    issuing_office_id: Optional[int] = None
+    hire_challan_id: Optional[int] = None
+    lr_id: Optional[int] = None
+    trip_expense_id: Optional[int] = None
+    trip_no: Optional[str] = None
+    vehicle_number: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    remarks: Optional[str] = None
+    lines: Optional[List[FastagExpenseLineInput]] = None
+
+
+class FastagExpenseResponse(BaseModel):
+    id: int
+    expense_number: str
+    expense_date: date
+    issuing_office_id: Optional[int] = None
+    issuing_office_name: Optional[str] = None
+    series_id: Optional[int] = None
+    hire_challan_id: Optional[int] = None
+    hc_number: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    trip_expense_id: Optional[int] = None
+    trip_expense_number: Optional[str] = None
+    trip_expense_date: Optional[date] = None
+    trip_expense_total: Optional[Decimal] = None
+    trip_no: Optional[str] = None
+    vehicle_number: str
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    amount: Decimal
+    dr_account_names: List[str] = Field(default_factory=list)
+    cr_account_names: List[str] = Field(default_factory=list)
+    voucher_id: Optional[int] = None
+    voucher_number: Optional[str] = None
+    status: str
+    is_void: bool = False
+    remarks: Optional[str] = None
+    lines: List[FastagExpenseLineResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class FastagEligibleHCResponse(BaseModel):
+    id: int
+    challan_number: str
+    challan_date: date
+    vehicle_number: str
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    trip_no: Optional[str] = None
+    trip_expense_id: Optional[int] = None
+    trip_expense_number: Optional[str] = None
+    trip_expense_date: Optional[date] = None
+    trip_expense_total: Optional[Decimal] = None
+    suggested_dr_account_id: Optional[int] = None
+    suggested_cr_account_id: Optional[int] = None

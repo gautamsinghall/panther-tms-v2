@@ -32,6 +32,10 @@ from app.modules.fleet.schemas import (
     RepairServiceResponse,
     TruckPnLResponse,
     TripExpenseRegisterResponse,
+    FastagExpenseCreate,
+    FastagExpenseUpdate,
+    FastagExpenseResponse,
+    FastagEligibleHCResponse,
 )
 
 router = APIRouter(
@@ -611,3 +615,151 @@ async def get_trip_expense_register(
         from_date=from_date,
         to_date=to_date,
     )
+
+
+# ==============================================================================
+# FASTag Expense Endpoints
+# ==============================================================================
+
+@router.get(
+    "/fastag-expenses/eligible-hcs",
+    response_model=List[FastagEligibleHCResponse],
+    summary="List eligible Company Vehicle Hire Challans without an active FASTag Expense",
+)
+async def list_eligible_fastag_hcs(
+    exclude_id: Optional[int] = Query(None),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    target_office_id = current_office.id if current_office else None
+    include_unassigned = current_office.is_head_office if current_office else True
+    return await fleet_service.list_eligible_hcs_for_fastag(
+        session=db,
+        office_id=target_office_id,
+        include_unassigned=include_unassigned,
+        exclude_id=exclude_id,
+    )
+
+
+@router.get(
+    "/fastag-expenses/hc-context/{hc_id}",
+    response_model=FastagEligibleHCResponse,
+    summary="Resolve auto-fill details and DR/CR ledger suggestions for a selected Hire Challan",
+)
+async def get_fastag_hc_context(
+    hc_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.get_fastag_hc_context(session=db, hc_id=hc_id)
+
+
+@router.get(
+    "/fastag-expenses",
+    response_model=List[FastagExpenseResponse],
+    summary="List FASTag Expense vouchers with date and voucher filters",
+)
+async def list_fastag_expenses(
+    from_date: Optional[date] = Query(None),
+    to_date: Optional[date] = Query(None),
+    voucher_number: Optional[str] = Query(None),
+    vehicle_number: Optional[str] = Query(None),
+    hire_challan_id: Optional[int] = Query(None),
+    status: Optional[str] = Query(None),
+    include_void: bool = Query(False),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.list_fastag_expenses(
+        session=db,
+        from_date=from_date,
+        to_date=to_date,
+        voucher_number=voucher_number,
+        vehicle_number=vehicle_number,
+        hire_challan_id=hire_challan_id,
+        status=status,
+        include_void=include_void,
+    )
+
+
+@router.post(
+    "/fastag-expenses",
+    response_model=FastagExpenseResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create FASTag Expense voucher with balanced Dr/Cr ledger postings",
+)
+async def create_fastag_expense(
+    data: FastagExpenseCreate,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.create_fastag_expense(
+        session=db,
+        data=data,
+        office_id=current_office.id if current_office else None,
+        user_id=current_user.id,
+    )
+
+
+@router.get(
+    "/fastag-expenses/{fastag_expense_id}",
+    response_model=FastagExpenseResponse,
+    summary="Get single FASTag Expense voucher",
+)
+async def get_fastag_expense(
+    fastag_expense_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.get_fastag_expense(session=db, fastag_expense_id=fastag_expense_id)
+
+
+@router.put(
+    "/fastag-expenses/{fastag_expense_id}",
+    response_model=FastagExpenseResponse,
+    summary="Update FASTag Expense voucher and resync ledger postings",
+)
+async def update_fastag_expense(
+    fastag_expense_id: int,
+    data: FastagExpenseUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.update_fastag_expense(
+        session=db,
+        fastag_expense_id=fastag_expense_id,
+        data=data,
+    )
+
+
+@router.post(
+    "/fastag-expenses/{fastag_expense_id}/void",
+    response_model=FastagExpenseResponse,
+    summary="Void FASTag Expense voucher and post reversing ledger entries",
+)
+async def void_fastag_expense(
+    fastag_expense_id: int,
+    data: TripVoidRequest = TripVoidRequest(),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await fleet_service.void_fastag_expense(
+        session=db,
+        fastag_expense_id=fastag_expense_id,
+        reason=data.reason or "Voided by user",
+    )
+
+
+@router.delete(
+    "/fastag-expenses/{fastag_expense_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete FASTag Expense voucher",
+)
+async def delete_fastag_expense(
+    fastag_expense_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    await fleet_service.delete_fastag_expense(session=db, fastag_expense_id=fastag_expense_id)

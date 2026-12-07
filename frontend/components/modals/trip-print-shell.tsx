@@ -295,6 +295,18 @@ export function TripPrintShell({
         allowTaint: true,
         backgroundColor: "#ffffff",
         logging: false,
+        onclone: (clonedDoc) => {
+          clonedDoc.documentElement.classList.remove("dark");
+          const el = clonedDoc.getElementById("trip-printable-document");
+          if (el) {
+            el.style.width = "780px";
+            el.style.maxWidth = "780px";
+            el.style.margin = "0 auto";
+            el.style.boxShadow = "none";
+            el.style.backgroundColor = "#ffffff";
+            el.style.color = "#0f172a";
+          }
+        },
       });
 
       const imgData = canvas.toDataURL("image/jpeg", 0.96);
@@ -500,7 +512,9 @@ export function TripPrintShell({
           <div id="trip-print-wrapper" className="p-2 sm:p-6 w-full min-w-fit">
             <div
               id="trip-printable-document"
-              className="min-w-[660px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white border border-slate-300 text-black font-sans select-text shadow-sm print:min-w-0"
+              data-printable-sheet="true"
+              data-printable-document="true"
+              className="printable-paper-sheet printable-document-sheet min-w-[660px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white border border-slate-300 text-black font-sans select-text shadow-sm print:min-w-0"
               style={{
                 fontFamily: "Arial, Helvetica, sans-serif",
                 backgroundColor: "#ffffff",

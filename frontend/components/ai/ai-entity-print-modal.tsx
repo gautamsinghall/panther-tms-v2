@@ -14,6 +14,7 @@ import { GeneralInvoicePrintModal } from "@/components/modals/general-invoice-pr
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
 import { TripAdvanceViewModal } from "@/components/modals/trip-advance-view-modal";
 import { TripExpenseViewModal } from "@/components/modals/trip-expense-view-modal";
+import { FastagExpenseViewModal } from "@/components/modals/fastag-expense-view-modal";
 import { LoadingSlipViewModal } from "@/components/modals/loading-slip-view-modal";
 import { ArrivalReportViewModal } from "@/components/modals/arrival-report-view-modal";
 
@@ -27,6 +28,7 @@ export type PrintableEntityType =
   | "voucher"
   | "trip_advance"
   | "trip_expense"
+  | "fastag_expense"
   | "loading_slip"
   | "arrival_report";
 
@@ -366,6 +368,29 @@ export function AIEntityPrintModal({ target, onClose }: AIEntityPrintModalProps)
           return;
         }
 
+        if (print_type === "fastag_expense") {
+          let feData: any = null;
+          if (entity_id) {
+            feData = await apiClient<any>(`/api/v1/fleet/fastag-expenses/${entity_id}`);
+          } else if (cleanNum) {
+            const list = unwrapItems(
+              await apiClient<any>(
+                `/api/v1/fleet/fastag-expenses?voucher_number=${encodeURIComponent(cleanNum)}`
+              )
+            );
+            feData =
+              list.find((r) => String(r.expense_number).toLowerCase() === cleanNum.toLowerCase()) ||
+              list[0] ||
+              null;
+          }
+          if (!feData) throw new Error(`FASTag Expense ${cleanNum || entity_id} not found`);
+          if (!cancelled) {
+            setRecord(feData);
+            setResolvedType("fastag_expense");
+          }
+          return;
+        }
+
         if (print_type === "loading_slip") {
           let slipData: any = null;
           if (entity_id) {
@@ -518,6 +543,15 @@ export function AIEntityPrintModal({ target, onClose }: AIEntityPrintModalProps)
           onClose={onClose}
           expense={record}
           onEdit={() => navigateFallback("/fleet/trip-expense")}
+        />
+      );
+    case "fastag_expense":
+      return (
+        <FastagExpenseViewModal
+          isOpen
+          onClose={onClose}
+          expense={record}
+          onEdit={() => navigateFallback("/fleet/fastag-expense")}
         />
       );
     case "loading_slip":

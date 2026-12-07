@@ -1600,6 +1600,7 @@ class VoucherType(str, enum.Enum):
     JOURNAL_VOUCHER = "JOURNAL_VOUCHER"
     TRIP_ADVANCE = "TRIP_ADVANCE"
     TRIP_EXPENSE = "TRIP_EXPENSE"
+    FASTAG_EXPENSE = "FASTAG_EXPENSE"
 
 
 class Voucher(TenantBase):
@@ -1954,6 +1955,73 @@ class TripAdvanceLine(TenantBase):
     narration = Column(String(255), nullable=True)
 
     trip_advance = relationship("TripAdvance", back_populates="lines")
+    account = relationship("Account", lazy="selectin")
+
+
+class FastagExpense(TenantBase):
+    """
+    FASTag Expense Booking Voucher linked to Company Vehicle Hire Challans,
+    Trip Expense settlements, and balanced double-entry accounting lines.
+    """
+    __tablename__ = "fleet_fastag_expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    expense_number = Column(String(50), unique=True, nullable=False, index=True)
+    expense_date = Column(Date, default=date.today, nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
+    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    trip_expense_id = Column(Integer, ForeignKey("fleet_trip_expenses.id"), nullable=True, index=True)
+    trip_no = Column(String(100), nullable=True)
+    vehicle_number = Column(String(20), nullable=False, index=True)
+    from_location = Column(String(150), nullable=True)
+    to_location = Column(String(150), nullable=True)
+    from_date = Column(Date, nullable=True)
+    to_date = Column(Date, nullable=True)
+    amount = Column(Numeric(12, 2), default=0, nullable=False)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    status = Column(String(50), default="POSTED", nullable=False, index=True)  # POSTED, VOIDED
+    is_void = Column(Boolean, default=False, nullable=False, index=True)
+    created_by_user_id = Column(Integer, nullable=True)
+    remarks = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+    hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    lr = relationship("LR", foreign_keys=[lr_id], lazy="selectin")
+    trip_expense = relationship("TripExpense", foreign_keys=[trip_expense_id], lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+    voucher = relationship("Voucher", foreign_keys=[voucher_id], lazy="selectin")
+    lines = relationship(
+        "FastagExpenseLine",
+        back_populates="fastag_expense",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="FastagExpenseLine.id",
+    )
+
+
+class FastagExpenseLine(TenantBase):
+    """
+    Double-entry Dr/Cr ledger lines for a FASTag Expense Voucher (Row 1 = DR, Row 2+ = CR).
+    """
+    __tablename__ = "fleet_fastag_expense_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    fastag_expense_id = Column(Integer, ForeignKey("fleet_fastag_expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=False, index=True)
+    ref_no = Column(String(100), nullable=True)
+    dr_cr = Column(String(5), nullable=False)  # DR or CR
+    amount = Column(Numeric(12, 2), default=0, nullable=False)
+    narration = Column(String(255), nullable=True)
+
+    fastag_expense = relationship("FastagExpense", back_populates="lines")
     account = relationship("Account", lazy="selectin")
 
 

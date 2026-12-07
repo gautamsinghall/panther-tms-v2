@@ -184,6 +184,7 @@ ALL_NAVIGATION_MODULES = [
         "items": [
             {"feature": "trip_expense", "title": "Trip Expense", "href": "/fleet/trip-expense"},
             {"feature": "trip_advance", "title": "Trip Advance", "href": "/fleet/trip-advance"},
+            {"feature": "fastag_expense", "title": "FASTag Expense", "href": "/fleet/fastag-expense"},
             {"feature": "expense_register", "title": "Trip Expense Register", "href": "/fleet/trip-expense-register"},
             {"feature": "truck_pnl", "title": "Truck-Wise P&L", "href": "/fleet/truck-pnl"},
             {"feature": "vehicle_health", "title": "Vehicle Health", "href": "/fleet/vehicle-health"},

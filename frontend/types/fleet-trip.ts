@@ -196,6 +196,69 @@ export interface TripContextByHC {
   existing_settlement_expense_number?: string | null;
 }
 
+export interface FastagExpenseLineItem {
+  id?: number;
+  account_id: number;
+  account_name?: string | null;
+  account_code?: string | null;
+  ref_no?: string | null;
+  dr_cr: "DR" | "CR";
+  amount: number | string;
+  narration?: string | null;
+}
+
+export interface FastagExpenseRecord {
+  id: number;
+  expense_number: string;
+  expense_date: string;
+  issuing_office_id?: number | null;
+  issuing_office_name?: string | null;
+  series_id?: number | null;
+  hire_challan_id?: number | null;
+  hc_number?: string | null;
+  lr_id?: number | null;
+  lr_number?: string | null;
+  trip_expense_id?: number | null;
+  trip_expense_number?: string | null;
+  trip_expense_date?: string | null;
+  trip_expense_total?: number | string | null;
+  trip_no?: string | null;
+  vehicle_number: string;
+  from_location?: string | null;
+  to_location?: string | null;
+  from_date?: string | null;
+  to_date?: string | null;
+  amount: number | string;
+  dr_account_names: string[];
+  cr_account_names: string[];
+  voucher_id?: number | null;
+  voucher_number?: string | null;
+  status: string;
+  is_void: boolean;
+  remarks?: string | null;
+  lines: FastagExpenseLineItem[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FastagEligibleHC {
+  id: number;
+  challan_number: string;
+  challan_date: string;
+  vehicle_number: string;
+  from_location?: string | null;
+  to_location?: string | null;
+  lr_id?: number | null;
+  lr_number?: string | null;
+  trip_no?: string | null;
+  trip_expense_id?: number | null;
+  trip_expense_number?: string | null;
+  trip_expense_date?: string | null;
+  trip_expense_total?: number | string | null;
+  suggested_dr_account_id?: number | null;
+  suggested_cr_account_id?: number | null;
+}
+
 export function numberToIndianWords(num: number): string {
   const a = [
     "", "One ", "Two ", "Three ", "Four ", "Five ", "Six ", "Seven ", "Eight ", "Nine ", "Ten ",
