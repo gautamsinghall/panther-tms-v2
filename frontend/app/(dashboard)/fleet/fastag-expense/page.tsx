@@ -513,13 +513,14 @@ function FastagExpenseContent() {
     {
       key: "expense_number",
       header: "Fastag Exp Voucher No.",
+      align: "center",
       sortable: true,
       cell: (row) => (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-center gap-2 whitespace-nowrap">
           <button
             type="button"
             onClick={() => setViewItem(row)}
-            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-left cursor-pointer"
+            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
           >
             {row.expense_number}
           </button>
@@ -530,17 +531,22 @@ function FastagExpenseContent() {
     {
       key: "expense_date",
       header: "Date",
+      align: "center",
       sortable: true,
-      cell: (row) => <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{formatDate(row.expense_date)}</span>,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+          {formatDate(row.expense_date)}
+        </span>
+      ),
     },
     {
       key: "amount",
       header: "Amount",
-      align: "right",
+      align: "center",
       isNumeric: true,
       sortable: true,
       cell: (row) => (
-        <span className="font-mono font-bold text-slate-900 dark:text-white">
+        <span className="font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
           {formatCurrency(row.amount)}
         </span>
       ),
@@ -548,8 +554,9 @@ function FastagExpenseContent() {
     {
       key: "trip_expense_number",
       header: "Trip Exp",
+      align: "center",
       cell: (row) => (
-        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
           {row.trip_expense_number || row.trip_no || "—"}
         </span>
       ),
@@ -557,8 +564,9 @@ function FastagExpenseContent() {
     {
       key: "trip_expense_date",
       header: "Trip Date",
+      align: "center",
       cell: (row) => (
-        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
           {row.trip_expense_date ? formatDate(row.trip_expense_date) : "—"}
         </span>
       ),
@@ -566,9 +574,10 @@ function FastagExpenseContent() {
     {
       key: "hc_number",
       header: "HC#",
+      align: "center",
       sortable: true,
       cell: (row) => (
-        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
           {row.hc_number || "—"}
         </span>
       ),
@@ -576,8 +585,12 @@ function FastagExpenseContent() {
     {
       key: "dr_account_names",
       header: "DR",
+      align: "center",
       cell: (row) => (
-        <div className="text-xs max-w-[180px] truncate text-rose-700 dark:text-rose-300 font-medium" title={row.dr_account_names.join(", ")}>
+        <div
+          className="text-xs max-w-[180px] mx-auto truncate text-rose-700 dark:text-rose-300 font-medium"
+          title={row.dr_account_names.join(", ")}
+        >
           {row.dr_account_names.length ? row.dr_account_names.join(", ") : "—"}
         </div>
       ),
@@ -585,14 +598,23 @@ function FastagExpenseContent() {
     {
       key: "vehicle_number",
       header: "Vehicle",
+      align: "center",
       sortable: true,
-      cell: (row) => <VehiclePlate vehicleNumber={row.vehicle_number} />,
+      cell: (row) => (
+        <div className="flex justify-center">
+          <VehiclePlate vehicleNumber={row.vehicle_number} />
+        </div>
+      ),
     },
     {
       key: "cr_account_names",
       header: "CR",
+      align: "center",
       cell: (row) => (
-        <div className="text-xs max-w-[180px] truncate text-emerald-700 dark:text-emerald-300 font-medium" title={row.cr_account_names.join(", ")}>
+        <div
+          className="text-xs max-w-[180px] mx-auto truncate text-emerald-700 dark:text-emerald-300 font-medium"
+          title={row.cr_account_names.join(", ")}
+        >
           {row.cr_account_names.length ? row.cr_account_names.join(", ") : "—"}
         </div>
       ),
@@ -600,8 +622,9 @@ function FastagExpenseContent() {
     {
       key: "from_date",
       header: "Fastag Start Date",
+      align: "center",
       cell: (row) => (
-        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
           {row.from_date ? formatDate(row.from_date) : "—"}
         </span>
       ),
@@ -609,8 +632,9 @@ function FastagExpenseContent() {
     {
       key: "to_date",
       header: "Fastag End Date",
+      align: "center",
       cell: (row) => (
-        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
           {row.to_date ? formatDate(row.to_date) : "—"}
         </span>
       ),
@@ -618,10 +642,10 @@ function FastagExpenseContent() {
     {
       key: "trip_expense_total",
       header: "Total Expense",
-      align: "right",
+      align: "center",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
           {row.trip_expense_total != null ? formatCurrency(row.trip_expense_total) : "—"}
         </span>
       ),
