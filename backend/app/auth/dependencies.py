@@ -72,6 +72,7 @@ async def get_current_user(
         .options(
             selectinload(User.custom_role).selectinload(Role.permissions),
             selectinload(User.office_assignments).selectinload(UserOfficeAssignment.office),
+            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.role).selectinload(Role.permissions),
         )
         .where(User.id == user_id)
     )
@@ -174,13 +175,8 @@ async def get_current_office(
         raise ForbiddenException("Consolidated multi-office access is restricted to Company Administrators.")
 
     assigned_records = user.office_assignments or []
-    # If no assignments exist in DB yet, auto-assign employee to default_company_office
     if not assigned_records:
-        assignment = UserOfficeAssignment(user_id=user.id, office_id=default_company_office.id, is_default=True)
-        db.add(assignment)
-        await db.commit()
-        await db.refresh(user)
-        assigned_records = user.office_assignments or [assignment]
+        raise ForbiddenException("User is not assigned to any active issuing office.")
 
     allowed_offices_map = {
         a.office_id: a.office for a in assigned_records if a.office and a.office.is_active
@@ -205,6 +201,116 @@ async def get_current_office(
     request.state.office = chosen
     request.state.office_id = chosen.id
     return chosen
+
+def is_admin_user(user: Optional[User]) -> bool:
+    if not user:
+        return False
+    return (getattr(user, "role", None) or "").upper().strip() in (
+        "COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"
+    )
+
+
+def get_user_assigned_office_ids(user: Optional[User]) -> list[int]:
+    """Safely returns assigned issuing_office_ids without triggering async lazy-loads."""
+    if not user:
+        return []
+    try:
+        from sqlalchemy import inspect as sa_inspect
+        state = sa_inspect(user)
+        if "office_assignments" in state.unloaded:
+            assigns = []
+        else:
+            assigns = getattr(user, "office_assignments", None) or []
+    except Exception:
+        assigns = getattr(user, "office_assignments", None) or []
+
+    ids: list[int] = []
+    for assign in assigns:
+        oid = getattr(assign, "office_id", None)
+        if oid is not None and oid not in ids:
+            ids.append(oid)
+    legacy_oid = getattr(user, "issuing_office_id", None)
+    if legacy_oid is not None and not ids:
+        ids.append(legacy_oid)
+    return ids
+
+
+def get_effective_role(user: Optional[User], office_id: Optional[int] = None) -> Optional[Role]:
+    """Resolves active Role for a user: prefers per-office assignment role, falls back to user.custom_role."""
+    if not user:
+        return None
+    if office_id is not None:
+        try:
+            from sqlalchemy import inspect as sa_inspect
+            state = sa_inspect(user)
+            assigns = [] if "office_assignments" in state.unloaded else (getattr(user, "office_assignments", None) or [])
+        except Exception:
+            assigns = getattr(user, "office_assignments", None) or []
+        for assign in assigns:
+            if getattr(assign, "office_id", None) == office_id:
+                try:
+                    from sqlalchemy import inspect as sa_inspect
+                    r = None if "role" in sa_inspect(assign).unloaded else getattr(assign, "role", None)
+                except Exception:
+                    r = getattr(assign, "role", None)
+                if r is not None:
+                    return r
+    return getattr(user, "custom_role", None)
+
+
+def resolve_office_scope(current_office: Optional[Branch], user: User) -> Optional[int]:
+    """Returns active issuing_office_id for queries; non-admins must always have a concrete office."""
+    if current_office is not None:
+        return current_office.id
+    if is_admin_user(user):
+        return None
+    raise ForbiddenException("User is not assigned to any active issuing office.")
+
+
+def resolve_write_office_id(
+    current_office: Optional[Branch],
+    requested_office_id: Optional[int],
+    user: User,
+) -> int:
+    """
+    Validates target issuing_office_id on create/import writes.
+    Never trusts arbitrary frontend body IDs when they contradict the authorized active office.
+    """
+    if current_office is not None:
+        if requested_office_id is not None and requested_office_id != current_office.id:
+            raise ForbiddenException(
+                message="Requested issuing_office_id does not match your active issuing office context.",
+                details={"active_office_id": current_office.id, "requested_office_id": requested_office_id},
+            )
+        return current_office.id
+
+    if is_admin_user(user) and requested_office_id is not None:
+        return requested_office_id
+
+    raise AppException(
+        status_code=400,
+        error_code="OFFICE_REQUIRED",
+        message="Please select a specific issuing office before creating or modifying records.",
+    )
+
+
+def ensure_record_office_access(
+    record_office_id: Optional[int],
+    current_office: Optional[Branch],
+    user: User,
+) -> None:
+    """Enforces single-record issuing_office_id ownership on GET/PUT/DELETE/POST actions."""
+    if current_office is None:
+        if is_admin_user(user):
+            return
+        raise ForbiddenException("User is not assigned to any active issuing office.")
+
+    if record_office_id != current_office.id:
+        raise ForbiddenException(
+            message="Access denied: record belongs to another issuing office.",
+            details={"active_office_id": current_office.id, "record_office_id": record_office_id},
+        )
+
 
 def _matches_permission(
     req_mod: str,
@@ -324,6 +430,7 @@ def require_permission(module: str, feature: str, permission: str) -> Callable:
     async def _check_permission(
         user: User = Depends(get_current_user),
         tenant: Tenant = Depends(get_current_tenant),
+        current_office: Optional[Branch] = Depends(get_current_office),
     ) -> User:
         # 1. Check tenant subscription status
         now = datetime.now(timezone.utc)
@@ -373,10 +480,11 @@ def require_permission(module: str, feature: str, permission: str) -> Callable:
                             )
 
         # 3. Check Employee RBAC (employee-based) - Admin has all rights by default
-        if (user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
+        if is_admin_user(user):
             return user
 
-        if not user.custom_role or not user.custom_role.permissions:
+        effective_role = get_effective_role(user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
             raise ForbiddenException(
                 message=f"Access denied. Missing permission: {module}.{feature}.{permission}",
                 details={"required": f"{module}.{feature}.{permission}"}
@@ -392,7 +500,7 @@ def require_permission(module: str, feature: str, permission: str) -> Callable:
                 p_perm=p.permission,
                 p_allowed=p.is_allowed,
             )
-            for p in user.custom_role.permissions
+            for p in effective_role.permissions
         )
 
         if not has_perm:

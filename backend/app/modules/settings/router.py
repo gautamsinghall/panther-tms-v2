@@ -4,9 +4,19 @@ from fastapi import APIRouter, Depends, status, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
-from app.auth.dependencies import require_permission, get_current_company_admin, check_entitlement_limit, get_current_office
+from app.auth.dependencies import (
+    require_permission,
+    get_current_company_admin,
+    check_entitlement_limit,
+    get_current_office,
+    resolve_office_scope,
+    resolve_write_office_id,
+    ensure_record_office_access,
+    is_admin_user,
+)
+from app.core.errors import ForbiddenException
 from app.control.models import Tenant
-from app.tenant_db.models import User, Branch
+from app.tenant_db.models import User, Branch, SeriesMaster, StaffEmailRecipient
 from app.modules.settings.schemas import (
     RoleCreate, RoleUpdate, RoleResponse, ModuleSchema,
     UserCreate, UserUpdate, UserListItem, AssignedOfficeInfo, PermissionItem,
@@ -203,11 +213,17 @@ async def delete_role(
     summary="List all tenant users"
 )
 async def list_users(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "users", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     branches = (await db.execute(select(Branch).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.name))).scalars().all()
     users = await service.get_all_users(db)
+    if not is_admin_user(current_user) and current_office is not None:
+        users = [
+            u for u in users
+            if any(oa.office_id == current_office.id for oa in (u.office_assignments or []))
+        ]
     return [map_user_to_list_item(u, all_branches=branches) for u in users]
 
 @router.post(
@@ -334,10 +350,17 @@ async def delete_series_category(
 )
 async def list_series_masters(
     office_id: Optional[int] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_series_masters(db, office_id=office_id)
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None:
+        ensure_record_office_access(office_id, current_office, current_user)
+        effective_office_id = office_id
+    else:
+        effective_office_id = scoped_office_id
+    return await service.get_all_series_masters(db, office_id=effective_office_id)
 
 @router.post(
     "/series",
@@ -347,9 +370,11 @@ async def list_series_masters(
 )
 async def create_series_master(
     data: SeriesMasterCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    data.issuing_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     series = await service.create_series_master(db, data)
     await service.log_user_activity(db, current_user, "SERIES_CREATED", "settings", "series_master", str(series["id"]), f"Created series {series['prefix']} ({series['document_type']})")
     return series
@@ -362,9 +387,13 @@ async def create_series_master(
 async def update_series_master(
     series_id: int,
     data: SeriesMasterUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(SeriesMaster, series_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     series = await service.update_series_master(db, series_id, data)
     await service.log_user_activity(
         db, current_user, "SERIES_UPDATED", "settings", "series_master", str(series["id"]),
@@ -382,9 +411,13 @@ async def update_series_master(
 )
 async def delete_series_master(
     series_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(SeriesMaster, series_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     await service.delete_series_master(db, series_id)
     await service.log_user_activity(
         db, current_user, "SERIES_DELETED", "settings", "series_master", str(series_id), f"Deleted series ID {series_id}",
@@ -401,7 +434,7 @@ async def initialize_standard_series(
     current_user: User = Depends(require_permission("settings", "series_master", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = office_id or (current_office.id if current_office else None)
+    target_office_id = resolve_write_office_id(current_office, office_id, current_user)
     created = await service.initialize_all_standard_series(db, office_id=target_office_id)
     return {"message": f"Successfully ensured all standard document series are configured.", "initialized_count": len(created), "series": created}
 
@@ -415,7 +448,7 @@ async def import_default_series_template(
     current_user: User = Depends(require_permission("settings", "series_master", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = office_id or (current_office.id if current_office else None)
+    target_office_id = resolve_write_office_id(current_office, office_id, current_user)
     created = await service.initialize_all_standard_series(db, office_id=target_office_id)
     return {
         "message": f"Successfully imported default series templates ({len(created)} vouchers configured).",
@@ -433,9 +466,15 @@ async def check_series(
     office_id: Optional[int] = Query(None),
     series_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
+    current_user: User = Depends(require_permission("settings", "series_master", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = office_id or (current_office.id if current_office else None)
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None:
+        ensure_record_office_access(office_id, current_office, current_user)
+        target_office_id = office_id
+    else:
+        target_office_id = scoped_office_id
     return await service.check_series_status(db, document_type, office_id=target_office_id, series_id=series_id)
 
 @router.get(
@@ -446,9 +485,15 @@ async def get_manual_series_ranges(
     document_type: str,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
+    current_user: User = Depends(require_permission("settings", "series_master", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = office_id or (current_office.id if current_office else None)
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None:
+        ensure_record_office_access(office_id, current_office, current_user)
+        target_office_id = office_id
+    else:
+        target_office_id = scoped_office_id
     return await service.get_manual_series_ranges(db, document_type, office_id=target_office_id)
 
 @router.post(
@@ -457,9 +502,13 @@ async def get_manual_series_ranges(
 )
 async def set_default_series(
     series_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(SeriesMaster, series_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     res = await service.set_default_series(db, series_id)
     await service.log_user_activity(
         db, current_user, "SERIES_DEFAULT_SET", "settings", "series_master", str(series_id), f"Set series ID {series_id} as default",
@@ -476,10 +525,12 @@ async def set_default_series(
     summary="List all operational admin settings"
 )
 async def list_admin_settings(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "admin_setting", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_admin_settings(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_admin_settings(db, office_id=office_id)
 
 @router.post(
     "/admin-settings",
@@ -493,6 +544,7 @@ async def list_admin_settings(
 )
 async def update_admin_settings(
     data: Union[AdminSettingsBulkUpdate, AdminSettingItem],
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "admin_setting", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -500,8 +552,9 @@ async def update_admin_settings(
         items = [data]
     else:
         items = data.settings
-    updated = await service.update_admin_settings(db, items)
-    await service.log_user_activity(db, current_user, "ADMIN_SETTINGS_UPDATED", "settings", "admin_setting", "bulk", f"Updated {len(items)} settings")
+    office_id = resolve_office_scope(current_office, current_user)
+    updated = await service.update_admin_settings(db, items, office_id=office_id)
+    await service.log_user_activity(db, current_user, "ADMIN_SETTINGS_UPDATED", "settings", "admin_setting", "bulk", f"Updated {len(items)} settings", office_id=office_id)
     return updated
 
 
@@ -592,10 +645,12 @@ async def get_activity_filters(
     summary="Get tenant outbound email gateway configuration"
 )
 async def get_email_settings(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    row = await service.get_email_setting(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    row = await service.get_email_setting(db, office_id=office_id)
     return EmailSettingResponse.from_orm_model(row)
 
 
@@ -606,10 +661,12 @@ async def get_email_settings(
 )
 async def update_email_settings(
     data: EmailSettingUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    row = await service.update_email_setting(db, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    row = await service.update_email_setting(db, data, office_id=office_id)
     return EmailSettingResponse.from_orm_model(row)
 
 
@@ -635,10 +692,12 @@ async def test_email_gateway(
     summary="List all staff notification recipients"
 )
 async def list_staff_recipients(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.list_staff_recipients(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.list_staff_recipients(db, office_id=office_id)
 
 
 @router.post(
@@ -649,10 +708,12 @@ async def list_staff_recipients(
 )
 async def create_staff_recipient(
     data: StaffRecipientCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.create_staff_recipient(db, data)
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    return await service.create_staff_recipient(db, data, office_id=office_id)
 
 
 @router.put(
@@ -663,9 +724,13 @@ async def create_staff_recipient(
 async def update_staff_recipient(
     recipient_id: int,
     data: StaffRecipientUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(StaffEmailRecipient, recipient_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     return await service.update_staff_recipient(db, recipient_id, data)
 
 
@@ -676,9 +741,13 @@ async def update_staff_recipient(
 )
 async def delete_staff_recipient(
     recipient_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(StaffEmailRecipient, recipient_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     await service.delete_staff_recipient(db, recipient_id)
     return {"message": "Staff email recipient removed successfully."}
 

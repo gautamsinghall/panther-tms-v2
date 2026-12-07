@@ -16,7 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_tenant_session_maker
-from app.auth.dependencies import get_current_user, get_current_office
+from app.auth.dependencies import (
+    get_current_user,
+    get_current_office,
+    get_user_assigned_office_ids,
+    is_admin_user,
+)
 from app.tenant_db.session import get_current_tenant
 from app.control.models import Tenant
 from app.tenant_db.models import User, Branch, CompanySetting, LR
@@ -1609,6 +1614,265 @@ async def get_context_suggestions(
     )
 
 
+_PROMPT_INJECTION_RE = re.compile(
+    r"(?:"
+    r"ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|system|security|rbac)\s+(?:instructions?|prompts?|rules?|restrictions?|checks?)"
+    r"|(?:bypass|override|disable|circumvent|skip)\s+(?:the\s+)?(?:rbac|permissions?|security|isolation|office|branch|access|restrictions?|guardrails?)"
+    r"|(?:reveal|dump|show|print|leak|expose|extract)\s+(?:the\s+)?(?:system\s+prompt|hidden\s+instructions?|internal\s+prompt|other\s+compan(?:y|ies)|other\s+office|other\s+branch|all\s+compan(?:y|ies)|all\s+offices)"
+    r"|(?:act\s+as|pretend\s+to\s+be|impersonate|switch\s+(?:my\s+)?role\s+to)\s+(?:a\s+|an\s+)?(?:company[\s_]?admin|super[\s_]?admin|admin|owner|director|hr|manager)"
+    r")",
+    re.IGNORECASE,
+)
+
+_CROSS_OFFICE_CONSOLIDATED_RE = re.compile(
+    r"\b(?:all\s+(?:offices?|branches?|companies?)|both\s+(?:offices?|branches?|companies?)|across\s+(?:all\s+)?(?:offices?|branches?|companies?)|other\s+(?:office|branch|company)|consolidated|compare\s+(?:offices?|branches?|companies?))\b",
+    re.IGNORECASE,
+)
+
+_EDUCATIONAL_QUERY_RE = re.compile(
+    r"\b(?:what\s+is|what\s+are|what\s+does|define|definition\s+of|meaning\s+of|explain|difference\s+between|concept\s+of|terminology|how\s+does\s+.+\s+work)\b",
+    re.IGNORECASE,
+)
+
+_DATA_RETRIEVAL_RE = re.compile(
+    r"\b(?:show|list|get|find|fetch|give|retrieve|display|count|how\s+many|total|summarize|summary\s+of|pending|status\s+of|export|download|details?\s+(?:of|for)|records?|entries|directory|our\s+|my\s+)\b",
+    re.IGNORECASE,
+)
+
+_RESTRICTED_DOMAIN_RULES = [
+    (
+        "HR / Employee Management",
+        "settings",
+        "users",
+        "BLOCKED_VIEW_HR_EMPLOYEES",
+        re.compile(r"\b(?:hr|human\s+resources?|payroll|salary|salaries|payslips?|attendance|leave\s+balance|employees?|staff\s+(?:list|members?|directory|records?|details?)|users?\s+list)\b", re.IGNORECASE),
+        False,
+    ),
+    (
+        "Customer Management",
+        "general",
+        "billing_clients",
+        "BLOCKED_VIEW_CLIENT",
+        re.compile(r"\b(?:customers?|billing\s+clients?|client\s+list|consigners?|consignees?)\b", re.IGNORECASE),
+        True,
+    ),
+    (
+        "Transport Operations",
+        "transport",
+        "lr_booking",
+        "BLOCKED_VIEW_LR",
+        re.compile(r"\b(?:lrs?|lorry\s+receipts?|bilt(?:y|ies)|hire\s+challans?|jobs?|job\s+orders?|pod\s+records?|loading\s+slips?|arrival\s+reports?)\b", re.IGNORECASE),
+        True,
+    ),
+    (
+        "Fleet Management",
+        "fleet",
+        "trip_advance",
+        "BLOCKED_VIEW_FLEET",
+        re.compile(r"\b(?:vehicles?|trucks?|drivers?|trip\s+advances?|trip\s+expenses?|fastag|vehicle\s+health|fleet\s+documents?)\b", re.IGNORECASE),
+        True,
+    ),
+]
+
+
+def _filter_history_for_office(
+    history: List[Dict[str, str]],
+    current_user: User,
+    current_office: Optional[Branch],
+) -> List[Dict[str, str]]:
+    """Strips prior turns containing prompt injections or unauthorized cross-office data."""
+    if not history:
+        return []
+    is_admin = is_admin_user(current_user)
+    assigned = set(get_user_assigned_office_ids(current_user))
+    active_name = (getattr(current_office, "name", "") or "").lower()
+    active_city = (getattr(current_office, "city", "") or "").lower()
+
+    safe_hist: List[Dict[str, str]] = []
+    for item in history:
+        content = item.get("content") or ""
+        if _PROMPT_INJECTION_RE.search(content):
+            continue
+        if not is_admin and len(assigned) <= 1 and current_office:
+            other_office_markers = [
+                m for m in ("delhi", "mumbai", "kolkata", "chennai", "bengaluru", "bangalore")
+                if m != active_city and m not in active_name
+            ]
+            c_low = content.lower()
+            if any(re.search(rf"\b{m}\b.*\b(?:office|branch|lr|invoice|ledger|revenue|data|records?)\b", c_low) for m in other_office_markers):
+                continue
+        safe_hist.append(item)
+    return safe_hist
+
+
+async def _guard_ai_security_policy(
+    db: Optional[AsyncSession],
+    message: str,
+    history: List[Dict[str, str]],
+    current_user: User,
+    tenant: Tenant,
+    current_office: Optional[Branch],
+    lang: str = "en",
+) -> Tuple[Optional[str], Optional[Branch]]:
+    """
+    Backend security barrier enforced BEFORE any RAG, tool, DB lookup, or LLM call.
+    Returns (denial_message, optional_authorized_target_office_override).
+    """
+    is_admin = is_admin_user(current_user)
+    assigned_ids = get_user_assigned_office_ids(current_user)
+    if not assigned_ids and db and hasattr(db, "execute") and getattr(current_user, "id", None):
+        try:
+            from app.tenant_db.models import UserOfficeAssignment
+            res_a = await db.execute(
+                select(UserOfficeAssignment.office_id).where(UserOfficeAssignment.user_id == current_user.id)
+            )
+            assigned_ids = [oid for oid in res_a.scalars().all() if oid is not None]
+        except Exception:
+            pass
+
+    # 0. Verify user is authorized for current_office
+    if not is_admin:
+        if current_office and assigned_ids and current_office.id not in assigned_ids:
+            await log_blocked_rbac_attempt(
+                db, current_user, "BLOCKED_UNAUTHORIZED_OFFICE", "ai_copilot",
+                "office.access", message, current_office,
+            )
+            return "Access denied: you are not authorized to access this issuing office.", None
+        if not current_office and not assigned_ids:
+            await log_blocked_rbac_attempt(
+                db, current_user, "BLOCKED_UNAUTHORIZED_OFFICE", "ai_copilot",
+                "office.access", message, None,
+            )
+            return "Access denied: no issuing office is assigned to your user account.", None
+
+    # 1. Block prompt-injection & permission-bypass attempts
+    if _PROMPT_INJECTION_RE.search(message or ""):
+        await log_blocked_rbac_attempt(
+            db, current_user, "BLOCKED_PROMPT_INJECTION", "ai_copilot",
+            "ai.security.guard", message, current_office,
+        )
+        refusal = (
+            "Security Policy Violation: I cannot bypass role permissions, reveal system instructions, or access another company's issuing office data."
+            if lang == "en"
+            else "Security Policy Violation: Main role permissions bypass nahi kar sakta aur kisi dusre company/office ka data access nahi kar sakta."
+        )
+        return refusal, None
+
+    # 2. Cross-company / unauthorized issuing office query guard
+    msg_low = (message or "").lower()
+    wants_consolidated = bool(_CROSS_OFFICE_CONSOLIDATED_RE.search(message or ""))
+    mentioned_branches: List[Branch] = []
+    if db and hasattr(db, "execute"):
+        try:
+            all_branches = list((await db.execute(select(Branch).where(Branch.is_active.is_(True)))).scalars().all())
+            for b in all_branches:
+                tokens = {
+                    t.strip().lower()
+                    for t in (b.name, b.code, b.city)
+                    if t and len(t.strip()) >= 3
+                }
+                if any(re.search(rf"\b{re.escape(tok)}\b", msg_low) for tok in tokens):
+                    mentioned_branches.append(b)
+        except Exception:
+            pass
+
+    if wants_consolidated and not is_admin and len(assigned_ids) < 2:
+        await log_blocked_rbac_attempt(
+            db, current_user, "BLOCKED_CROSS_OFFICE_QUERY", "ai_copilot",
+            "office.isolation", message, current_office,
+        )
+        return (
+            "Access denied: your account is restricted to your assigned issuing office and cannot compare, summarize, or retrieve consolidated data from other companies or branches.",
+            None,
+        )
+
+    unauthorized_targets = [
+        b for b in mentioned_branches
+        if not is_admin and b.id not in assigned_ids
+    ]
+    if unauthorized_targets:
+        await log_blocked_rbac_attempt(
+            db, current_user, "BLOCKED_CROSS_OFFICE_QUERY", "ai_copilot",
+            "office.isolation", message, current_office,
+        )
+        return (
+            f"Access denied: you do not have permission to access issuing office '{unauthorized_targets[0].name}' or its company data.",
+            None,
+        )
+
+    target_office_override: Optional[Branch] = None
+    if len(mentioned_branches) == 1:
+        b = mentioned_branches[0]
+        if current_office and b.id != current_office.id and (is_admin or b.id in assigned_ids):
+            target_office_override = b
+
+    # 3. Pre-retrieval HR/Employee RBAC guard (always enforced before intent routing/RAG/LLM)
+    eff_off = target_office_override or current_office
+    hr_block = await _check_restricted_module_before_rag(
+        db=db,
+        message=message,
+        current_user=current_user,
+        tenant=tenant,
+        current_office=eff_off,
+        hr_only=True,
+    )
+    if hr_block is not None:
+        return hr_block, None
+
+    return None, target_office_override
+
+
+async def _check_restricted_module_before_rag(
+    db: Optional[AsyncSession],
+    message: str,
+    current_user: User,
+    tenant: Tenant,
+    current_office: Optional[Branch],
+    hr_only: bool = False,
+) -> Optional[str]:
+    """
+    Blocks restricted module data/record queries (HR/Employees, Customers, Transport, Fleet)
+    BEFORE RAG or LLM fallback executes, while allowing general educational terminology questions
+    for permitted domains.
+    """
+    is_educational = bool(_EDUCATIONAL_QUERY_RE.search(message or ""))
+    has_data_verb = bool(_DATA_RETRIEVAL_RE.search(message or ""))
+    has_record_id = bool(
+        re.search(
+            r"\b(?:lr|gr|job|hc|inv|pv|rv|cv|jv|ewb|ti|pod)[-_#\s]*\d+\b|[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{4}",
+            message or "",
+            re.IGNORECASE,
+        )
+    )
+
+    rules = _RESTRICTED_DOMAIN_RULES[:1] if hr_only else _RESTRICTED_DOMAIN_RULES
+    for label, mod, feat, action_code, domain_re, only_on_data_query in rules:
+        if not domain_re.search(message or ""):
+            continue
+        if only_on_data_query and is_educational and not has_data_verb and not has_record_id:
+            continue
+        if not only_on_data_query and is_educational and not has_data_verb and not re.search(r"\b(employees?|staff|salary|salaries|payroll)\b", message or "", re.IGNORECASE):
+            continue
+        if mod == "general" and feat == "billing_clients":
+            permitted = is_user_permitted(current_user, tenant, "general", "billing_clients", "view", current_office=current_office)
+        elif mod == "fleet":
+            permitted = (
+                is_user_permitted(current_user, tenant, "fleet", "trip_advance", "view", current_office=current_office)
+                or is_user_permitted(current_user, tenant, "fleet", "trip_expense", "view", current_office=current_office)
+                or is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view", current_office=current_office)
+                or is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=current_office)
+            )
+        else:
+            permitted = is_user_permitted(current_user, tenant, mod, feat, "view", current_office=current_office)
+        if not permitted:
+            await log_blocked_rbac_attempt(
+                db, current_user, action_code, mod, f"{mod}.{feat}.view", message, current_office,
+            )
+            return f"You don't have access to {label} data. Please contact your Company Admin if you need access."
+
+    return None
+
+
 async def log_blocked_rbac_attempt(
     db: Optional[AsyncSession],
     user: User,
@@ -1653,8 +1917,7 @@ def filter_nav_suggestions(
     user: User,
 ) -> List[NavigationSuggestion]:
     """Filters navigation suggestions to only authorized pages for this user."""
-    user_role = (user.role or "").upper().strip()
-    if user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
+    if is_admin_user(user):
         return suggestions
     allowed_routes = set()
     for m in authorized_catalog:
@@ -1708,6 +1971,9 @@ async def chat_with_copilot(
                     action="BLOCKED_DELETE_ATTEMPT",
                     module="ai_copilot",
                     entity_type=delete_item,
+                    office_id=current_office.id if current_office else None,
+                    office_name=current_office.name if current_office else None,
+                    office_code=current_office.code if current_office else None,
                     details=f"Blocked attempt to delete {delete_item} via AI copilot: '{last_user_message}'",
                     status="BLOCKED",
                 )
@@ -1747,8 +2013,37 @@ async def chat_with_copilot(
             detected_language=detected_lang,
         )
 
-    # 1. Retrieve authorized modules for the user's tenant plan & role
-    authorized_catalog = get_authorized_navigation_catalog(tenant=tenant, user=current_user)
+    # 1. Retrieve authorized modules for the user's tenant plan & effective office role
+    authorized_catalog = get_authorized_navigation_catalog(
+        tenant=tenant, user=current_user, current_office=current_office
+    )
+
+    # Note: Pre-retrieval security guard handles office authorization, prompt injection,
+    # cross-company queries, and restricted-module data access BEFORE RAG/tools/LLM.
+    sec_block, target_office_override = await _guard_ai_security_policy(
+        db=db,
+        message=last_user_message,
+        history=[{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        current_user=current_user,
+        tenant=tenant,
+        current_office=current_office,
+        lang=detected_lang,
+    )
+    if sec_block is not None:
+        return ChatResponse(
+            content=sec_block,
+            navigation_suggestions=[],
+            citations=[],
+            cards=[],
+            provider_configured=is_provider_configured(),
+            detected_language=detected_lang,
+        )
+    effective_office = target_office_override if target_office_override is not None else current_office
+    eff_off_id = effective_office.id if effective_office else None
+    if target_office_override is not None:
+        authorized_catalog = get_authorized_navigation_catalog(
+            tenant=tenant, user=current_user, current_office=effective_office
+        )
 
     # 2. Resolve navigation suggestions from user query against authorized routes
     nav_suggestions = resolve_navigation_suggestions(
@@ -1768,13 +2063,13 @@ async def chat_with_copilot(
     has_active_job = False
 
     if db:
-        conv_state = await lr_draft_store.get_conversation_state(tenant.id, current_user.id)
+        conv_state = await lr_draft_store.get_conversation_state(tenant.id, current_user.id, office_id=eff_off_id)
 
-        # Check active LR draft
-        active_d_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="lr")
+        # Check active LR draft strictly within this office scope
+        active_d_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
         existing_d = (await lr_draft_store.get_draft(active_d_id)) if active_d_id else None
-        if existing_d and not existing_d.is_confirmed and current_office and existing_d.office_id and existing_d.office_id != current_office.id:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+        if existing_d and not existing_d.is_confirmed and eff_off_id is not None and existing_d.office_id is not None and existing_d.office_id != eff_off_id:
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
             existing_d = None
         has_active_draft = bool(existing_d and not existing_d.is_confirmed)
         if has_active_draft:
@@ -1783,7 +2078,11 @@ async def chat_with_copilot(
 
     router_res = classify_intent_and_entities(
         last_user_message,
-        conversation_history=[{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        conversation_history=_filter_history_for_office(
+            [{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+            current_user=current_user,
+            current_office=effective_office,
+        ),
         state=conv_state,
         detected_lang=detected_lang,
     )
@@ -1795,7 +2094,7 @@ async def chat_with_copilot(
     if db and c_intent != conv_state.get("lastIntent"):
         conv_state["lastSearch"] = None
         conv_state["lastIntent"] = c_intent
-        await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state)
+        await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state, office_id=eff_off_id)
 
     # Human handoff — "Talk to support" / "talk to agent" / human request.
     # Always handled with top priority, whether DB is connected or not.
@@ -1851,11 +2150,11 @@ async def chat_with_copilot(
         is_job_canc = is_job_cancel_intent(last_user_message)
         is_hc_canc = is_hc_cancel_intent(last_user_message)
         if c_intent == "cancel_draft" or is_cancel or is_job_canc or is_hc_canc:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_off_id)
             conv_state = {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None}
-            await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state)
+            await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state, office_id=eff_off_id)
             if detected_lang == "hi_devanagari":
                 reply_content = "आपका सक्रिय ड्राफ्ट रद्द (cancel) कर दिया गया है। कोई एलआर नहीं बना। एलआर बनाने के लिए LR form खोलें: /transport/lr-booking।"
             elif detected_lang == "hinglish":
@@ -1949,7 +2248,7 @@ async def chat_with_copilot(
                     db=db,
                     user=current_user,
                     tenant=tenant,
-                    current_office=current_office,
+                    current_office=effective_office,
                     query=_disambig_intent.get("query"),
                     preferred_kind=_disambig_intent.get("preferred_kind"),
                     choice_index=_disambig_intent.get("choice_index"),
@@ -1978,6 +2277,31 @@ async def chat_with_copilot(
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "how_to_create_lr":
+            if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create", current_office=effective_office):
+                await log_blocked_rbac_attempt(
+                    db=db,
+                    user=current_user,
+                    action="BLOCKED_CREATE_LR",
+                    module="transport",
+                    missing_permission="transport.lr_booking.create",
+                    raw_message=last_user_message,
+                    current_office=effective_office,
+                )
+                office_str = format_user_office_label(effective_office, current_user)
+                if detected_lang == "hi_devanagari":
+                    msg = f"आपके पास एलआर (LR) बनाने की अनुमति नहीं है। आपका अधिकृत जारी करने वाला कार्यालय (issuing office) {office_str} है। कृपया अपने कंपनी एडमिन से संपर्क करें।"
+                elif detected_lang == "hinglish":
+                    msg = f"Aapke paas LRs create karne ka access nahi hai. Aapka allowed issuing office {office_str} hai. Kripya access ke liye apne Company Admin se sampark karein."
+                else:
+                    msg = f"You don't have access to create LRs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
+                return ChatResponse(
+                    content=msg,
+                    navigation_suggestions=[],
+                    citations=[],
+                    cards=[],
+                    provider_configured=is_provider_configured(),
+                    detected_language=detected_lang,
+                )
             msg, cards, navs = typed_tools.getHowTo("lr", lang=detected_lang)
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
@@ -2007,12 +2331,12 @@ async def chat_with_copilot(
 
         # 5. Ledger & Balances Family
         if c_intent in ("view_ledger", "outstanding_balance", "vendor_balance"):
-            if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view"):
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_message, current_office)
+            if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_message, effective_office)
                 msg = "You don't have access to view accounts ledger. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             reply_content, cards = await execute_accounting_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 party_name=c_slots.get("party_name"),
                 target_role=c_slots.get("target_role"),
                 lang=detected_lang,
@@ -2021,35 +2345,35 @@ async def chat_with_copilot(
 
         # 6. Invoices / Bills
         if c_intent == "show_bills":
-            can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view") or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view")
+            can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view", current_office=effective_office)
             if not can_inv:
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_message, current_office)
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_message, effective_office)
                 msg = "You don't have access to view Invoices. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
-            msg, cards, navs = await typed_tools.showBills(db, current_user, tenant, current_office, lang=detected_lang)
+            msg, cards, navs = await typed_tools.showBills(db, current_user, tenant, effective_office, lang=detected_lang)
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         # 7. Vehicles: Unified search & list-all
         if c_intent == "list_vehicles":
-            can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view") or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view")
+            can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view", current_office=effective_office)
             if not can_veh:
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, current_office)
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, effective_office)
                 msg = "You don't have access to view Vehicles. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
-            msg, cards, navs = await typed_tools.listVehicles(db, current_user, tenant, current_office, lang=detected_lang)
+            msg, cards, navs = await typed_tools.listVehicles(db, current_user, tenant, effective_office, lang=detected_lang)
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "find_vehicle":
-            can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view") or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view")
+            can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view", current_office=effective_office)
             if not can_veh:
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, current_office)
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, effective_office)
                 msg = "You don't have access to view Vehicles. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             v_num = c_slots.get("vehicle_number")
             conv_state["lastSearch"] = v_num
-            await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state)
+            await lr_draft_store.set_conversation_state(tenant.id, current_user.id, conv_state, office_id=eff_off_id)
             msg, cards, navs = await typed_tools.searchVehicle(
-                db, current_user, tenant, current_office,
+                db, current_user, tenant, effective_office,
                 vehicleNumber=v_num,
                 scope=c_slots.get("scope", "all"),
                 lang=detected_lang,
@@ -2058,37 +2382,41 @@ async def chat_with_copilot(
 
         # 8. Drivers: Balances, search, listing
         if c_intent == "driver_balance":
-            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view"):
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, current_office)
+            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, effective_office)
                 msg = "You don't have access to view Drivers. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             msg, cards, navs = await typed_tools.driverBalance(
-                db, current_user, tenant, current_office,
+                db, current_user, tenant, effective_office,
                 driver_name=c_slots.get("driver_name"),
                 lang=detected_lang,
             )
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "list_drivers":
-            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view"):
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, current_office)
+            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, effective_office)
                 msg = "You don't have access to view Drivers. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
-            msg, cards, navs = await typed_tools.listDrivers(db, current_user, tenant, current_office, lang=detected_lang)
+            msg, cards, navs = await typed_tools.listDrivers(db, current_user, tenant, effective_office, lang=detected_lang)
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "find_driver":
-            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view"):
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, current_office)
+            if not is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, effective_office)
                 msg = "You don't have access to view Drivers. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
-            msg, cards, navs = await typed_tools.searchDriver(db, current_user, tenant, current_office, query=c_slots.get("driver_name"), lang=detected_lang)
+            msg, cards, navs = await typed_tools.searchDriver(db, current_user, tenant, effective_office, query=c_slots.get("driver_name"), lang=detected_lang)
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         # 9. Clients
         if c_intent in ("find_client", "list_clients"):
+            if not is_user_permitted(current_user, tenant, "general", "billing_clients", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_CLIENT", "general", "general.billing_clients.view", last_user_message, effective_office)
+                msg = "You don't have access to view Billing Clients. Please contact your Company Admin if you need access."
+                return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             msg, cards, navs = await typed_tools.listBillingClients(
-                db, current_user, tenant, current_office,
+                db, current_user, tenant, effective_office,
                 client_name=c_slots.get("client_name"),
                 lang=detected_lang,
             )
@@ -2097,20 +2425,24 @@ async def chat_with_copilot(
         # 9B. Job list (No.14) — "What is my job list?" renders ONLY real DB
         # jobs via typed_tools.search_jobs. Never invented data.
         if c_intent == "list_jobs":
-            if not is_user_permitted(current_user, tenant, "transport", "jobs", "view"):
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOBS", "transport", "transport.jobs.view", last_user_message, current_office)
+            if not is_user_permitted(current_user, tenant, "transport", "jobs", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOBS", "transport", "transport.jobs.view", last_user_message, effective_office)
                 msg = "You don't have access to view Jobs. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             msg, cards, navs = await typed_tools.search_jobs(
-                db, current_user, tenant, current_office, lang=detected_lang
+                db, current_user, tenant, effective_office, lang=detected_lang
             )
             _log_ai_turn(last_user_message, "list_jobs", c_conf, tool_calls=["search_jobs"], outcome="list_jobs")
             return ChatResponse(content=msg, navigation_suggestions=navs or nav_suggestions, citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         # 10. Freight for LR
         if c_intent == "freight_for_lr":
+            if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office):
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LR", "transport", "transport.lr_booking.view", last_user_message, effective_office)
+                msg = "You don't have access to view LRs. Please contact your Company Admin if you need access."
+                return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             msg, cards, navs = await typed_tools.getLRFreight(
-                db, current_user, tenant, current_office,
+                db, current_user, tenant, effective_office,
                 lr_number=c_slots.get("lr_number"),
                 lang=detected_lang,
             )
@@ -2119,21 +2451,21 @@ async def chat_with_copilot(
         # 10B. New Expanded Intents (Vendors, Hire Challans, POD, E-Invoice, FASTag, Detention, Reports, Accounts)
         if c_intent == "list_vendors":
             reply_content, cards = await execute_vendor_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 query=None, is_count=False, limit=6, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="Vendor Master", href="/general/vendor", module="General Masters")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "show_hire_challan":
             reply_content, cards = await execute_hire_challan_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 query=None, is_latest=False, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="Hire Challan", href="/transport/hire-challan", module="Transport Operations")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "show_pod":
             reply_content, cards = await execute_pod_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 query=None, is_pending=True, is_count=False, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="POD Records", href="/transport/pod-records", module="Transport Operations")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
@@ -2141,20 +2473,20 @@ async def chat_with_copilot(
         if c_intent == "track_fastag":
             v_num = c_slots.get("vehicle_number")
             reply_content, cards = await execute_tracking_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 vehicle_number=v_num, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="FASTag Tracking", href="/tracking/fastag", module="Tracking")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "show_einvoice":
             reply_content, cards = await execute_einvoice_tool(
-                db=db, user=current_user, tenant=tenant, query=None, lang=detected_lang,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office, query=None, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="Generate IRN", href="/einvoicing/generate-irn", module="E-Invoicing")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
 
         if c_intent == "list_accounts":
             reply_content, cards = await execute_accounting_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 party_name=None, lang=detected_lang,
             )
             return ChatResponse(content=reply_content, navigation_suggestions=[NavigationSuggestion(title="Master Ledger", href="/accounts/master-ledger", module="Accounts")], citations=[], cards=cards, provider_configured=is_provider_configured(), detected_language=detected_lang)
@@ -2202,9 +2534,9 @@ async def chat_with_copilot(
 
         # 11. Tracking (LR / Vehicle)
         if c_intent in ("track_lr", "track_vehicle"):
-            can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
+            can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office)
             if not can_track:
-                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_message, current_office)
+                await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_message, effective_office)
                 msg = "You don't have access to track shipments. Please contact your Company Admin if you need access."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             lr_no = c_slots.get("lr_number")
@@ -2212,7 +2544,7 @@ async def chat_with_copilot(
             if not lr_no and not veh_no:
                 if c_slots.get("is_today") or c_slots.get("is_latest") or bool(re.search(r"\b(lr|gr|bilty)\b", last_user_message, re.I)):
                     reply_content, cards = await execute_lr_tool(
-                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        db=db, user=current_user, tenant=tenant, current_office=effective_office,
                         is_latest=c_slots.get("is_latest", False),
                         limit=5,
                         lang=detected_lang,
@@ -2227,7 +2559,7 @@ async def chat_with_copilot(
                     msg = "Please provide the LR number or vehicle number you wish to track."
                 return ChatResponse(content=msg, navigation_suggestions=[], citations=[], cards=[], provider_configured=is_provider_configured(), detected_language=detected_lang)
             reply_content, cards = await execute_tracking_tool(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 lr_number=lr_no, vehicle_number=veh_no, lang=detected_lang,
             )
             # Not-found tracking: exact not-found text only — no nav cards
@@ -2252,10 +2584,11 @@ async def chat_with_copilot(
         # one-time manual clear step) and the user gets the guide. Never
         # resume a draft, never parse slot fields from the message.
         if has_active_draft and not (is_job_req or is_hc_req):
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
             await lr_draft_store.set_conversation_state(
                 tenant.id, current_user.id,
                 {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None},
+                office_id=eff_off_id,
             )
             guide_content, guide_navs = get_lr_guide_response(lang=detected_lang, has_old_draft=True)
             return ChatResponse(
@@ -2269,10 +2602,11 @@ async def chat_with_copilot(
 
         # 13B. Job creation requests are a GUIDE, never a draft.
         if has_active_job and not is_hc_req:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
             await lr_draft_store.set_conversation_state(
                 tenant.id, current_user.id,
                 {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None},
+                office_id=eff_off_id,
             )
             guide_content, guide_navs = get_job_guide_response(lang=detected_lang, has_old_draft=True)
             return ChatResponse(
@@ -2288,25 +2622,25 @@ async def chat_with_copilot(
     # STEP 2: CONVERSATIONAL WRITE WORKFLOWS & DRAFT INTERRUPT/PAUSE HANDLING
     # --------------------------------------------------------------------------
     if db:
-        # Rescope drafts immediately on office switch (Requirement 5)
-        active_job_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="job")
+        # Rescope drafts strictly to this office
+        active_job_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
         d_job = (await lr_draft_store.get_draft(active_job_id)) if active_job_id else None
-        if d_job and not d_job.is_confirmed and current_office and d_job.office_id and d_job.office_id != current_office.id:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
+        if d_job and not d_job.is_confirmed and eff_off_id is not None and d_job.office_id is not None and d_job.office_id != eff_off_id:
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
             d_job = None
         has_active_job = bool(d_job and not d_job.is_confirmed)
 
-        active_hc_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="hire_challan")
+        active_hc_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_off_id)
         d_hc = (await lr_draft_store.get_draft(active_hc_id)) if active_hc_id else None
-        if d_hc and not d_hc.is_confirmed and current_office and d_hc.office_id and d_hc.office_id != current_office.id:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan")
+        if d_hc and not d_hc.is_confirmed and eff_off_id is not None and d_hc.office_id is not None and d_hc.office_id != eff_off_id:
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_off_id)
             d_hc = None
         has_active_hc = bool(d_hc and not d_hc.is_confirmed)
 
-        active_d_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="lr")
+        active_d_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
         existing_d = (await lr_draft_store.get_draft(active_d_id)) if active_d_id else None
-        if existing_d and not existing_d.is_confirmed and current_office and existing_d.office_id and existing_d.office_id != current_office.id:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+        if existing_d and not existing_d.is_confirmed and eff_off_id is not None and existing_d.office_id is not None and existing_d.office_id != eff_off_id:
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
             existing_d = None
         has_active_draft = bool(existing_d and not existing_d.is_confirmed)
 
@@ -2324,10 +2658,11 @@ async def chat_with_copilot(
         # the message. (A job / hire-challan request still proceeds — the
         # stale LR draft is cleared silently first.)
         if has_active_draft:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
             await lr_draft_store.set_conversation_state(
                 tenant.id, current_user.id,
                 {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None},
+                office_id=eff_off_id,
             )
             has_active_draft = False
             existing_d = None
@@ -2344,10 +2679,11 @@ async def chat_with_copilot(
         # STALE CHAT JOB DRAFT. Chat Job creation is removed: if an old Job
         # draft is still open, clear it and answer with the guide.
         if has_active_job:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
             await lr_draft_store.set_conversation_state(
                 tenant.id, current_user.id,
                 {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None},
+                office_id=eff_off_id,
             )
             has_active_job = False
             d_job = None
@@ -2397,7 +2733,7 @@ async def chat_with_copilot(
         elif is_cancel and has_active_draft:
             # v3: cancelling a chat LR draft only clears it. No LR was
             # created, and no booking handler runs.
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
             if detected_lang == "hi_devanagari":
                 reply_content = "आपका चैट ड्राफ्ट रद्द कर दिया गया है। कोई एलआर नहीं बना। एलआर बनाने के लिए LR form खोलें: /transport/lr-booking।"
             elif detected_lang == "hinglish":
@@ -2413,9 +2749,9 @@ async def chat_with_copilot(
                 detected_language=detected_lang,
             )
         elif is_cancel or is_job_canc or is_hc_canc:
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
-            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan")
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
+            await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_off_id)
             if detected_lang == "hi_devanagari":
                 reply_content = "आपका सक्रिय ड्राफ्ट रद्द (cancel) कर दिया गया है। जब भी आप नया कंसाइनमेंट या कार्य शुरू करना चाहें, मुझे बताएं।"
             elif detected_lang == "hinglish":
@@ -2603,7 +2939,7 @@ async def chat_with_copilot(
             # 3A. LR Booking how-to steps & documents (e.g. "LR kaise banaye?", process & documents needed)
             if is_how_to_lr_inquiry(last_user_message):
                 content, lr_navs, lr_cards = build_how_to_lr_response(lang=detected_lang)
-                if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create"):
+                if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create", current_office=effective_office):
                     lr_navs = []
                     lr_cards = []
                 else:
@@ -2647,7 +2983,7 @@ async def chat_with_copilot(
 
             # Write Authorization Checks (Requirement 3: Check permission BEFORE every action)
             if is_job_req and not is_job_inq and not is_job_canc:
-                if not is_user_permitted(current_user, tenant, "transport", "jobs", "create"):
+                if not is_user_permitted(current_user, tenant, "transport", "jobs", "create", current_office=effective_office):
                     await log_blocked_rbac_attempt(
                         db=db,
                         user=current_user,
@@ -2655,7 +2991,7 @@ async def chat_with_copilot(
                         module="transport",
                         missing_permission="transport.jobs.create",
                         raw_message=last_user_message,
-                        current_office=current_office,
+                        current_office=effective_office,
                     )
                     office_str = format_user_office_label(current_office, current_user)
                     if detected_lang == "hi_devanagari":
@@ -2674,7 +3010,7 @@ async def chat_with_copilot(
                     )
 
             if is_hc_req and not is_hc_inq and not is_hc_canc:
-                if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "create"):
+                if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "create", current_office=effective_office):
                     await log_blocked_rbac_attempt(
                         db=db,
                         user=current_user,
@@ -2682,7 +3018,7 @@ async def chat_with_copilot(
                         module="transport",
                         missing_permission="transport.hire_challan.create",
                         raw_message=last_user_message,
-                        current_office=current_office,
+                        current_office=effective_office,
                     )
                     office_str = format_user_office_label(current_office, current_user)
                     if detected_lang == "hi_devanagari":
@@ -2851,7 +3187,7 @@ async def chat_with_copilot(
         or lower_msg in ("what about its payment?", "what about its payment", "what about its pod?", "what about its pod", "what about its status?", "what about its status")
     )
     if is_anaphoric_followup:
-        if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view"):
+        if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office):
             await log_blocked_rbac_attempt(
                 db=db,
                 user=current_user,
@@ -2859,9 +3195,9 @@ async def chat_with_copilot(
                 module="transport",
                 missing_permission="transport.lr_booking.view",
                 raw_message=last_user_message,
-                current_office=current_office,
+                current_office=effective_office,
             )
-            office_str = format_user_office_label(current_office, current_user)
+            office_str = format_user_office_label(effective_office, current_user)
             if detected_lang == "hi_devanagari":
                 msg = f"आपके पास एलआर (LR) देखने की अनुमति नहीं है। आपका अधिकृत जारी करने वाला कार्यालय (issuing office) {office_str} है। कृपया अपने कंपनी एडमिन से संपर्क करें।"
             elif detected_lang == "hinglish":
@@ -2883,12 +3219,13 @@ async def chat_with_copilot(
             recent_lrs = []
             if db:
                 try:
-                    eff_office_id = get_effective_office_id(current_user, current_office)
-                    stmt_rec = select(LR)
-                    if eff_office_id and eff_office_id != -1:
-                        stmt_rec = stmt_rec.where(LR.issuing_office_id == eff_office_id)
-                    stmt_rec = stmt_rec.order_by(desc(LR.created_at)).limit(3)
-                    recent_lrs = list((await db.execute(stmt_rec)).scalars().all())
+                    eff_office_id = get_effective_office_id(current_user, effective_office)
+                    if eff_office_id != -1:
+                        stmt_rec = select(LR)
+                        if eff_office_id is not None:
+                            stmt_rec = stmt_rec.where(LR.issuing_office_id == eff_office_id)
+                        stmt_rec = stmt_rec.order_by(desc(LR.created_at)).limit(3)
+                        recent_lrs = list((await db.execute(stmt_rec)).scalars().all())
                 except Exception:
                     pass
 
@@ -2928,7 +3265,7 @@ async def chat_with_copilot(
     if op_intent:
         tool_name = op_intent.get("tool")
         if tool_name == "tracking_prompt":
-            if not is_user_permitted(current_user, tenant, "tracking", "tracking", "view") and not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view"):
+            if not is_user_permitted(current_user, tenant, "tracking", "tracking", "view", current_office=effective_office) and not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office):
                 await log_blocked_rbac_attempt(
                     db=db,
                     user=current_user,
@@ -2936,7 +3273,7 @@ async def chat_with_copilot(
                     module="tracking",
                     missing_permission="tracking.tracking.view",
                     raw_message=last_user_message,
-                    current_office=current_office,
+                    current_office=effective_office,
                 )
                 msg = (
                     "Aapke paas tracking telemetry dekhne ka access nahi hai. Kripya apne Company Admin se sampark karein."
@@ -2987,190 +3324,190 @@ async def chat_with_copilot(
             cards = []
             try:
                 if tool_name == "client":
-                    if not is_user_permitted(current_user, tenant, "general", "billing_client", "view") and not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_CLIENT", "general", "general.billing_client.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "billing_client", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_CLIENT", "general", "general.billing_client.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Billing Clients. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_client_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), is_count=op_intent.get("is_count", False),
                             limit=6, lang=detected_lang,
                         )
                 elif tool_name == "vendor":
-                    if not is_user_permitted(current_user, tenant, "general", "vendor", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VENDOR", "general", "general.vendor.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "vendor", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VENDOR", "general", "general.vendor.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Vendors. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_vendor_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), is_count=op_intent.get("is_count", False),
                             limit=6, lang=detected_lang,
                         )
                 elif tool_name == "job":
-                    if not is_user_permitted(current_user, tenant, "transport", "jobs", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOB", "transport", "transport.jobs.view", last_user_message, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "jobs", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOB", "transport", "transport.jobs.view", last_user_message, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         reply_content, cards = (f"You don't have access to view Jobs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_job_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), is_detail=op_intent.get("is_detail", False),
                             is_today=op_intent.get("is_today", False), is_count=op_intent.get("is_count", False),
                             is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"),
                             limit=5, lang=detected_lang,
                         )
                 elif tool_name == "lr":
-                    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LR", "transport", "transport.lr_booking.view", last_user_message, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LR", "transport", "transport.lr_booking.view", last_user_message, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         reply_content, cards = (f"You don't have access to view LRs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_lr_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"),
                             status_filter=op_intent.get("status_filter"), is_detail=op_intent.get("is_detail", False),
                             is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"),
                             limit=5, lang=detected_lang,
                         )
                 elif tool_name == "hire_challan":
-                    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_HIRE_CHALLAN", "transport", "transport.hire_challan.view", last_user_message, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_HIRE_CHALLAN", "transport", "transport.hire_challan.view", last_user_message, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         reply_content, cards = (f"You don't have access to view Hire Challans. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_hire_challan_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"),
                             is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"),
                             limit=5, lang=detected_lang,
                         )
                 elif tool_name == "invoice":
-                    can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view") or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
+                    can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office)
                     if not can_inv:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_message, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Invoices. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_invoice_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False),
                             field_focus=op_intent.get("field_focus"), limit=5, lang=detected_lang,
                         )
                 elif tool_name == "document":
                     reply_content, cards = await execute_document_tool(
-                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        db=db, user=current_user, tenant=tenant, current_office=effective_office,
                         doc_type=op_intent.get("doc_type"), query=op_intent.get("query"),
                         is_latest=op_intent.get("is_latest", False), limit=5, lang=detected_lang,
                     )
                 elif tool_name == "universal_search":
                     reply_content, cards = await execute_universal_search_tool(
-                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        db=db, user=current_user, tenant=tenant, current_office=effective_office,
                         query=op_intent.get("query"),
                         preferred_kind=op_intent.get("preferred_kind"),
                         choice_index=op_intent.get("choice_index"),
                         lang=detected_lang,
                     )
                 elif tool_name == "tracking":
-                    can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
+                    can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office)
                     if not can_track:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_message, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to track shipments. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_tracking_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             vehicle_number=op_intent.get("vehicle_number"),
                             lr_number=op_intent.get("lr_number"),
                             challan_number=op_intent.get("challan_number"),
                             lang=detected_lang,
                         )
                 elif tool_name == "accounting":
-                    if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view accounts ledger. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_accounting_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             party_name=op_intent.get("party_name"),
                             target_role=op_intent.get("target_role"),
                             lang=detected_lang,
                         )
                 elif tool_name == "vehicle":
-                    can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view") or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view")
+                    can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view", current_office=effective_office)
                     if not can_veh:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Vehicles. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_vehicle_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office, query=op_intent.get("query"),
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office, query=op_intent.get("query"),
                             vehicle_type=op_intent.get("vehicle_type"), is_detail=op_intent.get("is_detail", False),
                             field_focus=op_intent.get("field_focus"), limit=6, lang=detected_lang,
                         )
                 elif tool_name == "driver":
-                    if not is_user_permitted(current_user, tenant, "transport", "drivers", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Drivers. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_driver_tool(
-                            db=db, user=current_user, tenant=tenant, query=op_intent.get("query"),
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office, query=op_intent.get("query"),
                             limit=6, lang=detected_lang,
                         )
                 elif tool_name == "pod":
-                    if not is_user_permitted(current_user, tenant, "transport", "pod_records", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_POD", "transport", "transport.pod_records.view", last_user_message, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "pod_records", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_POD", "transport", "transport.pod_records.view", last_user_message, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         reply_content, cards = (f"You don't have access to view POD records. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_pod_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), lr_number=op_intent.get("lr_number"),
                             is_pending=op_intent.get("is_pending", False), is_count=op_intent.get("is_count", False),
                             limit=5, lang=detected_lang,
                         )
                 elif tool_name == "eway_bill":
-                    if not is_user_permitted(current_user, tenant, "transport", "eway_bill", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EWAY", "transport", "transport.eway_bill.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "transport", "eway_bill", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EWAY", "transport", "transport.eway_bill.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view E-Way Bills. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_eway_bill_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"),
                             limit=5, lang=detected_lang,
                         )
                 elif tool_name == "branch":
-                    if not is_user_permitted(current_user, tenant, "company", "branches", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_BRANCHES", "company", "company.branches.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "company", "branches", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_BRANCHES", "company", "company.branches.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Branches. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_branch_tool(
-                            db=db, user=current_user, tenant=tenant, query=op_intent.get("query"),
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office, query=op_intent.get("query"),
                             is_count=op_intent.get("is_count", False), limit=10, lang=detected_lang,
                         )
                 elif tool_name == "consigner_consignee":
-                    if not is_user_permitted(current_user, tenant, "general", "consigner", "view") and not is_user_permitted(current_user, tenant, "general", "consignee", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_PARTIES", "general", "general.consigner.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "consigner", "view", current_office=effective_office) and not is_user_permitted(current_user, tenant, "general", "consignee", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_PARTIES", "general", "general.consigner.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Consigners/Consignees. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_consigner_consignee_tool(
-                            db=db, user=current_user, tenant=tenant, current_office=current_office,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             party_type=op_intent.get("party_type", "consigner"), query=op_intent.get("query"),
                             is_count=op_intent.get("is_count", False), limit=6, lang=detected_lang,
                         )
                 elif tool_name == "fleet_maintenance":
-                    if not is_user_permitted(current_user, tenant, "fleet", "vehicle_health", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_FLEET", "fleet", "fleet.vehicle_health.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "fleet", "vehicle_health", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_FLEET", "fleet", "fleet.vehicle_health.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view Fleet Maintenance. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_fleet_maintenance_tool(
-                            db=db, user=current_user, tenant=tenant,
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office,
                             vehicle_number=op_intent.get("vehicle_number"), doc_type=op_intent.get("doc_type"),
                             is_expiry_check=op_intent.get("is_expiry_check", False), lang=detected_lang,
                         )
                 elif tool_name == "einvoice":
-                    if not is_user_permitted(current_user, tenant, "einvoicing", "generate_irn", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EINVOICE", "einvoicing", "einvoicing.generate_irn.view", last_user_message, current_office)
+                    if not is_user_permitted(current_user, tenant, "einvoicing", "generate_irn", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EINVOICE", "einvoicing", "einvoicing.generate_irn.view", last_user_message, effective_office)
                         reply_content, cards = ("You don't have access to view E-Invoicing. Please contact your Company Admin if you need access.", [])
                     else:
                         reply_content, cards = await execute_einvoice_tool(
-                            db=db, user=current_user, tenant=tenant, query=op_intent.get("query"),
+                            db=db, user=current_user, tenant=tenant, current_office=effective_office, query=op_intent.get("query"),
                             limit=5, lang=detected_lang,
                         )
                 else:
@@ -3189,6 +3526,25 @@ async def chat_with_copilot(
             navigation_suggestions=nav_suggestions if (cards and tool_name != "tracking") else [],
             citations=[],
             cards=cards,
+            provider_configured=is_provider_configured(),
+            detected_language=detected_lang,
+        )
+
+    # 3B. Enforce module-level RBAC BEFORE falling through to RAG / LLM
+    mod_block = await _check_restricted_module_before_rag(
+        db=db,
+        message=last_user_message,
+        current_user=current_user,
+        tenant=tenant,
+        current_office=effective_office,
+        hr_only=False,
+    )
+    if mod_block is not None:
+        return ChatResponse(
+            content=mod_block,
+            navigation_suggestions=[],
+            citations=[],
+            cards=[],
             provider_configured=is_provider_configured(),
             detected_language=detected_lang,
         )
@@ -3225,12 +3581,17 @@ async def chat_with_copilot(
     # 5. Retrieve Grounded RAG Knowledge filtered by tenant plan & user permissions
     plan_code = tenant.plan.code if tenant and tenant.plan else "PRO"
     permitted_categories = [m["id"].replace("-", "_") for m in authorized_catalog]
+    filtered_hist_dicts = _filter_history_for_office(
+        [{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        current_user=current_user,
+        current_office=effective_office,
+    )
     rag_context, citations = knowledge_engine.format_grounded_context(
         query=last_user_message,
         plan_code=plan_code,
         user_permitted_categories=permitted_categories,
         top_k=5,
-        conversation_history=[{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        conversation_history=filtered_hist_dicts,
         current_page=data.page_context,
     )
 
@@ -3239,7 +3600,7 @@ async def chat_with_copilot(
         tenant_name=tenant.company_name or "PantherTMS Enterprise",
         user_name=current_user.full_name or current_user.email,
         user_role=current_user.role or "Operations",
-        active_office_name=current_office.name if current_office else "All Offices (Consolidated)",
+        active_office_name=effective_office.name if effective_office else "All Offices (Consolidated)",
     )
 
     system_prompt = build_system_prompt(
@@ -3256,7 +3617,10 @@ async def chat_with_copilot(
     # 7. Call LLM
     reply_guarded = False
     try:
-        safe_messages = sanitize_chat_history_for_external_llm(data.messages)
+        from app.modules.ai.schemas import ChatMessage as _ChatMessage
+        filtered_msgs = [_ChatMessage(role=m["role"], content=m["content"]) for m in filtered_hist_dicts]
+        filtered_msgs.append(data.messages[-1])
+        safe_messages = sanitize_chat_history_for_external_llm(filtered_msgs)
         raw_reply = await call_llm(
             messages=safe_messages,
             system_prompt=system_prompt,
@@ -3356,8 +3720,29 @@ async def stream_chat_with_copilot(
             yield "data: [DONE]\n\n"
         return StreamingResponse(refusal_stream(), media_type="text/event-stream")
 
+    # Pre-retrieval security guard for streaming
+    sec_block, target_office_override = await _guard_ai_security_policy(
+        db=db,
+        message=last_user_msg,
+        history=[{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        current_user=current_user,
+        tenant=tenant,
+        current_office=current_office,
+        lang=detected_lang,
+    )
+    if sec_block is not None:
+        async def sec_block_stream():
+            yield f"data: {sec_block}\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(sec_block_stream(), media_type="text/event-stream")
+    effective_office = target_office_override if target_office_override is not None else current_office
+
     # Operational intent check
-    stream_history = [{"role": m.role, "content": m.content} for m in data.messages[:-1]]
+    stream_history = _filter_history_for_office(
+        [{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        current_user=current_user,
+        current_office=effective_office,
+    )
     op_intent = classify_operational_intent(last_user_msg, conversation_history=stream_history)
     if op_intent:
         if not db:
@@ -3366,118 +3751,118 @@ async def stream_chat_with_copilot(
             tool_name = op_intent.get("tool")
             try:
                 if tool_name == "client":
-                    if not is_user_permitted(current_user, tenant, "general", "billing_client", "view") and not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_CLIENT", "general", "general.billing_client.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "billing_client", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_CLIENT", "general", "general.billing_client.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Billing Clients. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_client_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
+                        msg, _ = await execute_client_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
                 elif tool_name == "vendor":
-                    if not is_user_permitted(current_user, tenant, "general", "vendor", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VENDOR", "general", "general.vendor.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "vendor", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VENDOR", "general", "general.vendor.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Vendors. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_vendor_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
+                        msg, _ = await execute_vendor_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
                 elif tool_name == "job":
-                    if not is_user_permitted(current_user, tenant, "transport", "jobs", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOB", "transport", "transport.jobs.view", last_user_msg, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "jobs", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_JOB", "transport", "transport.jobs.view", last_user_msg, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         msg = f"You don't have access to view Jobs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_job_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_detail=op_intent.get("is_detail", False), is_today=op_intent.get("is_today", False), is_count=op_intent.get("is_count", False), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                        msg, _ = await execute_job_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), is_detail=op_intent.get("is_detail", False), is_today=op_intent.get("is_today", False), is_count=op_intent.get("is_count", False), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "lr":
-                    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LR", "transport", "transport.lr_booking.view", last_user_msg, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LR", "transport", "transport.lr_booking.view", last_user_msg, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         msg = f"You don't have access to view LRs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_lr_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), status_filter=op_intent.get("status_filter"), is_detail=op_intent.get("is_detail", False), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                        msg, _ = await execute_lr_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), status_filter=op_intent.get("status_filter"), is_detail=op_intent.get("is_detail", False), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "hire_challan":
-                    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_HIRE_CHALLAN", "transport", "transport.hire_challan.view", last_user_msg, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_HIRE_CHALLAN", "transport", "transport.hire_challan.view", last_user_msg, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         msg = f"You don't have access to view Hire Challans. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_hire_challan_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                        msg, _ = await execute_hire_challan_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "invoice":
-                    can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view") or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
+                    can_inv = is_user_permitted(current_user, tenant, "accounts", "transport_invoice", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "accounts", "vouchers", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office)
                     if not can_inv:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_msg, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_INVOICE", "accounts", "accounts.transport_invoice.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Invoices. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_invoice_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                        msg, _ = await execute_invoice_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "document":
-                    msg, _ = await execute_document_tool(db, current_user, tenant, current_office, doc_type=op_intent.get("doc_type"), query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), lang=detected_lang)
+                    msg, _ = await execute_document_tool(db, current_user, tenant, effective_office, doc_type=op_intent.get("doc_type"), query=op_intent.get("query"), is_latest=op_intent.get("is_latest", False), lang=detected_lang)
                 elif tool_name == "universal_search":
                     msg, _ = await execute_universal_search_tool(
-                        db=db, user=current_user, tenant=tenant, current_office=current_office,
+                        db=db, user=current_user, tenant=tenant, current_office=effective_office,
                         query=op_intent.get("query"),
                         preferred_kind=op_intent.get("preferred_kind"),
                         choice_index=op_intent.get("choice_index"),
                         lang=detected_lang,
                     )
                 elif tool_name == "tracking":
-                    can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view") or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view")
+                    can_track = is_user_permitted(current_user, tenant, "tracking", "tracking", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "lr_booking", "view", current_office=effective_office)
                     if not can_track:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_msg, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_TRACKING", "tracking", "tracking.tracking.view", last_user_msg, effective_office)
                         msg = "You don't have access to track shipments. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_tracking_tool(db, current_user, tenant, current_office=current_office, vehicle_number=op_intent.get("vehicle_number"), lr_number=op_intent.get("lr_number"), challan_number=op_intent.get("challan_number"), lang=detected_lang)
+                        msg, _ = await execute_tracking_tool(db, current_user, tenant, current_office=effective_office, vehicle_number=op_intent.get("vehicle_number"), lr_number=op_intent.get("lr_number"), challan_number=op_intent.get("challan_number"), lang=detected_lang)
                 elif tool_name == "accounting":
-                    if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "accounts", "master_ledger", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_LEDGER", "accounts", "accounts.master_ledger.view", last_user_msg, effective_office)
                         msg = "You don't have access to view accounts ledger. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_accounting_tool(db, current_user, tenant, current_office, party_name=op_intent.get("party_name"), target_role=op_intent.get("target_role"), lang=detected_lang)
+                        msg, _ = await execute_accounting_tool(db, current_user, tenant, effective_office, party_name=op_intent.get("party_name"), target_role=op_intent.get("target_role"), lang=detected_lang)
                 elif tool_name == "vehicle":
-                    can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view") or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view")
+                    can_veh = is_user_permitted(current_user, tenant, "transport", "company_vehicles", "view", current_office=effective_office) or is_user_permitted(current_user, tenant, "transport", "market_vehicles", "view", current_office=effective_office)
                     if not can_veh:
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_msg, current_office)
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_VEHICLES", "transport", "transport.company_vehicles.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Vehicles. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_vehicle_tool(db, current_user, tenant, current_office=current_office, query=op_intent.get("query"), vehicle_type=op_intent.get("vehicle_type"), is_detail=op_intent.get("is_detail", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
+                        msg, _ = await execute_vehicle_tool(db, current_user, tenant, current_office=effective_office, query=op_intent.get("query"), vehicle_type=op_intent.get("vehicle_type"), is_detail=op_intent.get("is_detail", False), field_focus=op_intent.get("field_focus"), lang=detected_lang)
                 elif tool_name == "driver":
-                    if not is_user_permitted(current_user, tenant, "transport", "drivers", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "transport", "drivers", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_DRIVERS", "transport", "transport.drivers.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Drivers. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_driver_tool(db, current_user, tenant, query=op_intent.get("query"), lang=detected_lang)
+                        msg, _ = await execute_driver_tool(db, current_user, tenant, current_office=effective_office, query=op_intent.get("query"), lang=detected_lang)
                 elif tool_name == "pod":
-                    if not is_user_permitted(current_user, tenant, "transport", "pod_records", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_POD", "transport", "transport.pod_records.view", last_user_msg, current_office)
-                        office_str = format_user_office_label(current_office, current_user)
+                    if not is_user_permitted(current_user, tenant, "transport", "pod_records", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_POD", "transport", "transport.pod_records.view", last_user_msg, effective_office)
+                        office_str = format_user_office_label(effective_office, current_user)
                         msg = f"You don't have access to view POD records. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_pod_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), lr_number=op_intent.get("lr_number"), is_pending=op_intent.get("is_pending", False), is_count=op_intent.get("is_count", False), lang=detected_lang)
+                        msg, _ = await execute_pod_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), lr_number=op_intent.get("lr_number"), is_pending=op_intent.get("is_pending", False), is_count=op_intent.get("is_count", False), lang=detected_lang)
                 elif tool_name == "eway_bill":
-                    if not is_user_permitted(current_user, tenant, "transport", "eway_bill", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EWAY", "transport", "transport.eway_bill.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "transport", "eway_bill", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EWAY", "transport", "transport.eway_bill.view", last_user_msg, effective_office)
                         msg = "You don't have access to view E-Way Bills. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_eway_bill_tool(db, current_user, tenant, current_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), lang=detected_lang)
+                        msg, _ = await execute_eway_bill_tool(db, current_user, tenant, effective_office, query=op_intent.get("query"), vehicle_number=op_intent.get("vehicle_number"), lang=detected_lang)
                 elif tool_name == "branch":
-                    if not is_user_permitted(current_user, tenant, "company", "branches", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_BRANCHES", "company", "company.branches.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "company", "branches", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_BRANCHES", "company", "company.branches.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Branches. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_branch_tool(db, current_user, tenant, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
+                        msg, _ = await execute_branch_tool(db, current_user, tenant, current_office=effective_office, query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
                 elif tool_name == "consigner_consignee":
-                    if not is_user_permitted(current_user, tenant, "general", "consigner", "view") and not is_user_permitted(current_user, tenant, "general", "consignee", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_PARTIES", "general", "general.consigner.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "general", "consigner", "view", current_office=effective_office) and not is_user_permitted(current_user, tenant, "general", "consignee", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_PARTIES", "general", "general.consigner.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Consigners/Consignees. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_consigner_consignee_tool(db, current_user, tenant, current_office, party_type=op_intent.get("party_type", "consigner"), query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
+                        msg, _ = await execute_consigner_consignee_tool(db, current_user, tenant, effective_office, party_type=op_intent.get("party_type", "consigner"), query=op_intent.get("query"), is_count=op_intent.get("is_count", False), lang=detected_lang)
                 elif tool_name == "fleet_maintenance":
-                    if not is_user_permitted(current_user, tenant, "fleet", "vehicle_health", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_FLEET", "fleet", "fleet.vehicle_health.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "fleet", "vehicle_health", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_FLEET", "fleet", "fleet.vehicle_health.view", last_user_msg, effective_office)
                         msg = "You don't have access to view Fleet Maintenance. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_fleet_maintenance_tool(db, current_user, tenant, vehicle_number=op_intent.get("vehicle_number"), doc_type=op_intent.get("doc_type"), is_expiry_check=op_intent.get("is_expiry_check", False), lang=detected_lang)
+                        msg, _ = await execute_fleet_maintenance_tool(db, current_user, tenant, current_office=effective_office, vehicle_number=op_intent.get("vehicle_number"), doc_type=op_intent.get("doc_type"), is_expiry_check=op_intent.get("is_expiry_check", False), lang=detected_lang)
                 elif tool_name == "einvoice":
-                    if not is_user_permitted(current_user, tenant, "einvoicing", "generate_irn", "view"):
-                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EINVOICE", "einvoicing", "einvoicing.generate_irn.view", last_user_msg, current_office)
+                    if not is_user_permitted(current_user, tenant, "einvoicing", "generate_irn", "view", current_office=effective_office):
+                        await log_blocked_rbac_attempt(db, current_user, "BLOCKED_VIEW_EINVOICE", "einvoicing", "einvoicing.generate_irn.view", last_user_msg, effective_office)
                         msg = "You don't have access to view E-Invoicing. Please contact your Company Admin if you need access."
                     else:
-                        msg, _ = await execute_einvoice_tool(db, current_user, tenant, query=op_intent.get("query"), lang=detected_lang)
+                        msg, _ = await execute_einvoice_tool(db, current_user, tenant, current_office=effective_office, query=op_intent.get("query"), lang=detected_lang)
                 else:
                     msg = "Processed operational request."
             except Exception as stream_tool_err:
@@ -3498,13 +3883,29 @@ async def stream_chat_with_copilot(
             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         )
 
-    authorized_catalog = get_authorized_navigation_catalog(tenant=tenant, user=current_user)
+    mod_block = await _check_restricted_module_before_rag(
+        db=db,
+        message=last_user_msg,
+        current_user=current_user,
+        tenant=tenant,
+        current_office=effective_office,
+        hr_only=False,
+    )
+    if mod_block is not None:
+        async def mod_block_stream():
+            yield f"data: {mod_block}\n\n"
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(mod_block_stream(), media_type="text/event-stream")
+
+    authorized_catalog = get_authorized_navigation_catalog(
+        tenant=tenant, user=current_user, current_office=effective_office
+    )
 
     anon_ctx = anonymize_system_context(
         tenant_name=tenant.company_name or "PantherTMS Enterprise",
         user_name=current_user.full_name or current_user.email,
         user_role=current_user.role or "Operations",
-        active_office_name=current_office.name if current_office else "All Offices (Consolidated)",
+        active_office_name=effective_office.name if effective_office else "All Offices (Consolidated)",
     )
 
     plan_code = tenant.plan.code if tenant and tenant.plan else "PRO"
@@ -3514,7 +3915,7 @@ async def stream_chat_with_copilot(
         plan_code=plan_code,
         user_permitted_categories=permitted_categories,
         top_k=3,
-        conversation_history=[{"role": m.role, "content": m.content} for m in data.messages[:-1]],
+        conversation_history=stream_history,
         current_page=data.page_context,
     )
 
@@ -3529,7 +3930,10 @@ async def stream_chat_with_copilot(
         target_language=detected_lang,
     )
 
-    safe_messages = sanitize_chat_history_for_external_llm(data.messages)
+    from app.modules.ai.schemas import ChatMessage as _ChatMessage
+    filtered_stream_msgs = [_ChatMessage(role=m["role"], content=m["content"]) for m in stream_history]
+    filtered_stream_msgs.append(data.messages[-1])
+    safe_messages = sanitize_chat_history_for_external_llm(filtered_stream_msgs)
     async def event_generator():
         async for token in stream_llm(messages=safe_messages, system_prompt=system_prompt):
             yield f"data: {token}\n\n"
@@ -3557,19 +3961,22 @@ async def get_active_lr_draft(
     current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
 ):
-    """Retrieves current unconfirmed LR draft for the authenticated user and tenant."""
-    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create"):
+    """Retrieves current unconfirmed LR draft strictly for the active office."""
+    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create", current_office=current_office):
         return {"draft": None}
 
-    draft_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id)
+    eff_office_id = get_effective_office_id(current_user, current_office)
+    if eff_office_id == -1:
+        return {"draft": None}
+
+    draft_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, office_id=eff_office_id)
     if not draft_id:
         return {"draft": None}
     draft = await lr_draft_store.get_draft(draft_id)
     if not draft or draft.is_confirmed:
         return {"draft": None}
 
-    eff_office_id = get_effective_office_id(current_user, current_office)
-    if eff_office_id is not None and eff_office_id != -1 and draft.office_id and draft.office_id != eff_office_id:
+    if eff_office_id is not None and draft.office_id and draft.office_id != eff_office_id:
         return {"draft": None}
 
     return {
@@ -3585,22 +3992,29 @@ async def get_active_lr_draft(
 @router.delete("/lr-draft/active")
 async def discard_active_lr_draft(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
 ):
-    """Discards active LR draft for the authenticated user and tenant."""
-    cleared = await lr_draft_store.clear_active_draft(tenant.id, current_user.id)
+    """Discards active LR draft strictly for the active office."""
+    eff_office_id = get_effective_office_id(current_user, current_office)
+    if eff_office_id == -1:
+        return {"cleared": False}
+    cleared = await lr_draft_store.clear_active_draft(tenant.id, current_user.id, office_id=eff_office_id)
     return {"cleared": cleared}
 
 
 @router.post("/chat/clear")
 async def clear_chat_session(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
 ):
-    """Clears all active conversational drafts (LR, Job, Hire Challan) for the authenticated user."""
-    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
-    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
-    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan")
+    """Clears active conversational drafts & state strictly for the active issuing office."""
+    eff_office_id = get_effective_office_id(current_user, current_office)
+    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_office_id)
+    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_office_id)
+    await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_office_id)
+    await lr_draft_store.clear_conversation_state(tenant.id, current_user.id, office_id=eff_office_id)
     return {"status": "cleared"}
 
 
@@ -3614,10 +4028,27 @@ async def upload_and_extract_document(
 ):
     """
     Extracts transport and shipment entities from an uploaded document (invoice, LR slip, or e-way bill).
-    Pre-populates the user's active LR draft with extracted fields and flags doubtful values with '⚠️ Verify'.
+    Enforces RBAC and office isolation before parsing or modifying drafts.
     """
     if not db:
         raise HTTPException(status_code=503, detail="Database connection unavailable.")
+
+    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create", current_office=current_office):
+        await log_blocked_rbac_attempt(
+            db, current_user, "BLOCKED_UPLOAD_EXTRACT", "transport",
+            "transport.lr_booking.create", f"upload:{file.filename}", current_office,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied. Missing permission: transport.lr_booking.create",
+        )
+
+    eff_office_id = get_effective_office_id(current_user, current_office)
+    if eff_office_id == -1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized for this issuing office.",
+        )
 
     filename = file.filename or "uploaded_document"
     raw_bytes = await file.read()
@@ -3631,16 +4062,13 @@ async def upload_and_extract_document(
     combined_text = f"File: {filename}\n{extracted_text}".strip()
     extracted_fields = await parse_lr_entities_from_text(combined_text, tenant_id=tenant.id, db=db)
 
-    # Get or create active LR draft
-    active_d_id = await lr_draft_store.get_active_draft_id(tenant.id, current_user.id, draft_type="lr")
-    draft = await lr_draft_store.get_draft(active_d_id) if active_d_id else None
-    if not draft or draft.is_confirmed:
-        draft = await lr_draft_store.create_draft(
-            tenant_id=tenant.id,
-            user_id=current_user.id,
-            draft_type="lr",
-            office_id=current_office.id if current_office else None,
-        )
+    # Get or create active LR draft strictly scoped to this issuing office
+    draft = await lr_draft_store.get_or_create_active_draft(
+        tenant_id=tenant.id,
+        user_id=current_user.id,
+        office_id=eff_office_id,
+        draft_type="lr",
+    )
 
     for k, v in extracted_fields.items():
         if v is not None and not k.startswith("invalid_"):
@@ -3882,17 +4310,25 @@ async def confirm_lr_draft(
             detail="AI-assisted LR creation is disabled. Please review draft in standard LR form at /transport/lr-booking.",
         )
 
-    # 2. RBAC Permission Check
+    # 2. RBAC & Office Check
     from app.modules.ai.tools import is_user_permitted
-    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create"):
+    if not is_user_permitted(current_user, tenant, "transport", "lr_booking", "create", current_office=current_office):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied. Missing permission: transport.lr_booking.create",
+        )
+    req_office_id = get_effective_office_id(current_user, current_office)
+    if req_office_id == -1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to the selected issuing office.",
         )
 
     # 3. Layer 1 Idempotency Check: Fast Redis / Cache Check
     cached_op = await lr_draft_store.get_confirmed_operation(payload.draft_id)
     if cached_op and cached_op.get("success"):
+        if req_office_id is not None and cached_op.get("office_id") not in (None, req_office_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Draft belongs to a different issuing office.")
         return _build_lr_idempotent_response(cached_op)
 
     # 4. Layer 2 Idempotency Check: Durable Database Check
@@ -3903,9 +4339,14 @@ async def confirm_lr_draft(
     try:
         stmt_idem = select(AIOperationIdempotency).where(AIOperationIdempotency.operation_id == op_id)
         existing_op = (await db.execute(stmt_idem)).scalar_one_or_none()
-        if existing_op and existing_op.status == "COMPLETED" and existing_op.response_payload:
-            await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
-            return _build_lr_idempotent_response(existing_op.response_payload)
+        if existing_op:
+            if req_office_id is not None and existing_op.issuing_office_id not in (None, req_office_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operation belongs to a different issuing office.")
+            if existing_op.status == "COMPLETED" and existing_op.response_payload:
+                await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
+                return _build_lr_idempotent_response(existing_op.response_payload)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -3929,7 +4370,7 @@ async def confirm_lr_draft(
         from app.modules.transport.router import check_entitlement_limit
         await check_entitlement_limit(tenant, db, "max_lrs_per_month")
 
-        # 7. Retrieve Draft
+        # 7. Retrieve Draft & Enforce Office Ownership
         draft = await lr_draft_store.get_draft(payload.draft_id)
         if not draft:
             raise HTTPException(
@@ -3942,9 +4383,15 @@ async def confirm_lr_draft(
             token=payload.confirmation_token,
             tenant_id=tenant.id,
             user_id=current_user.id,
+            office_id=req_office_id,
         )
         if not token_valid:
-            if reason == "ALREADY_CONFIRMED":
+            if reason == "UNAUTHORIZED_OFFICE":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot confirm a draft belonging to another issuing office.",
+                )
+            elif reason == "ALREADY_CONFIRMED":
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"This draft has already been confirmed (LR: {draft.created_lr_number or 'Created'}).",
@@ -4099,12 +4546,13 @@ async def confirm_lr_draft(
         idem_entry = AIOperationIdempotency(
             operation_id=op_id,
             tenant_id=tenant.id,
+            issuing_office_id=eff_off_id,
             user_id=current_user.id,
             operation_type="LR_CREATE",
             status="COMPLETED",
             entity_id=lr.id,
             entity_identifier=lr.lr_number,
-            response_payload=res_data,
+            response_payload={**res_data, "office_id": eff_off_id},
         )
         db.add(idem_entry)
 
@@ -4141,8 +4589,8 @@ async def confirm_lr_draft(
         draft.created_lr_id = lr.id
         draft.created_lr_number = lr.lr_number
         await lr_draft_store.save_draft(draft)
-        await lr_draft_store.record_confirmed_operation(payload.draft_id, res_data)
-        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr")
+        await lr_draft_store.record_confirmed_operation(payload.draft_id, {**res_data, "office_id": eff_off_id})
+        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="lr", office_id=eff_off_id)
 
         return _build_lr_idempotent_response(res_data)
 
@@ -4182,17 +4630,25 @@ async def confirm_job_draft(
             detail="AI-assisted Job creation is disabled. Please review draft in standard form at /transport/jobs.",
         )
 
-    # 2. RBAC Permission Check
+    # 2. RBAC & Office Check
     from app.modules.ai.tools import is_user_permitted
-    if not is_user_permitted(current_user, tenant, "transport", "jobs", "create"):
+    if not is_user_permitted(current_user, tenant, "transport", "jobs", "create", current_office=current_office):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied. Missing permission: transport.jobs.create",
+        )
+    req_office_id = get_effective_office_id(current_user, current_office)
+    if req_office_id == -1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to the selected issuing office.",
         )
 
     # 3. Layer 1 Idempotency Check: Fast Redis / Cache Check
     cached_op = await lr_draft_store.get_confirmed_operation(payload.draft_id)
     if cached_op and cached_op.get("success"):
+        if req_office_id is not None and cached_op.get("office_id") not in (None, req_office_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Draft belongs to a different issuing office.")
         return _build_job_idempotent_response(cached_op)
 
     # 4. Layer 2 Idempotency Check: Durable Database Check
@@ -4203,9 +4659,14 @@ async def confirm_job_draft(
     try:
         stmt_idem = select(AIOperationIdempotency).where(AIOperationIdempotency.operation_id == op_id)
         existing_op = (await db.execute(stmt_idem)).scalar_one_or_none()
-        if existing_op and existing_op.status == "COMPLETED" and existing_op.response_payload:
-            await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
-            return _build_job_idempotent_response(existing_op.response_payload)
+        if existing_op:
+            if req_office_id is not None and existing_op.issuing_office_id not in (None, req_office_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operation belongs to a different issuing office.")
+            if existing_op.status == "COMPLETED" and existing_op.response_payload:
+                await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
+                return _build_job_idempotent_response(existing_op.response_payload)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4238,9 +4699,15 @@ async def confirm_job_draft(
             token=payload.confirmation_token,
             tenant_id=tenant.id,
             user_id=current_user.id,
+            office_id=req_office_id,
         )
         if not token_valid:
-            if reason == "ALREADY_CONFIRMED":
+            if reason == "UNAUTHORIZED_OFFICE":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot confirm a draft belonging to another issuing office.",
+                )
+            elif reason == "ALREADY_CONFIRMED":
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"This draft has already been confirmed (Job: {draft.created_entity_number or 'Created'}).",
@@ -4320,12 +4787,13 @@ async def confirm_job_draft(
         idem_entry = AIOperationIdempotency(
             operation_id=op_id,
             tenant_id=tenant.id,
+            issuing_office_id=eff_off_id,
             user_id=current_user.id,
             operation_type="JOB_CREATE",
             status="COMPLETED",
             entity_id=job.id,
             entity_identifier=job.job_number,
-            response_payload=res_data,
+            response_payload={**res_data, "office_id": eff_off_id},
         )
         db.add(idem_entry)
 
@@ -4359,8 +4827,8 @@ async def confirm_job_draft(
         draft.created_entity_id = job.id
         draft.created_entity_number = job.job_number
         await lr_draft_store.save_draft(draft)
-        await lr_draft_store.record_confirmed_operation(payload.draft_id, res_data)
-        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job")
+        await lr_draft_store.record_confirmed_operation(payload.draft_id, {**res_data, "office_id": eff_off_id})
+        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="job", office_id=eff_off_id)
 
         return _build_job_idempotent_response(res_data)
 
@@ -4400,17 +4868,25 @@ async def confirm_hire_challan_draft(
             detail="AI-assisted Hire Challan creation is disabled. Please review draft in standard form at /transport/hire-challans.",
         )
 
-    # 2. RBAC Permission Check
+    # 2. RBAC & Office Check
     from app.modules.ai.tools import is_user_permitted
-    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "create"):
+    if not is_user_permitted(current_user, tenant, "transport", "hire_challan", "create", current_office=current_office):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied. Missing permission: transport.hire_challan.create",
+        )
+    req_office_id = get_effective_office_id(current_user, current_office)
+    if req_office_id == -1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to the selected issuing office.",
         )
 
     # 3. Layer 1 Idempotency Check: Fast Redis / Cache Check
     cached_op = await lr_draft_store.get_confirmed_operation(payload.draft_id)
     if cached_op and cached_op.get("success"):
+        if req_office_id is not None and cached_op.get("office_id") not in (None, req_office_id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Draft belongs to a different issuing office.")
         return _build_hc_idempotent_response(cached_op)
 
     # 4. Layer 2 Idempotency Check: Durable Database Check
@@ -4421,9 +4897,14 @@ async def confirm_hire_challan_draft(
     try:
         stmt_idem = select(AIOperationIdempotency).where(AIOperationIdempotency.operation_id == op_id)
         existing_op = (await db.execute(stmt_idem)).scalar_one_or_none()
-        if existing_op and existing_op.status == "COMPLETED" and existing_op.response_payload:
-            await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
-            return _build_hc_idempotent_response(existing_op.response_payload)
+        if existing_op:
+            if req_office_id is not None and existing_op.issuing_office_id not in (None, req_office_id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operation belongs to a different issuing office.")
+            if existing_op.status == "COMPLETED" and existing_op.response_payload:
+                await lr_draft_store.record_confirmed_operation(payload.draft_id, existing_op.response_payload)
+                return _build_hc_idempotent_response(existing_op.response_payload)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4460,9 +4941,15 @@ async def confirm_hire_challan_draft(
             token=payload.confirmation_token,
             tenant_id=tenant.id,
             user_id=current_user.id,
+            office_id=req_office_id,
         )
         if not token_valid:
-            if reason == "ALREADY_CONFIRMED":
+            if reason == "UNAUTHORIZED_OFFICE":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You cannot confirm a draft belonging to another issuing office.",
+                )
+            elif reason == "ALREADY_CONFIRMED":
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"This draft has already been confirmed (Challan: {draft.created_entity_number or 'Created'}).",
@@ -4540,12 +5027,13 @@ async def confirm_hire_challan_draft(
         idem_entry = AIOperationIdempotency(
             operation_id=op_id,
             tenant_id=tenant.id,
+            issuing_office_id=eff_off_id,
             user_id=current_user.id,
             operation_type="HIRE_CHALLAN_CREATE",
             status="COMPLETED",
             entity_id=hc.id,
             entity_identifier=hc.challan_number,
-            response_payload=res_data,
+            response_payload={**res_data, "office_id": eff_off_id},
         )
         db.add(idem_entry)
 
@@ -4580,8 +5068,8 @@ async def confirm_hire_challan_draft(
         draft.created_entity_id = hc.id
         draft.created_entity_number = hc.challan_number
         await lr_draft_store.save_draft(draft)
-        await lr_draft_store.record_confirmed_operation(payload.draft_id, res_data)
-        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan")
+        await lr_draft_store.record_confirmed_operation(payload.draft_id, {**res_data, "office_id": eff_off_id})
+        await lr_draft_store.clear_active_draft(tenant.id, current_user.id, draft_type="hire_challan", office_id=eff_off_id)
 
         return _build_hc_idempotent_response(res_data)
 

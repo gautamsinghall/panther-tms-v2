@@ -144,12 +144,18 @@ async def create_branch(db: AsyncSession, data: BranchCreate) -> Branch:
                 is_default=(not bool(has_def))
             ))
 
-    # Initialize standard series for this new branch automatically
+    # Initialize standard series, settings, and isolated Chart of Accounts for this new branch automatically
     try:
         from app.modules.settings.series_service import initialize_all_standard_series
         await initialize_all_standard_series(db, office_id=branch.id, exclude_manual=True)
     except Exception as e:
         logger.warning(f"Could not auto-initialize series for branch {branch.code}: {e}")
+
+    try:
+        from app.tenant_db.migrations.company_isolation_migration import ensure_office_settings_and_coa
+        await ensure_office_settings_and_coa(db, branch)
+    except Exception as e:
+        logger.warning(f"Could not auto-seed isolated settings/COA for branch {branch.code}: {e}")
 
     await db.commit()
     await db.refresh(branch)
@@ -253,10 +259,12 @@ async def delete_branch(db: AsyncSession, branch_id: int) -> None:
 
 # --- Company Settings ---
 
-async def get_company_setting(db: AsyncSession) -> CompanySetting:
+async def get_company_setting(db: AsyncSession, office_id: Optional[int] = None) -> CompanySetting:
     try:
-        stmt = select(CompanySetting).limit(1)
-        setting = (await db.execute(stmt)).scalar_one_or_none()
+        stmt = select(CompanySetting)
+        if office_id is not None:
+            stmt = stmt.where(CompanySetting.issuing_office_id == office_id)
+        setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     except Exception as exc:
         err_msg = str(exc).lower()
         if "wheelseye" in err_msg or "column" in err_msg or "does not exist" in err_msg:
@@ -275,21 +283,35 @@ async def get_company_setting(db: AsyncSession) -> CompanySetting:
                 except Exception as col_err:
                     await db.rollback()
                     logger.debug(f"Auto-migration note for {col_def}: {col_err}")
-            stmt = select(CompanySetting).limit(1)
-            setting = (await db.execute(stmt)).scalar_one_or_none()
+            stmt = select(CompanySetting)
+            if office_id is not None:
+                stmt = stmt.where(CompanySetting.issuing_office_id == office_id)
+            setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
         else:
             raise
 
     if not setting:
-        setting = CompanySetting(company_name="PantherTMS Company", email="admin@demo.com")
+        br = await db.get(Branch, office_id) if office_id is not None else None
+        setting = CompanySetting(
+            issuing_office_id=office_id,
+            company_name=br.name if br else "PantherTMS Company",
+            email="admin@demo.com",
+            city=br.city if br else None,
+            state=br.state if br else None,
+            address=br.address if br else None,
+            issuing_office=br.name if br else None,
+            default_issuing_office_id=office_id,
+        )
         db.add(setting)
         await db.commit()
         await db.refresh(setting)
     return setting
 
 
-async def update_company_setting(db: AsyncSession, data: CompanySettingUpdate) -> CompanySetting:
-    setting = await get_company_setting(db)
+async def update_company_setting(
+    db: AsyncSession, data: CompanySettingUpdate, office_id: Optional[int] = None
+) -> CompanySetting:
+    setting = await get_company_setting(db, office_id=office_id)
 
     if data.company_name is not None:
         setting.company_name = data.company_name.strip()
@@ -344,11 +366,14 @@ async def update_company_setting(db: AsyncSession, data: CompanySettingUpdate) -
 
 # --- Email Settings ---
 
-async def get_email_setting(db: AsyncSession) -> EmailSetting:
-    stmt = select(EmailSetting).limit(1)
-    setting = (await db.execute(stmt)).scalar_one_or_none()
+async def get_email_setting(db: AsyncSession, office_id: Optional[int] = None) -> EmailSetting:
+    stmt = select(EmailSetting)
+    if office_id is not None:
+        stmt = stmt.where(EmailSetting.issuing_office_id == office_id)
+    setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     if not setting:
         setting = EmailSetting(
+            issuing_office_id=office_id,
             smtp_host="smtp.mailgun.org",
             smtp_port=587,
             sender_email="notifications@panthertms.com",
@@ -362,8 +387,10 @@ async def get_email_setting(db: AsyncSession) -> EmailSetting:
     return setting
 
 
-async def update_email_setting(db: AsyncSession, data: EmailSettingUpdate) -> EmailSetting:
-    setting = await get_email_setting(db)
+async def update_email_setting(
+    db: AsyncSession, data: EmailSettingUpdate, office_id: Optional[int] = None
+) -> EmailSetting:
+    setting = await get_email_setting(db, office_id=office_id)
 
     setting.smtp_host = data.smtp_host.strip()
     setting.smtp_port = data.smtp_port
@@ -384,22 +411,30 @@ async def update_email_setting(db: AsyncSession, data: EmailSettingUpdate) -> Em
 
 # --- Monthly P&L Aggregation ---
 
-async def calculate_monthly_pnl(db: AsyncSession, month: Optional[str] = None) -> MonthlyPnLResponse:
+async def calculate_monthly_pnl(
+    db: AsyncSession, month: Optional[str] = None, office_id: Optional[int] = None
+) -> MonthlyPnLResponse:
     """
-    Computes monthly multi-branch Profit & Loss statement per PRD §7.12.
+    Computes monthly Profit & Loss statement per PRD §7.12 scoped to the authorized office.
     Derives revenue from invoice vouchers and expenses from purchase vouchers & trip expenses.
     """
     branches_stmt = select(Branch.name).where(Branch.is_active == True)
+    if office_id is not None:
+        branches_stmt = branches_stmt.where(Branch.id == office_id)
     branch_rows = (await db.execute(branches_stmt)).scalars().all()
     branch_names = [b for b in branch_rows] if branch_rows else ["Headquarters (HQ)", "Mumbai Transshipment Hub"]
     branch_count = len(branch_names)
 
-    # Query all vouchers
+    # Query vouchers
     v_stmt = select(Voucher).where(Voucher.is_void == False)
+    if office_id is not None:
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
     vouchers = (await db.execute(v_stmt)).scalars().all()
 
     # Query trip expenses
     te_stmt = select(TripExpense).where(TripExpense.is_void == False, TripExpense.status != "REJECTED")
+    if office_id is not None:
+        te_stmt = te_stmt.where(TripExpense.issuing_office_id == office_id)
     trip_expenses = (await db.execute(te_stmt)).scalars().all()
 
     # Group by YYYY-MM
@@ -1769,6 +1804,7 @@ async def get_fastag_wallet_info(
     tenant_db: Optional[AsyncSession] = None,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> FastagWalletResponse:
     from app.core.database import ControlSessionLocal, get_tenant_session_maker
     from app.control.models import Tenant as ControlTenant
@@ -1798,6 +1834,8 @@ async def get_fastag_wallet_info(
     try:
         if tenant_db:
             tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
+            if office_id is not None:
+                tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
             tx_res = await tenant_db.execute(tx_stmt)
             tx_objs = tx_res.scalars().all()
         elif resolved_company_code:
@@ -1805,6 +1843,8 @@ async def get_fastag_wallet_info(
             t_session_maker = get_tenant_session_maker(resolved_db_name)
             async with t_session_maker() as t_session:
                 tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
+                if office_id is not None:
+                    tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
                 tx_res = await t_session.execute(tx_stmt)
                 tx_objs = tx_res.scalars().all()
     except Exception as tx_err:
@@ -1869,6 +1909,7 @@ async def get_sim_wallet_info(
     tenant_db: Optional[AsyncSession] = None,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> SimWalletResponse:
     from app.core.database import ControlSessionLocal, get_tenant_session_maker
     from app.control.models import Tenant as ControlTenant
@@ -1898,10 +1939,14 @@ async def get_sim_wallet_info(
     try:
         if tenant_db:
             tx_stmt = select(SimWalletTransaction).order_by(desc(SimWalletTransaction.id)).limit(100)
+            if office_id is not None:
+                tx_stmt = tx_stmt.where(SimWalletTransaction.issuing_office_id == office_id)
             tx_res = await tenant_db.execute(tx_stmt)
             tx_objs = tx_res.scalars().all()
 
             cnt_stmt = select(func.count(SIMTripRecord.id)).where(SIMTripRecord.status.ilike("open"))
+            if office_id is not None:
+                cnt_stmt = cnt_stmt.where(SIMTripRecord.issuing_office_id == office_id)
             cnt_res = await tenant_db.execute(cnt_stmt)
             active_trips_count = cnt_res.scalar() or 0
         elif resolved_company_code:
@@ -1909,10 +1954,14 @@ async def get_sim_wallet_info(
             t_session_maker = get_tenant_session_maker(resolved_db_name)
             async with t_session_maker() as t_session:
                 tx_stmt = select(SimWalletTransaction).order_by(desc(SimWalletTransaction.id)).limit(100)
+                if office_id is not None:
+                    tx_stmt = tx_stmt.where(SimWalletTransaction.issuing_office_id == office_id)
                 tx_res = await t_session.execute(tx_stmt)
                 tx_objs = tx_res.scalars().all()
 
                 cnt_stmt = select(func.count(SIMTripRecord.id)).where(SIMTripRecord.status.ilike("open"))
+                if office_id is not None:
+                    cnt_stmt = cnt_stmt.where(SIMTripRecord.issuing_office_id == office_id)
                 cnt_res = await t_session.execute(cnt_stmt)
                 active_trips_count = cnt_res.scalar() or 0
     except Exception as tx_err:

@@ -9,7 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.control.models import Tenant
 from app.tenant_db.models import User, Branch
-from app.auth.dependencies import get_current_user, require_permission, get_current_office
+from app.auth.dependencies import (
+    get_current_user,
+    require_permission,
+    get_current_office,
+    is_admin_user,
+    get_effective_role,
+    resolve_office_scope,
+    ensure_record_office_access,
+)
 from app.core.errors import ForbiddenException
 from app.modules.reports import schemas, service
 from app.workers.tasks import get_redis_client, generate_report_export_job
@@ -23,25 +31,47 @@ router = APIRouter(
 
 
 def require_reports_permission(permission: str = "view", feature: Optional[str] = None):
-    async def _check(current_user: User = Depends(get_current_user)):
-        if current_user.role == "COMPANY_ADMIN":
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        current_office: Optional[Branch] = Depends(get_current_office),
+    ):
+        from app.auth.dependencies import _matches_permission
+
+        if is_admin_user(current_user):
             return current_user
-        if not current_user.custom_role or not current_user.custom_role.permissions:
+        effective_role = get_effective_role(current_user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
             raise ForbiddenException(f"Access denied to reports.{feature or '*'}.{permission}")
         if feature:
             has_perm = any(
-                p.module == "reports" and p.feature == feature and (p.permission == permission or p.permission == "all") and p.is_allowed
-                for p in current_user.custom_role.permissions
+                _matches_permission(
+                    req_mod="reports",
+                    req_feat=feature,
+                    req_perm=permission,
+                    p_mod=getattr(p, "module", "") or "",
+                    p_feat=getattr(p, "feature", "") or "",
+                    p_perm=getattr(p, "permission", "") or "",
+                    p_allowed=bool(getattr(p, "is_allowed", False)),
+                )
+                for p in effective_role.permissions
             )
             if not has_perm:
                 raise ForbiddenException(f"Access denied. Missing permission: reports.{feature}.{permission}")
             return current_user
         has_any = any(
-            p.module == "reports" and (p.permission == permission or p.permission == "all") and p.is_allowed
-            for p in current_user.custom_role.permissions
+            _matches_permission(
+                req_mod="reports",
+                req_feat="*",
+                req_perm=permission,
+                p_mod=getattr(p, "module", "") or "",
+                p_feat=getattr(p, "feature", "") or "",
+                p_perm=getattr(p, "permission", "") or "",
+                p_allowed=bool(getattr(p, "is_allowed", False)),
+            )
+            for p in effective_role.permissions
         )
         if not has_any:
-            raise ForbiddenException("Access denied to reports module.")
+            raise ForbiddenException(f"Access denied to reports module ({permission}).")
         return current_user
     return _check
 
@@ -54,10 +84,9 @@ async def get_daybook(
     account_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "daybook")),
+    current_user: User = Depends(require_reports_permission("view", "daybook")),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_daybook(
         session,
         from_date=from_date,
@@ -65,7 +94,7 @@ async def get_daybook(
         voucher_type=voucher_type,
         account_id=account_id,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -76,29 +105,31 @@ async def get_account_ledger(
     to_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "ledger")),
+    current_user: User = Depends(require_reports_permission("view", "ledger")),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_account_ledger(
         session,
         account_id=account_id,
         from_date=from_date,
         to_date=to_date,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
 @router.get("/trial-balance", response_model=schemas.TrialBalanceResponse)
 async def get_trial_balance(
     as_of_date: Optional[date] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "trial_balance")),
+    current_user: User = Depends(require_reports_permission("view", "trial_balance")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_trial_balance(
         session,
         as_of_date=as_of_date,
+        office_id=target_office_id,
     )
 
 
@@ -106,25 +137,31 @@ async def get_trial_balance(
 async def get_profit_and_loss(
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "profit_and_loss")),
+    current_user: User = Depends(require_reports_permission("view", "profit_and_loss")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_profit_and_loss(
         session,
         from_date=from_date,
         to_date=to_date,
+        office_id=target_office_id,
     )
 
 
 @router.get("/balance-sheet", response_model=schemas.BalanceSheetResponse)
 async def get_balance_sheet(
     as_of_date: Optional[date] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "balance_sheet")),
+    current_user: User = Depends(require_reports_permission("view", "balance_sheet")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_balance_sheet(
         session,
         as_of_date=as_of_date,
+        office_id=target_office_id,
     )
 
 
@@ -134,16 +171,15 @@ async def get_sales_register(
     to_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "sales_register")),
+    current_user: User = Depends(require_reports_permission("view", "sales_register")),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_sales_register(
         session,
         from_date=from_date,
         to_date=to_date,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -153,16 +189,15 @@ async def get_purchase_register(
     to_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "purchase_register")),
+    current_user: User = Depends(require_reports_permission("view", "purchase_register")),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_purchase_register(
         session,
         from_date=from_date,
         to_date=to_date,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -170,13 +205,16 @@ async def get_purchase_register(
 async def get_bank_reconciliation(
     bank_account_id: Optional[int] = Query(None),
     as_of_date: Optional[date] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "bank_reconciliation")),
+    current_user: User = Depends(require_reports_permission("view", "bank_reconciliation")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_bank_reconciliation(
         session,
         bank_account_id=bank_account_id,
         as_of_date=as_of_date,
+        office_id=target_office_id,
     )
 
 
@@ -184,13 +222,16 @@ async def get_bank_reconciliation(
 async def get_special_report(
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_reports_permission("view", "special_report")),
+    current_user: User = Depends(require_reports_permission("view", "special_report")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_special_report(
         session,
         from_date=from_date,
         to_date=to_date,
+        office_id=target_office_id,
     )
 
 
@@ -201,9 +242,11 @@ async def get_special_report(
 @router.post("/export", response_model=schemas.ExportJobResponse, status_code=status.HTTP_202_ACCEPTED)
 async def trigger_report_export(
     data: schemas.ExportJobCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
-    _perm: User = Depends(require_reports_permission("view")),
+    current_user: User = Depends(require_reports_permission("export")),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     job_id = f"exp_{uuid.uuid4().hex[:12]}"
     r = await get_redis_client()
     try:
@@ -215,16 +258,31 @@ async def trigger_report_export(
             report_name=data.report_name,
             export_format=data.format,
             filters=data.filters,
+            office_id=office_id,
+            user_id=current_user.id,
         )
         return schemas.ExportJobResponse(**res)
     finally:
         await r.aclose()
 
 
+def _verify_export_job_access(
+    meta: dict,
+    tenant: Tenant,
+    current_office: Optional[Branch],
+    current_user: User,
+) -> None:
+    if meta.get("company_code") and meta.get("company_code") != tenant.company_code.lower():
+        raise ForbiddenException("Access denied for this tenant's export job.")
+    ensure_record_office_access(meta.get("office_id"), current_office, current_user)
+
+
 @router.get("/export-jobs/{job_id}", response_model=schemas.ExportJobResponse)
 async def get_export_job_status(
     job_id: str,
-    _perm: User = Depends(require_reports_permission("view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    tenant: Tenant = Depends(get_current_tenant),
+    current_user: User = Depends(require_reports_permission("view")),
 ):
     r = await get_redis_client()
     try:
@@ -232,6 +290,7 @@ async def get_export_job_status(
         if not meta_str:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found")
         meta = json.loads(meta_str)
+        _verify_export_job_access(meta, tenant, current_office, current_user)
         return schemas.ExportJobResponse(**meta)
     finally:
         await r.aclose()
@@ -240,10 +299,16 @@ async def get_export_job_status(
 @router.get("/export-jobs/{job_id}/download")
 async def download_export_file(
     job_id: str,
-    _perm: User = Depends(require_reports_permission("view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    tenant: Tenant = Depends(get_current_tenant),
+    current_user: User = Depends(require_reports_permission("export")),
 ):
     r = await get_redis_client()
     try:
+        meta_str = await r.get(f"export:{job_id}:meta")
+        if meta_str:
+            meta = json.loads(meta_str)
+            _verify_export_job_access(meta, tenant, current_office, current_user)
         data = await r.get(f"export:{job_id}:data")
         if not data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export file not ready or expired")

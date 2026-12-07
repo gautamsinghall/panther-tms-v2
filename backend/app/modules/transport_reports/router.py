@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db
-from app.auth.dependencies import require_permission, get_current_office
+from app.auth.dependencies import require_permission, get_current_office, resolve_office_scope
 from app.tenant_db.models import User, Branch
 from app.modules.transport_reports import service
 from app.modules.transport_reports.schemas import (
@@ -23,12 +23,11 @@ async def get_lr_booking_register(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_lr_booking_register(
         db,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         from_date=from_date,
         to_date=to_date,
         customer_id=customer_id,
@@ -43,12 +42,11 @@ async def get_lr_client_wise(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_lr_client_wise(
         db,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         from_date=from_date,
         to_date=to_date,
         customer_id=customer_id,
@@ -63,12 +61,11 @@ async def get_hc_register(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_hire_challan_register(
         db,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         from_date=from_date,
         to_date=to_date,
         owner_id=owner_id,
@@ -80,38 +77,21 @@ async def get_pending_hc(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
-    return await service.get_pending_hire_challans(db, office_id=office_id, include_unassigned=include_unassigned)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_pending_hire_challans(db, office_id=office_id, include_unassigned=False)
 
 @router.get("/unbilled", response_model=List[UnbilledLRRow], summary="Unbilled LRs Report")
 async def get_unbilled(
     lifecycle_status: Optional[str] = Query(None, description="ALL, DELIVERED_ONLY, or IN_TRANSIT"),
-    office_id: Optional[str] = Query(None, description="Office ID or 'all'"),
     current_user: User = Depends(require_permission("transport_reports", "unbilled", "view")),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = None
-    include_unassigned = True
-    if office_id and office_id.lower() in ("all", "consolidated", "0"):
-        target_office_id = None
-        include_unassigned = True
-    elif office_id:
-        try:
-            target_office_id = int(office_id)
-            include_unassigned = False
-        except ValueError:
-            target_office_id = current_office.id if current_office else None
-            include_unassigned = current_office.is_head_office if current_office else True
-    else:
-        target_office_id = current_office.id if current_office else None
-        include_unassigned = current_office.is_head_office if current_office else True
-
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_unbilled_lrs(
         db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         lifecycle_status=lifecycle_status,
     )
 
@@ -121,9 +101,8 @@ async def get_arrival_register(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
-    return await service.get_arrival_report_register(db, office_id=office_id, include_unassigned=include_unassigned)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_arrival_report_register(db, office_id=office_id, include_unassigned=False)
 
 @router.get("/unused-series", response_model=List[UnusedSeriesRow], summary="Unused GR/LR Series")
 async def get_unused_series(
@@ -131,7 +110,7 @@ async def get_unused_series(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_unused_series(db, office_id=office_id)
 
 @router.get("/invoice-register", response_model=List[InvoiceRegisterRow], summary="Invoice Register")
@@ -140,6 +119,5 @@ async def get_invoice_register(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
-    return await service.get_invoice_register(db, office_id=office_id, include_unassigned=include_unassigned)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_invoice_register(db, office_id=office_id, include_unassigned=False)

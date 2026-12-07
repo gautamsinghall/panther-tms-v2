@@ -43,6 +43,7 @@ class AssignedOfficeInfo(BaseModel):
     office_code: str
     office_name: str
     is_default: bool = False
+    role_id: Optional[int] = None
     model_config = ConfigDict(from_attributes=True)
 
 class UserCreate(BaseModel):
@@ -53,6 +54,7 @@ class UserCreate(BaseModel):
     role: str = Field(default="EMPLOYEE")  # COMPANY_ADMIN or EMPLOYEE
     assigned_office_ids: Optional[List[int]] = None
     default_office_id: Optional[int] = None
+    office_roles: Optional[dict[int, Optional[int]]] = None
 
 class UserUpdate(BaseModel):
     full_name: Optional[str] = None
@@ -62,6 +64,7 @@ class UserUpdate(BaseModel):
     password: Optional[str] = None
     assigned_office_ids: Optional[List[int]] = None
     default_office_id: Optional[int] = None
+    office_roles: Optional[dict[int, Optional[int]]] = None
 
 class UserListItem(BaseModel):
     id: int

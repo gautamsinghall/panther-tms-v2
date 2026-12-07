@@ -387,6 +387,12 @@ async def query_activity_logs(
             # Employee without assigned active office has zero log visibility
             return [], 0
 
+        if is_all_requested:
+            raise ForbiddenException(
+                message="Consolidated multi-office access is restricted to Company Administrators.",
+                details={"authorized_offices": assigned_ids},
+            )
+
         if target_office_id is not None:
             if target_office_id not in assigned_ids:
                 raise ForbiddenException(
@@ -463,14 +469,18 @@ async def get_activity_stats(
     """
     is_admin = (current_user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
     raw_target = office_id if office_id is not None else header_office_id
+    is_all_requested = False
     target_office_id: Optional[int] = None
 
     if raw_target is not None:
         val_str = str(raw_target).strip().lower()
-        if val_str not in ("all", "0", "consolidated", ""):
+        if val_str in ("all", "0", "consolidated", ""):
+            is_all_requested = True
+        else:
             try:
                 target_office_id = int(val_str)
                 if target_office_id <= 0:
+                    is_all_requested = True
                     target_office_id = None
             except ValueError:
                 target_office_id = None
@@ -493,13 +503,23 @@ async def get_activity_stats(
             )
             assigned_ids = [r[0] for r in res.fetchall()]
 
+        if is_all_requested:
+            raise ForbiddenException(
+                message="Consolidated multi-office access is restricted to Company Administrators.",
+                details={"authorized_offices": assigned_ids},
+            )
+
         if target_office_id is not None:
-            if target_office_id in assigned_ids:
-                base_filter.append(UserActivity.office_id == target_office_id)
-            else:
-                base_filter.append(UserActivity.id == -1)
-        else:
+            if target_office_id not in assigned_ids:
+                raise ForbiddenException(
+                    message=f"Access to issuing office ID {target_office_id} is forbidden for this user.",
+                    details={"attempted_office_id": target_office_id, "authorized_offices": assigned_ids},
+                )
+            base_filter.append(UserActivity.office_id == target_office_id)
+        elif assigned_ids:
             base_filter.append(UserActivity.office_id.in_(assigned_ids))
+        else:
+            base_filter.append(UserActivity.id == -1)
 
     # Total activities
     tot_stmt = select(func.count(UserActivity.id))

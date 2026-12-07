@@ -386,14 +386,23 @@ async def test_activity_log_scoping_for_single_office_employee(setup_rbac_test_d
             commit=True,
         )
 
-        # Query with office_id="all" should NOT throw 403 for MUM employee, but scope to office 102
+        # Default query (office_id=None) scopes automatically to MUM (102)
         records, count = await query_activity_logs(
             db=db,
             current_user=user_mum,
-            office_id="all",
+            office_id=None,
         )
         assert count >= 1
         assert all(r.office_id == 102 for r in records)
+
+        # Consolidated query ("all") MUST throw ForbiddenException for single-office employee
+        with pytest.raises(ForbiddenException) as exc_all:
+            await query_activity_logs(
+                db=db,
+                current_user=user_mum,
+                office_id="all",
+            )
+        assert "consolidated" in exc_all.value.message.lower()
 
         # Query with unauthorized office (101) MUST throw ForbiddenException
         with pytest.raises(ForbiddenException) as exc_info:

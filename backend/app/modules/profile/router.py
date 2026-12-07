@@ -3,10 +3,15 @@ from fastapi import APIRouter, Depends, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import (
-    require_permission, get_current_user, get_current_company_admin
+    require_permission,
+    get_current_user,
+    get_current_company_admin,
+    get_current_office,
+    is_admin_user,
+    resolve_office_scope,
 )
 from app.control.models import Tenant
-from app.tenant_db.models import User
+from app.tenant_db.models import User, Branch
 from app.modules.profile.schemas import (
     ChangePasswordRequest, UserProfileUpdate, UserProfileResponse,
     BranchCreate, BranchUpdate, BranchResponse,
@@ -106,7 +111,11 @@ async def list_branches(
     current_user: User = Depends(require_permission("profile", "branch", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_branches(db)
+    branches = await service.get_branches(db)
+    if is_admin_user(current_user):
+        return branches
+    assigned_ids = {oa.office_id for oa in (current_user.office_assignments or [])}
+    return [b for b in branches if b.id in assigned_ids]
 
 
 @router.post(
@@ -198,10 +207,12 @@ async def delete_branch_record(
     summary="Get tenant company profile & tax parameters"
 )
 async def get_company(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("company", "company_details", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_company_setting(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_company_setting(db, office_id=office_id)
 
 
 @router.put(
@@ -211,10 +222,12 @@ async def get_company(
 )
 async def update_company(
     data: CompanySettingUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("company", "company_details", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    company = await service.update_company_setting(db, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    company = await service.update_company_setting(db, data, office_id=office_id)
     comp_name = getattr(company, "company_name", None) or getattr(company, "legal_name", None) or "Company Profile"
     await log_activity(
         db=db,
@@ -224,6 +237,7 @@ async def update_company(
         entity_type="company",
         entity_id=str(company.id),
         entity_identifier=comp_name,
+        office_id=office_id,
         details=f"Updated company details for {comp_name}",
         details_json={"company_name": comp_name, "gstin": getattr(company, "gstin", None)}
     )
@@ -238,10 +252,12 @@ async def update_company(
     summary="Get tenant outbound email dispatch settings"
 )
 async def get_email(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("profile", "email", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_email_setting(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_email_setting(db, office_id=office_id)
 
 
 @router.put(
@@ -251,10 +267,12 @@ async def get_email(
 )
 async def update_email(
     data: EmailSettingUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("profile", "email", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    email_set = await service.update_email_setting(db, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    email_set = await service.update_email_setting(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -263,6 +281,7 @@ async def update_email(
         entity_type="email_setting",
         entity_id=str(email_set.id),
         entity_identifier=email_set.smtp_host or "Email Settings",
+        office_id=office_id,
         details=f"Updated SMTP email dispatch settings ({email_set.smtp_host})"
     )
     return email_set
@@ -273,14 +292,16 @@ async def update_email(
 @router.get(
     "/monthly-pnl",
     response_model=MonthlyPnLResponse,
-    summary="Get consolidated Monthly P&L across all branches"
+    summary="Get Monthly P&L scoped by active issuing office"
 )
 async def get_monthly_pnl(
     month: Optional[str] = Query(None, description="Optional accounting month in YYYY-MM format"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("profile", "monthly_pnl", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.calculate_monthly_pnl(db, month=month)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.calculate_monthly_pnl(db, month=month, office_id=office_id)
 
 
 # --- API Center Settings ---
@@ -586,14 +607,17 @@ async def test_dl(
     summary="Get FASTag & Toll Telemetry wallet balance and transaction ledger"
 )
 async def get_fastag_wallet(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "fastag_tracking_api", "view")),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_fastag_wallet_info(
         tenant_db=db,
         tenant_id=tenant.tenant_id,
         company_code=tenant.company_code,
+        office_id=office_id,
     )
 
 
@@ -631,13 +655,16 @@ async def update_fastag_cooldown(
     summary="Get SIM tracking telemetry wallet balance, active trips, and transaction ledger"
 )
 async def get_sim_wallet(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "sim_tracking_api", "view")),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_sim_wallet_info(
         tenant_db=db,
         tenant_id=tenant.tenant_id,
         company_code=tenant.company_code,
+        office_id=office_id,
     )
 

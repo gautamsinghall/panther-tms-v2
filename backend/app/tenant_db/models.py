@@ -2,8 +2,9 @@ from __future__ import annotations
 import enum
 from typing import Optional
 from datetime import datetime, timezone, date
-from sqlalchemy import Boolean, Column, DateTime, Date, ForeignKey, Integer, BigInteger, Numeric, String, Text, JSON
-from sqlalchemy.orm import relationship
+from sqlalchemy import Boolean, Column, DateTime, Date, ForeignKey, Integer, BigInteger, Numeric, String, Text, JSON, UniqueConstraint
+from sqlalchemy import event
+from sqlalchemy.orm import relationship, Session
 from app.tenant_db.base import TenantBase
 
 class User(TenantBase):
@@ -81,6 +82,8 @@ class RolePermission(TenantBase):
 
 class CompanySetting(TenantBase):
     __tablename__ = "company_settings"
+    __table_args__ = (UniqueConstraint("issuing_office_id", name="uq_company_settings_office"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     company_name = Column(String(255), nullable=False)
@@ -328,9 +331,11 @@ class Location(TenantBase):
 class Industry(TenantBase):
     """Industry vertical master (e.g. Steel, Cement, FMCG, Auto)"""
     __tablename__ = "general_industries"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "name", name="uq_general_industries_office_name"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(150), unique=True, nullable=False, index=True)
+    name = Column(String(150), unique=False, nullable=False, index=True)
     code = Column(String(50), nullable=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -346,9 +351,11 @@ class Industry(TenantBase):
 class GroupCompany(TenantBase):
     """Sister/group companies sharing this tenant subscription (PRD §6 & §7.2)"""
     __tablename__ = "general_group_companies"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "company_name", name="uq_general_group_companies_office_name"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    company_name = Column(String(255), unique=True, nullable=False, index=True)
+    company_name = Column(String(255), unique=False, nullable=False, index=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(
@@ -368,10 +375,15 @@ class GroupCompany(TenantBase):
 class Unit(TenantBase):
     """Unit of measurement (e.g. MT, Tonne, KG, Box, CBM)"""
     __tablename__ = "general_units"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "name", name="uq_general_units_office_name"),
+        UniqueConstraint("issuing_office_id", "code", name="uq_general_units_office_code"),
+    )
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, nullable=False, index=True)
-    code = Column(String(20), unique=True, nullable=False, index=True)
+    name = Column(String(100), unique=False, nullable=False, index=True)
+    code = Column(String(20), unique=False, nullable=False, index=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -386,9 +398,11 @@ class Unit(TenantBase):
 class MethodOfPacking(TenantBase):
     """Method of packing (e.g. Wooden Pallets, Corrugated Boxes, Gunny Bags, Loose)"""
     __tablename__ = "general_packing_methods"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "name", name="uq_general_packing_methods_office_name"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(150), unique=True, nullable=False, index=True)
+    name = Column(String(150), unique=False, nullable=False, index=True)
     code = Column(String(50), nullable=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -404,9 +418,11 @@ class MethodOfPacking(TenantBase):
 class LoadType(TenantBase):
     """Load Type master (e.g. Full Truck Load, Part Truck Load, Container, ODC, Parcel)"""
     __tablename__ = "general_load_types"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "name", name="uq_general_load_types_office_name"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(150), unique=True, nullable=False, index=True)
+    name = Column(String(150), unique=False, nullable=False, index=True)
     code = Column(String(50), nullable=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -538,6 +554,7 @@ class SIMConsentStatus(str, enum.Enum):
 class VehicleOwner(TenantBase):
     """Vehicle Owner master for market / hired vehicles"""
     __tablename__ = "transport_vehicle_owners"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False, index=True)
@@ -566,6 +583,7 @@ class VehicleOwner(TenantBase):
 class Driver(TenantBase):
     """Driver master managing operational fleet operators"""
     __tablename__ = "transport_drivers"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False, index=True)
@@ -600,9 +618,11 @@ class Driver(TenantBase):
 class MarketVehicle(TenantBase):
     """Hired / Market Vehicle master"""
     __tablename__ = "transport_market_vehicles"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "vehicle_number", name="uq_transport_market_vehicles_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    vehicle_number = Column(String(20), unique=True, nullable=False, index=True)
+    vehicle_number = Column(String(20), unique=False, nullable=False, index=True)
     vehicle_type = Column(String(50), nullable=False)
     capacity_mt = Column(Numeric(10, 3), nullable=False, default=0)
     owner_id = Column(Integer, ForeignKey("transport_vehicle_owners.id"), nullable=True)
@@ -668,9 +688,11 @@ class MarketVehicle(TenantBase):
 class CompanyVehicle(TenantBase):
     """Company-owned Fleet Vehicle master"""
     __tablename__ = "transport_company_vehicles"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "vehicle_number", name="uq_transport_company_vehicles_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    vehicle_number = Column(String(20), unique=True, nullable=False, index=True)
+    vehicle_number = Column(String(20), unique=False, nullable=False, index=True)
     vehicle_type = Column(String(50), nullable=False)
     capacity_mt = Column(Numeric(10, 3), nullable=False, default=0)
     owner_id = Column(Integer, ForeignKey("transport_vehicle_owners.id"), nullable=True)
@@ -742,9 +764,10 @@ class CompanyVehicle(TenantBase):
 class Job(TenantBase):
     """Transport Job Order preceding LR/GR Booking (PRD §7.3)"""
     __tablename__ = "transport_jobs"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "job_number", name="uq_transport_jobs_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    job_number = Column(String(50), unique=True, nullable=False, index=True)
+    job_number = Column(String(50), unique=False, nullable=False, index=True)
     job_date = Column(Date, default=date.today, nullable=False)
     consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=False)
     consignee_id = Column(Integer, ForeignKey("general_consignees.id"), nullable=False)
@@ -793,9 +816,10 @@ class Job(TenantBase):
 class LR(TenantBase):
     """Lorry Receipt / Goods Receipt (LR/GR) - Core consignment document"""
     __tablename__ = "transport_lrs"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "lr_number", name="uq_transport_lrs_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    lr_number = Column(String(50), unique=True, nullable=False, index=True)
+    lr_number = Column(String(50), unique=False, nullable=False, index=True)
     lr_date = Column(Date, default=date.today, nullable=False)
     job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True)
     consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=True)
@@ -885,9 +909,10 @@ class LR(TenantBase):
 class HireChallan(TenantBase):
     """Hire Challan for market/hired vehicles (PRD §7.3)"""
     __tablename__ = "transport_hire_challans"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "challan_number", name="uq_transport_hcs_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    challan_number = Column(String(50), unique=True, nullable=False, index=True)
+    challan_number = Column(String(50), unique=False, nullable=False, index=True)
     challan_date = Column(Date, default=date.today, nullable=False)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
@@ -939,9 +964,10 @@ class HireChallan(TenantBase):
 class ArrivalReport(TenantBase):
     """Arrival & Unloading Inspection Report at destination hub (PRD §7.3)"""
     __tablename__ = "transport_arrival_reports"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "report_number", name="uq_transport_ar_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    report_number = Column(String(50), unique=True, nullable=False, index=True)
+    report_number = Column(String(50), unique=False, nullable=False, index=True)
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     arrival_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     delivered_date = Column(Date, default=date.today, nullable=False)
@@ -1024,9 +1050,11 @@ class ArrivalReport(TenantBase):
 class PODRecord(TenantBase):
     """Proof of Delivery (POD) Records & Verification (PRD §7.3)"""
     __tablename__ = "transport_pod_records"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "pod_number", name="uq_transport_pod_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    pod_number = Column(String(50), unique=True, nullable=False, index=True)
+    pod_number = Column(String(50), unique=False, nullable=False, index=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), unique=True, nullable=False)
     delivery_date = Column(Date, default=date.today, nullable=False)
     receiver_name = Column(String(150), nullable=False)
@@ -1052,9 +1080,10 @@ class PODRecord(TenantBase):
 class LoadingSlip(TenantBase):
     """Loading Slip memorandum issued at vehicle loading & freight dispatch (PRD §7.3)"""
     __tablename__ = "transport_loading_slips"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "slip_number", name="uq_transport_ls_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    slip_number = Column(String(50), unique=True, nullable=False, index=True)
+    slip_number = Column(String(50), unique=False, nullable=False, index=True)
     slip_date = Column(Date, default=date.today, nullable=False)
     slip_series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
@@ -1110,9 +1139,11 @@ class EWayBill(TenantBase):
     not yet confirmed per PRD §11. Manual entry implemented.
     """
     __tablename__ = "transport_eway_bills"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "eway_bill_number", name="uq_transport_ewb_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    eway_bill_number = Column(String(50), unique=True, nullable=False, index=True)
+    eway_bill_number = Column(String(50), unique=False, nullable=False, index=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True)
     generated_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     valid_until = Column(DateTime(timezone=True), nullable=False)
@@ -1142,6 +1173,7 @@ class TrackingPing(TenantBase):
     confirmed per PRD §11. Telemetry shell & ping persistence implemented.
     """
     __tablename__ = "transport_tracking_pings"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
@@ -1170,9 +1202,11 @@ class SIMTripRecord(TenantBase):
     Ref: https://freight-tiger.readme.io/reference and FT Trip APIs Documentation.
     """
     __tablename__ = "transport_sim_trips"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "feed_unique_id", name="uq_transport_sim_office_uid"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    feed_unique_id = Column(String(100), unique=True, nullable=False, index=True)
+    feed_unique_id = Column(String(100), unique=False, nullable=False, index=True)
     ft_trip_id = Column(BigInteger, nullable=True, index=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
@@ -1238,9 +1272,11 @@ class FastagCooldown(TenantBase):
     Prevents redundant third-party API queries.
     """
     __tablename__ = "transport_fastag_cooldown"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "vehicle_number", name="uq_transport_fastag_cd_office_veh"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    vehicle_number = Column(String(20), unique=True, nullable=False, index=True)
+    vehicle_number = Column(String(20), unique=False, nullable=False, index=True)
     last_sync = Column(DateTime(timezone=True), nullable=False)
 
 
@@ -1251,9 +1287,11 @@ class FastagTripRecord(TenantBase):
     even if the user does not want to create an LR, as well as linking to an existing LR.
     """
     __tablename__ = "transport_fastag_trips"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "trip_number", name="uq_transport_fastag_trips_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    trip_number = Column(String(50), unique=True, nullable=False, index=True)
+    trip_number = Column(String(50), unique=False, nullable=False, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     is_manual = Column(Boolean, default=True, nullable=False)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
@@ -1289,6 +1327,7 @@ class TollLog(TenantBase):
     Toll plaza crossings and geocoded checkpoints detected via NETC / FASTag API.
     """
     __tablename__ = "transport_fastag_toll_logs"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
@@ -1318,6 +1357,7 @@ class FastagWalletTransaction(TenantBase):
     Tariff is fixed at Rs. 1.50 per vehicle fetch.
     """
     __tablename__ = "fastag_wallet_transactions"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     transaction_type = Column(String(20), nullable=False)  # "DEBIT" or "CREDIT"
@@ -1337,6 +1377,7 @@ class SimWalletTransaction(TenantBase):
     Tariff is strictly Rs. 8.50 per trip per 24 hours (day).
     """
     __tablename__ = "sim_wallet_transactions"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     transaction_type = Column(String(20), nullable=False)  # "DEBIT" or "CREDIT"
@@ -1356,6 +1397,7 @@ class TaxApiTransaction(TenantBase):
     for GST and PAN API verifications in API Center (matching FASTag and SIM tracking pattern).
     """
     __tablename__ = "tax_api_transactions"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     api_type = Column(String(10), nullable=False, index=True)  # "GST" or "PAN"
@@ -1386,10 +1428,15 @@ class PrimaryGroup(TenantBase):
     Top-level accounting heads (Asset, Liability, Equity, Income, Expense).
     """
     __tablename__ = "misc_primary_groups"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "name", name="uq_misc_primary_groups_office_name"),
+        UniqueConstraint("issuing_office_id", "code", name="uq_misc_primary_groups_office_code"),
+    )
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, nullable=False)
-    code = Column(String(50), unique=True, nullable=False, index=True)
+    name = Column(String(100), unique=False, nullable=False)
+    code = Column(String(50), unique=False, nullable=False, index=True)
     nature = Column(String(20), default=GroupNature.DEBIT.value, nullable=False)  # DEBIT or CREDIT
     description = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -1408,6 +1455,7 @@ class GroupInPrimary(TenantBase):
     Child group under PrimaryGroup (e.g. Current Assets, Sundry Debtors, Direct Income).
     """
     __tablename__ = "misc_groups_in_primary"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     primary_group_id = Column(Integer, ForeignKey("misc_primary_groups.id"), nullable=False, index=True)
@@ -1432,6 +1480,7 @@ class SubgroupInGroup(TenantBase):
     Subgroup under GroupInPrimary (e.g. North Region Debtors, Local Fleet Fuel).
     """
     __tablename__ = "misc_subgroups_in_group"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     group_id = Column(Integer, ForeignKey("misc_groups_in_primary.id"), nullable=False, index=True)
@@ -1455,6 +1504,7 @@ class Account(TenantBase):
     Leaf ledger account under Group / Subgroup.
     """
     __tablename__ = "misc_accounts"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(200), nullable=False, index=True)
@@ -1499,6 +1549,7 @@ class EmployeeMaster(TenantBase):
     Employee accounting master with bank and salary details (PRD §7.7).
     """
     __tablename__ = "misc_employees"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False, index=True)
@@ -1540,10 +1591,12 @@ class ChargeHead(TenantBase):
     Invoice / Billing Charge Heads (Freight, Loading, Hamali, Toll, Detention, etc.).
     """
     __tablename__ = "misc_charge_heads"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "code", name="uq_misc_charge_heads_office_code"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False, index=True)
-    code = Column(String(50), unique=True, nullable=False, index=True)
+    code = Column(String(50), unique=False, nullable=False, index=True)
     charge_type = Column(String(20), default="ADDITION", nullable=False)  # ADDITION, DEDUCTION
     default_rate = Column(Numeric(12, 2), default=0.00, nullable=False)
     tax_category_id = Column(Integer, ForeignKey("misc_tax_categories.id"), nullable=True)
@@ -1564,10 +1617,12 @@ class TaxCategory(TenantBase):
     GST Tax categories (5%, 12%, 18%, 28%, RCM GTA, Exempt).
     """
     __tablename__ = "misc_tax_categories"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "code", name="uq_misc_tax_categories_office_code"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False, index=True)
-    code = Column(String(50), unique=True, nullable=False, index=True)
+    code = Column(String(50), unique=False, nullable=False, index=True)
     igst_rate = Column(Numeric(5, 2), default=0.00, nullable=False)
     cgst_rate = Column(Numeric(5, 2), default=0.00, nullable=False)
     sgst_rate = Column(Numeric(5, 2), default=0.00, nullable=False)
@@ -1611,9 +1666,10 @@ class Voucher(TenantBase):
     Master accounting voucher posting to balanced double-entry ledger entries.
     """
     __tablename__ = "accounts_vouchers"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "voucher_number", name="uq_accounts_vouchers_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    voucher_number = Column(String(50), unique=True, nullable=False, index=True)
+    voucher_number = Column(String(50), unique=False, nullable=False, index=True)
     voucher_type = Column(String(50), nullable=False, index=True)
     voucher_date = Column(Date, default=date.today, nullable=False, index=True)
     party_name = Column(String(200), nullable=True, index=True)
@@ -1713,6 +1769,7 @@ class LedgerEntry(TenantBase):
     Invariant: sum(debit_amount) == sum(credit_amount) per voucher.
     """
     __tablename__ = "accounts_ledger_entries"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=False, index=True)
@@ -1733,6 +1790,7 @@ class BillAllocation(TenantBase):
     Tally Prime style Bill-by-Bill adjustment tracking between Invoices and Receipts/Credit/Debit Notes.
     """
     __tablename__ = "accounts_bill_allocations"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -1766,6 +1824,7 @@ class EInvoiceRecord(TenantBase):
     Cygnet / NIC Direct) not yet confirmed per PRD §11.
     """
     __tablename__ = "einvoicing_records"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), unique=True, nullable=False, index=True)
@@ -1802,9 +1861,10 @@ class TripExpense(TenantBase):
     Linked to Hire Challan, LR, Vehicle, Vendor, Driver, and balanced double-entry Voucher.
     """
     __tablename__ = "fleet_trip_expenses"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "expense_number", name="uq_fleet_trip_expenses_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    expense_number = Column(String(50), unique=True, nullable=False, index=True)
+    expense_number = Column(String(50), unique=False, nullable=False, index=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
@@ -1891,9 +1951,10 @@ class TripAdvance(TenantBase):
     Settles against trip expenses and vouchers.
     """
     __tablename__ = "fleet_trip_advances"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "advance_number", name="uq_fleet_trip_advances_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    advance_number = Column(String(50), unique=True, nullable=False, index=True)
+    advance_number = Column(String(50), unique=False, nullable=False, index=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
@@ -1967,9 +2028,10 @@ class FastagExpense(TenantBase):
     Trip Expense settlements, and balanced double-entry accounting lines.
     """
     __tablename__ = "fleet_fastag_expenses"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "expense_number", name="uq_fleet_fastag_expenses_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    expense_number = Column(String(50), unique=True, nullable=False, index=True)
+    expense_number = Column(String(50), unique=False, nullable=False, index=True)
     expense_date = Column(Date, default=date.today, nullable=False, index=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
@@ -2033,6 +2095,7 @@ class VehicleDocument(TenantBase):
     Vehicle compliance documents (Fitness, Insurance, National Permit, PUC, Road Tax).
     """
     __tablename__ = "fleet_vehicle_documents"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
@@ -2059,9 +2122,11 @@ class VehicleHealthRecord(TenantBase):
     Vehicle telematics diagnostics, mechanical health, and current operational status.
     """
     __tablename__ = "fleet_vehicle_health"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "vehicle_number", name="uq_fleet_vehicle_health_office_num"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    vehicle_number = Column(String(20), unique=True, nullable=False, index=True)
+    vehicle_number = Column(String(20), unique=False, nullable=False, index=True)
     odometer_km = Column(Integer, default=0, nullable=False)
     engine_health = Column(String(50), default="GOOD", nullable=False)  # GOOD, ATTENTION_NEEDED, CRITICAL
     battery_status = Column(String(50), default="HEALTHY", nullable=False)  # HEALTHY, CHECK_VOLTAGE, REPLACE
@@ -2096,9 +2161,11 @@ class TyreRecord(TenantBase):
     Tyre inventory, axle fitment, tread depth wear inspection, and retreading lifecycle.
     """
     __tablename__ = "fleet_tyres"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "serial_number", name="uq_fleet_tyres_office_sn"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    serial_number = Column(String(50), unique=True, nullable=False, index=True)
+    serial_number = Column(String(50), unique=False, nullable=False, index=True)
     brand = Column(String(100), nullable=False)
     size = Column(String(50), nullable=False)
     vehicle_number = Column(String(20), nullable=True, index=True)
@@ -2125,9 +2192,11 @@ class RepairServiceRecord(TenantBase):
     Workshop maintenance and repair job cards.
     """
     __tablename__ = "fleet_repair_services"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "job_card_number", name="uq_fleet_repair_services_office_jc"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    job_card_number = Column(String(50), unique=True, nullable=False, index=True)
+    job_card_number = Column(String(50), unique=False, nullable=False, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     service_type = Column(String(50), nullable=False, index=True)  # SCHEDULED_PM, BREAKDOWN_REPAIR, OIL_CHANGE, BRAKE_OVERHAUL, TYRE_SERVICE, BODY_ACCIDENT
     workshop_name = Column(String(150), nullable=False)
@@ -2213,9 +2282,11 @@ class AdminSetting(TenantBase):
     Tenant global operational parameters and configurations (PRD §7.11).
     """
     __tablename__ = "settings_admin_settings"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "setting_key", name="uq_settings_admin_office_key"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    setting_key = Column(String(100), unique=True, nullable=False, index=True)
+    setting_key = Column(String(100), unique=False, nullable=False, index=True)
     setting_value = Column(Text, nullable=False)
     category = Column(String(50), default="SYSTEM", nullable=False)  # SYSTEM, LOCALIZATION, GATEWAY, BILLING
     description = Column(Text, nullable=True)
@@ -2348,6 +2419,8 @@ class EmailSetting(TenantBase):
     Outbound SMTP email dispatch configuration (PRD §7.12).
     """
     __tablename__ = "profile_email_settings"
+    __table_args__ = (UniqueConstraint("issuing_office_id", name="uq_profile_email_settings_office"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     smtp_host = Column(String(255), default="smtp.mailgun.org", nullable=False)
@@ -2374,6 +2447,7 @@ class StaffEmailRecipient(TenantBase):
     (LR Bookings, Invoices, Delivery acknowledgments, Daily summaries).
     """
     __tablename__ = "staff_email_recipients"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False)
@@ -2399,9 +2473,11 @@ class AIOperationIdempotency(TenantBase):
     slow transactions exceeding Redis lock TTL, concurrent requests, and cache wipes.
     """
     __tablename__ = "ai_operation_idempotency"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "operation_id", name="uq_ai_idempotency_office_op"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
-    operation_id = Column(String(128), unique=True, index=True, nullable=False)
+    operation_id = Column(String(128), unique=False, index=True, nullable=False)
     tenant_id = Column(Integer, nullable=False, index=True)
     user_id = Column(Integer, nullable=False)
     operation_type = Column(String(32), nullable=False)  # LR_CREATE, JOB_CREATE, HIRE_CHALLAN_CREATE
@@ -2428,6 +2504,7 @@ class BankStatementImport(TenantBase):
     Header record for imported bank statement files.
     """
     __tablename__ = "accounts_bank_statement_imports"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     company_bank_account_id = Column(Integer, ForeignKey("company_bank_accounts.id"), nullable=False, index=True)
@@ -2476,6 +2553,7 @@ class BankStatementLine(TenantBase):
     Individual transaction line from bank statement review queue.
     """
     __tablename__ = "accounts_bank_statement_lines"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     import_id = Column(Integer, ForeignKey("accounts_bank_statement_imports.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -2538,6 +2616,7 @@ class MasterAlias(TenantBase):
     Alias learning for party and ledger resolution from bank statement narrations and UPI IDs.
     """
     __tablename__ = "accounts_master_aliases"
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
 
     id = Column(Integer, primary_key=True, index=True)
     party_type = Column(String(50), nullable=False, index=True)  # VENDOR, CLIENT, DRIVER, VEHICLE_OWNER, ACCOUNT
@@ -2547,4 +2626,54 @@ class MasterAlias(TenantBase):
     party_name = Column(String(255), nullable=True)
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+@event.listens_for(Session, "before_flush")
+def _propagate_child_issuing_office_id(session: Session, flush_context, instances) -> None:
+    """Propagates issuing_office_id from parent Voucher/LR/Import/Trip to child rows before DB flush."""
+    vouchers_by_id = {}
+    lrs_by_id = {}
+    imports_by_id = {}
+    ft_trips_by_id = {}
+
+    for inst in list(session.identity_map.values()) + list(session.new):
+        oid = getattr(inst, "issuing_office_id", None)
+        if oid is None or getattr(inst, "id", None) is None:
+            continue
+        if isinstance(inst, Voucher):
+            vouchers_by_id[inst.id] = oid
+        elif isinstance(inst, LR):
+            lrs_by_id[inst.id] = oid
+        elif isinstance(inst, BankStatementImport):
+            imports_by_id[inst.id] = oid
+        elif isinstance(inst, FastagTripRecord):
+            ft_trips_by_id[inst.id] = oid
+
+    for obj in session.new:
+        if getattr(obj, "issuing_office_id", None) is not None:
+            continue
+        if isinstance(obj, (LedgerEntry, BillAllocation, EInvoiceRecord)):
+            parent_v = getattr(obj, "voucher", None)
+            if parent_v is not None and getattr(parent_v, "issuing_office_id", None) is not None:
+                obj.issuing_office_id = parent_v.issuing_office_id
+            elif getattr(obj, "voucher_id", None) in vouchers_by_id:
+                obj.issuing_office_id = vouchers_by_id[obj.voucher_id]
+        elif isinstance(obj, (EWayBill, PODRecord, TrackingPing)):
+            parent_lr = getattr(obj, "lr", None)
+            if parent_lr is not None and getattr(parent_lr, "issuing_office_id", None) is not None:
+                obj.issuing_office_id = parent_lr.issuing_office_id
+            elif getattr(obj, "lr_id", None) in lrs_by_id:
+                obj.issuing_office_id = lrs_by_id[obj.lr_id]
+        elif isinstance(obj, BankStatementLine):
+            parent_imp = getattr(obj, "import_session", None)
+            if parent_imp is not None and getattr(parent_imp, "issuing_office_id", None) is not None:
+                obj.issuing_office_id = parent_imp.issuing_office_id
+            elif getattr(obj, "import_id", None) in imports_by_id:
+                obj.issuing_office_id = imports_by_id[obj.import_id]
+        elif isinstance(obj, TollLog):
+            parent_ft = getattr(obj, "fastag_trip", None)
+            if parent_ft is not None and getattr(parent_ft, "issuing_office_id", None) is not None:
+                obj.issuing_office_id = parent_ft.issuing_office_id
+            elif getattr(obj, "fastag_trip_id", None) in ft_trips_by_id:
+                obj.issuing_office_id = ft_trips_by_id[obj.fastag_trip_id]
 

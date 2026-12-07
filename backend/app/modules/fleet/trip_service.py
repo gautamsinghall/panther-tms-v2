@@ -173,10 +173,7 @@ async def _allocate_trip_number(
             series_q = series_q.where(models.SeriesMaster.id == series_id)
         elif issuing_office_id:
             series_q = series_q.where(
-                or_(
-                    models.SeriesMaster.issuing_office_id == issuing_office_id,
-                    models.SeriesMaster.issuing_office_id.is_(None),
-                )
+                models.SeriesMaster.issuing_office_id == issuing_office_id
             )
         has_series = (await session.execute(series_q.limit(1))).scalar_one_or_none()
         if has_series:
@@ -264,28 +261,29 @@ async def _resolve_driver_info(
     return resolved_id, resolved_name, resolved_acc_id
 
 
-async def _resolve_account_for_expense_category(session: AsyncSession, category: str) -> int:
+async def _resolve_account_for_expense_category(
+    session: AsyncSession, category: str, office_id: Optional[int] = None
+) -> int:
     from app.modules.accounts.service import get_account_by_code, get_fallback_account_id
 
     cat = (category or "MISC").strip().upper()
     preferred = CATEGORY_ACCOUNT_CODE_MAP.get(cat, "ACC_TRUCK_HIRE_EXP")
     if cat == "DRIVER_ALLOWANCE":
-        acc = (
-            await session.execute(
-                select(models.Account).where(
-                    or_(
-                        models.Account.code == "ACC_DRIVER_ALLOWANCE",
-                        models.Account.name.ilike("%Driver Trip%"),
-                    )
-                ).limit(1)
+        q = select(models.Account).where(
+            or_(
+                models.Account.code == "ACC_DRIVER_ALLOWANCE",
+                models.Account.name.ilike("%Driver Trip%"),
             )
-        ).scalar_one_or_none()
+        )
+        if office_id is not None:
+            q = q.where(models.Account.issuing_office_id == office_id)
+        acc = (await session.execute(q.limit(1))).scalar_one_or_none()
         if acc:
             return acc.id
-    acc = await get_account_by_code(session, preferred)
+    acc = await get_account_by_code(session, preferred, office_id=office_id)
     if acc:
         return acc.id
-    return await get_fallback_account_id(session, preferred, "EXPENSE")
+    return await get_fallback_account_id(session, preferred, "EXPENSE", office_id=office_id)
 
 
 async def _resolve_credit_account_for_advance(
@@ -294,6 +292,7 @@ async def _resolve_credit_account_for_advance(
     payment_mode: str,
     employee_id: Optional[int],
     company_bank_account_id: Optional[int],
+    office_id: Optional[int] = None,
 ) -> int:
     from app.modules.accounts.service import get_account_by_code, get_fallback_account_id
 
@@ -306,31 +305,30 @@ async def _resolve_credit_account_for_advance(
             if emp:
                 if emp.imprest_account_id:
                     return emp.imprest_account_id
-                acc = (
-                    await session.execute(
-                        select(models.Account).where(
-                            or_(
-                                models.Account.employee_id == emp.id,
-                                models.Account.code == f"EMP_IMP_{emp.id:04d}",
-                            )
-                        ).limit(1)
+                q = select(models.Account).where(
+                    or_(
+                        models.Account.employee_id == emp.id,
+                        models.Account.code == f"EMP_IMP_{emp.id:04d}",
                     )
-                ).scalar_one_or_none()
+                )
+                if office_id is not None:
+                    q = q.where(models.Account.issuing_office_id == office_id)
+                acc = (await session.execute(q.limit(1))).scalar_one_or_none()
                 if acc:
                     return acc.id
 
     if tx_type == "CASH_PAYMENT" or pmode == "CASH":
-        cash_acc = await get_account_by_code(session, "ACC_CASH")
+        cash_acc = await get_account_by_code(session, "ACC_CASH", office_id=office_id)
         if cash_acc:
             return cash_acc.id
-        return await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH")
+        return await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH", office_id=office_id)
 
     if company_bank_account_id:
         bank_acc = await session.get(models.CompanyBankAccount, company_bank_account_id)
         if bank_acc and bank_acc.account_id:
             return bank_acc.account_id
 
-    return await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK")
+    return await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=office_id)
 
 
 async def _sync_voucher_ledger(
@@ -993,6 +991,7 @@ async def _build_and_validate_advance_lines(
     company_bank_account_id: Optional[int],
     ref_no: Optional[str],
     narration: str,
+    office_id: Optional[int] = None,
 ) -> Tuple[Decimal, Optional[int], List[Tuple[int, Decimal, Decimal, Optional[str], str]]]:
     """
     Returns (final_advance_amount, resolved_debit_account_id, [(acc_id, dr, cr, ref_no, dr_cr), ...]).
@@ -1047,13 +1046,15 @@ async def _build_and_validate_advance_lines(
     if not dr_acc_id and vendor_id:
         vend = await session.get(models.Vendor, vendor_id)
         if vend:
-            v_acc = await get_or_create_party_account(session, "VENDOR", vend.id, vend.name, vend.pan)
+            v_acc = await get_or_create_party_account(
+                session, "VENDOR", vend.id, vend.name, vend.pan, office_id=office_id or getattr(vend, "issuing_office_id", None)
+            )
             dr_acc_id = v_acc.id
     if not dr_acc_id:
-        dr_acc_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "ASSET")
+        dr_acc_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "ASSET", office_id=office_id)
 
     cr_acc_id = await _resolve_credit_account_for_advance(
-        session, transaction_type, payment_mode, employee_id, company_bank_account_id
+        session, transaction_type, payment_mode, employee_id, company_bank_account_id, office_id=office_id
     )
     auto_lines = [
         (dr_acc_id, advance_amount, Decimal("0.00"), ref_no, "DR"),
@@ -1115,6 +1116,7 @@ async def create_trip_advance(
         company_bank_account_id=eff_bank_acc_id,
         ref_no=instr_no or (hc.challan_number if hc else None),
         narration=f"Trip Advance | Vehicle {eff_vehicle}",
+        office_id=target_office_id,
     )
 
     adv_no = await _allocate_trip_number(
@@ -1247,6 +1249,7 @@ async def list_trip_advances(
     to_date: Optional[date] = None,
     voucher_number: Optional[str] = None,
     include_void: bool = False,
+    office_id: Optional[int] = None,
 ) -> List[TripAdvanceResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
@@ -1265,6 +1268,8 @@ async def list_trip_advances(
         )
         .order_by(desc(models.TripAdvance.advance_date), desc(models.TripAdvance.id))
     )
+    if office_id is not None:
+        stmt = stmt.where(models.TripAdvance.issuing_office_id == office_id)
     if not include_void:
         stmt = stmt.where(models.TripAdvance.is_void == False)
     if vehicle_number:
@@ -1338,6 +1343,7 @@ async def update_trip_advance(
             company_bank_account_id=adv.company_bank_account_id,
             ref_no=adv.instrument_number or (hc.challan_number if hc else None),
             narration=narration,
+            office_id=adv.issuing_office_id,
         )
         if eff_amt < (adv.settled_amount or Decimal("0.00")):
             raise AppException(
@@ -1590,8 +1596,9 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
         + (f" | {exp.remarks}" if exp.remarks else "")
     )
     ledger_lines: List[Tuple[int, Decimal, Decimal, str]] = []
+    exp_office_id = exp.issuing_office_id
     for cat, amt in cat_totals.items():
-        acc_id = await _resolve_account_for_expense_category(session, cat)
+        acc_id = await _resolve_account_for_expense_category(session, cat, office_id=exp_office_id)
         ledger_lines.append((acc_id, amt, Decimal("0.00"), f"{narration} [{cat}]"))
 
     # Resolve Credit account: Driver Account -> Credit Account -> Payment Mode Cash/Bank
@@ -1599,15 +1606,15 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
     if not cr_acc_id:
         pmode = (exp.payment_mode or "").strip().upper()
         if pmode == "CASH":
-            cash_acc = await get_account_by_code(session, "ACC_CASH")
-            cr_acc_id = cash_acc.id if cash_acc else await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH")
+            cash_acc = await get_account_by_code(session, "ACC_CASH", office_id=exp_office_id)
+            cr_acc_id = cash_acc.id if cash_acc else await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH", office_id=exp_office_id)
         elif pmode in ("BANK", "UPI"):
-            cr_acc_id = await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK")
+            cr_acc_id = await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=exp_office_id)
         elif exp.driver_id:
-            drv_acc = await get_account_by_code(session, "ACC_DRIVER_ADVANCES")
-            cr_acc_id = drv_acc.id if drv_acc else await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY")
+            drv_acc = await get_account_by_code(session, "ACC_DRIVER_ADVANCES", office_id=exp_office_id)
+            cr_acc_id = drv_acc.id if drv_acc else await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
         else:
-            cr_acc_id = await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY")
+            cr_acc_id = await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
 
     ledger_lines.append((cr_acc_id, Decimal("0.00"), total_dr, narration))
 
@@ -1922,6 +1929,7 @@ async def list_trip_expenses(
     to_date: Optional[date] = None,
     voucher_number: Optional[str] = None,
     include_void: bool = False,
+    office_id: Optional[int] = None,
 ) -> List[TripExpenseResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
@@ -1938,6 +1946,8 @@ async def list_trip_expenses(
         )
         .order_by(desc(models.TripExpense.expense_date), desc(models.TripExpense.id))
     )
+    if office_id is not None:
+        stmt = stmt.where(models.TripExpense.issuing_office_id == office_id)
     if not include_void:
         stmt = stmt.where(models.TripExpense.is_void == False)
     if lr_id:

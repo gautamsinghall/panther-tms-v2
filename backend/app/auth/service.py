@@ -16,9 +16,14 @@ async def authenticate_user(
     login_data: LoginRequest
 ) -> TokenResponse:
     email = login_data.email.lower().strip()
+    from app.tenant_db.models import UserOfficeAssignment
     stmt = (
         select(User)
-        .options(selectinload(User.custom_role).selectinload(Role.permissions))
+        .options(
+            selectinload(User.custom_role).selectinload(Role.permissions),
+            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.office),
+            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.role).selectinload(Role.permissions),
+        )
         .where(User.email == email)
     )
     result = await db.execute(stmt)
@@ -77,7 +82,11 @@ async def authenticate_user(
     )
 
     offices_list, active_office_summary = await get_user_office_context(db, user)
-    navigation = build_user_navigation(current_user=user, tenant=tenant)
+    navigation = build_user_navigation(
+        current_user=user,
+        tenant=tenant,
+        active_office_id=active_office_summary.id if active_office_summary else None,
+    )
 
     try:
         from app.services.activity_logger import log_activity
@@ -161,16 +170,6 @@ async def get_user_office_context(db: AsyncSession, user: User) -> tuple[list[Of
         oa_res = await db.execute(stmt_oa)
         user_assignments = list(oa_res.scalars().all())
 
-        if not user_assignments:
-            br_stmt = select(Branch).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1)
-            hq = (await db.execute(br_stmt)).scalar_one_or_none()
-            if hq:
-                new_a = UserOfficeAssignment(user_id=user.id, office_id=hq.id, is_default=True)
-                db.add(new_a)
-                await db.commit()
-                new_a.office = hq
-                user_assignments = [new_a]
-
         for a in user_assignments:
             if a.office and a.office.is_active:
                 offices_list.append(OfficeSummary(
@@ -208,8 +207,17 @@ async def refresh_user_token(
     if token_tid and token_tid != tenant_id_str:
         raise UnauthorizedException("Token tenant mismatch.")
 
+    from app.tenant_db.models import UserOfficeAssignment
     user_id = int(payload.get("sub"))
-    stmt = select(User).options(selectinload(User.custom_role)).where(User.id == user_id)
+    stmt = (
+        select(User)
+        .options(
+            selectinload(User.custom_role).selectinload(Role.permissions),
+            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.office),
+            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.role).selectinload(Role.permissions),
+        )
+        .where(User.id == user_id)
+    )
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 

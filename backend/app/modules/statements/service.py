@@ -47,6 +47,7 @@ async def get_gst_output(
     session: AsyncSession,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> GSTOutputResponse:
     outward_types = [
         VoucherType.TRANSPORT_INVOICE.value,
@@ -67,6 +68,8 @@ async def get_gst_output(
             Voucher.is_void == False,
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     if from_date:
         stmt = stmt.where(Voucher.voucher_date >= from_date)
     if to_date:
@@ -222,6 +225,7 @@ async def get_gst_input(
     session: AsyncSession,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> GSTInputResponse:
     inward_types = [
         VoucherType.NORMAL_PURCHASE.value,
@@ -239,6 +243,8 @@ async def get_gst_input(
             Voucher.is_void == False,
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     if from_date:
         stmt = stmt.where(Voucher.voucher_date >= from_date)
     if to_date:
@@ -327,6 +333,7 @@ async def get_gst_input(
 async def get_os_debtor(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> OSDebtorResponse:
     effective_date = as_of_date or date.today()
 
@@ -342,12 +349,16 @@ async def get_os_debtor(
             Account.is_active == True,
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     debtor_accounts = res.scalars().all()
 
     # If no specific accounts under DEBTORS, include any account with DR balance or consigners
     if not debtor_accounts:
         stmt2 = select(Account).where(Account.consigner_id.isnot(None), Account.is_active == True)
+        if office_id is not None:
+            stmt2 = stmt2.where(Account.issuing_office_id == office_id)
         res2 = await session.execute(stmt2)
         debtor_accounts = res2.scalars().all()
 
@@ -377,6 +388,8 @@ async def get_os_debtor(
                 Voucher.is_void == False,
             )
         )
+        if office_id is not None:
+            le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
         le_res = await session.execute(le_stmt)
         dr_sum, cr_sum = le_res.one()
         total_dr = init_dr + Decimal(str(dr_sum))
@@ -398,6 +411,8 @@ async def get_os_debtor(
             )
             .order_by(Voucher.voucher_date.desc())
         )
+        if office_id is not None:
+            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
         v_res = await session.execute(v_stmt)
         vouchers = v_res.scalars().all()
 
@@ -470,6 +485,7 @@ async def get_os_debtor(
 async def get_os_creditor(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> OSCreditorResponse:
     effective_date = as_of_date or date.today()
 
@@ -481,11 +497,15 @@ async def get_os_creditor(
             Account.is_active == True,
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     creditor_accounts = res.scalars().all()
 
     if not creditor_accounts:
         stmt2 = select(Account).where(Account.vehicle_owner_id.isnot(None), Account.is_active == True)
+        if office_id is not None:
+            stmt2 = stmt2.where(Account.issuing_office_id == office_id)
         res2 = await session.execute(stmt2)
         creditor_accounts = res2.scalars().all()
 
@@ -513,6 +533,8 @@ async def get_os_creditor(
                 Voucher.is_void == False,
             )
         )
+        if office_id is not None:
+            le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
         le_res = await session.execute(le_stmt)
         dr_sum, cr_sum = le_res.one()
         total_dr = init_dr + Decimal(str(dr_sum))
@@ -533,6 +555,8 @@ async def get_os_creditor(
             )
             .order_by(Voucher.voucher_date.desc())
         )
+        if office_id is not None:
+            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
         v_res = await session.execute(v_stmt)
         vouchers = v_res.scalars().all()
 
@@ -605,6 +629,7 @@ async def get_tds_payable(
     session: AsyncSession,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> TDSPayableResponse:
     # Query vouchers for ATH/BTH payments or purchases where TDS applies
     tds_types = [
@@ -624,6 +649,8 @@ async def get_tds_payable(
             Voucher.is_void == False,
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     if from_date:
         stmt = stmt.where(Voucher.voucher_date >= from_date)
     if to_date:
@@ -732,9 +759,10 @@ async def get_tds_return(
     session: AsyncSession,
     quarter: Optional[str] = "Q1",
     financial_year: Optional[str] = "2026-27",
+    office_id: Optional[int] = None,
 ) -> TDSReturnResponse:
     # Summarize quarterly 26Q sections
-    tds_data = await get_tds_payable(session)
+    tds_data = await get_tds_payable(session, office_id=office_id)
 
     c_records = [r for r in tds_data.records if r.section.startswith("194C")]
     j_records = [r for r in tds_data.records if r.section.startswith("194J")]
@@ -780,6 +808,7 @@ async def get_tds_return(
 
 async def get_opening_balance_details(
     session: AsyncSession,
+    office_id: Optional[int] = None,
 ) -> OpeningBalanceResponse:
     stmt = (
         select(Account)
@@ -789,6 +818,8 @@ async def get_opening_balance_details(
         .where(Account.is_active == True)
         .order_by(Account.code.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     accounts = res.scalars().all()
 

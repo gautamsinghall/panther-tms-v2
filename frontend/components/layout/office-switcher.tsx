@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Building2, MapPin, ChevronDown, Check, Globe } from "lucide-react";
-import { getStoredAuth, setStoredAuth, getActiveOffice, setActiveOffice, OfficeSummary } from "@/lib/auth";
+import { getStoredAuth, setStoredAuth, getActiveOffice, setActiveOffice, updateStoredNavigation, OfficeSummary } from "@/lib/auth";
 import { apiClient } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -204,7 +204,7 @@ export function OfficeSwitcher() {
     };
   }, [isOpen, updatePosition]);
 
-  const handleSelect = (office: OfficeSummary | null) => {
+  const handleSelect = async (office: OfficeSummary | null) => {
     if (office) {
       setActiveOffice(office);
       setActiveOfficeState(office);
@@ -222,6 +222,15 @@ export function OfficeSwitcher() {
       setActiveOfficeState(allOfficesSummary);
     }
     setIsOpen(false);
+    // Refresh effective permissions/navigation for the newly selected issuing office
+    try {
+      const nav = await apiClient<any[]>("/api/v1/auth/navigation").catch(() => null);
+      if (Array.isArray(nav)) {
+        updateStoredNavigation(nav);
+      }
+    } catch {
+      // ignore navigation refresh error
+    }
     router.refresh();
   };
 

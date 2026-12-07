@@ -186,9 +186,15 @@ async def _ensure_test_bank_account(session: AsyncSession, code: str) -> Account
     return acc
 
 
-async def get_account_by_code(session: AsyncSession, code: str) -> Optional[Account]:
+async def get_account_by_code(
+    session: AsyncSession,
+    code: str,
+    office_id: Optional[int] = None,
+) -> Optional[Account]:
     stmt = select(Account).where(Account.code == code)
-    res = await session.execute(stmt)
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
+    res = await session.execute(stmt.order_by(Account.id.asc()).limit(1))
     acc = res.scalar_one_or_none()
     if acc:
         return acc
@@ -213,6 +219,8 @@ async def get_account_by_code(session: AsyncSession, code: str) -> Optional[Acco
             )
             .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
         )
+        if office_id is not None:
+            stmt_cba = stmt_cba.where(CompanyBankAccount.issuing_office_id == office_id)
         cba = (await session.execute(stmt_cba)).scalars().first()
         if cba and cba.account:
             return cba.account
@@ -223,37 +231,45 @@ async def get_account_by_code(session: AsyncSession, code: str) -> Optional[Acco
 
     return None
 
-async def ensure_standard_accounts(session: AsyncSession) -> None:
+async def ensure_standard_accounts(session: AsyncSession, office_id: Optional[int] = None) -> None:
     """
     Ensure complete Indian Accounting Law Standards (AS / Ind AS & Schedule III)
     and Tally Prime chart of accounts hierarchy exists:
     Primary Groups -> Groups in Primary -> Subgroups in Group -> Standard Ledgers (Duties & Taxes, etc.)
     """
     from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-    await seed_indian_accounting_chart_of_accounts(session)
+    await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
 
-async def get_fallback_account_id(session: AsyncSession, preferred_code: str, fallback_type: str) -> int:
+async def get_fallback_account_id(
+    session: AsyncSession,
+    preferred_code: str,
+    fallback_type: str,
+    office_id: Optional[int] = None,
+) -> int:
     if fallback_type == "BANK":
-        bank_id = await get_default_or_active_bank_account_id(session)
+        bank_id = await get_default_or_active_bank_account_id(session, office_id=office_id)
         if bank_id:
             return bank_id
 
-    acc = await get_account_by_code(session, preferred_code)
+    acc = await get_account_by_code(session, preferred_code, office_id=office_id)
     if acc:
         return acc.id
-    # Lazily ensure standard chart of accounts exists
-    await ensure_standard_accounts(session)
-    acc = await get_account_by_code(session, preferred_code)
+    # Lazily ensure standard chart of accounts exists for this office
+    await ensure_standard_accounts(session, office_id=office_id)
+    acc = await get_account_by_code(session, preferred_code, office_id=office_id)
     if acc:
         return acc.id
 
     if fallback_type == "BANK":
-        bank_id = await get_default_or_active_bank_account_id(session)
+        bank_id = await get_default_or_active_bank_account_id(session, office_id=office_id)
         if bank_id:
             return bank_id
 
-    # Fallback to any account in the database
-    stmt = select(Account.id).limit(1)
+    # Fallback to any account in the same office (or database if unscoped)
+    stmt = select(Account.id)
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
+    stmt = stmt.limit(1)
     res = await session.execute(stmt)
     first_id = res.scalar_one_or_none()
     if not first_id:
@@ -1803,10 +1819,14 @@ async def create_receipt_against_invoice(
 # ------------------------------------------------------------------------------
 # Open Invoices for Client (FIFO Bill-wise Allocation)
 # ------------------------------------------------------------------------------
-async def get_open_invoices_for_client(session: AsyncSession, client_id: int) -> List[OpenInvoiceItem]:
+async def get_open_invoices_for_client(
+    session: AsyncSession,
+    client_id: int,
+    office_id: Optional[int] = None,
+) -> List[OpenInvoiceItem]:
     """
     Fetch all unpaid or partially paid transport and general sales invoices
-    for a billing client, ordered by date ASC (FIFO).
+    for a billing client within the active issuing office, ordered by date ASC (FIFO).
     """
     stmt = (
         select(Voucher)
@@ -1822,6 +1842,8 @@ async def get_open_invoices_for_client(session: AsyncSession, client_id: int) ->
         )
         .order_by(Voucher.voucher_date.asc(), Voucher.id.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     res = await session.execute(stmt)
     vouchers = res.scalars().all()
 
@@ -1860,7 +1882,10 @@ async def get_open_invoices_for_client(session: AsyncSession, client_id: int) ->
 # ------------------------------------------------------------------------------
 # Billing Clients With Due Invoices
 # ------------------------------------------------------------------------------
-async def get_billing_clients_with_due_bills(session: AsyncSession) -> List[schemas.BillingClientDueBillSummary]:
+async def get_billing_clients_with_due_bills(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> List[schemas.BillingClientDueBillSummary]:
     """
     Fetch all billing clients having tagged due sales / transport invoices (unpaid or partially paid)
     with remaining balance > 0.
@@ -1882,6 +1907,8 @@ async def get_billing_clients_with_due_bills(session: AsyncSession) -> List[sche
             ),
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     vouchers = (await session.execute(stmt)).all()
     if not vouchers:
         return []
@@ -3538,10 +3565,14 @@ async def create_payment_against_purchase(
 # ------------------------------------------------------------------------------
 # Open Bills for Vendor (FIFO Bill-wise Allocation)
 # ------------------------------------------------------------------------------
-async def get_open_bills_for_vendor(session: AsyncSession, vendor_id: int) -> List[OpenBillItem]:
+async def get_open_bills_for_vendor(
+    session: AsyncSession,
+    vendor_id: int,
+    office_id: Optional[int] = None,
+) -> List[OpenBillItem]:
     """
     Fetch all unpaid or partially paid purchase bills and supplier invoices
-    for a vendor, ordered by date ASC (FIFO).
+    for a vendor within the active issuing office, ordered by date ASC (FIFO).
     """
     vend = await session.get(Vendor, vendor_id)
     where_clause = [
@@ -3549,6 +3580,8 @@ async def get_open_bills_for_vendor(session: AsyncSession, vendor_id: int) -> Li
         Voucher.voucher_type.in_([VoucherType.NORMAL_PURCHASE.value, VoucherType.GENERAL_PURCHASE.value]),
         Voucher.payment_status.in_(["UNPAID", "PARTIALLY_PAID"]),
     ]
+    if office_id is not None:
+        where_clause.append(Voucher.issuing_office_id == office_id)
     if vend and vend.name:
         where_clause.append(
             or_(
@@ -3597,7 +3630,10 @@ async def get_open_bills_for_vendor(session: AsyncSession, vendor_id: int) -> Li
     return items
 
 
-async def get_vendors_with_due_bills(session: AsyncSession) -> List[schemas.VendorDueBillSummary]:
+async def get_vendors_with_due_bills(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> List[schemas.VendorDueBillSummary]:
     """
     Fetch all vendors having tagged due purchase bills (unpaid or partially paid)
     with remaining balance > 0.
@@ -3616,6 +3652,8 @@ async def get_vendors_with_due_bills(session: AsyncSession) -> List[schemas.Vend
             Voucher.payment_status.in_(["UNPAID", "PARTIALLY_PAID"]),
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     vouchers = (await session.execute(stmt)).all()
     if not vouchers:
         return []
@@ -4555,13 +4593,16 @@ async def update_payment_voucher(
 # ------------------------------------------------------------------------------
 # Contra Voucher Engine (Tally-Style Cash/Bank Transfers)
 # ------------------------------------------------------------------------------
-async def get_contra_eligible_accounts(session: AsyncSession) -> List[ContraAccountItem]:
+async def get_contra_eligible_accounts(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> List[ContraAccountItem]:
     """
     Returns only genuine Bank Accounts and Cash-in-hand accounts for Contra transfers.
-    Calculates live running double-entry balance for each account.
+    Calculates live running double-entry balance for each account within the active office.
     Strictly excludes trade debtors, creditors, expense heads, and third-party ledgers.
     """
-    await ensure_standard_accounts(session)
+    await ensure_standard_accounts(session, office_id=office_id)
 
     stmt = (
         select(Account)
@@ -4576,6 +4617,8 @@ async def get_contra_eligible_accounts(session: AsyncSession) -> List[ContraAcco
             Account.driver_id.is_(None),
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     all_accounts = res.scalars().all()
 
@@ -6363,23 +6406,7 @@ async def get_default_bank_account_for_office(
         .order_by(CompanyBankAccount.id.asc())
     )
     res_any = await session.execute(stmt_any)
-    account = res_any.scalars().first()
-    if account:
-        return account
-
-    # 3. Head office default bank account as fallback
-    ho_stmt = (
-        select(CompanyBankAccount)
-        .join(Branch, CompanyBankAccount.issuing_office_id == Branch.id)
-        .options(selectinload(CompanyBankAccount.account))
-        .where(
-            Branch.is_head_office == True,
-            CompanyBankAccount.is_active == True,
-        )
-        .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
-    )
-    ho_res = await session.execute(ho_stmt)
-    return ho_res.scalars().first()
+    return res_any.scalars().first()
 
 
 async def list_company_bank_accounts(
@@ -6550,7 +6577,7 @@ async def create_company_bank_account(
     data: schemas.CompanyBankAccountCreate,
     user_id: Optional[int] = None,
 ) -> schemas.CompanyBankAccountResponse:
-    await ensure_standard_accounts(session)
+    await ensure_standard_accounts(session, office_id=data.issuing_office_id)
 
     # 1. Validate IFSC
     clean_ifsc = (data.ifsc_code or "").strip().upper()
@@ -6594,18 +6621,25 @@ async def create_company_bank_account(
             detail="Specified issuing office does not exist or is inactive.",
         )
 
-    # 5. Determine Tally-style Accounting Group
+    # 5. Determine Tally-style Accounting Group (office-scoped)
     is_od = data.account_type in ("Overdraft", "Cash Credit")
     target_group_code = "BANK_OD" if is_od else "BANK"
-    grp_stmt = select(GroupInPrimary).where(GroupInPrimary.code == target_group_code)
+    grp_stmt = select(GroupInPrimary).where(
+        GroupInPrimary.code == target_group_code,
+        GroupInPrimary.issuing_office_id == office.id,
+    )
     grp = (await session.execute(grp_stmt)).scalar_one_or_none()
     if not grp:
-        grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "BANK"))).scalar_one_or_none()
-        group_id = grp.id if grp else 1
-        group_name = grp.name if grp else "Bank Accounts"
-    else:
-        group_id = grp.id
-        group_name = grp.name
+        grp = (await session.execute(
+            select(GroupInPrimary).where(
+                GroupInPrimary.code == "BANK",
+                GroupInPrimary.issuing_office_id == office.id,
+            )
+        )).scalar_one_or_none()
+    if not grp:
+        grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == target_group_code))).scalars().first()
+    group_id = grp.id if grp else 1
+    group_name = grp.name if grp else "Bank Accounts"
 
     # 6. Automatic Unique Ledger Creation
     last4 = clean_acc_num[-4:] if len(clean_acc_num) >= 4 else clean_acc_num
@@ -6618,7 +6652,7 @@ async def create_company_bank_account(
     acc_code = base_code
     suffix = 1
     while True:
-        existing_acc = await get_account_by_code(session, acc_code)
+        existing_acc = await get_account_by_code(session, acc_code, office_id=office.id)
         if not existing_acc:
             break
         acc_code = f"{base_code}_{suffix}"
@@ -6628,6 +6662,7 @@ async def create_company_bank_account(
     open_type = data.opening_balance_type or ("CR" if is_od else "DR")
 
     new_account = Account(
+        issuing_office_id=office.id,
         name=ledger_name,
         code=acc_code,
         group_id=group_id,

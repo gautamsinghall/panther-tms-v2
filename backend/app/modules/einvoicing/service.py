@@ -13,6 +13,7 @@ from app.modules.einvoicing.provider import get_gsp_provider
 async def generate_irn_for_voucher(
     session: AsyncSession,
     data: GenerateIRNRequest,
+    office_id: Optional[int] = None,
 ) -> EInvoiceRecord:
     # 1. Fetch voucher
     stmt = select(Voucher).options(selectinload(Voucher.einvoice)).where(Voucher.id == data.voucher_id)
@@ -20,6 +21,8 @@ async def generate_irn_for_voucher(
     voucher = res.scalar_one_or_none()
     if not voucher:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice voucher not found")
+    if office_id is not None and voucher.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invoice voucher belongs to another issuing office.")
     if voucher.is_void:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot generate IRN for a voided invoice")
 
@@ -57,6 +60,7 @@ async def generate_irn_for_voucher(
         einvoice.trade_name = result.get("trade_name")
     else:
         einvoice = EInvoiceRecord(
+            issuing_office_id=voucher.issuing_office_id,
             voucher_id=voucher.id,
             irn=result["irn"],
             ack_number=result["ack_number"],
@@ -76,8 +80,12 @@ async def generate_irn_for_voucher(
     return res.scalar_one()
 
 
-async def get_irn_list(session: AsyncSession) -> List[EInvoiceRecord]:
+async def get_irn_list(session: AsyncSession, office_id: Optional[int] = None) -> List[EInvoiceRecord]:
     stmt = select(EInvoiceRecord).options(selectinload(EInvoiceRecord.voucher)).order_by(EInvoiceRecord.id.desc())
+    if office_id is not None:
+        stmt = stmt.outerjoin(Voucher, EInvoiceRecord.voucher_id == Voucher.id).where(
+            (EInvoiceRecord.issuing_office_id == office_id) | (Voucher.issuing_office_id == office_id)
+        )
     res = await session.execute(stmt)
     return list(res.scalars().all())
 

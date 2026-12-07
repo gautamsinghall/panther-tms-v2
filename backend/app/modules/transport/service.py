@@ -142,23 +142,40 @@ async def _generate_sequence(db: AsyncSession, model, prefix: str, column_name: 
 # Vehicle Owner Services
 # ===========================================================================
 
-async def get_all_vehicle_owners(db: AsyncSession) -> List[VehicleOwner]:
+async def get_all_vehicle_owners(db: AsyncSession, office_id: Optional[int] = None) -> List[VehicleOwner]:
     stmt = select(VehicleOwner).order_by(desc(VehicleOwner.created_at))
+    if office_id is not None:
+        stmt = stmt.where(VehicleOwner.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def create_vehicle_owner(db: AsyncSession, data: VehicleOwnerCreate) -> VehicleOwner:
-    owner = VehicleOwner(**data.model_dump())
+async def create_vehicle_owner(
+    db: AsyncSession,
+    data: VehicleOwnerCreate,
+    office_id: Optional[int] = None,
+) -> VehicleOwner:
+    owner_data = data.model_dump()
+    if office_id is not None and not owner_data.get("issuing_office_id"):
+        owner_data["issuing_office_id"] = office_id
+    eff_office_id = owner_data.get("issuing_office_id") or office_id
+    owner = VehicleOwner(**owner_data)
     db.add(owner)
     await db.flush()
 
-    # Ensure matching Vendor exists in general_vendors
+    # Ensure matching Vendor exists in general_vendors within same office
     from app.tenant_db.models import Vendor
-    v_cand = (await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name)))).scalars().first()
+    v_stmt = select(Vendor).where(Vendor.name.ilike(owner.name))
+    if eff_office_id is not None:
+        v_stmt = v_stmt.where(Vendor.issuing_office_id == eff_office_id)
+    v_cand = (await db.execute(v_stmt)).scalars().first()
     if not v_cand and owner.pan:
-        v_cand = (await db.execute(select(Vendor).where(Vendor.pan == owner.pan))).scalars().first()
+        vp_stmt = select(Vendor).where(Vendor.pan == owner.pan)
+        if eff_office_id is not None:
+            vp_stmt = vp_stmt.where(Vendor.issuing_office_id == eff_office_id)
+        v_cand = (await db.execute(vp_stmt)).scalars().first()
     if not v_cand:
         v_cand = Vendor(
+            issuing_office_id=eff_office_id,
             name=owner.name,
             phone=owner.phone,
             pan=owner.pan,
@@ -172,7 +189,7 @@ async def create_vehicle_owner(db: AsyncSession, data: VehicleOwnerCreate) -> Ve
         db.add(v_cand)
         await db.flush()
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
-    v_acc = await get_or_create_party_account(db, "VENDOR", v_cand.id, v_cand.name, v_cand.pan)
+    v_acc = await get_or_create_party_account(db, "VENDOR", v_cand.id, v_cand.name, v_cand.pan, office_id=eff_office_id)
     if not v_acc.vehicle_owner_id:
         v_acc.vehicle_owner_id = owner.id
         await db.flush()
@@ -202,19 +219,27 @@ async def delete_vehicle_owner(db: AsyncSession, owner_id: int) -> None:
 # Driver Services
 # ===========================================================================
 
-async def get_all_drivers(db: AsyncSession) -> List[Driver]:
+async def get_all_drivers(db: AsyncSession, office_id: Optional[int] = None) -> List[Driver]:
     stmt = select(Driver).order_by(desc(Driver.created_at))
+    if office_id is not None:
+        stmt = stmt.where(Driver.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def create_driver(db: AsyncSession, data: DriverCreate) -> Driver:
-    # Check duplicate license only if provided
+async def create_driver(db: AsyncSession, data: DriverCreate, office_id: Optional[int] = None) -> Driver:
+    driver_dict = data.model_dump()
+    if office_id is not None and not driver_dict.get("issuing_office_id"):
+        driver_dict["issuing_office_id"] = office_id
+    eff_office_id = driver_dict.get("issuing_office_id")
+    # Check duplicate license within issuing office only
     if data.license_number and data.license_number.strip():
-        existing = await db.execute(select(Driver).where(Driver.license_number == data.license_number.strip()))
+        lic_stmt = select(Driver).where(Driver.license_number == data.license_number.strip())
+        if eff_office_id is not None:
+            lic_stmt = lic_stmt.where(Driver.issuing_office_id == eff_office_id)
+        existing = await db.execute(lic_stmt)
         if existing.scalar_one_or_none():
             raise AppException(status_code=400, error_code="DUPLICATE_LICENSE", message="License number already exists.")
-    
-    driver_dict = data.model_dump()
+
     if driver_dict.get("valid_upto") and not driver_dict.get("license_expiry"):
         driver_dict["license_expiry"] = driver_dict["valid_upto"]
     elif driver_dict.get("license_expiry") and not driver_dict.get("valid_upto"):
@@ -258,18 +283,26 @@ async def delete_driver(db: AsyncSession, driver_id: int) -> None:
 # Market Vehicle Services
 # ===========================================================================
 
-async def get_all_market_vehicles(db: AsyncSession) -> List[MarketVehicle]:
+async def get_all_market_vehicles(db: AsyncSession, office_id: Optional[int] = None) -> List[MarketVehicle]:
     stmt = select(MarketVehicle).order_by(desc(MarketVehicle.created_at))
+    if office_id is not None:
+        stmt = stmt.where(MarketVehicle.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def create_market_vehicle(db: AsyncSession, data: MarketVehicleCreate) -> MarketVehicle:
-    existing = await db.execute(select(MarketVehicle).where(MarketVehicle.vehicle_number == data.vehicle_number))
+async def create_market_vehicle(db: AsyncSession, data: MarketVehicleCreate, office_id: Optional[int] = None) -> MarketVehicle:
+    vehicle_data = data.model_dump()
+    if office_id is not None and not vehicle_data.get("issuing_office_id"):
+        vehicle_data["issuing_office_id"] = office_id
+    eff_office_id = vehicle_data.get("issuing_office_id")
+    mv_stmt = select(MarketVehicle).where(MarketVehicle.vehicle_number == data.vehicle_number)
+    if eff_office_id is not None:
+        mv_stmt = mv_stmt.where(MarketVehicle.issuing_office_id == eff_office_id)
+    existing = await db.execute(mv_stmt)
     if existing.scalar_one_or_none():
         raise AppException(status_code=400, error_code="DUPLICATE_VEHICLE", message="Market vehicle already registered.")
     
     # If owner_id supplied, auto-fill owner details if missing
-    vehicle_data = data.model_dump()
     if data.owner_id:
         owner = await db.get(VehicleOwner, data.owner_id)
         if owner:
@@ -317,17 +350,25 @@ async def delete_market_vehicle(db: AsyncSession, vehicle_id: int) -> None:
 # Company Vehicle Services
 # ===========================================================================
 
-async def get_all_company_vehicles(db: AsyncSession) -> List[CompanyVehicle]:
+async def get_all_company_vehicles(db: AsyncSession, office_id: Optional[int] = None) -> List[CompanyVehicle]:
     stmt = select(CompanyVehicle).order_by(desc(CompanyVehicle.created_at))
+    if office_id is not None:
+        stmt = stmt.where(CompanyVehicle.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate) -> CompanyVehicle:
-    existing = await db.execute(select(CompanyVehicle).where(CompanyVehicle.vehicle_number == data.vehicle_number))
+async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate, office_id: Optional[int] = None) -> CompanyVehicle:
+    vehicle_data = data.model_dump()
+    if office_id is not None and not vehicle_data.get("issuing_office_id"):
+        vehicle_data["issuing_office_id"] = office_id
+    eff_office_id = vehicle_data.get("issuing_office_id")
+    cv_stmt = select(CompanyVehicle).where(CompanyVehicle.vehicle_number == data.vehicle_number)
+    if eff_office_id is not None:
+        cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == eff_office_id)
+    existing = await db.execute(cv_stmt)
     if existing.scalar_one_or_none():
         raise AppException(status_code=400, error_code="DUPLICATE_VEHICLE", message="Company vehicle already registered.")
     
-    vehicle_data = data.model_dump()
     if data.owner_id:
         owner = await db.get(VehicleOwner, data.owner_id)
         if owner:
@@ -346,6 +387,7 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate) -
         party_id=vehicle.id,
         party_name=vehicle.vehicle_number,
         party_code=f"VEH_{vehicle.id:04d}",
+        office_id=eff_office_id,
     )
     if hasattr(vehicle, "account_id") and acc:
         vehicle.account_id = acc.id
@@ -355,6 +397,7 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate) -
         party_id=vehicle.id,
         party_name=vehicle.vehicle_number,
         party_code=f"FTAG_{vehicle.id:04d}",
+        office_id=eff_office_id,
     )
 
     await db.commit()
@@ -387,6 +430,7 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
             party_id=vehicle.id,
             party_name=vehicle.vehicle_number,
             party_code=f"VEH_{vehicle.id:04d}",
+            office_id=vehicle.issuing_office_id,
         )
         if hasattr(vehicle, "account_id") and acc:
             vehicle.account_id = acc.id
@@ -396,6 +440,7 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
             party_id=vehicle.id,
             party_name=vehicle.vehicle_number,
             party_code=f"FTAG_{vehicle.id:04d}",
+            office_id=vehicle.issuing_office_id,
         )
 
     await db.commit()
@@ -1882,6 +1927,7 @@ async def create_pod_record(db: AsyncSession, data: PODRecordCreate) -> PODRecor
     pod_dict = data.model_dump()
     pod_dict["pod_number"] = pod_number
     pod_dict["verification_status"] = PODVerificationStatus.PENDING.value
+    pod_dict["issuing_office_id"] = lr.issuing_office_id
 
     pod = PODRecord(**pod_dict)
     db.add(pod)
@@ -2079,28 +2125,39 @@ async def get_all_eway_bills(
     include_unassigned: bool = False,
 ) -> List[EWayBill]:
     stmt = select(EWayBill).order_by(desc(EWayBill.created_at))
-    if office_id:
-        stmt = stmt.outerjoin(LR, EWayBill.lr_id == LR.id)
+    if office_id is not None:
         if include_unassigned:
-            stmt = stmt.where(
+            stmt = stmt.outerjoin(LR, EWayBill.lr_id == LR.id).where(
                 or_(
+                    EWayBill.issuing_office_id == office_id,
                     LR.issuing_office_id == office_id,
-                    LR.issuing_office_id.is_(None),
-                    EWayBill.lr_id.is_(None),
+                    EWayBill.issuing_office_id.is_(None),
                 )
             )
         else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+            stmt = stmt.where(EWayBill.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def create_eway_bill(db: AsyncSession, data: EWayBillCreate) -> EWayBill:
-    # Check duplicate e-way bill number
-    existing = await db.execute(select(EWayBill).where(EWayBill.eway_bill_number == data.eway_bill_number))
+async def create_eway_bill(db: AsyncSession, data: EWayBillCreate, office_id: Optional[int] = None) -> EWayBill:
+    ew_data = data.model_dump()
+    eff_office_id = office_id or ew_data.get("issuing_office_id")
+    if data.lr_id:
+        lr = await db.get(LR, data.lr_id)
+        if lr and lr.issuing_office_id:
+            if eff_office_id is not None and lr.issuing_office_id != eff_office_id:
+                raise AppException(status_code=403, error_code="FORBIDDEN_OFFICE", message="Referenced LR belongs to another issuing office.")
+            eff_office_id = lr.issuing_office_id
+    # Check duplicate e-way bill number within office
+    ew_stmt = select(EWayBill).where(EWayBill.eway_bill_number == data.eway_bill_number)
+    if eff_office_id is not None:
+        ew_stmt = ew_stmt.where(EWayBill.issuing_office_id == eff_office_id)
+    existing = await db.execute(ew_stmt)
     if existing.scalar_one_or_none():
         raise AppException(status_code=400, error_code="DUPLICATE_EWAY", message="E-Way bill number already registered.")
-    
-    eway = EWayBill(**data.model_dump())
+
+    ew_data["issuing_office_id"] = eff_office_id
+    eway = EWayBill(**ew_data)
     db.add(eway)
     
     # If linked to LR, populate LR eway_bill_number
@@ -2117,13 +2174,21 @@ async def create_eway_bill(db: AsyncSession, data: EWayBillCreate) -> EWayBill:
 # Tracking Ping Services (FASTag / GPS / SIM Telemetry Shell)
 # ===========================================================================
 
-async def get_latest_tracking_pings(db: AsyncSession) -> List[TrackingPing]:
+async def get_latest_tracking_pings(db: AsyncSession, office_id: Optional[int] = None) -> List[TrackingPing]:
     stmt = select(TrackingPing).order_by(desc(TrackingPing.last_ping_at)).limit(100)
+    if office_id is not None:
+        stmt = stmt.where(TrackingPing.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def record_tracking_ping(db: AsyncSession, data: TrackingPingCreate) -> TrackingPing:
+async def record_tracking_ping(db: AsyncSession, data: TrackingPingCreate, office_id: Optional[int] = None) -> TrackingPing:
     ping_dict = data.model_dump()
+    if office_id is not None and not ping_dict.get("issuing_office_id"):
+        ping_dict["issuing_office_id"] = office_id
+    if data.lr_id:
+        lr = await db.get(LR, data.lr_id)
+        if lr and lr.issuing_office_id:
+            ping_dict["issuing_office_id"] = lr.issuing_office_id
     if not ping_dict.get("last_ping_at"):
         ping_dict["last_ping_at"] = datetime.now(timezone.utc)
     
@@ -2483,6 +2548,7 @@ async def create_sim_trip(
     data: SIMTripCreate,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> SIMTripRecord:
     """
     Creates a new SIM-based trip via Freight Tiger, initiating carrier driver consent SMS.
@@ -2553,7 +2619,7 @@ async def create_sim_trip(
                 ewb_expiry = datetime.combine(lr_obj.eway_bill_expiry, datetime.min.time(), tzinfo=timezone.utc)
 
     # 3. Check for company setting credentials override
-    comp_setting = await get_company_setting(db)
+    comp_setting = await get_company_setting(db, office_id=office_id)
 
     ft_client = FreightTigerClient(
         base_url=comp_setting.ft_base_url if comp_setting else None,
@@ -2614,6 +2680,7 @@ async def create_sim_trip(
         last_synced_at=now_utc,
         last_billed_at=now_utc,
         billing_cycles_charged=1,
+        issuing_office_id=getattr(lr_obj, "issuing_office_id", None) if data.lr_id and lr_obj else office_id,
     )
     db.add(sim_record)
     await db.commit()
@@ -2655,8 +2722,11 @@ async def get_sim_trips(
     db: AsyncSession,
     limit: int = 100,
     status_filter: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> List[SIMTripRecord]:
     stmt = select(SIMTripRecord).options(selectinload(SIMTripRecord.lr))
+    if office_id is not None:
+        stmt = stmt.where(SIMTripRecord.issuing_office_id == office_id)
     if status_filter:
         stmt = stmt.where(SIMTripRecord.status.ilike(status_filter))
     stmt = stmt.order_by(desc(SIMTripRecord.created_at)).limit(limit)
@@ -3368,6 +3438,7 @@ async def track_fastag_vehicle(
 async def create_manual_fastag_trip(
     db: AsyncSession,
     data: FastagTripCreate,
+    office_id: Optional[int] = None,
 ) -> FastagTripRecord:
     """
     Creates and persists a FASTag Trip record with manual Origin and Destination waypoints.
@@ -3389,12 +3460,18 @@ async def create_manual_fastag_trip(
 
     # Check if vehicle has an LR
     lr_number = None
+    eff_office_id = office_id
     if data.lr_id:
         lr_obj = await db.get(LR, data.lr_id)
         if lr_obj:
             lr_number = lr_obj.lr_number
+            if lr_obj.issuing_office_id:
+                if eff_office_id is not None and lr_obj.issuing_office_id != eff_office_id:
+                    raise AppException("Referenced LR belongs to another issuing office.", status_code=403)
+                eff_office_id = lr_obj.issuing_office_id
 
     trip = FastagTripRecord(
+        issuing_office_id=eff_office_id,
         trip_number=trip_number,
         vehicle_number=clean_vehicle,
         is_manual=data.lr_id is None,
@@ -3436,9 +3513,12 @@ async def list_fastag_trips(
     vehicle: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
+    office_id: Optional[int] = None,
 ) -> List[FastagTripRecord]:
-    """Lists saved FASTag trips with optional status or vehicle filter."""
+    """Lists saved FASTag trips with optional status, vehicle, or office filter."""
     stmt = select(FastagTripRecord).order_by(desc(FastagTripRecord.created_at))
+    if office_id is not None:
+        stmt = stmt.where(FastagTripRecord.issuing_office_id == office_id)
     if status_filter and status_filter.upper() != "ALL":
         stmt = stmt.where(FastagTripRecord.status.ilike(status_filter.strip()))
     if vehicle:
@@ -3705,11 +3785,14 @@ async def fetch_all_wheelseye_vehicles(base_url: str, token: str) -> List[dict]:
     return all_raw
 
 
-async def get_company_vehicles_set(db: AsyncSession) -> set:
+async def get_company_vehicles_set(db: AsyncSession, office_id: Optional[int] = None) -> set:
     """Returns set of cleaned company vehicle registration numbers."""
     company_set = set()
     try:
-        res = await db.execute(select(CompanyVehicle.vehicle_number))
+        stmt = select(CompanyVehicle.vehicle_number)
+        if office_id is not None:
+            stmt = stmt.where(CompanyVehicle.issuing_office_id == office_id)
+        res = await db.execute(stmt)
         for v in res.scalars().all():
             if v:
                 company_set.add(clean_vehicle_number(v))
@@ -3718,7 +3801,7 @@ async def get_company_vehicles_set(db: AsyncSession) -> set:
     return company_set
 
 
-async def get_trip_details_from_db(db: AsyncSession, vehicle_num: str) -> GPSTripInfo:
+async def get_trip_details_from_db(db: AsyncSession, vehicle_num: str, office_id: Optional[int] = None) -> GPSTripInfo:
     """Finds active or most recent LR consignment trip for this vehicle."""
     clean_v = clean_vehicle_number(vehicle_num)
     trip = GPSTripInfo()
@@ -3733,6 +3816,8 @@ async def get_trip_details_from_db(db: AsyncSession, vehicle_num: str) -> GPSTri
             .order_by(LR.id.desc())
             .limit(1)
         )
+        if office_id is not None:
+            stmt = stmt.where(LR.issuing_office_id == office_id)
         res = await db.execute(stmt)
         lr = res.scalar_one_or_none()
 
@@ -3875,9 +3960,9 @@ def format_wheelseye_vehicle(v: dict, company_set: set) -> Optional[GPSVehicleIt
     )
 
 
-async def get_gps_fleet(db: AsyncSession) -> GPSFleetResponse:
-    """Fetches full vehicle list for the tenant from WheelsEye and computes metrics."""
-    setting = await get_company_setting(db)
+async def get_gps_fleet(db: AsyncSession, office_id: Optional[int] = None) -> GPSFleetResponse:
+    """Fetches full vehicle list for the active office/tenant from WheelsEye and computes metrics."""
+    setting = await get_company_setting(db, office_id=office_id)
     token = setting.wheelseye_api_token if setting else None
     base_url = (setting.wheelseye_base_url if setting and setting.wheelseye_base_url else "https://api.wheelseye.com")
 
@@ -3892,7 +3977,7 @@ async def get_gps_fleet(db: AsyncSession) -> GPSFleetResponse:
             timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         )
 
-    company_set = await get_company_vehicles_set(db)
+    company_set = await get_company_vehicles_set(db, office_id=office_id)
     raw_list = await fetch_all_wheelseye_vehicles(base_url, token)
 
     vehicles_dict: Dict[str, GPSVehicleItem] = {}
@@ -3929,7 +4014,7 @@ async def get_gps_fleet(db: AsyncSession) -> GPSFleetResponse:
     )
 
 
-async def track_gps_single_vehicle(db: AsyncSession, vehicle_number: str) -> GPSTrackResponse:
+async def track_gps_single_vehicle(db: AsyncSession, vehicle_number: str, office_id: Optional[int] = None) -> GPSTrackResponse:
     """Tracks a single vehicle by vehicle registration number."""
     clean_v = clean_vehicle_number(vehicle_number)
     if not clean_v:
@@ -3939,11 +4024,11 @@ async def track_gps_single_vehicle(db: AsyncSession, vehicle_number: str) -> GPS
             timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         )
 
-    setting = await get_company_setting(db)
+    setting = await get_company_setting(db, office_id=office_id)
     token = setting.wheelseye_api_token if setting else None
     base_url = (setting.wheelseye_base_url if setting and setting.wheelseye_base_url else "https://api.wheelseye.com")
 
-    trip_info = await get_trip_details_from_db(db, vehicle_number)
+    trip_info = await get_trip_details_from_db(db, vehicle_number, office_id=office_id)
 
     if not token or not setting or not setting.is_wheelseye_active:
         return GPSTrackResponse(
@@ -3953,7 +4038,7 @@ async def track_gps_single_vehicle(db: AsyncSession, vehicle_number: str) -> GPS
             trip=trip_info,
         )
 
-    company_set = await get_company_vehicles_set(db)
+    company_set = await get_company_vehicles_set(db, office_id=office_id)
     raw_list = await fetch_all_wheelseye_vehicles(base_url, token)
 
     found_item: Optional[GPSVehicleItem] = None
@@ -3987,9 +4072,9 @@ async def track_gps_single_vehicle(db: AsyncSession, vehicle_number: str) -> GPS
     )
 
 
-async def get_gps_history(db: AsyncSession, vehicle_number: str, date_filter: str = "today") -> GPSHistoryResponse:
+async def get_gps_history(db: AsyncSession, vehicle_number: str, date_filter: str = "today", office_id: Optional[int] = None) -> GPSHistoryResponse:
     """Retrieves movement vs stoppage timeline and coordinates trail for vehicle."""
-    track_res = await track_gps_single_vehicle(db, vehicle_number)
+    track_res = await track_gps_single_vehicle(db, vehicle_number, office_id=office_id)
     truck = track_res.truck_data
 
     timeline: List[GPSTimelineItem] = []
@@ -4103,6 +4188,7 @@ async def search_consignment_360_suggestions(
     db: AsyncSession,
     query: str = '',
     limit: int = 8,
+    office_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Quick autocomplete / live suggestions for Consignment 360 search."""
     cleaned = (query or '').strip()
@@ -4120,6 +4206,8 @@ async def search_consignment_360_suggestions(
             .order_by(desc(LR.created_at))
             .limit(4)
         )
+        if office_id is not None:
+            recent_lrs_stmt = recent_lrs_stmt.where(LR.issuing_office_id == office_id)
         lrs_res = await db.execute(recent_lrs_stmt)
         for lr in lrs_res.scalars().all():
             origin = _fmt_city(lr.origin_location)
@@ -4146,6 +4234,8 @@ async def search_consignment_360_suggestions(
             .order_by(desc(Job.created_at))
             .limit(4)
         )
+        if office_id is not None:
+            recent_jobs_stmt = recent_jobs_stmt.where(Job.issuing_office_id == office_id)
         jobs_res = await db.execute(recent_jobs_stmt)
         for j in jobs_res.scalars().all():
             origin = _fmt_city(j.origin_location)
@@ -4185,6 +4275,8 @@ async def search_consignment_360_suggestions(
         .order_by(case((LR.lr_number.ilike(cleaned), 0), else_=1), desc(LR.created_at))
         .limit(limit)
     )
+    if office_id is not None:
+        lr_stmt = lr_stmt.where(LR.issuing_office_id == office_id)
     lr_res = await db.execute(lr_stmt)
     for lr in lr_res.scalars().all():
         origin = _fmt_city(lr.origin_location)
@@ -4219,6 +4311,8 @@ async def search_consignment_360_suggestions(
         .order_by(case((Job.job_number.ilike(cleaned), 0), else_=1), desc(Job.created_at))
         .limit(limit)
     )
+    if office_id is not None:
+        job_stmt = job_stmt.where(Job.issuing_office_id == office_id)
     job_res = await db.execute(job_stmt)
     for j in job_res.scalars().all():
         origin = _fmt_city(j.origin_location)
@@ -4252,6 +4346,8 @@ async def search_consignment_360_suggestions(
         .order_by(case((HireChallan.challan_number.ilike(cleaned), 0), else_=1), desc(HireChallan.created_at))
         .limit(limit)
     )
+    if office_id is not None:
+        hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
     hc_res = await db.execute(hc_stmt)
     for hc in hc_res.scalars().all():
         results.append({
@@ -4271,6 +4367,7 @@ async def search_consignment_360_suggestions(
 async def get_consignment_360(
     db: AsyncSession,
     query: str,
+    office_id: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Fetches complete 360-degree traceability for an LR, Job, or Hire Challan."""
     q = (query or '').strip()
@@ -4314,7 +4411,7 @@ async def get_consignment_360(
                 selectinload(LR.hire_challan).selectinload(HireChallan.issuing_office),
                 selectinload(LR.pod_record),
             )
-            .where(or_(*lr_conds))
+            .where(or_(*lr_conds), *([LR.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(
                 case((LR.lr_number.ilike(q), 0), else_=1),
                 case((LR.lr_number.ilike(f'%{q}%'), 0), else_=1),
@@ -4343,7 +4440,7 @@ async def get_consignment_360(
                 selectinload(Job.issuing_office),
                 selectinload(Job.lrs),
             )
-            .where(or_(*j_conds))
+            .where(or_(*j_conds), *([Job.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(case((Job.job_number.ilike(q), 0), else_=1), desc(Job.created_at))
             .limit(1)
         )
@@ -4366,7 +4463,7 @@ async def get_consignment_360(
                 selectinload(HireChallan.issuing_office),
                 selectinload(HireChallan.lr),
             )
-            .where(or_(*hc_conds))
+            .where(or_(*hc_conds), *([HireChallan.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(case((HireChallan.challan_number.ilike(q), 0), else_=1), desc(HireChallan.created_at))
             .limit(1)
         )
@@ -4400,7 +4497,7 @@ async def get_consignment_360(
                 selectinload(LR.hire_challan).selectinload(HireChallan.issuing_office),
                 selectinload(LR.pod_record),
             )
-            .where(or_(*lr_conds))
+            .where(or_(*lr_conds), *([LR.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(
                 case((LR.lr_number.ilike(q), 0), else_=1),
                 case((LR.lr_number.ilike(f'%{q}%'), 0), else_=1),
@@ -4426,7 +4523,7 @@ async def get_consignment_360(
                 selectinload(Job.issuing_office),
                 selectinload(Job.lrs),
             )
-            .where(or_(*j_conds))
+            .where(or_(*j_conds), *([Job.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(desc(Job.created_at))
             .limit(1)
         )
@@ -4445,7 +4542,7 @@ async def get_consignment_360(
                 selectinload(HireChallan.issuing_office),
                 selectinload(HireChallan.lr),
             )
-            .where(or_(*hc_conds))
+            .where(or_(*hc_conds), *([HireChallan.issuing_office_id == office_id] if office_id is not None else []))
             .order_by(desc(HireChallan.created_at))
             .limit(1)
         )

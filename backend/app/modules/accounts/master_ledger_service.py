@@ -53,18 +53,21 @@ async def ensure_fastag_ledger_schema(session: AsyncSession) -> None:
         await session.execute(text(ddl))
 
 
-async def ensure_fastag_ledger_hierarchy(session: AsyncSession) -> Tuple[int, Optional[int]]:
+async def ensure_fastag_ledger_hierarchy(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> Tuple[int, Optional[int]]:
     """
     Resolve (or create if missing) the Indian accounting hierarchy for Vehicle FASTag Ledgers
     from the Misc masters: Assets (ASSET) -> Current Assets (CA) -> Vehicle FASTag Wallets (CA_FASTAG_WALLET).
     """
-    pg = (
-        await session.execute(
-            select(PrimaryGroup).where(or_(PrimaryGroup.code == "ASSET", PrimaryGroup.name.ilike("Assets")))
-        )
-    ).scalars().first()
+    pg_stmt = select(PrimaryGroup).where(or_(PrimaryGroup.code == "ASSET", PrimaryGroup.name.ilike("Assets")))
+    if office_id is not None:
+        pg_stmt = pg_stmt.where(PrimaryGroup.issuing_office_id == office_id)
+    pg = (await session.execute(pg_stmt)).scalars().first()
     if not pg:
         pg = PrimaryGroup(
+            issuing_office_id=office_id,
             code="ASSET",
             name="Assets",
             nature="DEBIT",
@@ -73,15 +76,15 @@ async def ensure_fastag_ledger_hierarchy(session: AsyncSession) -> Tuple[int, Op
         session.add(pg)
         await session.flush()
 
-    grp = (
-        await session.execute(
-            select(GroupInPrimary).where(
-                or_(GroupInPrimary.code == "CA", GroupInPrimary.name.ilike("%Current Asset%"))
-            )
-        )
-    ).scalars().first()
+    grp_stmt = select(GroupInPrimary).where(
+        or_(GroupInPrimary.code == "CA", GroupInPrimary.name.ilike("%Current Asset%"))
+    )
+    if office_id is not None:
+        grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == office_id)
+    grp = (await session.execute(grp_stmt)).scalars().first()
     if not grp:
         grp = GroupInPrimary(
+            issuing_office_id=office_id,
             primary_group_id=pg.id,
             code="CA",
             name="Current Assets",
@@ -90,16 +93,16 @@ async def ensure_fastag_ledger_hierarchy(session: AsyncSession) -> Tuple[int, Op
         session.add(grp)
         await session.flush()
 
-    subgrp = (
-        await session.execute(
-            select(SubgroupInGroup).where(
-                SubgroupInGroup.group_id == grp.id,
-                or_(SubgroupInGroup.code == "CA_FASTAG_WALLET", SubgroupInGroup.name.ilike("%FASTag%")),
-            )
-        )
-    ).scalars().first()
+    subgrp_stmt = select(SubgroupInGroup).where(
+        SubgroupInGroup.group_id == grp.id,
+        or_(SubgroupInGroup.code == "CA_FASTAG_WALLET", SubgroupInGroup.name.ilike("%FASTag%")),
+    )
+    if office_id is not None:
+        subgrp_stmt = subgrp_stmt.where(SubgroupInGroup.issuing_office_id == office_id)
+    subgrp = (await session.execute(subgrp_stmt)).scalars().first()
     if not subgrp:
         subgrp = SubgroupInGroup(
+            issuing_office_id=office_id,
             group_id=grp.id,
             code="CA_FASTAG_WALLET",
             name="Vehicle FASTag Wallets",
@@ -116,15 +119,20 @@ async def get_or_create_party_account(
     party_id: int,
     party_name: str,
     party_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> Account:
     """
-    Ensure every Billing Client, Vendor, and Driver has a dedicated Account
-    properly bound to Primary Group, Group in Primary, and Subgroup in Group
-    per Indian Accounting Standards and Tally Prime.
+    Ensure every Billing Client, Vendor, Driver, Vehicle, and Employee has a dedicated Account
+    properly bound to its issuing office and Primary Group / Group / Subgroup.
     """
     account: Optional[Account] = None
+    eff_office_id = office_id
 
     if party_type == "BILLING_CLIENT":
+        if eff_office_id is None:
+            bc_obj = await session.get(BillingClient, party_id)
+            if bc_obj:
+                eff_office_id = bc_obj.issuing_office_id
         stmt = select(Account).where(
             or_(
                 Account.billing_client_id == party_id,
@@ -132,14 +140,20 @@ async def get_or_create_party_account(
                 Account.name == party_name,
             )
         )
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
         res = await session.execute(stmt)
-        account = res.scalar_one_or_none()
+        account = res.scalars().first()
 
         # Find Sundry Debtors group
         grp_stmt = select(GroupInPrimary).where(
             or_(GroupInPrimary.code == "DEBTORS", GroupInPrimary.name.ilike("%Debtor%"))
         )
+        if eff_office_id is not None:
+            grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
         grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "DEBTORS"))).scalars().first()
         group_id = grp.id if grp else 1
 
         # Find Corporate Debtors subgroup under DEBTORS
@@ -154,6 +168,7 @@ async def get_or_create_party_account(
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=party_name,
                 code=party_code or f"BC_{party_id:04d}",
                 group_id=group_id,
@@ -167,6 +182,9 @@ async def get_or_create_party_account(
             await session.flush()
         else:
             updated = False
+            if eff_office_id is not None and account.issuing_office_id != eff_office_id:
+                account.issuing_office_id = eff_office_id
+                updated = True
             if not account.billing_client_id:
                 account.billing_client_id = party_id
                 updated = True
@@ -180,6 +198,10 @@ async def get_or_create_party_account(
                 await session.flush()
 
     elif party_type == "VENDOR":
+        if eff_office_id is None:
+            vend_obj = await session.get(Vendor, party_id)
+            if vend_obj:
+                eff_office_id = vend_obj.issuing_office_id
         stmt = select(Account).where(
             or_(
                 Account.vendor_id == party_id,
@@ -187,14 +209,20 @@ async def get_or_create_party_account(
                 Account.name == party_name,
             )
         )
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
         res = await session.execute(stmt)
-        account = res.scalar_one_or_none()
+        account = res.scalars().first()
 
         # Find Sundry Creditors group
         grp_stmt = select(GroupInPrimary).where(
             or_(GroupInPrimary.code == "CREDITORS", GroupInPrimary.name.ilike("%Creditor%"))
         )
+        if eff_office_id is not None:
+            grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
         grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "CREDITORS"))).scalars().first()
         group_id = grp.id if grp else 1
 
         # Find Market Vehicle / General Creditors subgroup
@@ -268,6 +296,7 @@ async def get_or_create_party_account(
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=f"Driver - {party_name}",
                 code=party_code or f"DRV_{party_id:04d}",
                 group_id=group_id,
@@ -297,6 +326,10 @@ async def get_or_create_party_account(
                 await session.flush()
 
     elif party_type == "COMPANY_VEHICLE":
+        if eff_office_id is None:
+            v_obj = await session.get(CompanyVehicle, party_id)
+            if v_obj:
+                eff_office_id = v_obj.issuing_office_id
         clean_v_name = party_name if party_name.startswith("Vehicle - ") else f"Vehicle - {party_name}"
         raw_reg = party_name.replace("Vehicle - ", "").strip()
         code_val = party_code or f"VEH_{party_id:04d}"
@@ -310,14 +343,20 @@ async def get_or_create_party_account(
                 Account.name == raw_reg,
             )
         )
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
         res = await session.execute(stmt)
-        account = res.scalar_one_or_none()
+        account = res.scalars().first()
 
         # Fixed Assets group (FA) under ASSET (Assets - Nature: DEBIT)
         grp_stmt = select(GroupInPrimary).where(
             or_(GroupInPrimary.code == "FA", GroupInPrimary.name.ilike("%Fixed Asset%"))
         )
+        if eff_office_id is not None:
+            grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
         grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "FA"))).scalars().first()
         group_id = grp.id if grp else 1
 
         # Subgroup under FA (Company Owned Fleet Vehicles / Heavy Commercial Vehicles)
@@ -337,6 +376,7 @@ async def get_or_create_party_account(
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=clean_v_name,
                 code=code_val,
                 group_id=group_id,
@@ -372,6 +412,10 @@ async def get_or_create_party_account(
             await session.flush()
 
     elif party_type in ("STAFF_IMPREST", "EMPLOYEE_IMPREST", "EMPLOYEE"):
+        if eff_office_id is None:
+            emp_obj = await session.get(EmployeeMaster, party_id)
+            if emp_obj:
+                eff_office_id = emp_obj.issuing_office_id
         clean_name = party_name if party_name.startswith("Imprest - ") else f"Imprest - {party_name}"
         raw_name = party_name.replace("Imprest - ", "").strip()
         code_val = party_code or f"EMP_IMP_{party_id:04d}"
@@ -385,8 +429,10 @@ async def get_or_create_party_account(
                 Account.name == raw_name,
             )
         )
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
         res = await session.execute(stmt)
-        account = res.scalar_one_or_none()
+        account = res.scalars().first()
 
         # Find Group in Primary: Current Assets (CA) or Loans & Advances (LOANS_ADV_ASSET)
         grp_stmt = select(GroupInPrimary).where(
@@ -397,7 +443,11 @@ async def get_or_create_party_account(
                 GroupInPrimary.name.ilike("%Loans & Advances%"),
             )
         )
+        if eff_office_id is not None:
+            grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
         grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "CA"))).scalars().first()
         group_id = grp.id if grp else 1
 
         # Find or create Subgroup in Group: Staff Imprest & Operating Float (CA_STAFF_IMPREST)
@@ -408,9 +458,12 @@ async def get_or_create_party_account(
                 SubgroupInGroup.name.ilike("%Operating Float%"),
             )
         )
+        if eff_office_id is not None:
+            subgrp_stmt = subgrp_stmt.where(SubgroupInGroup.issuing_office_id == eff_office_id)
         subgrp = (await session.execute(subgrp_stmt)).scalars().first()
         if not subgrp:
             subgrp = SubgroupInGroup(
+                issuing_office_id=eff_office_id,
                 name="Staff Imprest & Operating Float",
                 code="CA_STAFF_IMPREST",
                 group_id=group_id,
@@ -421,6 +474,7 @@ async def get_or_create_party_account(
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=clean_name,
                 code=code_val,
                 group_id=group_id,
@@ -457,6 +511,10 @@ async def get_or_create_party_account(
 
     elif party_type == "VEHICLE_FASTAG":
         await ensure_fastag_ledger_schema(session)
+        if eff_office_id is None:
+            veh_obj = await session.get(CompanyVehicle, party_id)
+            if veh_obj:
+                eff_office_id = veh_obj.issuing_office_id
         raw_reg = party_name.replace("Fastag ", "").replace("FASTag ", "").strip()
         clean_ft_name = f"Fastag {raw_reg}"
         code_val = party_code or f"FTAG_{party_id:04d}"
@@ -473,11 +531,14 @@ async def get_or_create_party_account(
             Account.vendor_id.is_(None),
             Account.driver_id.is_(None),
         )
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
         account = (await session.execute(stmt)).scalars().first()
-        group_id, subgroup_id = await ensure_fastag_ledger_hierarchy(session)
+        group_id, subgroup_id = await ensure_fastag_ledger_hierarchy(session, office_id=eff_office_id)
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=clean_ft_name,
                 code=code_val,
                 group_id=group_id,
@@ -498,6 +559,9 @@ async def get_or_create_party_account(
             if account.fastag_vehicle_id != party_id:
                 account.fastag_vehicle_id = party_id
                 updated = True
+            if eff_office_id is not None and account.issuing_office_id is None:
+                account.issuing_office_id = eff_office_id
+                updated = True
             if account.ledger_type != VEHICLE_FASTAG_LEDGER_TYPE:
                 account.ledger_type = VEHICLE_FASTAG_LEDGER_TYPE
                 updated = True
@@ -510,6 +574,17 @@ async def get_or_create_party_account(
             if updated:
                 await session.flush()
 
+    if account and getattr(account, "id", None):
+        rel_res = await session.execute(
+            select(Account)
+            .options(
+                selectinload(Account.group).selectinload(GroupInPrimary.primary_group),
+                selectinload(Account.subgroup),
+            )
+            .where(Account.id == account.id)
+        )
+        account = rel_res.scalar_one_or_none() or account
+
     return account
 
 
@@ -520,7 +595,7 @@ async def get_or_create_party_account(
 async def get_master_ledger_summary(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> schemas.MasterLedgerOverviewResponse:
     """
     Overview metrics for the 3 categories:
@@ -701,8 +776,8 @@ async def list_duties_and_taxes_ledgers(
     Calculates live debits, credits, and current balances across all voucher postings.
     """
     from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-    # Ensure standard accounts and hierarchy exist
-    await seed_indian_accounting_chart_of_accounts(session)
+    # Ensure standard accounts and hierarchy exist for this office
+    await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
 
     stmt = (
         select(Account)
@@ -722,6 +797,8 @@ async def list_duties_and_taxes_ledgers(
         )
         .order_by(Account.code.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     accounts = (await session.execute(stmt)).scalars().all()
 
     items: List[schemas.DutiesAndTaxesLedgerListItem] = []
@@ -745,9 +822,7 @@ async def list_duties_and_taxes_ledgers(
             )
         )
         if office_id:
-            tx_query = tx_query.where(
-                or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None))
-            )
+            tx_query = tx_query.where(Voucher.issuing_office_id == office_id)
 
         tot_dr, tot_cr, tx_count, max_date = (await session.execute(tx_query)).one()
         tot_dr = Decimal(str(tot_dr or "0.00"))
@@ -856,6 +931,8 @@ async def get_generic_account_ledger_detail(
     acc = (await session.execute(stmt)).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account #{account_id} not found")
+    if office_id is not None and acc.issuing_office_id is not None and acc.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: account belongs to another issuing office.")
 
     grp = acc.group
     subgrp = acc.subgroup
@@ -882,7 +959,7 @@ async def get_generic_account_ledger_detail(
             )
         )
         if office_id:
-            prior_stmt = prior_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
+            prior_stmt = prior_stmt.where(Voucher.issuing_office_id == office_id)
         p_dr, p_cr = (await session.execute(prior_stmt)).one()
         eff_dr = init_dr + Decimal(str(p_dr or "0.00"))
         eff_cr = init_cr + Decimal(str(p_cr or "0.00"))
@@ -927,7 +1004,7 @@ async def get_generic_account_ledger_detail(
     if to_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date <= to_date)
     if office_id:
-        tx_stmt = tx_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
+        tx_stmt = tx_stmt.where(Voucher.issuing_office_id == office_id)
 
     tx_stmt = tx_stmt.order_by(LedgerEntry.entry_date.asc(), LedgerEntry.id.asc())
     entries = (await session.execute(tx_stmt)).scalars().all()
@@ -1084,7 +1161,7 @@ async def verify_and_heal_chart_of_accounts(session: AsyncSession) -> schemas.Hi
 async def list_billing_client_ledgers(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
     search: Optional[str] = None,
 ) -> List[schemas.BillingClientLedgerListItem]:
     """
@@ -1268,7 +1345,7 @@ async def get_billing_client_ledger_detail(
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> schemas.DetailedLedgerResponse:
     """
     Get complete chronological financial statement for a specific billing client.
@@ -1284,6 +1361,8 @@ async def get_billing_client_ledger_detail(
     client = res.scalar_one_or_none()
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Billing Client #{client_id} not found")
+    if office_id is not None and client.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Billing client belongs to another issuing office.")
 
     # Auto-link or fetch dedicated Account
     account = await get_or_create_party_account(
@@ -1481,22 +1560,22 @@ async def get_billing_client_ledger_detail(
 # 3. Vendor Ledger Listing & Detailed Statement
 # ------------------------------------------------------------------------------
 
-async def ensure_unified_creditor_vendors(session: AsyncSession) -> None:
+async def ensure_unified_creditor_vendors(session: AsyncSession, office_id: Optional[int] = None) -> None:
     """
     Ensures every trade creditor account under Sundry Creditors (CREDITORS)
     and every Vehicle Owner registered in transport operations has a matching
-    and synchronized Vendor master entry in general_vendors, with Account.vendor_id
-    and Voucher.vendor_id linked.
+    and synchronized Vendor master entry in general_vendors within the same issuing office.
     """
     # shortcut: creditor sync runs on query access rather than a background event stream, upgrade to CDC/event listener when write volume exceeds 500 tx/s
-    cred_grp_res = await session.execute(
-        select(GroupInPrimary.id).where(
-            or_(
-                GroupInPrimary.code == "CREDITORS",
-                GroupInPrimary.name.ilike("%Creditor%"),
-            )
+    grp_stmt = select(GroupInPrimary.id).where(
+        or_(
+            GroupInPrimary.code == "CREDITORS",
+            GroupInPrimary.name.ilike("%Creditor%"),
         )
     )
+    if office_id is not None:
+        grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == office_id)
+    cred_grp_res = await session.execute(grp_stmt)
     cred_grp_ids = list(cred_grp_res.scalars().all())
 
     acc_conditions = [Account.vehicle_owner_id.isnot(None)]
@@ -1508,29 +1587,38 @@ async def ensure_unified_creditor_vendors(session: AsyncSession) -> None:
         Account.code != "ACC_SUNDRY_CREDITORS",
         Account.is_active == True,
     )
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     accs = list((await session.execute(acc_stmt)).scalars().all())
 
     v_stmt = select(Vendor)
+    if office_id is not None:
+        v_stmt = v_stmt.where(Vendor.issuing_office_id == office_id)
     all_vendors = list((await session.execute(v_stmt)).scalars().all())
     vendor_by_id = {v.id: v for v in all_vendors}
+    vendor_by_key = {(v.issuing_office_id, v.name.strip().lower()): v for v in all_vendors if v.name}
     vendor_by_name = {v.name.strip().lower(): v for v in all_vendors if v.name}
-    vendor_by_pan = {v.pan.strip().upper(): v for v in all_vendors if v.pan}
+    vendor_by_pan = {(v.issuing_office_id, v.pan.strip().upper()): v for v in all_vendors if v.pan}
 
     vo_stmt = select(VehicleOwner).where(VehicleOwner.is_active == True)
+    if office_id is not None:
+        vo_stmt = vo_stmt.where(VehicleOwner.issuing_office_id == office_id)
     all_owners = list((await session.execute(vo_stmt)).scalars().all())
     owner_by_id = {vo.id: vo for vo in all_owners}
-    owner_by_name = {vo.name.strip().lower(): vo for vo in all_owners if vo.name}
+    owner_by_key = {(vo.issuing_office_id, vo.name.strip().lower()): vo for vo in all_owners if vo.name}
 
     modified = False
 
-    # 1. Sync accounts to vendors
+    # 1. Sync accounts to vendors within same office
     for acc in accs:
+        acc_oid = acc.issuing_office_id if acc.issuing_office_id is not None else office_id
         v = vendor_by_id.get(acc.vendor_id) if acc.vendor_id else None
         if not v and acc.name:
-            v = vendor_by_name.get(acc.name.strip().lower())
+            v = vendor_by_key.get((acc_oid, acc.name.strip().lower()))
         if not v and acc.name:
-            vo = owner_by_id.get(acc.vehicle_owner_id) if acc.vehicle_owner_id else owner_by_name.get(acc.name.strip().lower())
+            vo = owner_by_id.get(acc.vehicle_owner_id) if acc.vehicle_owner_id else owner_by_key.get((acc_oid, acc.name.strip().lower()))
             v = Vendor(
+                issuing_office_id=acc_oid,
                 name=acc.name,
                 pan=(vo.pan if vo else None),
                 phone=(vo.phone if vo else None),
@@ -1544,26 +1632,28 @@ async def ensure_unified_creditor_vendors(session: AsyncSession) -> None:
             session.add(v)
             await session.flush()
             vendor_by_id[v.id] = v
-            vendor_by_name[v.name.strip().lower()] = v
+            vendor_by_key[(v.issuing_office_id, v.name.strip().lower())] = v
             if v.pan:
-                vendor_by_pan[v.pan.strip().upper()] = v
+                vendor_by_pan[(v.issuing_office_id, v.pan.strip().upper())] = v
             modified = True
 
         if v:
             if acc.vendor_id != v.id:
                 acc.vendor_id = v.id
                 modified = True
-            if not acc.vehicle_owner_id and acc.name and acc.name.strip().lower() in owner_by_name:
-                acc.vehicle_owner_id = owner_by_name[acc.name.strip().lower()].id
+            if not acc.vehicle_owner_id and acc.name and (acc_oid, acc.name.strip().lower()) in owner_by_key:
+                acc.vehicle_owner_id = owner_by_key[(acc_oid, acc.name.strip().lower())].id
                 modified = True
 
-    # 2. Sync vehicle owners to vendors and creditor accounts
+    # 2. Sync vehicle owners to vendors and creditor accounts within same office
     for vo in all_owners:
-        v = vendor_by_name.get(vo.name.strip().lower())
+        vo_oid = vo.issuing_office_id if vo.issuing_office_id is not None else office_id
+        v = vendor_by_key.get((vo_oid, vo.name.strip().lower()))
         if not v and vo.pan:
-            v = vendor_by_pan.get(vo.pan.strip().upper())
+            v = vendor_by_pan.get((vo_oid, vo.pan.strip().upper()))
         if not v:
             v = Vendor(
+                issuing_office_id=vo_oid,
                 name=vo.name,
                 pan=vo.pan,
                 phone=vo.phone,
@@ -1577,28 +1667,31 @@ async def ensure_unified_creditor_vendors(session: AsyncSession) -> None:
             session.add(v)
             await session.flush()
             vendor_by_id[v.id] = v
-            vendor_by_name[v.name.strip().lower()] = v
+            vendor_by_key[(v.issuing_office_id, v.name.strip().lower())] = v
             if v.pan:
-                vendor_by_pan[v.pan.strip().upper()] = v
+                vendor_by_pan[(v.issuing_office_id, v.pan.strip().upper())] = v
             modified = True
 
-        v_acc = await get_or_create_party_account(session, "VENDOR", v.id, v.name, v.pan)
+        v_acc = await get_or_create_party_account(session, "VENDOR", v.id, v.name, v.pan, office_id=vo_oid)
         if not v_acc.vehicle_owner_id or v_acc.vehicle_owner_id != vo.id:
             v_acc.vehicle_owner_id = vo.id
             modified = True
 
-    # 3. Link vouchers missing vendor_id
-    if vendor_by_name or vendor_by_id:
+    # 3. Link vouchers missing vendor_id (strictly same office)
+    if vendor_by_key or vendor_by_id:
         acc_ids = [a.id for a in accs]
         v_upd_stmt = select(Voucher).where(
             Voucher.vendor_id.is_(None),
             Voucher.is_void == False,
         )
+        if office_id is not None:
+            v_upd_stmt = v_upd_stmt.where(Voucher.issuing_office_id == office_id)
         unlinked_vouchers = list((await session.execute(v_upd_stmt)).scalars().all())
         for uv in unlinked_vouchers:
             matched_v = None
-            if uv.party_name and uv.party_name.strip().lower() in vendor_by_name:
-                matched_v = vendor_by_name[uv.party_name.strip().lower()]
+            uv_oid = uv.issuing_office_id if uv.issuing_office_id is not None else office_id
+            if uv.party_name and (uv_oid, uv.party_name.strip().lower()) in vendor_by_key:
+                matched_v = vendor_by_key[(uv_oid, uv.party_name.strip().lower())]
             elif uv.account_id in acc_ids:
                 for a in accs:
                     if a.id == uv.account_id and a.vendor_id:
@@ -1615,7 +1708,7 @@ async def ensure_unified_creditor_vendors(session: AsyncSession) -> None:
 async def list_vendor_ledgers(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
     search: Optional[str] = None,
 ) -> List[schemas.VendorLedgerListItem]:
     """
@@ -1833,7 +1926,7 @@ async def get_vendor_ledger_detail(
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> schemas.DetailedLedgerResponse:
     """
     Get complete chronological financial statement for a specific vendor.
@@ -1849,6 +1942,8 @@ async def get_vendor_ledger_detail(
     vendor = res.scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Vendor #{vendor_id} not found")
+    if office_id is not None and vendor.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Vendor belongs to another issuing office.")
 
     # Auto-link or fetch dedicated Account
     account = await get_or_create_party_account(
@@ -2080,7 +2175,7 @@ async def get_vendor_ledger_detail(
 async def list_driver_ledgers(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
     search: Optional[str] = None,
 ) -> List[schemas.DriverLedgerListItem]:
     """
@@ -2093,6 +2188,8 @@ async def list_driver_ledgers(
         .where(or_(Driver.is_active == True, Driver.is_active.is_(None)))
         .order_by(Driver.name.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Driver.issuing_office_id == office_id)
 
     if search:
         clean_s = re.sub(r"^(?:driver|chalak|sarathi)\s+", "", search.strip(), flags=re.I).strip()
@@ -2127,6 +2224,8 @@ async def list_driver_ledgers(
         TripAdvance.advance_date,
         TripAdvance.trip_expense_id,
     ).where(TripAdvance.is_void == False)
+    if office_id is not None:
+        adv_stmt = adv_stmt.where(TripAdvance.issuing_office_id == office_id)
     adv_res = await session.execute(adv_stmt)
     adv_rows = adv_res.all()
     adv_by_id = defaultdict(list)
@@ -2155,6 +2254,8 @@ async def list_driver_ledgers(
         TripExpense.is_settlement,
         TripExpense.expense_date,
     ).where(TripExpense.is_void == False, TripExpense.status != "REJECTED")
+    if office_id is not None:
+        exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
     exp_res = await session.execute(exp_stmt)
     exp_rows = exp_res.all()
     exp_by_id = defaultdict(list)
@@ -2189,6 +2290,8 @@ async def list_driver_ledgers(
         Voucher.driver_id.is_not(None),
         Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
     )
+    if office_id is not None:
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
     v_res = await session.execute(v_stmt)
     v_rows = v_res.all()
     v_by_id = defaultdict(list)
@@ -2333,7 +2436,7 @@ async def get_driver_ledger_detail(
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> schemas.DetailedLedgerResponse:
     """
     Get complete chronological financial statement for a specific driver.
@@ -2345,6 +2448,8 @@ async def get_driver_ledger_detail(
     driver = res.scalar_one_or_none()
     if not driver:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Driver #{driver_id} not found")
+    if office_id is not None and driver.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver belongs to another issuing office.")
 
     account = await get_or_create_party_account(
         session, "DRIVER", driver.id, driver.name, f"DRV-{driver.id:04d}"
@@ -2362,6 +2467,8 @@ async def get_driver_ledger_detail(
             TripAdvance.driver_name.ilike(driver.name),
         )
     )
+    if office_id is not None:
+        adv_stmt = adv_stmt.where(TripAdvance.issuing_office_id == office_id)
     adv_res = await session.execute(adv_stmt)
     advances = list(adv_res.scalars().all())
 
@@ -2374,6 +2481,8 @@ async def get_driver_ledger_detail(
             TripExpense.driver_name.ilike(driver.name),
         )
     )
+    if office_id is not None:
+        exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
     exp_res = await session.execute(exp_stmt)
     expenses = list(exp_res.scalars().all())
 
@@ -2386,6 +2495,8 @@ async def get_driver_ledger_detail(
             Voucher.party_name.ilike(driver.name),
         )
     )
+    if office_id is not None:
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
     v_res = await session.execute(v_stmt)
     vouchers = list(v_res.scalars().all())
 
@@ -2596,7 +2707,7 @@ async def get_driver_ledger_detail(
 async def list_staff_imprest_ledgers(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
     search: Optional[str] = None,
 ) -> List[schemas.StaffImprestLedgerListItem]:
     """
@@ -2609,6 +2720,8 @@ async def list_staff_imprest_ledgers(
         .where(EmployeeMaster.is_active == True)
         .order_by(EmployeeMaster.name.asc())
     )
+    if office_id is not None:
+        emp_stmt = emp_stmt.where(EmployeeMaster.issuing_office_id == office_id)
     if search:
         s_term = f"%{search.strip()}%"
         emp_stmt = emp_stmt.where(
@@ -2746,7 +2859,7 @@ async def get_staff_imprest_ledger_detail(
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> schemas.DetailedLedgerResponse:
     """
     Get complete chronological financial statement for a specific employee imprest account.
@@ -2754,6 +2867,8 @@ async def get_staff_imprest_ledger_detail(
     emp = await session.get(EmployeeMaster, employee_id)
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Employee #{employee_id} not found")
+    if office_id is not None and emp.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Employee belongs to another issuing office.")
 
     account = await get_or_create_party_account(
         session, "STAFF_IMPREST", emp.id, emp.name, f"EMP_IMP_{emp.id:04d}"
@@ -3285,6 +3400,8 @@ async def list_company_vehicle_ledgers(
         )
         .order_by(CompanyVehicle.vehicle_number.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(CompanyVehicle.issuing_office_id == office_id)
 
     if is_active is not None:
         stmt = stmt.where(CompanyVehicle.is_active == is_active)
@@ -3327,6 +3444,7 @@ async def list_company_vehicle_ledgers(
                 party_id=v.id,
                 party_name=v.vehicle_number,
                 party_code=f"VEH_{v.id:04d}",
+                office_id=getattr(v, "issuing_office_id", None) or office_id,
             )
             acc_map[v.id] = acc
 
@@ -3467,6 +3585,7 @@ async def get_company_vehicle_ledger_detail(
     to_date: Optional[date] = None,
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> schemas.DetailedLedgerResponse:
     """
     Detailed ledger statement for a Company Vehicle:
@@ -3478,6 +3597,8 @@ async def get_company_vehicle_ledger_detail(
     v = await session.get(CompanyVehicle, vehicle_id)
     if not v:
         raise HTTPException(status_code=404, detail="Company vehicle not found.")
+    if office_id is not None and v.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Company vehicle belongs to another issuing office.")
 
     acc = await get_or_create_party_account(
         session,
@@ -3485,6 +3606,7 @@ async def get_company_vehicle_ledger_detail(
         party_id=v.id,
         party_name=v.vehicle_number,
         party_code=f"VEH_{v.id:04d}",
+        office_id=getattr(v, "issuing_office_id", None) or office_id,
     )
 
     acc_stmt = (
@@ -3736,23 +3858,22 @@ def _serialize_fastag_ledger_item(
     )
 
 
-async def _ensure_all_company_vehicle_fastag_ledgers(session: AsyncSession) -> None:
+async def _ensure_all_company_vehicle_fastag_ledgers(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> None:
     """Ensure every existing CompanyVehicle has its default 'Fastag {vehicle_number}' ledger."""
-    vehicles = (
-        await session.execute(select(CompanyVehicle).order_by(CompanyVehicle.id.asc()))
-    ).scalars().all()
+    v_stmt = select(CompanyVehicle).order_by(CompanyVehicle.id.asc())
+    if office_id is not None:
+        v_stmt = v_stmt.where(CompanyVehicle.issuing_office_id == office_id)
+    vehicles = (await session.execute(v_stmt)).scalars().all()
     if not vehicles:
         return
 
-    existing_ids = set(
-        (
-            await session.execute(
-                select(Account.fastag_vehicle_id).where(Account.fastag_vehicle_id.is_not(None))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    existing_stmt = select(Account.fastag_vehicle_id).where(Account.fastag_vehicle_id.is_not(None))
+    if office_id is not None:
+        existing_stmt = existing_stmt.where(Account.issuing_office_id == office_id)
+    existing_ids = set((await session.execute(existing_stmt)).scalars().all())
     created_any = False
     for veh in vehicles:
         if veh.id not in existing_ids:
@@ -3762,6 +3883,7 @@ async def _ensure_all_company_vehicle_fastag_ledgers(session: AsyncSession) -> N
                 party_id=veh.id,
                 party_name=veh.vehicle_number,
                 party_code=f"FTAG_{veh.id:04d}",
+                office_id=veh.issuing_office_id,
             )
             created_any = True
     if created_any:
@@ -3779,7 +3901,7 @@ async def list_vehicle_fastag_ledgers(
     and manually created FASTag ledgers), with live balances and 3-tier Misc hierarchy.
     """
     await ensure_fastag_ledger_schema(session)
-    await _ensure_all_company_vehicle_fastag_ledgers(session)
+    await _ensure_all_company_vehicle_fastag_ledgers(session, office_id=office_id)
 
     stmt = (
         select(Account)
@@ -3797,6 +3919,8 @@ async def list_vehicle_fastag_ledgers(
         )
         .order_by(Account.name.asc(), Account.id.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     if is_active is not None:
         stmt = stmt.where(Account.is_active == is_active)
 
@@ -3829,10 +3953,8 @@ async def list_vehicle_fastag_ledgers(
             )
             .group_by(LedgerEntry.account_id)
         )
-        if office_id:
-            le_q = le_q.where(
-                or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None))
-            )
+        if office_id is not None:
+            le_q = le_q.where(Voucher.issuing_office_id == office_id)
         for row in (await session.execute(le_q)).all():
             le_batch[row[0]] = (
                 Decimal(str(row[1] or "0.00")),
@@ -3851,6 +3973,7 @@ async def list_vehicle_fastag_ledgers(
 async def create_manual_fastag_ledger(
     session: AsyncSession,
     data: schemas.VehicleFastagLedgerCreate,
+    office_id: Optional[int] = None,
 ) -> schemas.VehicleFastagLedgerListItem:
     """Create a manual Vehicle FASTag Ledger using Misc hierarchy and minimum default fields."""
     await ensure_fastag_ledger_schema(session)
@@ -3858,41 +3981,44 @@ async def create_manual_fastag_ledger(
     if not clean_name:
         raise HTTPException(status_code=400, detail="Ledger name is required.")
 
-    dup_name = (
-        await session.execute(select(Account).where(func.lower(Account.name) == clean_name.lower()))
-    ).scalar_one_or_none()
+    dup_name_stmt = select(Account).where(func.lower(Account.name) == clean_name.lower())
+    if office_id is not None:
+        dup_name_stmt = dup_name_stmt.where(Account.issuing_office_id == office_id)
+    dup_name = (await session.execute(dup_name_stmt)).scalar_one_or_none()
     if dup_name:
         raise HTTPException(status_code=400, detail=f"Ledger '{clean_name}' already exists.")
 
-    default_gid, default_sgid = await ensure_fastag_ledger_hierarchy(session)
+    default_gid, default_sgid = await ensure_fastag_ledger_hierarchy(session, office_id=office_id)
     group_id = data.group_id or default_gid
     subgroup_id = data.subgroup_id
 
     grp = await session.get(GroupInPrimary, group_id)
-    if not grp:
+    if not grp or (office_id is not None and grp.issuing_office_id not in (None, office_id)):
         raise HTTPException(status_code=400, detail="Selected Group in Primary does not exist in Misc masters.")
 
     if subgroup_id is not None:
         subgrp = await session.get(SubgroupInGroup, subgroup_id)
-        if not subgrp or subgrp.group_id != group_id:
+        if not subgrp or subgrp.group_id != group_id or (office_id is not None and subgrp.issuing_office_id not in (None, office_id)):
             raise HTTPException(status_code=400, detail="Selected Subgroup does not belong to the chosen Group in Primary.")
     elif group_id == default_gid:
         subgroup_id = default_sgid
     else:
-        first_sub = (
-            await session.execute(select(SubgroupInGroup.id).where(SubgroupInGroup.group_id == group_id).limit(1))
-        ).scalar_one_or_none()
+        sub_q = select(SubgroupInGroup.id).where(SubgroupInGroup.group_id == group_id)
+        if office_id is not None:
+            sub_q = sub_q.where(SubgroupInGroup.issuing_office_id == office_id)
+        first_sub = (await session.execute(sub_q.limit(1))).scalar_one_or_none()
         subgroup_id = first_sub
 
     if data.company_vehicle_id:
         veh = await session.get(CompanyVehicle, data.company_vehicle_id)
         if not veh:
             raise HTTPException(status_code=404, detail="Selected Company Vehicle not found.")
-        existing_veh_ft = (
-            await session.execute(
-                select(Account).where(Account.fastag_vehicle_id == data.company_vehicle_id)
-            )
-        ).scalar_one_or_none()
+        if office_id is not None and veh.issuing_office_id not in (None, office_id):
+            raise HTTPException(status_code=403, detail="Company Vehicle belongs to another issuing office.")
+        existing_veh_q = select(Account).where(Account.fastag_vehicle_id == data.company_vehicle_id)
+        if office_id is not None:
+            existing_veh_q = existing_veh_q.where(Account.issuing_office_id == office_id)
+        existing_veh_ft = (await session.execute(existing_veh_q)).scalar_one_or_none()
         if existing_veh_ft:
             raise HTTPException(
                 status_code=400,
@@ -3902,14 +4028,16 @@ async def create_manual_fastag_ledger(
     code_val = (data.code or "").strip().upper()
     if not code_val:
         base_slug = re.sub(r"[^A-Z0-9]+", "_", clean_name.upper()).strip("_")[:24] or "FASTAG"
-        cnt = (
-            await session.execute(
-                select(func.count(Account.id)).where(Account.ledger_type == VEHICLE_FASTAG_LEDGER_TYPE)
-            )
-        ).scalar() or 0
+        cnt_q = select(func.count(Account.id)).where(Account.ledger_type == VEHICLE_FASTAG_LEDGER_TYPE)
+        if office_id is not None:
+            cnt_q = cnt_q.where(Account.issuing_office_id == office_id)
+        cnt = (await session.execute(cnt_q)).scalar() or 0
         code_val = f"FTAG_{base_slug}_{cnt + 1:03d}"[:50]
 
-    dup_code = (await session.execute(select(Account).where(Account.code == code_val))).scalar_one_or_none()
+    dup_code_q = select(Account).where(Account.code == code_val)
+    if office_id is not None:
+        dup_code_q = dup_code_q.where(Account.issuing_office_id == office_id)
+    dup_code = (await session.execute(dup_code_q)).scalar_one_or_none()
     if dup_code:
         raise HTTPException(status_code=400, detail=f"Ledger code '{code_val}' already exists.")
 
@@ -3918,6 +4046,7 @@ async def create_manual_fastag_ledger(
         raise HTTPException(status_code=400, detail="Opening balance type must be DR or CR.")
 
     acc = Account(
+        issuing_office_id=office_id,
         name=clean_name,
         code=code_val,
         group_id=group_id,
@@ -3949,6 +4078,7 @@ async def update_manual_fastag_ledger(
     session: AsyncSession,
     account_id: int,
     data: schemas.VehicleFastagLedgerUpdate,
+    office_id: Optional[int] = None,
 ) -> schemas.VehicleFastagLedgerListItem:
     """Update an existing Vehicle FASTag Ledger (name, code, misc hierarchy, opening balance, status)."""
     await ensure_fastag_ledger_schema(session)
@@ -3958,38 +4088,42 @@ async def update_manual_fastag_ledger(
         and not getattr(acc, "fastag_vehicle_id", None)
     ):
         raise HTTPException(status_code=404, detail="Vehicle FASTag ledger not found.")
+    if office_id is not None and acc.issuing_office_id is not None and acc.issuing_office_id != office_id:
+        raise HTTPException(status_code=403, detail="Vehicle FASTag ledger belongs to another issuing office.")
+
+    eff_office_id = acc.issuing_office_id or office_id
 
     if data.name is not None:
         clean_name = data.name.strip()
         if not clean_name:
             raise HTTPException(status_code=400, detail="Ledger name cannot be empty.")
-        dup = (
-            await session.execute(
-                select(Account).where(func.lower(Account.name) == clean_name.lower(), Account.id != account_id)
-            )
-        ).scalar_one_or_none()
+        dup_q = select(Account).where(func.lower(Account.name) == clean_name.lower(), Account.id != account_id)
+        if eff_office_id is not None:
+            dup_q = dup_q.where(Account.issuing_office_id == eff_office_id)
+        dup = (await session.execute(dup_q)).scalar_one_or_none()
         if dup:
             raise HTTPException(status_code=400, detail=f"Ledger '{clean_name}' already exists.")
         acc.name = clean_name
 
     if data.code is not None and data.code.strip():
         clean_code = data.code.strip().upper()
-        dup_c = (
-            await session.execute(select(Account).where(Account.code == clean_code, Account.id != account_id))
-        ).scalar_one_or_none()
+        dup_cq = select(Account).where(Account.code == clean_code, Account.id != account_id)
+        if eff_office_id is not None:
+            dup_cq = dup_cq.where(Account.issuing_office_id == eff_office_id)
+        dup_c = (await session.execute(dup_cq)).scalar_one_or_none()
         if dup_c:
             raise HTTPException(status_code=400, detail=f"Ledger code '{clean_code}' already exists.")
         acc.code = clean_code
 
     if data.group_id is not None:
         grp = await session.get(GroupInPrimary, data.group_id)
-        if not grp:
+        if not grp or (eff_office_id is not None and grp.issuing_office_id not in (None, eff_office_id)):
             raise HTTPException(status_code=400, detail="Selected Group in Primary not found.")
         acc.group_id = data.group_id
 
     if data.subgroup_id is not None:
         subgrp = await session.get(SubgroupInGroup, data.subgroup_id)
-        if not subgrp or subgrp.group_id != acc.group_id:
+        if not subgrp or subgrp.group_id != acc.group_id or (eff_office_id is not None and subgrp.issuing_office_id not in (None, eff_office_id)):
             raise HTTPException(status_code=400, detail="Selected Subgroup does not belong to the chosen Group in Primary.")
         acc.subgroup_id = data.subgroup_id
 
@@ -4006,7 +4140,7 @@ async def update_manual_fastag_ledger(
         acc.is_active = data.is_active
 
     await session.commit()
-    items = await list_vehicle_fastag_ledgers(session)
+    items = await list_vehicle_fastag_ledgers(session, office_id=eff_office_id)
     for itm in items:
         if itm.id == account_id:
             return itm

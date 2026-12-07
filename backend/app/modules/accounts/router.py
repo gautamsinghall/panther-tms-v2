@@ -1,16 +1,25 @@
 from datetime import date
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, status, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import (
-    require_permission, get_current_user, get_current_office, check_entitlement_limit
+    require_permission,
+    get_current_user,
+    get_current_office,
+    check_entitlement_limit,
+    is_admin_user,
+    get_effective_role,
+    _matches_permission,
+    resolve_office_scope,
+    resolve_write_office_id,
+    ensure_record_office_access,
 )
 from app.core.errors import ForbiddenException
 from app.control.models import Tenant
-from app.tenant_db.models import User, Branch, BankStatementImport, BankStatementLine
+from app.tenant_db.models import User, Branch, BankStatementImport, BankStatementLine, CompanyBankAccount, CompanyVehicle, Voucher
 from app.modules.accounts import schemas, service, master_ledger_service, bank_statement_service
 from app.services.activity_logger import log_activity
 
@@ -41,31 +50,29 @@ VOUCHER_TYPE_TO_FEATURE = {
 
 
 def require_accounts_permission(permission: str = "view", feature: Optional[str] = None):
-    async def _check(current_user: User = Depends(get_current_user)):
-        if current_user.role == "COMPANY_ADMIN":
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        current_office: Optional[Branch] = Depends(get_current_office),
+    ):
+        if is_admin_user(current_user):
             return current_user
-        if not current_user.custom_role or not current_user.custom_role.permissions:
+        effective_role = get_effective_role(current_user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
             raise ForbiddenException(f"Access denied to accounts.{feature or '*'}.{permission}")
         if feature:
             has_perm = any(
-                p.module == "accounts" and p.feature == feature and (
-                    p.permission == permission
-                    or p.permission == "all"
-                    or (permission == "edit" and p.permission in ("create", "edit", "all"))
-                ) and p.is_allowed
-                for p in current_user.custom_role.permissions
+                _matches_permission("accounts", feature, permission, p.module, p.feature, p.permission, p.is_allowed)
+                for p in effective_role.permissions
             )
             if not has_perm:
                 raise ForbiddenException(f"Access denied. Missing permission: accounts.{feature}.{permission}")
             return current_user
         has_any = any(
-            p.module in ("accounts", "reports", "transport_reports") and (
-                p.permission == permission
-                or p.permission == "all"
-                or (permission == "edit" and p.permission in ("create", "edit", "all"))
-                or (permission == "view" and p.permission in ("create", "edit", "view", "all"))
-            ) and p.is_allowed
-            for p in current_user.custom_role.permissions
+            any(
+                _matches_permission(mod, "*", permission, p.module, p.feature, p.permission, p.is_allowed)
+                for mod in ("accounts", "reports", "transport_reports")
+            )
+            for p in effective_role.permissions
         )
         if not has_any:
             raise ForbiddenException(f"Access denied. Missing permission: accounts.*.{permission}")
@@ -173,33 +180,29 @@ async def list_vouchers(
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role != "COMPANY_ADMIN":
-        if not current_user.custom_role or not current_user.custom_role.permissions:
+    if not is_admin_user(current_user):
+        effective_role = get_effective_role(current_user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
             raise ForbiddenException("Access denied to accounts.vouchers.view")
         
         target_feat = VOUCHER_TYPE_TO_FEATURE.get(voucher_type.upper()) if voucher_type else None
         if target_feat:
             has_perm = any(
-                p.module == "accounts"
-                and p.feature == target_feat
-                and (p.permission in ("view", "all"))
-                and p.is_allowed
-                for p in current_user.custom_role.permissions
+                _matches_permission("accounts", target_feat, "view", p.module, p.feature, p.permission, p.is_allowed)
+                for p in effective_role.permissions
             )
             if not has_perm:
                 raise ForbiddenException(f"Access denied. Missing permission: accounts.{target_feat}.view")
         else:
             has_any = any(
-                p.module == "accounts"
-                and (p.permission in ("view", "all"))
-                and p.is_allowed
-                for p in current_user.custom_role.permissions
+                _matches_permission("accounts", "*", "view", p.module, p.feature, p.permission, p.is_allowed)
+                for p in effective_role.permissions
             )
             if not has_any:
                 raise ForbiddenException("Access denied. Missing permission in accounts.")
 
-    office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    office_id = resolve_office_scope(current_office, current_user)
+    include_unassigned = False
     vouchers = await service.get_vouchers(
         session,
         voucher_type=voucher_type,
@@ -213,10 +216,12 @@ async def list_vouchers(
 @router.get("/vouchers/{voucher_id}", response_model=schemas.VoucherResponse)
 async def get_voucher(
     voucher_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     voucher = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(voucher.issuing_office_id, current_office, current_user)
     return map_voucher_response(voucher)
 
 
@@ -228,23 +233,21 @@ async def create_voucher(
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role != "COMPANY_ADMIN":
-        if not current_user.custom_role or not current_user.custom_role.permissions:
+    if not is_admin_user(current_user):
+        effective_role = get_effective_role(current_user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
             raise ForbiddenException("Access denied to accounts.vouchers.create")
         
         target_feat = VOUCHER_TYPE_TO_FEATURE.get(data.voucher_type.upper(), "general_invoice")
         has_perm = any(
-            p.module == "accounts"
-            and p.feature == target_feat
-            and (p.permission in ("create", "all"))
-            and p.is_allowed
-            for p in current_user.custom_role.permissions
+            _matches_permission("accounts", target_feat, "create", p.module, p.feature, p.permission, p.is_allowed)
+            for p in effective_role.permissions
         )
         if not has_perm:
             raise ForbiddenException(f"Access denied. Missing permission: accounts.{target_feat}.create")
 
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.post_voucher(session, data, office_id=office_id)
     await log_activity(
         db=session,
@@ -277,7 +280,7 @@ async def create_transport_invoice(
     _perm: bool = Depends(require_permission("accounts", "transport_invoice", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_transport_invoice_from_lr(session, data, office_id=office_id)
     await log_activity(
         db=session,
@@ -311,7 +314,9 @@ async def update_transport_invoice_endpoint(
     """
     Update an unpaid, unsettled transport invoice and refresh its double-entry ledger postings.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     voucher = await service.update_transport_invoice(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -337,6 +342,7 @@ async def update_transport_invoice_endpoint(
 
 @router.get("/billing-clients/with-due-bills", response_model=List[schemas.BillingClientDueBillSummary])
 async def get_billing_clients_with_due_bills_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
     _perm: bool = Depends(require_permission("accounts", "receipt_voucher", "view")),
@@ -345,12 +351,14 @@ async def get_billing_clients_with_due_bills_endpoint(
     Get all billing clients with tagged due bills (unpaid or partially paid sales/transport invoices),
     along with their total outstanding amount and bill counts.
     """
-    return await service.get_billing_clients_with_due_bills(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_billing_clients_with_due_bills(session, office_id=office_id)
 
 
 @router.get("/billing-clients/{client_id}/open-invoices", response_model=List[schemas.OpenInvoiceItem])
 async def get_client_open_invoices(
     client_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
     _perm: bool = Depends(require_permission("accounts", "receipt_voucher", "view")),
@@ -359,7 +367,8 @@ async def get_client_open_invoices(
     Get unpaid or partially-paid transport and sales invoices for a billing client,
     ordered FIFO for bill-by-bill settlement.
     """
-    return await service.get_open_invoices_for_client(session, client_id)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_open_invoices_for_client(session, client_id, office_id=office_id)
 
 
 @router.post("/receipt-vouchers", response_model=schemas.VoucherResponse, status_code=status.HTTP_201_CREATED)
@@ -377,7 +386,7 @@ async def create_receipt_voucher_endpoint(
     and balanced double-entry ledger postings.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     receipt = await service.create_receipt_voucher(
         session, data, office_id=office_id, user_id=current_user.id
     )
@@ -419,7 +428,9 @@ async def update_receipt_voucher_endpoint(
     Update an existing customer receipt voucher with revised allocations/amounts
     and refresh balanced double-entry ledger postings.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     receipt = await service.update_receipt_voucher(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -459,7 +470,9 @@ async def create_invoice_payment(
     _perm: bool = Depends(require_permission("accounts", "receipt_voucher", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    existing_inv = await service.get_voucher_by_id(session, invoice_id)
+    ensure_record_office_access(existing_inv.issuing_office_id, current_office, current_user)
+    office_id = existing_inv.issuing_office_id or resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     data.invoice_id = invoice_id
     receipt = await service.create_receipt_against_invoice(
         session, data, office_id=office_id, user_id=current_user.id
@@ -498,7 +511,7 @@ async def create_purchase_bill_endpoint(
     RCM treatment, and balanced double-entry ledger postings.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_purchase_bill(
         session, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -537,7 +550,9 @@ async def update_purchase_bill_endpoint(
     Update an existing vendor purchase bill with itemized SAC/HSN lines
     and refresh balanced double-entry ledger postings.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     voucher = await service.update_purchase_bill(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -578,7 +593,9 @@ async def create_purchase_bill_payment_endpoint(
     Section 194C / 194J / 194Q TDS deduction, and cash discount received.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    existing_purch = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing_purch.issuing_office_id, current_office, current_user)
+    office_id = existing_purch.issuing_office_id or resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     pmt = await service.create_payment_against_purchase(
         session, purchase_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -604,6 +621,7 @@ async def create_purchase_bill_payment_endpoint(
 
 @router.get("/vendors/with-due-bills", response_model=List[schemas.VendorDueBillSummary])
 async def get_vendors_with_due_bills_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
     _perm: bool = Depends(require_permission("accounts", "payment_voucher", "view")),
@@ -612,12 +630,14 @@ async def get_vendors_with_due_bills_endpoint(
     Get all vendors with tagged due bills (unpaid or partially paid purchase bills),
     along with their total outstanding amount and bill counts.
     """
-    return await service.get_vendors_with_due_bills(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_vendors_with_due_bills(session, office_id=office_id)
 
 
 @router.get("/vendors/{vendor_id}/open-bills", response_model=List[schemas.OpenBillItem])
 async def get_vendor_open_bills(
     vendor_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
     _perm: bool = Depends(require_permission("accounts", "payment_voucher", "view")),
@@ -626,7 +646,8 @@ async def get_vendor_open_bills(
     Get unpaid or partially-paid purchase bills and vendor invoices,
     ordered FIFO for bill-by-bill settlement.
     """
-    return await service.get_open_bills_for_vendor(session, vendor_id)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_open_bills_for_vendor(session, vendor_id, office_id=office_id)
 
 
 @router.post("/payment-vouchers", response_model=schemas.VoucherResponse, status_code=status.HTTP_201_CREATED)
@@ -644,7 +665,7 @@ async def create_payment_voucher_endpoint(
     TDS deduction, vendor discounts, and balanced double-entry ledger postings.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     pmt = await service.create_payment_voucher(
         session, data, office_id=office_id, user_id=current_user.id
     )
@@ -687,7 +708,9 @@ async def update_payment_voucher_endpoint(
     Update an existing payment voucher with revised bill allocations/amounts
     and refresh balanced double-entry ledger postings.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     pmt = await service.update_payment_voucher(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -719,6 +742,7 @@ async def update_payment_voucher_endpoint(
 
 @router.get("/contra/accounts", response_model=List[schemas.ContraAccountItem])
 async def get_contra_eligible_accounts_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
     _perm: bool = Depends(require_permission("accounts", "contra_voucher", "view")),
@@ -726,7 +750,8 @@ async def get_contra_eligible_accounts_endpoint(
     """
     Get eligible Bank and Cash accounts with live double-entry balances for Contra transfers.
     """
-    return await service.get_contra_eligible_accounts(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_contra_eligible_accounts(session, office_id=office_id)
 
 
 @router.post("/contra-vouchers", response_model=schemas.VoucherResponse, status_code=status.HTTP_201_CREATED)
@@ -744,7 +769,7 @@ async def create_contra_voucher_endpoint(
     Strict double-entry balance with zero trading P&L or GST distortion.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     contra = await service.create_contra_voucher(
         session, data, office_id=office_id, user_id=current_user.id
     )
@@ -786,7 +811,9 @@ async def update_contra_voucher_endpoint(
     """
     Update an internal funds transfer Contra Voucher and refresh balanced ledger postings.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     contra = await service.update_contra_voucher(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -826,7 +853,7 @@ async def create_general_invoice_endpoint(
     _perm: bool = Depends(require_permission("accounts", "general_invoice", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_general_invoice(session, data, office_id=office_id)
     await log_activity(
         db=session,
@@ -859,7 +886,9 @@ async def create_general_invoice_payment(
     _perm: bool = Depends(require_permission("accounts", "receipt_voucher", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    existing_inv = await service.get_voucher_by_id(session, invoice_id)
+    ensure_record_office_access(existing_inv.issuing_office_id, current_office, current_user)
+    office_id = existing_inv.issuing_office_id or resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     data.invoice_id = invoice_id
     receipt = await service.create_receipt_against_invoice(
         session, data, office_id=office_id, user_id=current_user.id
@@ -893,7 +922,7 @@ async def create_ath_payment(
     _perm: bool = Depends(require_permission("accounts", "payment_voucher", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_ath_payment(session, data, office_id=office_id)
     await log_activity(
         db=session,
@@ -924,7 +953,7 @@ async def create_bth_payment(
     _perm: bool = Depends(require_permission("accounts", "payment_voucher", "create")),
 ):
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_bth_payment(session, data, office_id=office_id)
     await log_activity(
         db=session,
@@ -977,7 +1006,7 @@ async def create_credit_debit_note_endpoint(
     Supports Sales Credit/Debit Notes and Purchase Debit/Credit Notes with double-entry ledger effects.
     """
     await check_entitlement_limit(tenant, session, "max_vouchers_per_month")
-    office_id = current_office.id if current_office else None
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     note = await service.create_credit_debit_note(
         session, data, office_id=office_id, user_id=current_user.id
     )
@@ -1013,7 +1042,9 @@ async def update_credit_debit_note_endpoint(
     """
     Update an existing Credit Note or Debit Note and refresh balanced double-entry ledger effects.
     """
-    office_id = current_office.id if current_office else None
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     note = await service.update_credit_debit_note(
         session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
     )
@@ -1041,10 +1072,13 @@ async def update_credit_debit_note_endpoint(
 async def void_voucher_endpoint(
     voucher_id: int,
     data: schemas.VoidVoucherRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_db),
     _perm: User = Depends(require_accounts_permission("edit")),
 ):
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     voucher = await service.void_voucher(session, voucher_id, data, user_id=current_user.id)
     await log_activity(
         db=session,
@@ -1069,15 +1103,14 @@ async def void_voucher_endpoint(
 async def get_master_ledger_summary(
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Overview financial metrics for Billing Clients, Vendors, and Drivers categories.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_master_ledger_summary(
-        session, office_id=office_id, include_unassigned=include_unassigned
+        session, office_id=office_id, include_unassigned=False
     )
 
 
@@ -1086,16 +1119,15 @@ async def list_billing_client_ledgers(
     search: Optional[str] = Query(None, description="Search client name, code, phone, gstin"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List all billing clients with opening balance, total debits, total credits,
     and current outstanding receivables.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.list_billing_client_ledgers(
-        session, office_id=office_id, include_unassigned=include_unassigned, search=search
+        session, office_id=office_id, include_unassigned=False, search=search
     )
 
 
@@ -1108,13 +1140,12 @@ async def get_billing_client_ledger_detail(
     tx_type: Optional[str] = Query(None, description="Filter voucher type"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Detailed chronological ledger statement for an individual billing client.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_billing_client_ledger_detail(
         session,
         client_id=client_id,
@@ -1123,7 +1154,7 @@ async def get_billing_client_ledger_detail(
         search=search,
         tx_type=tx_type,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -1132,16 +1163,15 @@ async def list_vendor_ledgers(
     search: Optional[str] = Query(None, description="Search vendor name, phone, gstin, pan"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List all vendors with opening balance, total debits, total credits,
     and outstanding payables.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.list_vendor_ledgers(
-        session, office_id=office_id, include_unassigned=include_unassigned, search=search
+        session, office_id=office_id, include_unassigned=False, search=search
     )
 
 
@@ -1154,13 +1184,12 @@ async def get_vendor_ledger_detail(
     tx_type: Optional[str] = Query(None, description="Filter transaction type"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Detailed chronological ledger statement for an individual vendor.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_vendor_ledger_detail(
         session,
         vendor_id=vendor_id,
@@ -1169,7 +1198,7 @@ async def get_vendor_ledger_detail(
         search=search,
         tx_type=tx_type,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -1178,16 +1207,15 @@ async def list_driver_ledgers(
     search: Optional[str] = Query(None, description="Search driver name, phone, license"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List all drivers with opening balance, total advances, total settled expenses,
     and current recoverable / payable balance.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.list_driver_ledgers(
-        session, office_id=office_id, include_unassigned=include_unassigned, search=search
+        session, office_id=office_id, include_unassigned=False, search=search
     )
 
 
@@ -1200,13 +1228,12 @@ async def get_driver_ledger_detail(
     tx_type: Optional[str] = Query(None, description="Filter transaction type"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Detailed chronological ledger statement for an individual driver.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_driver_ledger_detail(
         session,
         driver_id=driver_id,
@@ -1215,7 +1242,7 @@ async def get_driver_ledger_detail(
         search=search,
         tx_type=tx_type,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -1224,18 +1251,17 @@ async def list_staff_imprest_ledgers(
     search: Optional[str] = Query(None, description="Search employee name, code, dept, phone"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List all Staff Imprest & Operating Float ledgers under Current Assets
     bound to Indian Accounting Standards and Tally Prime hierarchy with live balances.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.list_staff_imprest_ledgers(
         session,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         search=search,
     )
 
@@ -1249,13 +1275,12 @@ async def get_staff_imprest_ledger_detail(
     tx_type: Optional[str] = Query(None, description="Filter transaction type"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Detailed chronological ledger statement for an individual employee staff imprest account.
     """
-    office_id = current_office.id if current_office else None
-    include_unassigned = True
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_staff_imprest_ledger_detail(
         session,
         employee_id=employee_id,
@@ -1264,7 +1289,7 @@ async def get_staff_imprest_ledger_detail(
         search=search,
         tx_type=tx_type,
         office_id=office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -1273,13 +1298,13 @@ async def list_duties_and_taxes_ledgers(
     search: Optional[str] = Query(None, description="Search GST or TDS tax ledger name or code"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List all statutory Duties & Taxes ledgers (GST Output/Input/RCM, TDS u/s 194C/194J/194Q, TCS)
     bound to Indian Accounting Standards and Tally Prime hierarchy with live balances across all vouchers.
     """
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.list_duties_and_taxes_ledgers(
         session, office_id=office_id, search=search
     )
@@ -1294,13 +1319,13 @@ async def get_generic_account_ledger_detail(
     tx_type: Optional[str] = Query(None, description="Filter transaction type"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Universal chronological ledger statement for ANY ledger in the chart of accounts,
     including all Duties & Taxes ledgers, Revenue, Expense, Cash, Bank, and Party accounts.
     """
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_generic_account_ledger_detail(
         session,
         account_id=account_id,
@@ -1315,8 +1340,9 @@ async def get_generic_account_ledger_detail(
 @router.post("/master-ledger/verify-hierarchy", response_model=schemas.HierarchyVerificationResponse)
 @router.get("/master-ledger/verify-hierarchy", response_model=schemas.HierarchyVerificationResponse)
 async def verify_chart_of_accounts_hierarchy(
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Explicitly audit, verify, and heal the Chart of Accounts hierarchy per Indian Accounting Law
@@ -1324,20 +1350,23 @@ async def verify_chart_of_accounts_hierarchy(
     Ensures all primary groups, groups in primary, subgroups in groups, and default ledgers
     (GST, TDS, TCS, etc.) are correctly bound and synchronized.
     """
-    return await master_ledger_service.verify_and_heal_chart_of_accounts(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await master_ledger_service.verify_and_heal_chart_of_accounts(session, office_id=office_id)
 
 
 @router.post("/sync-tally-schema")
 @router.get("/sync-tally-schema")
 async def sync_tally_schema_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     On-demand schema synchronization endpoint to ensure Transport Invoice
     and Tally Prime bookkeeping columns and tables exist across tenant databases.
     """
-    await service.ensure_tally_schema(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    await service.ensure_tally_schema(session, office_id=office_id)
     return {
         "status": "success",
         "message": "Transport invoice and Tally Prime bookkeeping schema synchronized successfully.",
@@ -1355,14 +1384,19 @@ async def list_company_bank_accounts(
     account_type: Optional[str] = Query(None, description="Filter by account type"),
     bank_name: Optional[str] = Query(None, description="Filter by bank name"),
     search: Optional[str] = Query(None, description="Search bank, branch, account number"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and scoped_office_id is not None and office_id != scoped_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
+    effective_office_id = scoped_office_id if scoped_office_id is not None else office_id
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await service.list_company_bank_accounts(
         session,
-        office_id=office_id,
+        office_id=effective_office_id,
         search=search,
         is_active=is_active,
         account_type=account_type,
@@ -1375,14 +1409,11 @@ async def list_company_bank_accounts(
 @router.post("/bank-accounts", response_model=schemas.CompanyBankAccountResponse, status_code=status.HTTP_201_CREATED)
 async def create_company_bank_account(
     data: schemas.CompanyBankAccountCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
-    user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
-    if not is_admin and user_office_ids is not None and data.issuing_office_id not in user_office_ids:
-        raise ForbiddenException("You do not have permission to create bank accounts for this issuing office.")
-
+    data.issuing_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     return await service.create_company_bank_account(session, data, user_id=current_user.id)
 
 
@@ -1397,9 +1428,11 @@ async def lookup_ifsc_endpoint(
 @router.get("/bank-accounts/default/{office_id}", response_model=Optional[schemas.CompanyBankAccountResponse])
 async def get_default_bank_account_for_office_endpoint(
     office_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
+    ensure_record_office_access(office_id, current_office, current_user)
     ba = await service.get_default_bank_account_for_office(session, office_id)
     if not ba:
         return None
@@ -1409,27 +1442,33 @@ async def get_default_bank_account_for_office_endpoint(
 @router.get("/bank-accounts/{bank_account_id}", response_model=schemas.CompanyBankAccountResponse)
 async def get_company_bank_account(
     bank_account_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
-    return await service.get_company_bank_account(
+    ba = await service.get_company_bank_account(
         session,
         bank_account_id,
         user_office_ids=user_office_ids,
         is_admin=is_admin,
     )
+    ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
+    return ba
 
 
 @router.put("/bank-accounts/{bank_account_id}", response_model=schemas.CompanyBankAccountResponse)
 async def update_company_bank_account(
     bank_account_id: int,
     data: schemas.CompanyBankAccountUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("edit")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    existing = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await service.update_company_bank_account(
         session,
@@ -1444,10 +1483,13 @@ async def update_company_bank_account(
 @router.patch("/bank-accounts/{bank_account_id}/toggle-status", response_model=schemas.CompanyBankAccountResponse)
 async def toggle_company_bank_account_status(
     bank_account_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("edit")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    existing = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await service.toggle_bank_account_status(
         session,
@@ -1461,10 +1503,13 @@ async def toggle_company_bank_account_status(
 @router.patch("/bank-accounts/{bank_account_id}/set-default", response_model=schemas.CompanyBankAccountResponse)
 async def set_default_company_bank_account(
     bank_account_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("edit")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    existing = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await service.set_default_bank_account(
         session,
@@ -1478,10 +1523,13 @@ async def set_default_company_bank_account(
 @router.delete("/bank-accounts/{bank_account_id}")
 async def delete_company_bank_account(
     bank_account_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("delete")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    existing = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await service.delete_company_bank_account(
         session,
@@ -1505,14 +1553,19 @@ async def list_company_bank_account_ledgers(
     search: Optional[str] = Query(None, description="Search bank, account number, office"),
     from_date: Optional[date] = Query(None, description="Start date of period"),
     to_date: Optional[date] = Query(None, description="End date of period"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and scoped_office_id is not None and office_id != scoped_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
+    effective_office_id = scoped_office_id if scoped_office_id is not None else office_id
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await master_ledger_service.list_company_bank_account_ledgers(
         session,
-        office_id=office_id,
+        office_id=effective_office_id,
         search=search,
         bank_name=bank_name,
         account_type=account_type,
@@ -1530,10 +1583,13 @@ async def get_company_bank_account_ledger_detail(
     from_date: Optional[date] = Query(None, description="Start date of statement"),
     to_date: Optional[date] = Query(None, description="End date of statement"),
     search: Optional[str] = Query(None, description="Search reference or particulars"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    is_admin = current_user.role == "COMPANY_ADMIN"
+    ba = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
+    is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
     return await master_ledger_service.get_company_bank_account_ledger_detail(
         session,
@@ -1556,12 +1612,17 @@ async def list_company_vehicle_ledgers(
     vehicle_type: Optional[str] = Query(None, description="Filter by vehicle type"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     search: Optional[str] = Query(None, description="Search vehicle number, chassis, engine"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and scoped_office_id is not None and office_id != scoped_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
+    effective_office_id = scoped_office_id if scoped_office_id is not None else office_id
     return await master_ledger_service.list_company_vehicle_ledgers(
         session,
-        office_id=office_id,
+        office_id=effective_office_id,
         search=search,
         vehicle_type=vehicle_type,
         is_active=is_active,
@@ -1575,9 +1636,13 @@ async def get_company_vehicle_ledger_detail(
     to_date: Optional[date] = Query(None, description="End date of statement"),
     search: Optional[str] = Query(None, description="Search reference or particulars"),
     tx_type: Optional[str] = Query(None, description="Filter by transaction type"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
+    veh = (await session.execute(select(CompanyVehicle).where(CompanyVehicle.id == vehicle_id))).scalar_one_or_none()
+    if veh:
+        ensure_record_office_access(veh.issuing_office_id, current_office, current_user)
     return await master_ledger_service.get_company_vehicle_ledger_detail(
         session,
         vehicle_id=vehicle_id,
@@ -1597,12 +1662,14 @@ async def list_vehicle_fastag_ledgers_endpoint(
     office_id: Optional[int] = Query(None, description="Filter by office"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     search: Optional[str] = Query(None, description="Search ledger name, code, or vehicle number"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
+    target_office_id = resolve_office_scope(current_office, current_user, requested_office_id=office_id)
     return await master_ledger_service.list_vehicle_fastag_ledgers(
         session,
-        office_id=office_id,
+        office_id=target_office_id,
         search=search,
         is_active=is_active,
     )
@@ -1611,20 +1678,24 @@ async def list_vehicle_fastag_ledgers_endpoint(
 @router.post("/fastag-ledgers", response_model=schemas.VehicleFastagLedgerListItem, status_code=status.HTTP_201_CREATED)
 async def create_manual_fastag_ledger_endpoint(
     data: schemas.VehicleFastagLedgerCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
-    return await master_ledger_service.create_manual_fastag_ledger(session, data)
+    target_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    return await master_ledger_service.create_manual_fastag_ledger(session, data, office_id=target_office_id)
 
 
 @router.put("/fastag-ledgers/{account_id}", response_model=schemas.VehicleFastagLedgerListItem)
 async def update_manual_fastag_ledger_endpoint(
     account_id: int,
     data: schemas.VehicleFastagLedgerUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("edit")),
 ):
-    return await master_ledger_service.update_manual_fastag_ledger(session, account_id, data)
+    target_office_id = resolve_office_scope(current_office, current_user)
+    return await master_ledger_service.update_manual_fastag_ledger(session, account_id, data, office_id=target_office_id)
 
 
 @router.get("/fastag-ledgers/{account_id}", response_model=schemas.DetailedLedgerResponse)
@@ -1638,7 +1709,7 @@ async def get_vehicle_fastag_ledger_detail_endpoint(
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    office_id = current_office.id if current_office else None
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_generic_account_ledger_detail(
         session,
         account_id=account_id,
@@ -1646,7 +1717,8 @@ async def get_vehicle_fastag_ledger_detail_endpoint(
         to_date=to_date,
         search=search,
         tx_type=tx_type,
-        office_id=office_id,
+        office_id=target_office_id,
+        include_unassigned=False,
     )
 
 
@@ -1691,14 +1763,16 @@ async def list_journal_vouchers(
     """
     List Journal Vouchers with filtering by office, adjustment type, date range, and status.
     """
-    effective_office_id = office_id or (current_office.id if current_office else None)
-    include_unassigned = current_office.is_head_office if current_office else True
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and scoped_office_id is not None and office_id != scoped_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
+    effective_office_id = scoped_office_id if scoped_office_id is not None else office_id
 
     vouchers = await service.get_vouchers(
         session,
         voucher_type=VoucherType.JOURNAL_VOUCHER.value,
         office_id=effective_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
     filtered = []
@@ -1740,7 +1814,7 @@ async def create_journal_voucher_endpoint(
     """
     Create and post (or save as draft) a professional balanced Journal Voucher.
     """
-    effective_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    effective_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     voucher = await service.create_journal_voucher(
         session,
         data,
@@ -1761,7 +1835,9 @@ async def update_journal_voucher_endpoint(
     """
     Update an existing Journal Voucher, updating its balanced debit/credit lines.
     """
-    effective_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    effective_office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
     voucher = await service.update_journal_voucher(
         session,
         voucher_id=voucher_id,
@@ -1776,11 +1852,14 @@ async def update_journal_voucher_endpoint(
 async def post_draft_journal_voucher_endpoint(
     voucher_id: int,
     session: AsyncSession = Depends(get_tenant_db),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_accounts_permission("create", "journal_voucher")),
 ):
     """
     Post a previously saved DRAFT Journal Voucher into the central Master Ledger.
     """
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     voucher = await service.post_draft_journal_voucher(session, voucher_id, current_user=current_user)
     return map_voucher_response(voucher)
 
@@ -1790,11 +1869,14 @@ async def reverse_journal_voucher_endpoint(
     voucher_id: int,
     data: schemas.JournalVoucherReverseRequest,
     session: AsyncSession = Depends(get_tenant_db),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_accounts_permission("create", "journal_voucher")),
 ):
     """
     Reverse an active Journal Voucher per TallyPrime rules, posting balanced reversing entries.
     """
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     voucher = await service.reverse_journal_voucher(session, voucher_id, data, current_user=current_user)
     return map_voucher_response(voucher)
 
@@ -1888,10 +1970,30 @@ def map_import_response(imp: BankStatementImport, include_lines: bool = True) ->
     )
 
 
+async def _ensure_bank_statement_line_access(
+    session: AsyncSession, line_id: int, current_office: Optional[Branch], current_user: User
+) -> None:
+    from sqlalchemy.orm import selectinload
+    line_rec = (await session.execute(
+        select(BankStatementLine)
+        .options(selectinload(BankStatementLine.import_session).selectinload(BankStatementImport.bank_account))
+        .where(BankStatementLine.id == line_id)
+    )).scalar_one_or_none()
+    if line_rec:
+        imp = line_rec.import_session
+        rec_office = (
+            getattr(line_rec, "issuing_office_id", None)
+            or (getattr(imp, "issuing_office_id", None) if imp else None)
+            or (imp.bank_account.issuing_office_id if imp and imp.bank_account else None)
+        )
+        ensure_record_office_access(rec_office, current_office, current_user)
+
+
 @router.post("/bank-statements/import", response_model=schemas.BankStatementImportResponse, status_code=status.HTTP_201_CREATED)
 async def import_bank_statement_file(
     bank_account_id: int = Form(...),
     file: UploadFile = File(...),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
@@ -1899,6 +2001,8 @@ async def import_bank_statement_file(
     Upload and parse bank statement file into review queue.
     Validates company bank account match and duplicate file guard.
     """
+    ba = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+    ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
     content = await file.read()
     import_rec = await bank_statement_service.import_and_queue_bank_statement(
         session=session,
@@ -1913,20 +2017,26 @@ async def import_bank_statement_file(
 @router.get("/bank-statements/skipped-entries", response_model=List[schemas.SkippedEntriesReportItem])
 async def get_skipped_entries_report_endpoint(
     bank_account_id: Optional[int] = Query(None, description="Optional bank account filter"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Retrieve full skipped entries audit report across all imports for this company/bank.
     """
-    return await bank_statement_service.get_skipped_entries_report(session, bank_account_id=bank_account_id)
+    if bank_account_id is not None:
+        ba = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+        ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await bank_statement_service.get_skipped_entries_report(session, bank_account_id=bank_account_id, office_id=office_id)
 
 
 @router.get("/bank-statements/{import_id}", response_model=schemas.BankStatementImportResponse)
 async def get_bank_statement_import(
     import_id: int,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     Retrieve bank statement import review queue with all transaction lines.
@@ -1944,27 +2054,37 @@ async def get_bank_statement_import(
     imp = res.scalar_one_or_none()
     if not imp:
         raise HTTPException(status_code=404, detail="Bank statement import not found.")
+    imp_office_id = getattr(imp, "issuing_office_id", None) or (imp.bank_account.issuing_office_id if imp.bank_account else None)
+    ensure_record_office_access(imp_office_id, current_office, current_user)
     return map_import_response(imp, include_lines=True)
 
 
 @router.get("/bank-statements", response_model=List[schemas.BankStatementImportResponse])
 async def list_bank_statement_imports(
     bank_account_id: Optional[int] = Query(None),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view")),
+    current_user: User = Depends(require_accounts_permission("view")),
 ):
     """
     List past bank statement imports.
     """
     from sqlalchemy.orm import selectinload
+    if bank_account_id is not None:
+        ba = await service.get_company_bank_account(session, bank_account_id, is_admin=True)
+        ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
+    office_id = resolve_office_scope(current_office, current_user)
     q = (
         select(BankStatementImport)
+        .join(CompanyBankAccount, BankStatementImport.company_bank_account_id == CompanyBankAccount.id)
         .options(
             selectinload(BankStatementImport.bank_account),
             selectinload(BankStatementImport.lines),
         )
         .order_by(BankStatementImport.created_at.desc())
     )
+    if office_id is not None:
+        q = q.where(CompanyBankAccount.issuing_office_id == office_id)
     if bank_account_id:
         q = q.where(BankStatementImport.company_bank_account_id == bank_account_id)
     res = await session.execute(q)
@@ -1976,12 +2096,14 @@ async def list_bank_statement_imports(
 async def resolve_line_question_endpoint(
     line_id: int,
     data: schemas.ResolveQuestionRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
     """
     Answer interactive question on a Needs Decision line, updating party/rule and saving alias.
     """
+    await _ensure_bank_statement_line_access(session, line_id, current_office, current_user)
     updated_line = await bank_statement_service.answer_line_question(
         session, line_id=line_id, data=data, current_user_id=current_user.id
     )
@@ -1992,6 +2114,7 @@ async def resolve_line_question_endpoint(
 async def confirm_and_post_statement_line_endpoint(
     line_id: int,
     confirm_data: Optional[schemas.ConfirmLineRequest] = None,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
@@ -1999,6 +2122,7 @@ async def confirm_and_post_statement_line_endpoint(
     Confirm and post a balanced double-entry voucher from a review queue line.
     Enforces locked bank account.
     """
+    await _ensure_bank_statement_line_access(session, line_id, current_office, current_user)
     voucher = await bank_statement_service.confirm_and_post_line(
         session, line_id=line_id, confirm_data=confirm_data, current_user=current_user
     )
@@ -2009,12 +2133,20 @@ async def confirm_and_post_statement_line_endpoint(
 async def bulk_confirm_ready_lines_endpoint(
     import_id: int,
     data: Optional[schemas.BulkConfirmRequest] = None,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
     """
     Bulk confirm all READY lines in import session. Never confirms Needs Decision lines.
     """
+    from sqlalchemy.orm import selectinload
+    imp = (await session.execute(
+        select(BankStatementImport).options(selectinload(BankStatementImport.bank_account)).where(BankStatementImport.id == import_id)
+    )).scalar_one_or_none()
+    if imp:
+        imp_office = getattr(imp, "issuing_office_id", None) or (imp.bank_account.issuing_office_id if imp.bank_account else None)
+        ensure_record_office_access(imp_office, current_office, current_user)
     line_ids = data.line_ids if data else None
     return await bank_statement_service.bulk_confirm_ready_lines(
         session, import_id=import_id, line_ids=line_ids, current_user=current_user
@@ -2025,12 +2157,14 @@ async def bulk_confirm_ready_lines_endpoint(
 async def ignore_statement_line_endpoint(
     line_id: int,
     data: schemas.IgnoreLineRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
     """
     Mark a statement line as ignored permanently with reason (Hard Rule 0: never deleted).
     """
+    await _ensure_bank_statement_line_access(session, line_id, current_office, current_user)
     user_name = getattr(current_user, "full_name", None) or getattr(current_user, "name", None) or current_user.email or f"User #{current_user.id}"
     line = await bank_statement_service.ignore_statement_line(
         session, line_id=line_id, reason=data.reason, user_name=user_name
@@ -2042,12 +2176,14 @@ async def ignore_statement_line_endpoint(
 async def map_party_statement_line_endpoint(
     line_id: int,
     data: schemas.MapPartyRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("create")),
 ):
     """
     Map an unresolved or skipped statement line to a master party, save alias, and re-process.
     """
+    await _ensure_bank_statement_line_access(session, line_id, current_office, current_user)
     line = await bank_statement_service.map_party_and_reprocess(
         session, line_id=line_id, data=data, current_user_id=current_user.id
     )
@@ -2058,6 +2194,7 @@ async def map_party_statement_line_endpoint(
 async def void_bank_statement_import_endpoint(
     import_id: int,
     void_reason: str = Query(..., min_length=3, description="Reason for voiding import"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("edit")),
 ):
@@ -2065,10 +2202,13 @@ async def void_bank_statement_import_endpoint(
     Void a bank statement import session (Hard Rule 0: never delete).
     """
     from datetime import datetime, timezone
-    q = select(BankStatementImport).where(BankStatementImport.id == import_id)
+    from sqlalchemy.orm import selectinload
+    q = select(BankStatementImport).options(selectinload(BankStatementImport.bank_account)).where(BankStatementImport.id == import_id)
     imp = (await session.execute(q)).scalar_one_or_none()
     if not imp:
         raise HTTPException(status_code=404, detail="Bank statement import not found.")
+    imp_office = getattr(imp, "issuing_office_id", None) or (imp.bank_account.issuing_office_id if imp.bank_account else None)
+    ensure_record_office_access(imp_office, current_office, current_user)
 
     imp.status = "VOID"
     imp.void_reason = void_reason

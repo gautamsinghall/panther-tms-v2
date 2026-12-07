@@ -8,7 +8,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from app.core.errors import AppException, ForbiddenException, ResourceNotFoundException as NotFoundException
 from app.tenant_db.session import get_tenant_db, get_current_tenant
-from app.auth.dependencies import require_permission, get_current_user, check_entitlement_limit, get_current_office
+from app.auth.dependencies import (
+    require_permission,
+    get_current_user,
+    check_entitlement_limit,
+    get_current_office,
+    get_effective_role,
+    is_admin_user,
+    _matches_permission,
+    resolve_office_scope,
+    resolve_write_office_id,
+    ensure_record_office_access,
+)
 from app.control.models import Tenant
 from app.tenant_db.models import User, Branch, LR, Job, Voucher, ArrivalReport
 from app.modules.transport import service
@@ -43,28 +54,41 @@ from app.modules.transport.schemas import (
 router = APIRouter(prefix="/transport", tags=["Transport"])
 
 
-def _ensure_lr_view_access(current_user: User) -> None:
+def _ensure_lr_view_access(current_user: User, office_id: Optional[int] = None) -> None:
     """Keep LR list and global LR search on the same existing permission boundary."""
-    user_role = (getattr(current_user, "role", None) or "").upper().strip()
-    if user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
+    if is_admin_user(current_user):
         return
-    if not current_user.custom_role or not current_user.custom_role.permissions:
+    eff_role = get_effective_role(current_user, office_id)
+    if not eff_role or not eff_role.permissions:
         raise ForbiddenException(
             message="Access denied. Missing permission: transport.lr_booking.view",
             details={"required": "transport.lr_booking.view"},
         )
+    transport_features = (
+        "lr_booking",
+        "jobs",
+        "hire_challan",
+        "loading_slip",
+        "truck_hiring_note",
+        "consignment_360",
+    )
     has_perm = any(
-        (
-            (p.module == "transport" and p.feature in ("lr_booking", "jobs", "hire_challan", "loading_slip", "truck_hiring_note", "consignment_360") and p.permission in ("view", "all"))
-            or (p.module == "accounts" and p.feature == "transport_invoice" and p.permission in ("view", "create", "all"))
-            or (
-                p.module.replace("-", "_") == "transport_reports"
-                and p.feature in ("lr_register", "unbilled")
-                and p.permission in ("view", "all")
+        any(
+            _matches_permission("transport", feat, "view", p.module, p.feature, p.permission, p.is_allowed)
+            for feat in transport_features
+        )
+        or (
+            p.is_allowed
+            and (
+                (p.module == "accounts" and p.feature == "transport_invoice" and p.permission in ("view", "create", "all"))
+                or (
+                    p.module.replace("-", "_") == "transport_reports"
+                    and p.feature in ("lr_register", "unbilled")
+                    and p.permission in ("view", "all")
+                )
             )
         )
-        and p.is_allowed
-        for p in current_user.custom_role.permissions
+        for p in eff_role.permissions
     )
     if not has_perm:
         raise ForbiddenException(
@@ -78,19 +102,22 @@ def _ensure_lr_view_access(current_user: User) -> None:
 @router.get("/vehicle-owners", response_model=List[VehicleOwnerResponse])
 async def list_vehicle_owners(
     current_user: User = Depends(require_permission("transport", "vehicle_owners", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_vehicle_owners(db)
+    return await service.get_all_vehicle_owners(db, office_id=resolve_office_scope(current_office, current_user))
 
 @router.post("/vehicle-owners", response_model=VehicleOwnerResponse, status_code=status.HTTP_201_CREATED)
 async def create_vehicle_owner(
     data: VehicleOwnerCreate,
     current_user: User = Depends(require_permission("transport", "vehicle_owners", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     await check_entitlement_limit(tenant, db, "max_masters")
-    owner = await service.create_vehicle_owner(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    owner = await service.create_vehicle_owner(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -108,8 +135,13 @@ async def update_vehicle_owner(
     id: int,
     data: VehicleOwnerUpdate,
     current_user: User = Depends(require_permission("transport", "vehicle_owners", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import VehicleOwner
+    existing = await db.get(VehicleOwner, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     owner = await service.update_vehicle_owner(db, id, data)
     await log_activity(
         db=db,
@@ -150,19 +182,22 @@ async def delete_vehicle_owner(
 @router.get("/drivers", response_model=List[DriverResponse])
 async def list_drivers(
     current_user: User = Depends(require_permission("transport", "drivers", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_drivers(db)
+    return await service.get_all_drivers(db, office_id=resolve_office_scope(current_office, current_user))
 
 @router.post("/drivers", response_model=DriverResponse, status_code=status.HTTP_201_CREATED)
 async def create_driver(
     data: DriverCreate,
     current_user: User = Depends(require_permission("transport", "drivers", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     await check_entitlement_limit(tenant, db, "max_masters")
-    drv = await service.create_driver(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    drv = await service.create_driver(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -180,8 +215,13 @@ async def update_driver(
     id: int,
     data: DriverUpdate,
     current_user: User = Depends(require_permission("transport", "drivers", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import Driver
+    existing = await db.get(Driver, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     drv = await service.update_driver(db, id, data)
     await log_activity(
         db=db,
@@ -260,25 +300,31 @@ async def transport_verify_dl(
 @router.get("/market-vehicles", response_model=List[MarketVehicleResponse])
 async def list_market_vehicles(
     current_user: User = Depends(require_permission("transport", "market_vehicles", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_market_vehicles(db)
+    return await service.get_all_market_vehicles(db, office_id=resolve_office_scope(current_office, current_user))
 
 @router.get("/market-vehicles/{id}", response_model=MarketVehicleResponse)
 async def get_market_vehicle(
     id: int,
     current_user: User = Depends(require_permission("transport", "market_vehicles", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_market_vehicle(db, id)
+    mv = await service.get_market_vehicle(db, id)
+    ensure_record_office_access(mv.issuing_office_id, current_office, current_user)
+    return mv
 
 @router.post("/market-vehicles", response_model=MarketVehicleResponse, status_code=status.HTTP_201_CREATED)
 async def create_market_vehicle(
     data: MarketVehicleCreate,
     current_user: User = Depends(require_permission("transport", "market_vehicles", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    v = await service.create_market_vehicle(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    v = await service.create_market_vehicle(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -296,8 +342,11 @@ async def update_market_vehicle(
     id: int,
     data: MarketVehicleUpdate,
     current_user: User = Depends(require_permission("transport", "market_vehicles", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_market_vehicle(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     v = await service.update_market_vehicle(db, id, data)
     await log_activity(
         db=db,
@@ -338,19 +387,22 @@ async def delete_market_vehicle(
 @router.get("/company-vehicles", response_model=List[CompanyVehicleResponse])
 async def list_company_vehicles(
     current_user: User = Depends(require_permission("transport", "company_vehicles", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_company_vehicles(db)
+    return await service.get_all_company_vehicles(db, office_id=resolve_office_scope(current_office, current_user))
 
 @router.post("/company-vehicles", response_model=CompanyVehicleResponse, status_code=status.HTTP_201_CREATED)
 async def create_company_vehicle(
     data: CompanyVehicleCreate,
     current_user: User = Depends(require_permission("transport", "company_vehicles", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     await check_entitlement_limit(tenant, db, "max_vehicles")
-    v = await service.create_company_vehicle(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    v = await service.create_company_vehicle(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -369,8 +421,13 @@ async def update_company_vehicle(
     id: int,
     data: CompanyVehicleUpdate,
     current_user: User = Depends(require_permission("transport", "company_vehicles", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import CompanyVehicle
+    existing = await db.get(CompanyVehicle, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     v = await service.update_company_vehicle(db, id, data)
     await log_activity(
         db=db,
@@ -468,19 +525,18 @@ async def import_jobs_excel(
     elif apply_series_prefix_suffix_form is not None:
         should_apply_series = str(apply_series_prefix_suffix_form).strip().lower() in ("true", "1", "yes")
 
-    target_office_id = None
+    requested_office_id = None
     if office_id is not None and office_id > 0:
-        target_office_id = office_id
+        requested_office_id = office_id
     elif office_id_form is not None:
         try:
             val = int(str(office_id_form).strip())
             if val > 0:
-                target_office_id = val
+                requested_office_id = val
         except (ValueError, TypeError):
             pass
 
-    if not target_office_id and current_office:
-        target_office_id = current_office.id
+    target_office_id = resolve_write_office_id(current_office, requested_office_id, current_user)
 
     res = await import_jobs_from_excel(
         db=db,
@@ -584,7 +640,7 @@ async def list_jobs(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     jobs = await service.get_all_jobs(
         db,
         office_id=target_office_id,
@@ -614,9 +670,11 @@ async def list_jobs(
 async def get_job(
     id: int,
     current_user: User = Depends(require_permission("transport", "jobs", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     job = await service.get_job_by_id(db, id)
+    ensure_record_office_access(job.issuing_office_id, current_office, current_user)
     lr_ids = [l.id for l in (getattr(job, "lrs", []) or []) if l.id]
     invoice_map: Dict[int, Any] = {}
     if lr_ids:
@@ -640,7 +698,7 @@ async def create_job(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    eff_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
     job = await service.create_job(db, data, user_id=current_user.id, office_id=eff_office_id)
     target_office_id = job.issuing_office_id or eff_office_id
     office_name = job.issuing_office.name if getattr(job, "issuing_office", None) else (current_office.name if current_office else None)
@@ -676,8 +734,11 @@ async def update_job(
     id: int,
     data: JobUpdate,
     current_user: User = Depends(require_permission("transport", "jobs", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_job_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     job = await service.update_job(db, id, data)
     response = _build_job_response(job)
     await log_activity(
@@ -699,8 +760,11 @@ async def transition_job_status(
     id: int,
     req: JobStatusTransitionRequest,
     current_user: User = Depends(require_permission("transport", "jobs", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_job_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     job = await service.transition_job_status(db, id, req.target_status, req.remarks)
     response = _build_job_response(job)
     await log_activity(
@@ -891,19 +955,18 @@ async def import_lrs_excel(
     elif apply_series_prefix_suffix_form is not None:
         should_apply_series = str(apply_series_prefix_suffix_form).strip().lower() in ("true", "1", "yes")
 
-    target_office_id = None
+    requested_office_id = None
     if office_id is not None and office_id > 0:
-        target_office_id = office_id
+        requested_office_id = office_id
     elif office_id_form is not None:
         try:
             val = int(str(office_id_form).strip())
             if val > 0:
-                target_office_id = val
+                requested_office_id = val
         except (ValueError, TypeError):
             pass
 
-    if not target_office_id and current_office:
-        target_office_id = current_office.id
+    target_office_id = resolve_write_office_id(current_office, requested_office_id, current_user)
 
     res = await import_lrs_from_excel(
         db=db,
@@ -935,10 +998,10 @@ async def list_lrs(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    _ensure_lr_view_access(current_user)
+    _ensure_lr_view_access(current_user, current_office.id if current_office else None)
 
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
+    include_unassigned = False
     lrs = await service.get_all_lrs(
         db,
         office_id=target_office_id,
@@ -974,9 +1037,9 @@ async def search_lrs(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    _ensure_lr_view_access(current_user)
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    _ensure_lr_view_access(current_user, current_office.id if current_office else None)
+    target_office_id = resolve_office_scope(current_office, current_user)
+    include_unassigned = False
     matches = await service.search_lrs(
         db,
         query=q,
@@ -1006,15 +1069,9 @@ async def get_lr(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    _ensure_lr_view_access(current_user)
+    _ensure_lr_view_access(current_user, current_office.id if current_office else None)
     lr = await service.get_lr_by_id(db, id)
-    user_role = (current_user.role or "").upper().strip()
-    if user_role not in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-        if current_office and lr.issuing_office_id and lr.issuing_office_id != current_office.id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="LR not found in your assigned issuing office.",
-            )
+    ensure_record_office_access(lr.issuing_office_id, current_office, current_user)
     invoice_map: Dict[int, Any] = {}
     if lr.id:
         v_stmt = (
@@ -1039,7 +1096,7 @@ async def create_lr(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     await check_entitlement_limit(tenant, db, "max_lrs_per_month")
-    eff_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
     lr = await service.create_lr(db, data, user_id=current_user.id, office_id=eff_office_id)
     target_office_id = lr.issuing_office_id or eff_office_id
     office_name = lr.issuing_office.name if getattr(lr, "issuing_office", None) else (current_office.name if current_office else None)
@@ -1076,8 +1133,11 @@ async def update_lr(
     id: int,
     data: LRUpdate,
     current_user: User = Depends(require_permission("transport", "lr_booking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_lr_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     lr = await service.update_lr(db, id, data)
     response = _build_lr_response(lr)
     await log_activity(
@@ -1099,8 +1159,11 @@ async def transition_lr_status(
     id: int,
     req: LRStatusTransitionRequest,
     current_user: User = Depends(require_permission("transport", "lr_booking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_lr_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     lr = await service.transition_lr_status(db, id, req.target_status, req.remarks)
     await log_activity(
         db=db,
@@ -1245,6 +1308,7 @@ def _build_shipment_status_email_html(lr: LR, new_status: str, remarks: str, eta
 async def get_lr_shipment_status_recipients(
     id: int,
     current_user: User = Depends(require_permission("transport", "lr_booking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     stmt = (
@@ -1261,10 +1325,11 @@ async def get_lr_shipment_status_recipients(
     lr = (await db.execute(stmt)).scalar_one_or_none()
     if not lr:
         raise NotFoundException(message=f"LR #{id} not found")
+    ensure_record_office_access(lr.issuing_office_id, current_office, current_user)
 
     from app.modules.settings import service as settings_service
-    email_setting = await settings_service.get_email_setting(db)
-    staff_list = await settings_service.list_staff_recipients(db)
+    email_setting = await settings_service.get_email_setting(db, office_id=lr.issuing_office_id)
+    staff_list = await settings_service.list_staff_recipients(db, office_id=lr.issuing_office_id)
     active_staff = [s for s in staff_list if s.get("is_active")]
 
     return LRShipmentStatusRecipientsResponse(
@@ -1283,6 +1348,7 @@ async def update_lr_shipment_status(
     id: int,
     req: LRShipmentStatusUpdateRequest,
     current_user: User = Depends(require_permission("transport", "lr_booking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     stmt = (
@@ -1304,6 +1370,7 @@ async def update_lr_shipment_status(
     lr = (await db.execute(stmt)).scalar_one_or_none()
     if not lr:
         raise NotFoundException(message=f"LR #{id} not found")
+    ensure_record_office_access(lr.issuing_office_id, current_office, current_user)
 
     clean_status = req.status.strip()
     lr.shipment_status = clean_status
@@ -1479,20 +1546,23 @@ async def list_hire_challans(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    if current_user.role != "COMPANY_ADMIN":
-        if not current_user.custom_role or not current_user.custom_role.permissions:
+    if not is_admin_user(current_user):
+        eff_role = get_effective_role(current_user, current_office.id if current_office else None)
+        if not eff_role or not eff_role.permissions:
             raise ForbiddenException(
                 message="Access denied. Missing permission: transport.hire_challan.view",
                 details={"required": "transport.hire_challan.view"}
             )
         has_perm = any(
-            (
-                (p.module == "transport" and p.feature == "hire_challan" and (p.permission in ("view", "all")))
-                or (p.module == "accounts" and p.feature in ("payment_voucher", "voucher", "all", "*", "general") and (p.permission in ("view", "create", "all")))
-                or (p.module.replace("-", "_") in ("transport_reports", "transport-reports") and p.feature in ("hc_register", "pending_hc") and (p.permission in ("view", "all")))
+            _matches_permission("transport", "hire_challan", "view", p.module, p.feature, p.permission, p.is_allowed)
+            or (
+                p.is_allowed
+                and (
+                    (p.module == "accounts" and p.feature in ("payment_voucher", "voucher", "general") and p.permission in ("view", "create", "all"))
+                    or (p.module.replace("-", "_") == "transport_reports" and p.feature in ("hc_register", "pending_hc") and p.permission in ("view", "all"))
+                )
             )
-            and p.is_allowed
-            for p in current_user.custom_role.permissions
+            for p in eff_role.permissions
         )
         if not has_perm:
             raise ForbiddenException(
@@ -1500,8 +1570,8 @@ async def list_hire_challans(
                 details={"required": "transport.hire_challan.view"}
             )
 
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
+    include_unassigned = False
     challans = await service.get_all_hire_challans(db, office_id=target_office_id, include_unassigned=include_unassigned, vendor_id=vendor_id)
     return [_build_hire_challan_response(c) for c in challans]
 
@@ -1509,12 +1579,14 @@ async def list_hire_challans(
 async def get_hire_challan(
     id: int,
     current_user: User = Depends(require_permission("transport", "hire_challan", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     from app.tenant_db.models import HireChallan
     hc = await db.get(HireChallan, id)
     if not hc:
         raise AppException(status_code=404, error_code="NOT_FOUND", message="Hire Challan not found.")
+    ensure_record_office_access(hc.issuing_office_id, current_office, current_user)
     return _build_hire_challan_response(hc)
 
 @router.post("/hire-challans", response_model=HireChallanResponse, status_code=status.HTTP_201_CREATED)
@@ -1526,7 +1598,7 @@ async def create_hire_challan(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     await check_entitlement_limit(tenant, db, "max_hire_challans_per_month")
-    eff_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
     hc = await service.create_hire_challan(db, data, office_id=eff_office_id, current_user=current_user)
     target_office_id = hc.issuing_office_id or eff_office_id
     office_name = hc.issuing_office.name if getattr(hc, "issuing_office", None) else (current_office.name if current_office else None)
@@ -1559,8 +1631,13 @@ async def update_hire_challan(
     id: int,
     data: HireChallanUpdate,
     current_user: User = Depends(require_permission("transport", "hire_challan", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import HireChallan
+    existing = await db.get(HireChallan, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     hc = await service.update_hire_challan(db, id, data)
     await log_activity(
         db=db,
@@ -1581,8 +1658,13 @@ async def settle_hire_challan(
     id: int,
     req: HireChallanSettleRequest,
     current_user: User = Depends(require_permission("transport", "hire_challan", "approve")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import HireChallan
+    existing = await db.get(HireChallan, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     hc = await service.settle_hire_challan(db, id, req.settlement_notes)
     await log_activity(
         db=db,
@@ -1710,7 +1792,7 @@ async def get_arrival_lr_options(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     return await service.get_arrival_lr_options(db, office_id=office_id, include_unassigned=include_unassigned)
 
 @router.get("/arrival-reports/next-number")
@@ -1731,7 +1813,7 @@ async def list_arrival_reports(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     reports = await service.get_all_arrival_reports(db, office_id=office_id, include_unassigned=include_unassigned)
     return [_build_arrival_report_response(r) for r in reports]
 
@@ -1739,11 +1821,13 @@ async def list_arrival_reports(
 async def get_arrival_report(
     id: int,
     current_user: User = Depends(require_permission("transport", "arrival_reports", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     ar = await service.get_arrival_report_by_id(db, id)
     if not ar:
         raise HTTPException(status_code=404, detail="Arrival report not found.")
+    ensure_record_office_access(ar.issuing_office_id, current_office, current_user)
     return _build_arrival_report_response(ar)
 
 @router.post("/arrival-reports", response_model=ArrivalReportResponse, status_code=status.HTTP_201_CREATED)
@@ -1753,7 +1837,7 @@ async def create_arrival_report(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    eff_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
     ar = await service.create_arrival_report(db, data, current_user=current_user, office_id=eff_office_id)
     await log_activity(
         db=db,
@@ -1783,8 +1867,13 @@ async def update_arrival_report(
     id: int,
     data: ArrivalReportUpdate,
     current_user: User = Depends(require_permission("transport", "arrival_reports", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_arrival_report_by_id(db, id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Arrival report not found.")
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     ar = await service.update_arrival_report(db, id, data)
     await log_activity(
         db=db,
@@ -1802,11 +1891,13 @@ async def update_arrival_report(
 async def delete_arrival_report(
     id: int,
     current_user: User = Depends(require_permission("transport", "arrival_reports", "delete")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     ar = await service.get_arrival_report_by_id(db, id)
     if not ar:
         raise HTTPException(status_code=404, detail="Arrival report not found.")
+    ensure_record_office_access(ar.issuing_office_id, current_office, current_user)
     rep_num = ar.report_number
     await service.delete_arrival_report(db, id)
     await log_activity(
@@ -1831,7 +1922,7 @@ async def list_pod_records(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     pods = await service.get_all_pod_records(db, office_id=office_id, include_unassigned=include_unassigned)
     return [
         PODRecordResponse(
@@ -1859,8 +1950,12 @@ async def list_pod_records(
 async def create_pod_record(
     data: PODRecordCreate,
     current_user: User = Depends(require_permission("transport", "pod_records", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    ref_lr = await db.get(LR, data.lr_id)
+    if ref_lr:
+        ensure_record_office_access(ref_lr.issuing_office_id, current_office, current_user)
     pod = await service.create_pod_record(db, data)
     await log_activity(
         db=db,
@@ -1897,8 +1992,13 @@ async def verify_pod_record(
     id: int,
     req: PODRecordVerifyRequest,
     current_user: User = Depends(require_permission("transport", "pod_records", "approve")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    from app.tenant_db.models import PODRecord
+    existing = await db.get(PODRecord, id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     pod = await service.verify_pod_record(db, id, req.verification_status, user_id=current_user.id, notes=req.verification_notes)
     await log_activity(
         db=db,
@@ -1988,7 +2088,7 @@ async def list_loading_slips(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     slips = await service.get_all_loading_slips(db, office_id=target_office_id, include_unassigned=include_unassigned)
     return [_build_loading_slip_response(s) for s in slips]
 
@@ -1997,9 +2097,11 @@ async def list_loading_slips(
 async def get_loading_slip(
     id: int,
     current_user: User = Depends(require_permission("transport", "loading_slip", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     slip = await service.get_loading_slip_by_id(db, id)
+    ensure_record_office_access(slip.issuing_office_id, current_office, current_user)
     return _build_loading_slip_response(slip)
 
 
@@ -2010,7 +2112,7 @@ async def create_loading_slip(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    eff_office_id = data.issuing_office_id or (current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
     slip = await service.create_loading_slip(db, data, user_id=current_user.id, office_id=eff_office_id)
     target_office_id = slip.issuing_office_id or eff_office_id
     office_name = slip.issuing_office.name if getattr(slip, "issuing_office", None) else (current_office.name if current_office else None)
@@ -2037,8 +2139,11 @@ async def update_loading_slip(
     id: int,
     data: LoadingSlipUpdate,
     current_user: User = Depends(require_permission("transport", "loading_slip", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await service.get_loading_slip_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     slip = await service.update_loading_slip(db, id, data)
     await log_activity(
         db=db,
@@ -2100,7 +2205,7 @@ async def list_eway_bills(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    include_unassigned = False
     bills = await service.get_all_eway_bills(db, office_id=target_office_id, include_unassigned=include_unassigned)
     return [
         EWayBillResponse(
@@ -2127,9 +2232,11 @@ async def list_eway_bills(
 async def create_eway_bill(
     data: EWayBillCreate,
     current_user: User = Depends(require_permission("transport", "eway_bill", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    b = await service.create_eway_bill(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    b = await service.create_eway_bill(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -2164,17 +2271,20 @@ async def create_eway_bill(
 @router.get("/tracking", response_model=List[TrackingPingResponse])
 async def get_tracking_telemetry(
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_latest_tracking_pings(db)
+    return await service.get_latest_tracking_pings(db, office_id=resolve_office_scope(current_office, current_user))
 
 @router.post("/tracking", response_model=TrackingPingResponse, status_code=status.HTTP_201_CREATED)
 async def record_tracking_ping(
     data: TrackingPingCreate,
     current_user: User = Depends(require_permission("transport", "tracking", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.record_tracking_ping(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    return await service.record_tracking_ping(db, data, office_id=office_id)
 
 
 # ==============================================================================
@@ -2243,10 +2353,15 @@ def _format_sim_trip(t: Any) -> SIMTripResponse:
 async def list_sim_trips(
     status_filter: Optional[str] = None,
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    """Lists all SIM-based trip tracking records."""
-    trips = await service.get_sim_trips(db, status_filter=status_filter)
+    """Lists SIM-based trip tracking records for the active issuing office."""
+    trips = await service.get_sim_trips(
+        db,
+        status_filter=status_filter,
+        office_id=resolve_office_scope(current_office, current_user),
+    )
     return [_format_sim_trip(t) for t in trips]
 
 
@@ -2254,6 +2369,7 @@ async def list_sim_trips(
 async def start_sim_tracking(
     data: SIMTripCreate,
     current_user: User = Depends(require_permission("transport", "tracking", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2262,11 +2378,13 @@ async def start_sim_tracking(
     Queues telecom carrier driver consent SMS.
     Deducts ₹8.50 from SIM Tracking Wallet for initial 24 hours.
     """
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     trip = await service.create_sim_trip(
         db,
         data,
         tenant_id=tenant.tenant_id,
         company_code=tenant.company_code,
+        office_id=office_id,
     )
     await log_activity(
         db=db,
@@ -2286,11 +2404,13 @@ async def start_sim_tracking(
 async def get_sim_trip(
     trip_id: int,
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     return _format_sim_trip(trip)
 
 
@@ -2298,6 +2418,7 @@ async def get_sim_trip(
 async def sync_sim_trip(
     trip_id: int,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2305,6 +2426,7 @@ async def sync_sim_trip(
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     updated_trip = await service.sync_sim_trip(
         db,
         trip,
@@ -2319,12 +2441,14 @@ async def close_sim_trip(
     trip_id: int,
     data: SIMTripClose,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Terminates SIM-based tracking session via Freight Tiger CloseTrip API."""
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     updated_trip = await service.close_sim_trip(db, trip, comment=data.comment)
     await log_activity(
         db=db,
@@ -2345,12 +2469,14 @@ async def update_sim_trip(
     trip_id: int,
     data: SIMTripUpdate,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Updates editable SIM trip parameters (driver details, star status, milestone, operator)."""
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     updated_trip = await service.update_sim_trip(db, trip, data)
     return _format_sim_trip(updated_trip)
 
@@ -2360,12 +2486,14 @@ async def add_sim_trip_comment(
     trip_id: int,
     data: SIMTripCommentCreate,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Appends an operational note or dispatcher comment to the trip record."""
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     author_name = current_user.full_name or current_user.email or "Dispatcher"
     updated_trip = await service.add_sim_trip_comment(db, trip, data.comment, author=author_name)
     return _format_sim_trip(updated_trip)
@@ -2376,6 +2504,7 @@ async def simulate_sim_consent(
     trip_id: int,
     data: SIMConsentSimulate,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2383,6 +2512,7 @@ async def simulate_sim_consent(
     trip = await service.get_sim_trip_by_id(db, trip_id)
     if not trip:
         raise NotFoundException("SIM Trip not found")
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     updated_trip = await service.simulate_sim_consent(
         db,
         trip,
@@ -2490,13 +2620,15 @@ async def track_fastag_vehicle_endpoint(
 async def create_fastag_trip_endpoint(
     data: FastagTripCreate,
     current_user: User = Depends(require_permission("transport", "tracking", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """
     Saves a FASTag trip record with manual From/To waypoints or links to LR.
     Allows tracking vehicles independently from LR consignments.
     """
-    trip = await service.create_manual_fastag_trip(db, data)
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    trip = await service.create_manual_fastag_trip(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -2518,22 +2650,32 @@ async def list_fastag_trips_endpoint(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    """Lists saved FASTag trips."""
-    return await service.list_fastag_trips(db, status_filter=status, vehicle=vehicle, skip=skip, limit=limit)
+    """Lists saved FASTag trips for the active issuing office."""
+    return await service.list_fastag_trips(
+        db,
+        status_filter=status,
+        vehicle=vehicle,
+        skip=skip,
+        limit=limit,
+        office_id=resolve_office_scope(current_office, current_user),
+    )
 
 
 @router.get("/tracking/fastag/trips/{trip_id}", response_model=FastagTripResponse)
 async def get_fastag_trip_endpoint(
     trip_id: int,
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Gets details of a specific saved FASTag trip."""
     trip = await service.get_fastag_trip_details(db, trip_id)
     if not trip:
         raise AppException("FASTag trip record not found.", status_code=status.HTTP_404_NOT_FOUND)
+    ensure_record_office_access(trip.issuing_office_id, current_office, current_user)
     return trip
 
 
@@ -2542,9 +2684,14 @@ async def update_fastag_trip_endpoint(
     trip_id: int,
     data: FastagTripUpdate,
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Updates a FASTag trip (e.g. mark status as COMPLETED, change notes, etc.)."""
+    existing = await service.get_fastag_trip_details(db, trip_id)
+    if not existing:
+        raise AppException("FASTag trip record not found.", status_code=status.HTTP_404_NOT_FOUND)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     trip = await service.update_fastag_trip(db, trip_id, data)
     await log_activity(
         db=db,
@@ -2564,9 +2711,14 @@ async def update_fastag_trip_endpoint(
 async def delete_fastag_trip_endpoint(
     trip_id: int,
     current_user: User = Depends(require_permission("transport", "tracking", "delete")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Deletes a saved FASTag trip record."""
+    existing = await service.get_fastag_trip_details(db, trip_id)
+    if not existing:
+        raise AppException("FASTag trip record not found.", status_code=status.HTTP_404_NOT_FOUND)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     await service.delete_fastag_trip(db, trip_id)
     await log_activity(
         db=db,
@@ -2608,20 +2760,22 @@ async def get_gps_config_endpoint(
 @router.get("/tracking/gps/vehicles", response_model=GPSFleetResponse)
 async def get_gps_vehicles_endpoint(
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    """Fetches full vehicle list for the tenant from WheelsEye and computes metrics."""
-    return await service.get_gps_fleet(db)
+    """Fetches full vehicle list for the active office from WheelsEye and computes metrics."""
+    return await service.get_gps_fleet(db, office_id=resolve_office_scope(current_office, current_user))
 
 
 @router.get("/tracking/gps/track", response_model=GPSTrackResponse)
 async def track_gps_vehicle_endpoint(
     vehicle: str = Query(..., description="Vehicle registration number to track"),
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Live GPS tracking for a single vehicle with active LR trip details."""
-    return await service.track_gps_single_vehicle(db, vehicle)
+    return await service.track_gps_single_vehicle(db, vehicle, office_id=resolve_office_scope(current_office, current_user))
 
 
 @router.get("/tracking/gps/history", response_model=GPSHistoryResponse)
@@ -2629,10 +2783,11 @@ async def get_gps_history_endpoint(
     vehicle: str = Query(..., description="Vehicle registration number"),
     date: str = Query("today", description="History period (today, yesterday, last_7_days)"),
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Retrieves movement vs stoppage timeline and coordinates trail for vehicle."""
-    return await service.get_gps_history(db, vehicle, date)
+    return await service.get_gps_history(db, vehicle, date, office_id=resolve_office_scope(current_office, current_user))
 
 
 @router.get("/tracking/gps/geocode")
@@ -2661,22 +2816,33 @@ async def search_consignment_360_endpoint(
     q: str = Query("", description="LR, Job, or Challan search query"),
     limit: int = Query(8, ge=1, le=20),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Consignment 360 autocomplete and live suggestions across LR, Job, and Challan."""
-    _ensure_lr_view_access(current_user)
-    return await service.search_consignment_360_suggestions(db, query=q, limit=limit)
+    _ensure_lr_view_access(current_user, current_office.id if current_office else None)
+    return await service.search_consignment_360_suggestions(
+        db,
+        query=q,
+        limit=limit,
+        office_id=resolve_office_scope(current_office, current_user),
+    )
 
 
 @router.get("/consignment-360", response_model=Optional[Consignment360Response])
 async def get_consignment_360_endpoint(
     q: str = Query(..., description="LR number, Job number, or Challan number"),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """360-degree complete traceability and lifecycle overview for a consignment."""
-    _ensure_lr_view_access(current_user)
-    data = await service.get_consignment_360(db, query=q)
+    _ensure_lr_view_access(current_user, current_office.id if current_office else None)
+    data = await service.get_consignment_360(
+        db,
+        query=q,
+        office_id=resolve_office_scope(current_office, current_user),
+    )
     if not data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

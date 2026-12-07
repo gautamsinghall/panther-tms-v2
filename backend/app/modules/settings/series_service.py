@@ -637,10 +637,12 @@ async def ensure_series_table_schema(db: AsyncSession) -> None:
             pass
 
 
-async def get_all_used_numbers_for_doc(db: AsyncSession, document_type: str) -> Set[str]:
+async def get_all_used_numbers_for_doc(
+    db: AsyncSession, document_type: str, issuing_office_id: Optional[int] = None
+) -> Set[str]:
     """
-    Returns the set of all existing voucher numbers in the database for a document type.
-    Used to guarantee that used numbers are never shown or reused in manual series selection.
+    Returns the set of existing voucher numbers in the database for a document type
+    (scoped to the issuing office when provided).
     """
     raw_doc = document_type.upper().strip()
     norm = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
@@ -649,43 +651,64 @@ async def get_all_used_numbers_for_doc(db: AsyncSession, document_type: str) -> 
     try:
         if norm == "JOB":
             from app.tenant_db.models import Job
-            res = await db.execute(select(Job.job_number))
+            q = select(Job.job_number)
+            if issuing_office_id is not None:
+                q = q.where(Job.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm == "LR":
             from app.tenant_db.models import LR
-            res = await db.execute(select(LR.lr_number))
+            q = select(LR.lr_number)
+            if issuing_office_id is not None:
+                q = q.where(LR.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm in ("HIRE_CHALLAN", "HC"):
             from app.tenant_db.models import HireChallan
-            res = await db.execute(select(HireChallan.challan_number))
+            q = select(HireChallan.challan_number)
+            if issuing_office_id is not None:
+                q = q.where(HireChallan.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm in ("LOADING_SLIP", "LS"):
             from app.tenant_db.models import LoadingSlip
-            res = await db.execute(select(LoadingSlip.slip_number))
+            q = select(LoadingSlip.slip_number)
+            if issuing_office_id is not None:
+                q = q.where(LoadingSlip.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm in ("ARRIVAL_REPORT", "AR"):
             from app.tenant_db.models import ArrivalReport
-            res = await db.execute(select(ArrivalReport.report_number))
+            q = select(ArrivalReport.report_number)
+            if issuing_office_id is not None:
+                q = q.where(ArrivalReport.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm == "TRIP_ADVANCE":
             from app.tenant_db.models import TripAdvance
-            res = await db.execute(select(TripAdvance.advance_number))
+            q = select(TripAdvance.advance_number)
+            if issuing_office_id is not None:
+                q = q.where(TripAdvance.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
         elif norm == "TRIP_EXPENSE":
             from app.tenant_db.models import TripExpense
-            res = await db.execute(select(TripExpense.expense_number))
+            q = select(TripExpense.expense_number)
+            if issuing_office_id is not None:
+                q = q.where(TripExpense.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
@@ -719,7 +742,10 @@ async def get_all_used_numbers_for_doc(db: AsyncSession, document_type: str) -> 
             elif norm == "CONTRA_VOUCHER":
                 v_types = ["CONTRA_VOUCHER", "CONTRA"]
 
-            res = await db.execute(select(Voucher.voucher_number).where(Voucher.voucher_type.in_(v_types)))
+            q = select(Voucher.voucher_number).where(Voucher.voucher_type.in_(v_types))
+            if issuing_office_id is not None:
+                q = q.where(Voucher.issuing_office_id == issuing_office_id)
+            res = await db.execute(q)
             for (no,) in res.all():
                 if no:
                     used_numbers.add(str(no).strip())
@@ -763,7 +789,7 @@ async def get_manual_series_ranges(
     res = await db.execute(stmt)
     all_series = res.scalars().all()
 
-    used_numbers_set = await get_all_used_numbers_for_doc(db, norm_type)
+    used_numbers_set = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
 
     ranges_data = []
     default_series_id = None
@@ -948,31 +974,14 @@ async def allocate_or_validate_voucher_number(
         )
         if issuing_office_id:
             stmt = stmt.where(
-                or_(
-                    SeriesMaster.issuing_office_id == issuing_office_id,
-                    SeriesMaster.issuing_office_id.is_(None),
-                )
+                SeriesMaster.issuing_office_id == issuing_office_id
             ).order_by(
-                case((SeriesMaster.issuing_office_id == issuing_office_id, 1), else_=0).desc(),
                 SeriesMaster.is_default.desc(),
                 SeriesMaster.id.desc(),
             )
         else:
             stmt = stmt.order_by(SeriesMaster.id.desc())
         res = await db.execute(stmt)
-        series = res.scalars().first()
-
-    # Fallback to active company default series if branch has no office-specific series
-    if not series and issuing_office_id:
-        fallback_stmt = (
-            select(SeriesMaster)
-            .where(
-                SeriesMaster.document_type.in_([norm_type, raw_doc]),
-                SeriesMaster.is_active == True,
-            )
-            .order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
-        )
-        res = await db.execute(fallback_stmt)
         series = res.scalars().first()
 
     # Auto-provision standard automatic JOB / LOADING_SLIP / ARRIVAL_REPORT series if not yet initialized in tenant or office
@@ -1015,7 +1024,7 @@ async def allocate_or_validate_voucher_number(
                     final_number = f"{final_number}{suffix}"
 
                 # Check if this voucher number is already used anywhere in database
-                all_used = await get_all_used_numbers_for_doc(db, norm_type)
+                all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
                 if final_number in all_used or clean_val in all_used:
                     raise AppException(
                         status_code=400,
@@ -1030,24 +1039,14 @@ async def allocate_or_validate_voucher_number(
                 )
                 if issuing_office_id:
                     range_stmt = range_stmt.where(
-                        or_(
-                            SeriesMaster.issuing_office_id == issuing_office_id,
-                            SeriesMaster.issuing_office_id.is_(None),
-                        )
+                        SeriesMaster.issuing_office_id == issuing_office_id
                     ).order_by(
-                        case((SeriesMaster.issuing_office_id == issuing_office_id, 1), else_=0).desc(),
                         SeriesMaster.is_default.desc(),
                         SeriesMaster.id.asc(),
                     )
                 else:
                     range_stmt = range_stmt.order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.asc())
                 all_ranges = (await db.execute(range_stmt)).scalars().all()
-                if not all_ranges and issuing_office_id:
-                    fb_ranges_stmt = select(SeriesMaster).where(
-                        SeriesMaster.document_type.in_([norm_type, raw_doc]),
-                        SeriesMaster.is_active == True,
-                    ).order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.asc())
-                    all_ranges = (await db.execute(fb_ranges_stmt)).scalars().all()
 
                 # Extract pure sequence number by stripping prefix and suffix first
                 num_val = extract_sequence_number(clean_val, prefix, suffix)
@@ -1156,12 +1155,8 @@ async def check_series_status(
     )
     if target_office_id:
         stmt = stmt.where(
-            or_(
-                SeriesMaster.issuing_office_id == target_office_id,
-                SeriesMaster.issuing_office_id.is_(None),
-            )
+            SeriesMaster.issuing_office_id == target_office_id
         ).order_by(
-            case((SeriesMaster.issuing_office_id == target_office_id, 1), else_=0).desc(),
             SeriesMaster.is_default.desc(),
             SeriesMaster.id.asc(),
         )

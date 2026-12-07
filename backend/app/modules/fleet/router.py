@@ -1,11 +1,34 @@
 from datetime import date
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user, get_current_office, require_permission
+from app.auth.dependencies import (
+    get_current_user,
+    get_current_office,
+    require_permission,
+    resolve_office_scope,
+    resolve_write_office_id,
+    ensure_record_office_access,
+)
 from app.tenant_db.session import get_tenant_db
-from app.tenant_db.models import User, Branch
+from app.tenant_db.models import (
+    User,
+    Branch,
+    LR,
+    HireChallan,
+    TripExpense,
+    TripAdvance,
+    VehicleDocument,
+    VehicleHealthRecord,
+    TyreRecord,
+    RepairServiceRecord,
+    FastagExpense,
+    CompanyVehicle,
+    MarketVehicle,
+)
+from app.core.errors import ForbiddenException
 import app.modules.fleet.service as fleet_service
 from app.modules.fleet.schemas import (
     TripExpenseCreate,
@@ -57,8 +80,12 @@ router = APIRouter(
 async def get_trip_context_by_lr(
     lr_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    lr = await db.get(LR, lr_id)
+    if lr:
+        ensure_record_office_access(lr.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_context_by_lr(session=db, lr_id=lr_id)
 
 
@@ -71,8 +98,12 @@ async def get_trip_context_by_hc(
     hc_id: int,
     exclude_expense_id: Optional[int] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    hc = await db.get(HireChallan, hc_id)
+    if hc:
+        ensure_record_office_access(hc.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_context_by_hc(
         session=db,
         hc_id=hc_id,
@@ -104,8 +135,10 @@ async def list_trip_expenses(
     voucher_number: Optional[str] = Query(None),
     include_void: bool = Query(False),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.list_trip_expenses(
         session=db,
         lr_id=lr_id,
@@ -121,6 +154,7 @@ async def list_trip_expenses(
         to_date=to_date,
         voucher_number=voucher_number,
         include_void=include_void,
+        office_id=office_id,
     )
 
 
@@ -134,12 +168,16 @@ async def create_trip_expense(
     data: TripExpenseCreate,
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    target_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    if hasattr(data, "issuing_office_id"):
+        data.issuing_office_id = target_office_id
     return await fleet_service.create_trip_expense(
         session=db,
         data=data,
-        office_id=current_office.id if current_office else None,
+        office_id=target_office_id,
         user_id=current_user.id,
     )
 
@@ -152,8 +190,12 @@ async def create_trip_expense(
 async def get_trip_expense(
     expense_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    exp = await db.get(TripExpense, expense_id)
+    if exp:
+        ensure_record_office_access(exp.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_expense(session=db, expense_id=expense_id)
 
 
@@ -166,8 +208,13 @@ async def update_trip_expense(
     expense_id: int,
     data: TripExpenseUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    exp = await db.get(TripExpense, expense_id)
+    if exp:
+        ensure_record_office_access(exp.issuing_office_id, current_office, current_user)
     return await fleet_service.update_trip_expense(session=db, expense_id=expense_id, data=data)
 
 
@@ -180,8 +227,13 @@ async def void_trip_expense(
     expense_id: int,
     data: TripVoidRequest = TripVoidRequest(),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    exp = await db.get(TripExpense, expense_id)
+    if exp:
+        ensure_record_office_access(exp.issuing_office_id, current_office, current_user)
     return await fleet_service.void_trip_expense(session=db, expense_id=expense_id, reason=data.reason or "Voided by user")
 
 
@@ -193,8 +245,13 @@ async def void_trip_expense(
 async def delete_trip_expense(
     expense_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    exp = await db.get(TripExpense, expense_id)
+    if exp:
+        ensure_record_office_access(exp.issuing_office_id, current_office, current_user)
     await fleet_service.delete_trip_expense(session=db, expense_id=expense_id)
 
 
@@ -219,8 +276,10 @@ async def list_trip_advances(
     voucher_number: Optional[str] = Query(None),
     include_void: bool = Query(False),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.list_trip_advances(
         session=db,
         vehicle_number=vehicle_number,
@@ -233,6 +292,7 @@ async def list_trip_advances(
         to_date=to_date,
         voucher_number=voucher_number,
         include_void=include_void,
+        office_id=office_id,
     )
 
 
@@ -244,8 +304,12 @@ async def list_trip_advances(
 async def get_trip_advance(
     advance_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    adv = await db.get(TripAdvance, advance_id)
+    if adv:
+        ensure_record_office_access(adv.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_advance(session=db, advance_id=advance_id)
 
 
@@ -259,12 +323,16 @@ async def create_trip_advance(
     data: TripAdvanceCreate,
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    target_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    if hasattr(data, "issuing_office_id"):
+        data.issuing_office_id = target_office_id
     return await fleet_service.create_trip_advance(
         session=db,
         data=data,
-        office_id=current_office.id if current_office else None,
+        office_id=target_office_id,
         user_id=current_user.id,
     )
 
@@ -278,8 +346,13 @@ async def update_trip_advance(
     advance_id: int,
     data: TripAdvanceUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    adv = await db.get(TripAdvance, advance_id)
+    if adv:
+        ensure_record_office_access(adv.issuing_office_id, current_office, current_user)
     return await fleet_service.update_trip_advance(session=db, advance_id=advance_id, data=data)
 
 
@@ -292,8 +365,13 @@ async def void_trip_advance(
     advance_id: int,
     data: TripVoidRequest = TripVoidRequest(),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    adv = await db.get(TripAdvance, advance_id)
+    if adv:
+        ensure_record_office_access(adv.issuing_office_id, current_office, current_user)
     return await fleet_service.void_trip_advance(session=db, advance_id=advance_id, reason=data.reason or "Voided by user")
 
 
@@ -306,8 +384,13 @@ async def settle_trip_advance(
     advance_id: int,
     data: TripAdvanceSettle,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    adv = await db.get(TripAdvance, advance_id)
+    if adv:
+        ensure_record_office_access(adv.issuing_office_id, current_office, current_user)
     return await fleet_service.settle_trip_advance(session=db, advance_id=advance_id, data=data)
 
 
@@ -325,13 +408,16 @@ async def list_documents(
     doc_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     docs = await fleet_service.list_documents(
         session=db,
         vehicle_number=vehicle_number,
         doc_type=doc_type,
         status=status,
+        office_id=office_id,
     )
     today = date.today()
     results = []
@@ -352,9 +438,12 @@ async def list_documents(
 async def create_document(
     data: VehicleDocumentCreate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    doc = await fleet_service.create_document(session=db, data=data)
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    doc = await fleet_service.create_document(session=db, data=data, office_id=office_id)
     today = date.today()
     resp = VehicleDocumentResponse.model_validate(doc)
     resp.days_to_expire = (doc.valid_till - today).days
@@ -370,8 +459,13 @@ async def update_document(
     doc_id: int,
     data: VehicleDocumentUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(VehicleDocument, doc_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     doc = await fleet_service.update_document(session=db, doc_id=doc_id, data=data)
     today = date.today()
     resp = VehicleDocumentResponse.model_validate(doc)
@@ -387,8 +481,13 @@ async def update_document(
 async def delete_document(
     doc_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(VehicleDocument, doc_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     await fleet_service.delete_document(session=db, doc_id=doc_id)
 
 
@@ -403,9 +502,11 @@ async def delete_document(
 )
 async def list_vehicle_health(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    records = await fleet_service.list_all_vehicle_health(session=db)
+    office_id = resolve_office_scope(current_office, current_user)
+    records = await fleet_service.list_all_vehicle_health(session=db, office_id=office_id)
     return [VehicleHealthResponse.model_validate(r) for r in records]
 
 
@@ -417,9 +518,18 @@ async def list_vehicle_health(
 async def get_vehicle_health(
     vehicle_number: str,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    record = await fleet_service.get_vehicle_health(session=db, vehicle_number=vehicle_number)
+    office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None:
+        v_clean = vehicle_number.strip().upper()
+        cv = (await db.execute(select(CompanyVehicle).where(CompanyVehicle.vehicle_number == v_clean, CompanyVehicle.issuing_office_id == office_id))).scalar_one_or_none()
+        mv = (await db.execute(select(MarketVehicle).where(MarketVehicle.vehicle_number == v_clean, MarketVehicle.issuing_office_id == office_id))).scalar_one_or_none()
+        vh_other = (await db.execute(select(VehicleHealthRecord).where(VehicleHealthRecord.vehicle_number == v_clean, VehicleHealthRecord.issuing_office_id != office_id))).scalar_one_or_none()
+        if not cv and not mv and vh_other:
+            raise ForbiddenException("Vehicle belongs to another issuing office.")
+    record = await fleet_service.get_vehicle_health(session=db, vehicle_number=vehicle_number, office_id=office_id)
     return VehicleHealthResponse.model_validate(record)
 
 
@@ -432,9 +542,18 @@ async def update_vehicle_health(
     vehicle_number: str,
     data: VehicleHealthUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    record = await fleet_service.update_vehicle_health(session=db, vehicle_number=vehicle_number, data=data)
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    v_clean = vehicle_number.strip().upper()
+    vh_other = (await db.execute(select(VehicleHealthRecord).where(VehicleHealthRecord.vehicle_number == v_clean, VehicleHealthRecord.issuing_office_id != office_id))).scalar_one_or_none()
+    cv_own = (await db.execute(select(CompanyVehicle).where(CompanyVehicle.vehicle_number == v_clean, CompanyVehicle.issuing_office_id == office_id))).scalar_one_or_none()
+    mv_own = (await db.execute(select(MarketVehicle).where(MarketVehicle.vehicle_number == v_clean, MarketVehicle.issuing_office_id == office_id))).scalar_one_or_none()
+    if vh_other and not cv_own and not mv_own:
+        raise ForbiddenException("Vehicle belongs to another issuing office.")
+    record = await fleet_service.update_vehicle_health(session=db, vehicle_number=vehicle_number, data=data, office_id=office_id)
     return VehicleHealthResponse.model_validate(record)
 
 
@@ -445,9 +564,11 @@ async def update_vehicle_health(
 )
 async def get_vehicle_status(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await fleet_service.get_all_vehicle_current_status(session=db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await fleet_service.get_all_vehicle_current_status(session=db, office_id=office_id)
 
 
 # ==============================================================================
@@ -463,9 +584,11 @@ async def list_tyres(
     vehicle_number: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    records = await fleet_service.list_tyres(session=db, vehicle_number=vehicle_number, status=status)
+    office_id = resolve_office_scope(current_office, current_user)
+    records = await fleet_service.list_tyres(session=db, vehicle_number=vehicle_number, status=status, office_id=office_id)
     return [TyreResponse.model_validate(r) for r in records]
 
 
@@ -478,9 +601,12 @@ async def list_tyres(
 async def create_tyre(
     data: TyreCreate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    record = await fleet_service.create_tyre(session=db, data=data)
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    record = await fleet_service.create_tyre(session=db, data=data, office_id=office_id)
     return TyreResponse.model_validate(record)
 
 
@@ -493,8 +619,13 @@ async def update_tyre(
     tyre_id: int,
     data: TyreUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(TyreRecord, tyre_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     record = await fleet_service.update_tyre(session=db, tyre_id=tyre_id, data=data)
     return TyreResponse.model_validate(record)
 
@@ -507,8 +638,13 @@ async def update_tyre(
 async def delete_tyre(
     tyre_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(TyreRecord, tyre_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     await fleet_service.delete_tyre(session=db, tyre_id=tyre_id)
 
 
@@ -526,13 +662,16 @@ async def list_services(
     service_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     records = await fleet_service.list_services(
         session=db,
         vehicle_number=vehicle_number,
         service_type=service_type,
         status=status,
+        office_id=office_id,
     )
     return [RepairServiceResponse.model_validate(r) for r in records]
 
@@ -546,9 +685,12 @@ async def list_services(
 async def create_service(
     data: RepairServiceCreate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    record = await fleet_service.create_service(session=db, data=data)
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    record = await fleet_service.create_service(session=db, data=data, office_id=office_id)
     return RepairServiceResponse.model_validate(record)
 
 
@@ -561,8 +703,13 @@ async def update_service(
     service_id: int,
     data: RepairServiceUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    existing = await db.get(RepairServiceRecord, service_id)
+    if existing:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     record = await fleet_service.update_service(session=db, service_id=service_id, data=data)
     return RepairServiceResponse.model_validate(record)
 
@@ -581,13 +728,16 @@ async def get_truck_pnl(
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.get_truck_pnl(
         session=db,
         vehicle_number=vehicle_number,
         from_date=from_date,
         to_date=to_date,
+        office_id=office_id,
     )
 
 
@@ -604,8 +754,10 @@ async def get_trip_expense_register(
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.get_trip_expense_register(
         session=db,
         vehicle_number=vehicle_number,
@@ -614,6 +766,7 @@ async def get_trip_expense_register(
         paid_by=paid_by,
         from_date=from_date,
         to_date=to_date,
+        office_id=office_id,
     )
 
 
@@ -632,12 +785,11 @@ async def list_eligible_fastag_hcs(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.list_eligible_hcs_for_fastag(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
         exclude_id=exclude_id,
     )
 
@@ -650,8 +802,12 @@ async def list_eligible_fastag_hcs(
 async def get_fastag_hc_context(
     hc_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    hc = await db.get(HireChallan, hc_id)
+    if hc:
+        ensure_record_office_access(hc.issuing_office_id, current_office, current_user)
     return await fleet_service.get_fastag_hc_context(session=db, hc_id=hc_id)
 
 
@@ -669,8 +825,10 @@ async def list_fastag_expenses(
     status: Optional[str] = Query(None),
     include_void: bool = Query(False),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await fleet_service.list_fastag_expenses(
         session=db,
         from_date=from_date,
@@ -680,6 +838,7 @@ async def list_fastag_expenses(
         hire_challan_id=hire_challan_id,
         status=status,
         include_void=include_void,
+        office_id=office_id,
     )
 
 
@@ -693,12 +852,16 @@ async def create_fastag_expense(
     data: FastagExpenseCreate,
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    target_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    if hasattr(data, "issuing_office_id"):
+        data.issuing_office_id = target_office_id
     return await fleet_service.create_fastag_expense(
         session=db,
         data=data,
-        office_id=current_office.id if current_office else None,
+        office_id=target_office_id,
         user_id=current_user.id,
     )
 
@@ -711,8 +874,12 @@ async def create_fastag_expense(
 async def get_fastag_expense(
     fastag_expense_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    fe = await db.get(FastagExpense, fastag_expense_id)
+    if fe:
+        ensure_record_office_access(fe.issuing_office_id, current_office, current_user)
     return await fleet_service.get_fastag_expense(session=db, fastag_expense_id=fastag_expense_id)
 
 
@@ -725,8 +892,13 @@ async def update_fastag_expense(
     fastag_expense_id: int,
     data: FastagExpenseUpdate,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    fe = await db.get(FastagExpense, fastag_expense_id)
+    if fe:
+        ensure_record_office_access(fe.issuing_office_id, current_office, current_user)
     return await fleet_service.update_fastag_expense(
         session=db,
         fastag_expense_id=fastag_expense_id,
@@ -743,8 +915,13 @@ async def void_fastag_expense(
     fastag_expense_id: int,
     data: TripVoidRequest = TripVoidRequest(),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    fe = await db.get(FastagExpense, fastag_expense_id)
+    if fe:
+        ensure_record_office_access(fe.issuing_office_id, current_office, current_user)
     return await fleet_service.void_fastag_expense(
         session=db,
         fastag_expense_id=fastag_expense_id,
@@ -760,6 +937,11 @@ async def void_fastag_expense(
 async def delete_fastag_expense(
     fastag_expense_id: int,
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: bool = Depends(require_permission("fleet", "*", "delete")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    fe = await db.get(FastagExpense, fastag_expense_id)
+    if fe:
+        ensure_record_office_access(fe.issuing_office_id, current_office, current_user)
     await fleet_service.delete_fastag_expense(session=db, fastag_expense_id=fastag_expense_id)

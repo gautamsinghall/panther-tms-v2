@@ -2,12 +2,12 @@ from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.control.models import Tenant
-from app.tenant_db.models import User
+from app.tenant_db.models import User, Branch
 from app.tenant_db.session import get_current_tenant, get_tenant_db
 from app.core.database import get_tenant_session_maker
 from app.core.errors import UnauthorizedException
 from app.core.tenancy import get_tenant_by_company_code, get_tenant_by_id, get_tenant_id_from_request
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, get_current_office, get_effective_role
 from app.auth.schemas import (
     LoginRequest, TokenResponse, RefreshTokenRequest,
     UserResponse, TenantContextResponse
@@ -67,9 +67,15 @@ async def get_me(
     current_user: User = Depends(get_current_user),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
     offices_list, active_summary = await get_user_office_context(db, current_user)
-    custom_role_name = current_user.custom_role.name if getattr(current_user, 'custom_role', None) else None
+    if current_office is not None:
+        matched = next((o for o in offices_list if o.id == current_office.id), None)
+        if matched:
+            active_summary = matched
+    eff_role = get_effective_role(current_user, current_office.id if current_office else None)
+    custom_role_name = eff_role.name if eff_role else None
     display_designation = custom_role_name or ("Company Admin" if current_user.role == "COMPANY_ADMIN" else "Employee")
     return UserResponse(
         id=current_user.id,
@@ -93,6 +99,7 @@ async def get_me(
 async def get_user_navigation(
     current_user: User = Depends(get_current_user),
     tenant: Tenant = Depends(get_current_tenant),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
     """
     Returns data-driven sidebar navigation filtered by both tenant plan entitlements
@@ -100,7 +107,11 @@ async def get_user_navigation(
     Includes plan tier hierarchy so higher-tier plans (Enterprise / Business) inherit
     lower-tier (Pro) features.
     """
-    return build_user_navigation(current_user=current_user, tenant=tenant)
+    return build_user_navigation(
+        current_user=current_user,
+        tenant=tenant,
+        active_office_id=current_office.id if current_office else None,
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK, summary="Logout user")

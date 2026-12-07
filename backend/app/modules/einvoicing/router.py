@@ -1,8 +1,9 @@
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db
-from app.auth.dependencies import require_permission
+from app.auth.dependencies import require_permission, get_current_office, resolve_office_scope, ensure_record_office_access
+from app.tenant_db.models import User, Branch
 from app.modules.einvoicing import schemas, service
 
 router = APIRouter(
@@ -26,18 +27,22 @@ def map_einvoice_response(rec) -> schemas.EInvoiceResponse:
 async def generate_irn(
     data: schemas.GenerateIRNRequest,
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("einvoicing", "generate_irn", "create")),
+    current_user: User = Depends(require_permission("einvoicing", "generate_irn", "create")),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
-    record = await service.generate_irn_for_voucher(session, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    record = await service.generate_irn_for_voucher(session, data, office_id=office_id)
     return map_einvoice_response(record)
 
 
 @router.get("/irn-list", response_model=List[schemas.EInvoiceResponse])
 async def list_irns(
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("einvoicing", "irn_list", "view")),
+    current_user: User = Depends(require_permission("einvoicing", "irn_list", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
-    records = await service.get_irn_list(session)
+    office_id = resolve_office_scope(current_office, current_user)
+    records = await service.get_irn_list(session, office_id=office_id)
     return [map_einvoice_response(r) for r in records]
 
 
@@ -45,8 +50,12 @@ async def list_irns(
 async def cancel_irn(
     data: schemas.CancelIRNRequest,
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("einvoicing", "cancel_irn", "edit")),
+    current_user: User = Depends(require_permission("einvoicing", "cancel_irn", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
+    existing = await service.get_einvoice_by_irn(session, data.irn)
+    rec_office_id = existing.issuing_office_id or (existing.voucher.issuing_office_id if existing.voucher else None)
+    ensure_record_office_access(rec_office_id, current_office, current_user)
     record = await service.cancel_irn(session, data)
     return map_einvoice_response(record)
 
@@ -55,9 +64,12 @@ async def cancel_irn(
 async def get_einvoice(
     irn: str,
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("einvoicing", "irn_list", "view")),
+    current_user: User = Depends(require_permission("einvoicing", "irn_list", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
 ):
     record = await service.get_einvoice_by_irn(session, irn)
+    rec_office_id = record.issuing_office_id or (record.voucher.issuing_office_id if record.voucher else None)
+    ensure_record_office_access(rec_office_id, current_office, current_user)
     return map_einvoice_response(record)
 
 

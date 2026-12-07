@@ -270,7 +270,11 @@ def get_permissions_schema() -> list:
     return schema
 
 
-def build_user_navigation(current_user: Any, tenant: Any) -> list:
+def build_user_navigation(
+    current_user: Any,
+    tenant: Any,
+    active_office_id: Optional[int] = None,
+) -> list:
     """
     Builds data-driven sidebar navigation filtered by both tenant plan entitlements
     and user's active RBAC permissions per rules.md §5 and architecture.md §5–6.
@@ -319,10 +323,11 @@ def build_user_navigation(current_user: Any, tenant: Any) -> list:
         return {**it, "is_locked": False}
 
     result = []
-    is_admin = (getattr(current_user, "role", None) or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
+    from app.auth.dependencies import is_admin_user, get_effective_role
+    is_admin = is_admin_user(current_user)
 
     allowed_features = set()
-    custom_role = getattr(current_user, "custom_role", None)
+    custom_role = get_effective_role(current_user, active_office_id)
     if not is_admin and custom_role and getattr(custom_role, "permissions", None):
         for p in custom_role.permissions:
             if p.is_allowed and p.permission in ("view", "all"):

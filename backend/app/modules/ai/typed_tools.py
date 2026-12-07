@@ -34,6 +34,7 @@ from app.tenant_db.models import (
 )
 from app.control.models import Tenant
 from app.modules.ai.schemas import StructuredCard, NavigationSuggestion
+from app.modules.ai.tools import is_user_permitted, get_effective_office_id
 from app.modules.accounts.master_ledger_service import get_master_ledger_summary
 from app.modules.transport.service import get_all_company_vehicles, get_all_market_vehicles
 
@@ -69,12 +70,21 @@ async def searchVehicle(
     raw_q = (vehicleNumber or "").strip()
     norm_q = re.sub(r"[^A-Za-z0-9]", "", raw_q).upper()
 
+    can_company = is_user_permitted(user, tenant, "transport", "company_vehicles", "view", current_office=current_office)
+    can_market = is_user_permitted(user, tenant, "transport", "market_vehicles", "view", current_office=current_office)
+    if not can_company and not can_market:
+        return "You don't have access to view Vehicles. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
     all_vehicles: List[Dict[str, Any]] = []
 
     # 1. Company Vehicles
-    if scope in ("all", "company"):
+    if can_company and scope in ("all", "company"):
         try:
-            cvs = await get_all_company_vehicles(db)
+            cvs = await get_all_company_vehicles(db, office_id=eff_office_id)
             for v in cvs:
                 all_vehicles.append({
                     "number": v.vehicle_number,
@@ -90,9 +100,9 @@ async def searchVehicle(
             logger.error(f"Error fetching company vehicles: {e}")
 
     # 2. Market Vehicles
-    if scope in ("all", "market"):
+    if can_market and scope in ("all", "market"):
         try:
-            mvs = await get_all_market_vehicles(db)
+            mvs = await get_all_market_vehicles(db, office_id=eff_office_id)
             for v in mvs:
                 all_vehicles.append({
                     "number": v.vehicle_number,
@@ -275,34 +285,45 @@ async def listVehicles(
     Lists all vehicles (Company and Market) in the unified index.
     Never searches for "s"!
     """
-    all_vehicles: List[Dict[str, Any]] = []
-    try:
-        cvs = await get_all_company_vehicles(db)
-        for v in cvs:
-            all_vehicles.append({
-                "number": v.vehicle_number,
-                "type": v.vehicle_type or "Commercial Truck",
-                "source": "Company",
-                "capacity": f"{v.capacity_mt} MT" if v.capacity_mt else "N/A",
-                "is_active": v.is_active,
-                "href": "/transport/company-vehicles",
-            })
-    except Exception as e:
-        logger.error(f"Error listing company vehicles: {e}")
+    can_company = is_user_permitted(user, tenant, "transport", "company_vehicles", "view", current_office=current_office)
+    can_market = is_user_permitted(user, tenant, "transport", "market_vehicles", "view", current_office=current_office)
+    if not can_company and not can_market:
+        return "You don't have access to view Vehicles. Please contact your Company Admin if you need access.", [], []
 
-    try:
-        mvs = await get_all_market_vehicles(db)
-        for v in mvs:
-            all_vehicles.append({
-                "number": v.vehicle_number,
-                "type": v.vehicle_type or "Market Truck",
-                "source": "Market",
-                "capacity": f"{v.capacity_mt} MT" if v.capacity_mt else "N/A",
-                "is_active": v.is_active,
-                "href": "/transport/market-vehicles",
-            })
-    except Exception as e:
-        logger.error(f"Error listing market vehicles: {e}")
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
+    all_vehicles: List[Dict[str, Any]] = []
+    if can_company:
+        try:
+            cvs = await get_all_company_vehicles(db, office_id=eff_office_id)
+            for v in cvs:
+                all_vehicles.append({
+                    "number": v.vehicle_number,
+                    "type": v.vehicle_type or "Commercial Truck",
+                    "source": "Company",
+                    "capacity": f"{v.capacity_mt} MT" if v.capacity_mt else "N/A",
+                    "is_active": v.is_active,
+                    "href": "/transport/company-vehicles",
+                })
+        except Exception as e:
+            logger.error(f"Error listing company vehicles: {e}")
+
+    if can_market:
+        try:
+            mvs = await get_all_market_vehicles(db, office_id=eff_office_id)
+            for v in mvs:
+                all_vehicles.append({
+                    "number": v.vehicle_number,
+                    "type": v.vehicle_type or "Market Truck",
+                    "source": "Market",
+                    "capacity": f"{v.capacity_mt} MT" if v.capacity_mt else "N/A",
+                    "is_active": v.is_active,
+                    "href": "/transport/market-vehicles",
+                })
+        except Exception as e:
+            logger.error(f"Error listing market vehicles: {e}")
 
     navs = [
         NavigationSuggestion(title="Company Vehicles", href="/transport/company-vehicles", module="Transport Operations"),
@@ -362,6 +383,13 @@ async def searchLR(
     Looks up a specific LR by number.
     Returns exact 'No LR records found matching X.' if 0 rows.
     """
+    if not is_user_permitted(user, tenant, "transport", "lr_booking", "view", current_office=current_office):
+        return "You don't have access to view LRs. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
     raw_q = (lrNumber or "").strip()
     norm_q = re.sub(r"^(?:lr|gr|bilty)[-_\s#]*", "", raw_q, flags=re.I).strip()
 
@@ -391,6 +419,8 @@ async def searchLR(
         .order_by(desc(LR.created_at))
         .limit(5)
     )
+    if eff_office_id is not None:
+        stmt = stmt.where(LR.issuing_office_id == eff_office_id)
     res = await db.execute(stmt)
     records = list(res.scalars().all())
 
@@ -470,7 +500,14 @@ async def getLedgerSummary(
     view_ledger, outstanding_balance, vendor_balance, 'How much do I have to pay?'
     Renders Clients Outstanding, Vendors Payable, Driver Advances.
     """
-    summary = await get_master_ledger_summary(db)
+    if not is_user_permitted(user, tenant, "accounts", "master_ledger", "view", current_office=current_office):
+        return "You don't have access to view accounts ledger. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
+    summary = await get_master_ledger_summary(db, office_id=eff_office_id)
     cust_out = float(summary.get("total_customer_outstanding", 0.0))
     vend_pay = float(summary.get("total_vendor_payables", 0.0))
     drv_adv = float(summary.get("total_driver_advances", 0.0))
@@ -541,14 +578,23 @@ async def driverBalance(
     Computes driver advance balance strictly from payment vouchers and driver master.
     Matches exact test expectation for Driver Parth (DRV-0001).
     """
+    if not is_user_permitted(user, tenant, "accounts", "master_ledger", "view", current_office=current_office) and not is_user_permitted(user, tenant, "transport", "drivers", "view", current_office=current_office):
+        return "You don't have access to view driver advance ledgers. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
     navs = [
         NavigationSuggestion(title="Driver Ledgers", href="/accounts/master-ledger?category=DRIVER", module="Accounts"),
         NavigationSuggestion(title="Manage Drivers", href="/transport/drivers", module="Transport Operations"),
     ]
 
-    # Find driver
+    # Find driver strictly scoped to active office
     clean_target = (driver_name or nameOrId or "").strip()
     stmt_d = select(Driver).where(Driver.is_active == True)
+    if eff_office_id is not None:
+        stmt_d = stmt_d.where(Driver.issuing_office_id == eff_office_id)
     if clean_target:
         stmt_d = stmt_d.where(
             or_(
@@ -571,7 +617,7 @@ async def driverBalance(
     driver = drivers[0]
     drv_label = f"Driver {driver.name} (DRV-{driver.id:04d})"
 
-    # Fetch all payment vouchers for driver
+    # Fetch payment vouchers for driver strictly scoped by office
     stmt_v = (
         select(Voucher)
         .where(
@@ -580,6 +626,8 @@ async def driverBalance(
         )
         .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
     )
+    if eff_office_id is not None:
+        stmt_v = stmt_v.where(Voucher.issuing_office_id == eff_office_id)
     res_v = await db.execute(stmt_v)
     vouchers = list(res_v.scalars().all())
 
@@ -639,9 +687,16 @@ async def searchDriver(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard], List[NavigationSuggestion]]:
     """Searches Driver directory by name or phone."""
+    if not is_user_permitted(user, tenant, "transport", "drivers", "view", current_office=current_office):
+        return "You don't have access to view Drivers. Please contact your Company Admin if you need access.", [], []
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
     clean_q = (nameOrId or "").strip()
     navs = [NavigationSuggestion(title="Manage Drivers", href="/transport/drivers", module="Transport Operations")]
     stmt = select(Driver).where(Driver.is_active == True)
+    if eff_office_id is not None:
+        stmt = stmt.where(Driver.issuing_office_id == eff_office_id)
     if clean_q:
         stmt = stmt.where(or_(Driver.name.ilike(f"%{clean_q}%"), Driver.phone.ilike(f"%{clean_q}%")))
     res = await db.execute(stmt)
@@ -672,8 +727,16 @@ async def listDrivers(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard], List[NavigationSuggestion]]:
     """Lists all active drivers."""
+    if not is_user_permitted(user, tenant, "transport", "drivers", "view", current_office=current_office):
+        return "You don't have access to view Drivers. Please contact your Company Admin if you need access.", [], []
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
     navs = [NavigationSuggestion(title="Manage Drivers", href="/transport/drivers", module="Transport Operations")]
-    stmt = select(Driver).where(Driver.is_active == True).limit(6)
+    stmt = select(Driver).where(Driver.is_active == True)
+    if eff_office_id is not None:
+        stmt = stmt.where(Driver.issuing_office_id == eff_office_id)
+    stmt = stmt.limit(6)
     res = await db.execute(stmt)
     drivers = list(res.scalars().all())
     items = [{"primary": d.name, "secondary": f"Phone: {d.phone or 'N/A'} • License: {d.license_number or 'N/A'}"} for d in drivers]
@@ -698,8 +761,15 @@ async def listBillingClients(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard], List[NavigationSuggestion]]:
     """Lists authorized billing clients, optionally filtered by name."""
+    if not is_user_permitted(user, tenant, "general", "billing_clients", "view", current_office=current_office):
+        return "You do not have permission to view billing clients.", [], []
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
     navs = [NavigationSuggestion(title="Billing Clients", href="/general/billing-client", module="Masters")]
     stmt = select(BillingClient).where(BillingClient.is_active == True)
+    if eff_office_id is not None:
+        stmt = stmt.where(BillingClient.issuing_office_id == eff_office_id)
     clean_q = (client_name or "").strip()
     if clean_q:
         stmt = stmt.where(BillingClient.name.ilike(f"%{clean_q}%"))
@@ -965,9 +1035,20 @@ async def showBills(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard], List[NavigationSuggestion]]:
     """Lists transport invoices/bills or returns a clear location link."""
+    can_inv = (
+        is_user_permitted(user, tenant, "accounts", "transport_invoice", "view", current_office=current_office)
+        or is_user_permitted(user, tenant, "accounts", "vouchers", "view", current_office=current_office)
+    )
+    if not can_inv:
+        return "You don't have access to view Invoices. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
     navs = [NavigationSuggestion(title="Transport Invoices", href="/accounts/transport-invoice", module="Accounts")]
 
-    # Check vouchers or invoice records
+    # Check vouchers or invoice records strictly scoped to active office
     stmt = (
         select(Voucher)
         .where(
@@ -981,6 +1062,8 @@ async def showBills(
         .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
         .limit(8)
     )
+    if eff_office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == eff_office_id)
     res = await db.execute(stmt)
     bills = list(res.scalars().all())
 
@@ -1033,7 +1116,17 @@ async def search_jobs(
     limit: int = 10,
 ) -> Tuple[str, List[StructuredCard], List[NavigationSuggestion]]:
     """Lists real Transport Jobs from the DB. Returns (message, cards, navs)."""
-    total = (await db.execute(select(func.count()).select_from(Job))).scalar_one()
+    if not is_user_permitted(user, tenant, "transport", "jobs", "view", current_office=current_office):
+        return "You don't have access to view Jobs. Please contact your Company Admin if you need access.", [], []
+
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return "You do not have access to the requested issuing office.", [], []
+
+    count_stmt = select(func.count()).select_from(Job)
+    if eff_office_id is not None:
+        count_stmt = count_stmt.where(Job.issuing_office_id == eff_office_id)
+    total = (await db.execute(count_stmt)).scalar_one()
 
     stmt = (
         select(Job)
@@ -1047,6 +1140,8 @@ async def search_jobs(
         .order_by(desc(Job.id))
         .limit(limit)
     )
+    if eff_office_id is not None:
+        stmt = stmt.where(Job.issuing_office_id == eff_office_id)
     jobs = (await db.execute(stmt)).scalars().all()
 
     navs = [

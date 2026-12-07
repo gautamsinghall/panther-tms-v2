@@ -235,7 +235,7 @@ def _serialize_fastag_expense(
 async def list_eligible_hcs_for_fastag(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
     exclude_id: Optional[int] = None,
 ) -> List[FastagEligibleHCResponse]:
     """
@@ -244,9 +244,10 @@ async def list_eligible_hcs_for_fastag(
     """
     await ensure_fleet_trip_schema(session)
 
-    comp_vehs = (
-        await session.execute(select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True))
-    ).scalars().all()
+    cv_q = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
+    if office_id is not None:
+        cv_q = cv_q.where(models.CompanyVehicle.issuing_office_id == office_id)
+    comp_vehs = (await session.execute(cv_q)).scalars().all()
     if not comp_vehs:
         return []
     veh_map = {v.vehicle_number.strip().upper(): v for v in comp_vehs if v.vehicle_number}
@@ -536,6 +537,7 @@ async def list_fastag_expenses(
     hire_challan_id: Optional[int] = None,
     status: Optional[str] = None,
     include_void: bool = False,
+    office_id: Optional[int] = None,
 ) -> List[FastagExpenseResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
@@ -550,6 +552,8 @@ async def list_fastag_expenses(
         )
         .order_by(desc(models.FastagExpense.expense_date), desc(models.FastagExpense.id))
     )
+    if office_id is not None:
+        stmt = stmt.where(models.FastagExpense.issuing_office_id == office_id)
     if not include_void and (not status or status.strip().upper() != "VOIDED"):
         stmt = stmt.where(models.FastagExpense.is_void == False)
     if status:

@@ -104,6 +104,18 @@ export function clearStoredAuth(): void {
   try {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     sessionStorage.removeItem("panther_sidebar_entrance_complete");
+    try {
+      for (const store of [localStorage, sessionStorage]) {
+        for (let i = store.length - 1; i >= 0; i--) {
+          const k = store.key(i);
+          if (k && k.startsWith("panther_ai_")) {
+            store.removeItem(k);
+          }
+        }
+      }
+    } catch {
+      // ignore storage cleanup failure
+    }
     document.cookie = "panther_tenant_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     document.cookie = "panther_company_code=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     document.cookie = "panther_office_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
@@ -164,6 +176,15 @@ export function updateStoredNavigation(navigation: any[]): void {
       window.dispatchEvent(new CustomEvent("panther_navigation_updated", { detail: navigation }));
     }
   }
+}
+
+export function getOfficeScopedStorageKey(base: string): string {
+  const auth = getStoredAuth();
+  const tenantPart = auth?.tenantId || auth?.companyCode || "default";
+  const officePart = auth?.activeOffice?.id !== undefined && auth?.activeOffice?.id !== null
+    ? String(auth.activeOffice.id)
+    : "none";
+  return `${base}:${tenantPart}:${officePart}`;
 }
 
 export function getWorkspaceUrl(path: string): string {

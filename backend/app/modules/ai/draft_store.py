@@ -201,13 +201,16 @@ class AIDraft:
         token: str,
         tenant_id: int,
         user_id: int,
+        office_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
         """
-        Validates token, content integrity, tenant/user ownership, and burns the token.
+        Validates token, content integrity, tenant/user/office ownership, and burns the token.
         Guarantees single-use execution.
         """
         if self.tenant_id != tenant_id or self.user_id != user_id:
             return False, "UNAUTHORIZED_TENANT_OR_USER"
+        if office_id is not None and self.office_id is not None and self.office_id != office_id:
+            return False, "UNAUTHORIZED_OFFICE"
 
         if self.is_confirmed:
             return False, "ALREADY_CONFIRMED"
@@ -304,13 +307,13 @@ class BaseDraftBackend:
     async def save_draft(self, draft: AIDraft, ttl_seconds: int = 3600) -> None:
         raise NotImplementedError
 
-    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr") -> Optional[str]:
+    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr", office_id: Optional[int] = None) -> Optional[str]:
         raise NotImplementedError
 
-    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600) -> None:
+    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         raise NotImplementedError
 
-    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None) -> None:
+    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None, office_id: Optional[int] = None) -> None:
         raise NotImplementedError
 
     async def acquire_lock(self, draft_id: str, ttl_ms: int = 15000) -> bool:
@@ -325,13 +328,13 @@ class BaseDraftBackend:
     async def record_confirmed_operation(self, draft_id: str, result: Dict[str, Any], ttl_seconds: int = 86400) -> None:
         raise NotImplementedError
 
-    async def get_conversation_state(self, tenant_id: int, user_id: int) -> Dict[str, Any]:
+    async def get_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> Dict[str, Any]:
         raise NotImplementedError
 
-    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600) -> None:
+    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         raise NotImplementedError
 
-    async def clear_conversation_state(self, tenant_id: int, user_id: int) -> None:
+    async def clear_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> None:
         raise NotImplementedError
 
 
@@ -370,31 +373,30 @@ class RedisDraftBackend(BaseDraftBackend):
         if draft.draft_type == "lr":
             await r.set(f"panther:ai:lr_draft:{draft.draft_id}", payload, ex=ttl_seconds)
 
-    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr") -> Optional[str]:
-        r = await self._get_client()
-        res = await r.get(f"panther:ai:user_active:{tenant_id}:{user_id}:{draft_type}")
-        if not res and draft_type == "lr":
-            res = await r.get(f"panther:ai:user_active:{tenant_id}:{user_id}")
-        return res
+    @staticmethod
+    def _office_seg(office_id: Optional[int]) -> str:
+        return f"off:{office_id}" if office_id is not None else "off:all"
 
-    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600) -> None:
+    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr", office_id: Optional[int] = None) -> Optional[str]:
         r = await self._get_client()
-        await r.set(f"panther:ai:user_active:{tenant_id}:{user_id}:{draft_type}", draft_id, ex=ttl_seconds)
-        if draft_type == "lr":
-            await r.set(f"panther:ai:user_active:{tenant_id}:{user_id}", draft_id, ex=ttl_seconds)
+        off = self._office_seg(office_id)
+        return await r.get(f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:{draft_type}")
 
-    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None) -> None:
+    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         r = await self._get_client()
+        off = self._office_seg(office_id)
+        await r.set(f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:{draft_type}", draft_id, ex=ttl_seconds)
+
+    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None, office_id: Optional[int] = None) -> None:
+        r = await self._get_client()
+        off = self._office_seg(office_id)
         if draft_type:
-            await r.delete(f"panther:ai:user_active:{tenant_id}:{user_id}:{draft_type}")
-            if draft_type == "lr":
-                await r.delete(f"panther:ai:user_active:{tenant_id}:{user_id}")
+            await r.delete(f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:{draft_type}")
         else:
             await r.delete(
-                f"panther:ai:user_active:{tenant_id}:{user_id}:lr",
-                f"panther:ai:user_active:{tenant_id}:{user_id}:job",
-                f"panther:ai:user_active:{tenant_id}:{user_id}:hire_challan",
-                f"panther:ai:user_active:{tenant_id}:{user_id}",
+                f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:lr",
+                f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:job",
+                f"panther:ai:user_active:{tenant_id}:{off}:{user_id}:hire_challan",
             )
 
     async def acquire_lock(self, draft_id: str, ttl_ms: int = 15000) -> bool:
@@ -422,9 +424,10 @@ class RedisDraftBackend(BaseDraftBackend):
         payload = json.dumps(result, default=json_serial)
         await r.set(f"panther:ai:confirmed_op:{draft_id}", payload, ex=ttl_seconds)
 
-    async def get_conversation_state(self, tenant_id: int, user_id: int) -> Dict[str, Any]:
+    async def get_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> Dict[str, Any]:
         r = await self._get_client()
-        raw = await r.get(f"panther:ai:conv_state:{tenant_id}:{user_id}")
+        off = self._office_seg(office_id)
+        raw = await r.get(f"panther:ai:conv_state:{tenant_id}:{off}:{user_id}")
         if not raw:
             return {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None}
         try:
@@ -432,13 +435,15 @@ class RedisDraftBackend(BaseDraftBackend):
         except Exception:
             return {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None}
 
-    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600) -> None:
+    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         r = await self._get_client()
-        await r.set(f"panther:ai:conv_state:{tenant_id}:{user_id}", json.dumps(state, default=json_serial), ex=ttl_seconds)
+        off = self._office_seg(office_id)
+        await r.set(f"panther:ai:conv_state:{tenant_id}:{off}:{user_id}", json.dumps(state, default=json_serial), ex=ttl_seconds)
 
-    async def clear_conversation_state(self, tenant_id: int, user_id: int) -> None:
+    async def clear_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> None:
         r = await self._get_client()
-        await r.delete(f"panther:ai:conv_state:{tenant_id}:{user_id}")
+        off = self._office_seg(office_id)
+        await r.delete(f"panther:ai:conv_state:{tenant_id}:{off}:{user_id}")
 
 
 class InMemoryDraftBackend(BaseDraftBackend):
@@ -464,30 +469,29 @@ class InMemoryDraftBackend(BaseDraftBackend):
             payload = json.dumps(draft.to_dict(), default=json_serial)
             self._drafts[draft.draft_id] = payload
 
-    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr") -> Optional[str]:
-        async with self._lock:
-            res = self._user_active.get(f"{tenant_id}:{user_id}:{draft_type}")
-            if not res and draft_type == "lr":
-                res = self._user_active.get(f"{tenant_id}:{user_id}")
-            return res
+    @staticmethod
+    def _office_seg(office_id: Optional[int]) -> str:
+        return f"off:{office_id}" if office_id is not None else "off:all"
 
-    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600) -> None:
+    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr", office_id: Optional[int] = None) -> Optional[str]:
         async with self._lock:
-            self._user_active[f"{tenant_id}:{user_id}:{draft_type}"] = draft_id
-            if draft_type == "lr":
-                self._user_active[f"{tenant_id}:{user_id}"] = draft_id
+            off = self._office_seg(office_id)
+            return self._user_active.get(f"{tenant_id}:{off}:{user_id}:{draft_type}")
 
-    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None) -> None:
+    async def set_active_draft_id(self, tenant_id: int, user_id: int, draft_id: str, draft_type: str = "lr", ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         async with self._lock:
+            off = self._office_seg(office_id)
+            self._user_active[f"{tenant_id}:{off}:{user_id}:{draft_type}"] = draft_id
+
+    async def clear_active_draft_id(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None, office_id: Optional[int] = None) -> None:
+        async with self._lock:
+            off = self._office_seg(office_id)
             if draft_type:
-                self._user_active.pop(f"{tenant_id}:{user_id}:{draft_type}", None)
-                if draft_type == "lr":
-                    self._user_active.pop(f"{tenant_id}:{user_id}", None)
+                self._user_active.pop(f"{tenant_id}:{off}:{user_id}:{draft_type}", None)
             else:
-                self._user_active.pop(f"{tenant_id}:{user_id}:lr", None)
-                self._user_active.pop(f"{tenant_id}:{user_id}:job", None)
-                self._user_active.pop(f"{tenant_id}:{user_id}:hire_challan", None)
-                self._user_active.pop(f"{tenant_id}:{user_id}", None)
+                self._user_active.pop(f"{tenant_id}:{off}:{user_id}:lr", None)
+                self._user_active.pop(f"{tenant_id}:{off}:{user_id}:job", None)
+                self._user_active.pop(f"{tenant_id}:{off}:{user_id}:hire_challan", None)
 
     async def acquire_lock(self, draft_id: str, ttl_ms: int = 15000) -> bool:
         async with self._lock:
@@ -512,17 +516,20 @@ class InMemoryDraftBackend(BaseDraftBackend):
         async with self._lock:
             self._confirmed[draft_id] = json.dumps(result, default=json_serial)
 
-    async def get_conversation_state(self, tenant_id: int, user_id: int) -> Dict[str, Any]:
+    async def get_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> Dict[str, Any]:
         async with self._lock:
-            return self._conv_state.get(f"{tenant_id}:{user_id}", {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None}).copy()
+            off = self._office_seg(office_id)
+            return self._conv_state.get(f"{tenant_id}:{off}:{user_id}", {"state": "idle", "draft": None, "lastIntent": None, "lastSearch": None}).copy()
 
-    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600) -> None:
+    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
         async with self._lock:
-            self._conv_state[f"{tenant_id}:{user_id}"] = state.copy()
+            off = self._office_seg(office_id)
+            self._conv_state[f"{tenant_id}:{off}:{user_id}"] = state.copy()
 
-    async def clear_conversation_state(self, tenant_id: int, user_id: int) -> None:
+    async def clear_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> None:
         async with self._lock:
-            self._conv_state.pop(f"{tenant_id}:{user_id}", None)
+            off = self._office_seg(office_id)
+            self._conv_state.pop(f"{tenant_id}:{off}:{user_id}", None)
 
 
 # ==============================================================================
@@ -560,16 +567,19 @@ class AIDraftStore:
         office_id: Optional[int] = None,
         draft_type: str = "lr",
     ) -> AIDraft:
-        active_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type)
+        active_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type, office_id=office_id)
         if active_id:
             draft = await self.backend.get_draft(active_id)
             if draft and not draft.is_confirmed and draft.draft_type == draft_type:
-                if office_id and not draft.office_id:
-                    draft.office_id = office_id
-                    await self.backend.save_draft(draft)
-                return draft
+                if office_id is not None and draft.office_id is not None and draft.office_id != office_id:
+                    draft = None
+                else:
+                    if office_id and not draft.office_id:
+                        draft.office_id = office_id
+                        await self.backend.save_draft(draft)
+                    return draft
 
-        # Create new draft session
+        # Create new draft session scoped strictly to this office
         new_id = f"draft_{draft_type}_{uuid.uuid4().hex[:12]}"
         draft = AIDraft(
             draft_id=new_id,
@@ -579,17 +589,20 @@ class AIDraftStore:
             draft_type=draft_type,
         )
         await self.backend.save_draft(draft)
-        await self.backend.set_active_draft_id(tenant_id, user_id, new_id, draft_type=draft_type)
+        await self.backend.set_active_draft_id(tenant_id, user_id, new_id, draft_type=draft_type, office_id=office_id)
         return draft
 
-    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr") -> Optional[str]:
-        return await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type)
+    async def get_active_draft_id(self, tenant_id: int, user_id: int, draft_type: str = "lr", office_id: Optional[int] = None) -> Optional[str]:
+        return await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type, office_id=office_id)
 
-    async def get_active_draft(self, tenant_id: int, user_id: int, draft_type: str = "lr") -> Optional[AIDraft]:
-        draft_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type)
+    async def get_active_draft(self, tenant_id: int, user_id: int, draft_type: str = "lr", office_id: Optional[int] = None) -> Optional[AIDraft]:
+        draft_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type, office_id=office_id)
         if not draft_id:
             return None
-        return await self.backend.get_draft(draft_id)
+        draft = await self.backend.get_draft(draft_id)
+        if draft and office_id is not None and draft.office_id is not None and draft.office_id != office_id:
+            return None
+        return draft
 
     async def get_draft(self, draft_id: str) -> Optional[AIDraft]:
         return await self.backend.get_draft(draft_id)
@@ -597,9 +610,9 @@ class AIDraftStore:
     async def save_draft(self, draft: AIDraft) -> None:
         await self.backend.save_draft(draft)
 
-    async def clear_active_draft(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None) -> bool:
-        active_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type or "lr")
-        await self.backend.clear_active_draft_id(tenant_id, user_id, draft_type=draft_type)
+    async def clear_active_draft(self, tenant_id: int, user_id: int, draft_type: Optional[str] = None, office_id: Optional[int] = None) -> bool:
+        active_id = await self.backend.get_active_draft_id(tenant_id, user_id, draft_type=draft_type or "lr", office_id=office_id)
+        await self.backend.clear_active_draft_id(tenant_id, user_id, draft_type=draft_type, office_id=office_id)
         return active_id is not None
 
     async def acquire_lock(self, draft_id: str, ttl_ms: int = 15000) -> bool:
@@ -614,14 +627,14 @@ class AIDraftStore:
     async def record_confirmed_operation(self, draft_id: str, result: Dict[str, Any]) -> None:
         await self.backend.record_confirmed_operation(draft_id, result)
 
-    async def get_conversation_state(self, tenant_id: int, user_id: int) -> Dict[str, Any]:
-        return await self.backend.get_conversation_state(tenant_id, user_id)
+    async def get_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> Dict[str, Any]:
+        return await self.backend.get_conversation_state(tenant_id, user_id, office_id=office_id)
 
-    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600) -> None:
-        await self.backend.set_conversation_state(tenant_id, user_id, state, ttl_seconds=ttl_seconds)
+    async def set_conversation_state(self, tenant_id: int, user_id: int, state: Dict[str, Any], ttl_seconds: int = 3600, office_id: Optional[int] = None) -> None:
+        await self.backend.set_conversation_state(tenant_id, user_id, state, ttl_seconds=ttl_seconds, office_id=office_id)
 
-    async def clear_conversation_state(self, tenant_id: int, user_id: int) -> None:
-        await self.backend.clear_conversation_state(tenant_id, user_id)
+    async def clear_conversation_state(self, tenant_id: int, user_id: int, office_id: Optional[int] = None) -> None:
+        await self.backend.clear_conversation_state(tenant_id, user_id, office_id=office_id)
 
 
 # Backward compatibility aliases

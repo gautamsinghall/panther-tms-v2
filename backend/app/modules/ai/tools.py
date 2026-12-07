@@ -46,7 +46,12 @@ from app.tenant_db.models import (
     ArrivalReport,
 )
 from app.modules.ai.schemas import StructuredCard
-from app.auth.dependencies import _matches_permission
+from app.auth.dependencies import (
+    _matches_permission,
+    get_effective_role,
+    get_user_assigned_office_ids,
+    is_admin_user,
+)
 from app.modules.transport.service import (
     clean_vehicle_number,
     get_all_lrs,
@@ -90,6 +95,7 @@ def is_user_permitted(
     module: str,
     feature: str,
     permission: str = "view",
+    current_office: Optional[Branch] = None,
 ) -> bool:
     """
     Validates tenant subscription, plan entitlements, and user RBAC permissions.
@@ -130,17 +136,21 @@ def is_user_permitted(
                         if str(getattr(ent, "limit_value", "")).lower() in ("false", "0", "no"):
                             return False
 
-        # 3. User RBAC Check
-        user_role = (getattr(user, "role", "") or "").upper().strip()
-        if user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
+        # 3. User RBAC Check (resolves office-specific role when current_office is given; deny-by-default)
+        if is_admin_user(user):
             return True
 
-        custom_role = getattr(user, "custom_role", None)
-        perms = getattr(custom_role, "permissions", None) if custom_role else None
+        eff_office_id = getattr(current_office, "id", None) if current_office is not None else None
+        if eff_office_id is not None:
+            assigned_ids = get_user_assigned_office_ids(user)
+            if assigned_ids and eff_office_id not in assigned_ids:
+                return False
+
+        eff_role = get_effective_role(user, eff_office_id)
+        perms = getattr(eff_role, "permissions", None) if eff_role else None
 
         if not perms:
-            # If no custom role permissions found, allow view by default for non-destructive actions
-            return permission == "view"
+            return False
 
         return any(
             _matches_permission(
@@ -156,20 +166,28 @@ def is_user_permitted(
         )
     except Exception as e:
         logger.warning(f"Error checking is_user_permitted: {e}")
-        user_role = (getattr(user, "role", "") or "").upper().strip()
-        return user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER") or permission == "view"
+        return is_admin_user(user)
 
 
 def get_effective_office_id(user: User, current_office: Optional[Branch]) -> Optional[int]:
     """
-    Resolves the office ID for branch isolation.
-    Company Admin can view all offices if current_office is None.
-    Employees are strictly locked to their active office. If not set, returns -1.
+    Resolves the strict office ID for company/branch isolation.
+    Company Admin operates inside current_office when selected, or all offices when None.
+    Non-admin employees are strictly restricted to their assigned issuing offices.
+    Returns -1 when no authorized office can be resolved.
     """
-    user_role = (user.role or "").upper().strip()
-    if user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
+    if not user:
+        return -1
+    if is_admin_user(user):
         return current_office.id if current_office else None
-    return current_office.id if current_office else -1
+    assigned_ids = get_user_assigned_office_ids(user)
+    if not assigned_ids:
+        return -1
+    if current_office:
+        return current_office.id if current_office.id in assigned_ids else -1
+    if len(assigned_ids) == 1:
+        return assigned_ids[0]
+    return -1
 
 
 def format_user_office_label(current_office: Optional[Branch] = None, user: Optional[User] = None) -> str:
@@ -218,7 +236,7 @@ async def execute_lr_tool(
     or when details are requested, returns the complete operational, cargo, commercial,
     and telematics breakdown for that consignment.
     """
-    if not is_user_permitted(user, tenant, "transport", "lr_booking", "view"):
+    if not is_user_permitted(user, tenant, "transport", "lr_booking", "view", current_office=current_office):
         office_str = format_user_office_label(current_office, user)
         msg = (
             f"Aapke paas LRs dekhne ki permission nahi hai. Aapka allowed issuing office {office_str} hai. Kripya access ke liye apne Company Admin se sampark karein."
@@ -285,39 +303,10 @@ async def execute_lr_tool(
             .order_by(desc(LR.lr_date), desc(LR.id))
             .limit(limit)
         )
-        if eff_office_id and eff_office_id != -1:
+        if eff_office_id is not None:
             stmt = stmt.where(LR.issuing_office_id == eff_office_id)
         res = await db.execute(stmt)
         lrs = list(res.scalars().unique().all())
-
-        # Fallback without branch constraint for admins
-        if not lrs and (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-            stmt_all = (
-                select(LR)
-                .options(
-                    selectinload(LR.consigner),
-                    selectinload(LR.consignee),
-                    selectinload(LR.origin_location),
-                    selectinload(LR.destination_location),
-                    selectinload(LR.billing_customer),
-                    selectinload(LR.hire_challan),
-                    selectinload(LR.pod_record),
-                    selectinload(LR.issuing_office),
-                    selectinload(LR.packing_method),
-                )
-                .where(
-                    or_(
-                        LR.lr_number.ilike(pattern),
-                        LR.lr_number.ilike(f"%{search_term}%"),
-                        LR.vehicle_number.ilike(pattern),
-                        cast(LR.id, String) == (clean_term or search_term),
-                    )
-                )
-                .order_by(desc(LR.lr_date), desc(LR.id))
-                .limit(limit)
-            )
-            res_all = await db.execute(stmt_all)
-            lrs = list(res_all.scalars().unique().all())
     else:
         lrs = await get_all_lrs(
             db=db,
@@ -688,7 +677,7 @@ async def execute_hire_challan_tool(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """Retrieves Hire Challan (truck hiring memo) records and full operational details."""
-    if not is_user_permitted(user, tenant, "transport", "hire_challan", "view"):
+    if not is_user_permitted(user, tenant, "transport", "hire_challan", "view", current_office=current_office):
         office_str = format_user_office_label(current_office, user)
         msg = (
             f"Aapke paas Hire Challan records dekhne ki permission nahi hai. Aapka allowed issuing office {office_str} hai. Kripya access ke liye apne Company Admin se sampark karein."
@@ -705,6 +694,8 @@ async def execute_hire_challan_tool(
         return msg, [card]
 
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     search_term = query or vehicle_number
     clean_term = None
     if search_term:
@@ -734,36 +725,11 @@ async def execute_hire_challan_tool(
             )
         )
 
-    if eff_office_id and eff_office_id != -1:
+    if eff_office_id is not None:
         stmt = stmt.where(HireChallan.issuing_office_id == eff_office_id)
 
     res = await db.execute(stmt)
     challans = list(res.scalars().all())
-
-    # Fallback without office restriction for admins
-    if not challans and search_term and (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-        pattern = f"%{clean_term or search_term}%"
-        stmt_all = (
-            select(HireChallan)
-            .options(
-                selectinload(HireChallan.owner),
-                selectinload(HireChallan.driver),
-                selectinload(HireChallan.lr),
-                selectinload(HireChallan.issuing_office),
-            )
-            .where(
-                or_(
-                    HireChallan.challan_number.ilike(pattern),
-                    HireChallan.challan_number.ilike(f"%{search_term}%"),
-                    HireChallan.vehicle_number.ilike(pattern),
-                    cast(HireChallan.id, String) == (clean_term or search_term),
-                )
-            )
-            .order_by(desc(HireChallan.challan_date), desc(HireChallan.id))
-            .limit(limit)
-        )
-        res_all = await db.execute(stmt_all)
-        challans = list(res_all.scalars().all())
 
     if not challans:
         if clean_term or search_term:
@@ -954,8 +920,8 @@ async def execute_vehicle_tool(
     Retrieves Company and Market vehicles with authorization checks.
     Supports specific vehicle lookup with assigned driver, active LR, and telematics.
     """
-    can_company = is_user_permitted(user, tenant, "transport", "company_vehicles", "view")
-    can_market = is_user_permitted(user, tenant, "transport", "market_vehicles", "view")
+    can_company = is_user_permitted(user, tenant, "transport", "company_vehicles", "view", current_office=current_office)
+    can_market = is_user_permitted(user, tenant, "transport", "market_vehicles", "view", current_office=current_office)
 
     if not can_company and not can_market:
         msg = (
@@ -966,12 +932,14 @@ async def execute_vehicle_tool(
         return msg, []
 
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     all_vehicles = []
     should_include_company = can_company and vehicle_type != "market"
     should_include_market = can_market and vehicle_type != "company"
 
     if should_include_company:
-        cvs = await get_all_company_vehicles(db)
+        cvs = await get_all_company_vehicles(db, office_id=eff_office_id)
         for v in cvs:
             all_vehicles.append({
                 "number": v.vehicle_number,
@@ -984,7 +952,7 @@ async def execute_vehicle_tool(
             })
 
     if should_include_market:
-        mvs = await get_all_market_vehicles(db)
+        mvs = await get_all_market_vehicles(db, office_id=eff_office_id)
         for v in mvs:
             all_vehicles.append({
                 "number": v.vehicle_number,
@@ -1208,12 +1176,13 @@ async def execute_driver_tool(
     db: AsyncSession,
     user: User,
     tenant: Tenant,
+    current_office: Optional[Branch] = None,
     query: Optional[str] = None,
     limit: int = 6,
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
-    """Retrieves registered drivers with contact and license validity."""
-    if not is_user_permitted(user, tenant, "transport", "drivers", "view"):
+    """Retrieves registered drivers with contact and license validity, strictly scoped by issuing office."""
+    if not is_user_permitted(user, tenant, "transport", "drivers", "view", current_office=current_office):
         msg = (
             "Aapke paas Driver records dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -1224,10 +1193,13 @@ async def execute_driver_tool(
     # Re-route ledger / balance inquiries to execute_accounting_tool
     if query and any(w in query.lower() for w in ("ledger", "khata", "balance", "outstanding", "hisab", "hisaab", "advance", "advances", "dues", "rupees")):
         return await execute_accounting_tool(
-            db=db, user=user, tenant=tenant, party_name=query, lang=lang
+            db=db, user=user, tenant=tenant, current_office=current_office, party_name=query, lang=lang
         )
 
-    drivers = await get_all_drivers(db)
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
+    drivers = await get_all_drivers(db, office_id=eff_office_id)
 
     if query:
         q_norm = query.strip().lower()
@@ -1309,7 +1281,7 @@ async def execute_client_tool(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """Retrieves registered billing clients with exact counts and branch scoping."""
-    if not is_user_permitted(user, tenant, "general", "billing_clients", "view") and not is_user_permitted(user, tenant, "accounts", "master_ledger", "view"):
+    if not is_user_permitted(user, tenant, "general", "billing_clients", "view", current_office=current_office):
         if lang == "hi_devanagari":
             msg = "आपके पास बिलिंग क्लाइंट देखने की अनुमति नहीं है।"
         elif lang == "hinglish":
@@ -1330,7 +1302,9 @@ async def execute_client_tool(
             db=db, user=user, tenant=tenant, current_office=current_office, lang=lang
         )
 
-    office_id = current_office.id if current_office and user.role != "COMPANY_ADMIN" else None
+    office_id = get_effective_office_id(user, current_office)
+    if office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
 
     # Bulk PII Protection (Reject bulk phone / contact / email dumps)
     if query:
@@ -1352,7 +1326,7 @@ async def execute_client_tool(
             )
             return msg, [card]
 
-    clients = await list_billing_clients(db, office_id=office_id, include_unassigned=True)
+    clients = await list_billing_clients(db, office_id=office_id, include_unassigned=False)
     active_clients = [c for c in clients if getattr(c, "is_active", True) is not False]
 
     if query:
@@ -1429,7 +1403,7 @@ async def execute_vendor_tool(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """Retrieves registered vendors with exact counts and branch scoping."""
-    if not is_user_permitted(user, tenant, "general", "vendors", "view"):
+    if not is_user_permitted(user, tenant, "general", "vendors", "view", current_office=current_office):
         msg = (
             "Aapke paas Vendor records dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -1449,8 +1423,10 @@ async def execute_vendor_tool(
             db=db, user=user, tenant=tenant, current_office=current_office, party_name=query, lang=lang
         )
 
-    office_id = current_office.id if current_office and user.role != "COMPANY_ADMIN" else None
-    vendors = await list_vendors(db, office_id=office_id, include_unassigned=True)
+    office_id = get_effective_office_id(user, current_office)
+    if office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
+    vendors = await list_vendors(db, office_id=office_id, include_unassigned=False)
     active_vendors = [v for v in vendors if getattr(v, "is_active", True) is not False]
 
     if query:
@@ -1521,9 +1497,9 @@ async def execute_invoice_tool(
 ) -> Tuple[str, List[StructuredCard]]:
     """Retrieves Transport / Freight Invoices with RBAC, branch isolation, and E-Invoice details."""
     can_invoice = (
-        is_user_permitted(user, tenant, "accounts", "vouchers", "view")
-        or is_user_permitted(user, tenant, "accounts", "transport_invoice", "view")
-        or is_user_permitted(user, tenant, "transport_reports", "invoice_register", "view")
+        is_user_permitted(user, tenant, "accounts", "vouchers", "view", current_office=current_office)
+        or is_user_permitted(user, tenant, "accounts", "transport_invoice", "view", current_office=current_office)
+        or is_user_permitted(user, tenant, "transport_reports", "invoice_register", "view", current_office=current_office)
     )
     if not can_invoice:
         msg = (
@@ -1541,6 +1517,8 @@ async def execute_invoice_tool(
         return msg, [card]
 
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     clean_inv = None
     if query:
         clean_inv = re.sub(r"^(?:transport\s+invoice|invoice|inv|ti|bill|number|no\.?|#|[\s\-_])+", "", query, flags=re.IGNORECASE).strip()
@@ -1575,41 +1553,11 @@ async def execute_invoice_tool(
             )
         )
 
-    if eff_office_id and eff_office_id != -1:
+    if eff_office_id is not None:
         stmt = stmt.where(Voucher.issuing_office_id == eff_office_id)
 
     res = await db.execute(stmt)
     invoices = list(res.scalars().all())
-
-    # Fallback for admins without office filter
-    if not invoices and (clean_inv or query) and (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-        pattern = f"%{clean_inv or query}%"
-        stmt_all = (
-            select(Voucher)
-            .options(
-                selectinload(Voucher.lr),
-                selectinload(Voucher.issuing_office),
-                selectinload(Voucher.billing_client),
-                selectinload(Voucher.einvoice),
-            )
-            .where(
-                or_(
-                    Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
-                    Voucher.voucher_type == "TRANSPORT_INVOICE",
-                    Voucher.voucher_type == "GENERAL_INVOICE",
-                ),
-                or_(
-                    Voucher.voucher_number.ilike(pattern),
-                    Voucher.voucher_number.ilike(f"%{query}%"),
-                    Voucher.party_name.ilike(pattern),
-                    cast(Voucher.id, String) == (clean_inv or query),
-                ),
-            )
-            .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
-            .limit(limit)
-        )
-        res_all = await db.execute(stmt_all)
-        invoices = list(res_all.scalars().all())
 
     if not invoices:
         if clean_inv or query:
@@ -1751,7 +1699,7 @@ async def execute_job_tool(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """Retrieves transport jobs with exact counts, branch scoping, and full detail lookups."""
-    if not is_user_permitted(user, tenant, "transport", "jobs", "view"):
+    if not is_user_permitted(user, tenant, "transport", "jobs", "view", current_office=current_office):
         office_str = format_user_office_label(current_office, user)
         msg = (
             f"Aapke paas Transport Job records dekhne ki permission nahi hai. Aapka allowed issuing office {office_str} hai. Kripya access ke liye apne Company Admin se sampark karein."
@@ -1785,7 +1733,9 @@ async def execute_job_tool(
         ))
 
     eff_office_id = get_effective_office_id(user, current_office)
-    if eff_office_id and eff_office_id != -1:
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
+    if eff_office_id is not None:
         stmt = stmt.where(Job.issuing_office_id == eff_office_id)
 
     if is_today:
@@ -1794,31 +1744,6 @@ async def execute_job_tool(
 
     result = await db.execute(stmt)
     jobs = list(result.scalars().all())
-
-    # Fallback for admins without office filter
-    if not jobs and (clean_job or query) and (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-        pattern = f"%{clean_job or query}%"
-        stmt_all = (
-            select(Job)
-            .options(
-                selectinload(Job.billing_client),
-                selectinload(Job.consigner),
-                selectinload(Job.consignee),
-                selectinload(Job.origin_location),
-                selectinload(Job.destination_location),
-                selectinload(Job.lrs),
-                selectinload(Job.issuing_office),
-            )
-            .where(or_(
-                Job.job_number.ilike(pattern),
-                Job.job_number.ilike(f"%{query}%"),
-                cast(Job.id, String) == (clean_job or query),
-            ))
-            .order_by(desc(Job.id))
-            .limit(limit)
-        )
-        res_all = await db.execute(stmt_all)
-        jobs = list(res_all.scalars().all())
 
     if not jobs and (clean_job or query or is_detail):
         if clean_job or query:
@@ -2018,7 +1943,7 @@ async def execute_tracking_tool(
     Supports tracking by vehicle registration, LR number, or Hire Challan number.
     Strictly scopes consignment tracking to the user's tenant and assigned office.
     """
-    can_track = is_user_permitted(user, tenant, "tracking", "tracking", "view") or is_user_permitted(user, tenant, "transport", "lr_booking", "view")
+    can_track = is_user_permitted(user, tenant, "tracking", "tracking", "view", current_office=current_office) or is_user_permitted(user, tenant, "transport", "lr_booking", "view", current_office=current_office)
     if not can_track:
         msg = (
             "Aapke paas tracking telemetry dekhne ka access nahi hai."
@@ -2028,6 +1953,8 @@ async def execute_tracking_tool(
         return msg, []
 
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     context_prefix = ""
     matched_lr = None
     orig = "Origin"
@@ -2047,13 +1974,10 @@ async def execute_tracking_tool(
                 )
             )
         )
-        if eff_office_id and eff_office_id != -1:
+        if eff_office_id is not None:
             lr_stmt_scoped = lr_stmt.where(LR.issuing_office_id == eff_office_id)
             res_lr = await db.execute(lr_stmt_scoped.limit(1))
             matched_lr = res_lr.scalar_one_or_none()
-            if not matched_lr and (user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-                res_lr = await db.execute(lr_stmt.limit(1))
-                matched_lr = res_lr.scalar_one_or_none()
         else:
             res_lr = await db.execute(lr_stmt.limit(1))
             matched_lr = res_lr.scalar_one_or_none()
@@ -2066,15 +1990,13 @@ async def execute_tracking_tool(
             veh_str = f" on vehicle **{vehicle_number}**" if vehicle_number else ""
             context_prefix = f"Consignment **LR {matched_lr.lr_number}** ({orig} → {dest}) is **{lr_status_text}**{veh_str}."
         else:
-            if eff_office_id and eff_office_id != -1 and (user.role or "").upper().strip() not in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"):
-                res_other = await db.execute(lr_stmt.limit(1))
-                if res_other.scalar_one_or_none():
-                    msg = (
-                        "Mujhe aapke tenant / issuing office me wo record nahi mila."
-                        if lang in ("hinglish", "hi_devanagari")
-                        else "I couldn't find that record in your tenant / issuing office."
-                    )
-                    return msg, []
+            if eff_office_id is not None:
+                msg = (
+                    "Mujhe aapke tenant / issuing office me wo record nahi mila."
+                    if lang in ("hinglish", "hi_devanagari")
+                    else "I couldn't find that record in your tenant / issuing office."
+                )
+                return msg, []
             msg = f"No LR records found matching {lr_number}."
             return msg, []
 
@@ -2429,7 +2351,7 @@ async def execute_accounting_tool(
     Retrieves authorized Master Ledger balances (Billing Clients, Vendors, Drivers).
     Prevents leaking confidential raw numbers to external AI by generating structured cards.
     """
-    if not is_user_permitted(user, tenant, "accounts", "master_ledger", "view"):
+    if not is_user_permitted(user, tenant, "accounts", "master_ledger", "view", current_office=current_office):
         msg = (
             "Aapke paas Master Ledger dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -2536,6 +2458,8 @@ async def execute_accounting_tool(
                     .order_by(desc(Voucher.voucher_date), desc(Voucher.id))
                     .limit(1)
                 )
+                if eff_office_id is not None:
+                    pv_stmt = pv_stmt.where(Voucher.issuing_office_id == eff_office_id)
                 last_pv = (await db.execute(pv_stmt)).scalar_one_or_none()
                 if last_pv:
                     dt_fmt = last_pv.voucher_date.strftime("%d %b %Y") if last_pv.voucher_date else "Recent"
@@ -2693,7 +2617,7 @@ async def execute_pod_tool(
     Retrieves Proof of Delivery (POD) records and verification states.
     Directs actions to /transport/pod-records.
     """
-    if not is_user_permitted(user, tenant, "transport", "pod_records", "view"):
+    if not is_user_permitted(user, tenant, "transport", "pod_records", "view", current_office=current_office):
         office_str = format_user_office_label(current_office, user)
         msg = (
             f"Aapke paas POD records dekhne ki permission nahi hai. Aapka allowed issuing office {office_str} hai. Kripya access ke liye apne Company Admin se sampark karein."
@@ -2722,6 +2646,8 @@ async def execute_pod_tool(
 
     try:
         eff_office_id = get_effective_office_id(user, current_office)
+        if eff_office_id == -1:
+            return ("You do not have access to the requested issuing office.", [])
 
         if is_pending and not is_count and not (query or lr_number):
             stmt_pending = (
@@ -2963,7 +2889,7 @@ async def execute_eway_bill_tool(
     Retrieves government E-Way Bill records, validity dates, and linked vehicles.
     Directs actions to /transport/eway-bill.
     """
-    if not is_user_permitted(user, tenant, "transport", "eway_bill", "view"):
+    if not is_user_permitted(user, tenant, "transport", "eway_bill", "view", current_office=current_office):
         msg = (
             "Aapke paas E-Way Bill records dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -2979,6 +2905,8 @@ async def execute_eway_bill_tool(
         return msg, [card]
 
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     stmt = (
         select(EWayBill)
         .options(selectinload(EWayBill.lr))
@@ -2987,8 +2915,8 @@ async def execute_eway_bill_tool(
         .limit(limit)
     )
 
-    if eff_office_id and eff_office_id != -1:
-        stmt = stmt.where(or_(LR.issuing_office_id == eff_office_id, LR.issuing_office_id.is_(None)))
+    if eff_office_id is not None:
+        stmt = stmt.where(or_(EWayBill.issuing_office_id == eff_office_id, LR.issuing_office_id == eff_office_id))
 
     search_term = query or vehicle_number
     if search_term:
@@ -3073,6 +3001,7 @@ async def execute_branch_tool(
     db: AsyncSession,
     user: User,
     tenant: Tenant,
+    current_office: Optional[Branch] = None,
     query: Optional[str] = None,
     is_count: bool = False,
     limit: int = 10,
@@ -3082,8 +3011,8 @@ async def execute_branch_tool(
     Retrieves authorized issuing offices and branches.
     Directs actions to /company/branches.
     """
-    is_admin = bool(user and (user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER"))
-    if not is_admin and not is_user_permitted(user, tenant, "company", "branch", "view"):
+    is_admin = is_admin_user(user)
+    if not is_admin and not is_user_permitted(user, tenant, "company", "branch", "view", current_office=current_office):
         msg = (
             "Aapke paas Branches dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -3099,6 +3028,18 @@ async def execute_branch_tool(
         return msg, [card]
 
     stmt = select(Branch).where(Branch.is_active.is_(True)).order_by(Branch.name).limit(limit)
+    if not is_admin:
+        assigned_ids = get_user_assigned_office_ids(user)
+        if not assigned_ids:
+            return ("You do not have access to any issuing office.", [])
+        if current_office:
+            if current_office.id not in assigned_ids:
+                return ("You do not have access to the requested issuing office.", [])
+            stmt = stmt.where(Branch.id == current_office.id)
+        else:
+            stmt = stmt.where(Branch.id.in_(assigned_ids))
+    elif current_office:
+        stmt = stmt.where(Branch.id == current_office.id)
     if query:
         clean_q = query.strip()
         stmt = stmt.where(
@@ -3188,7 +3129,7 @@ async def execute_consigner_consignee_tool(
     Directs actions to /general/consigner or /general/consignee.
     """
     feature_name = "consigner" if party_type == "consigner" else "consignee"
-    if not is_user_permitted(user, tenant, "general", feature_name, "view"):
+    if not is_user_permitted(user, tenant, "general", feature_name, "view", current_office=current_office):
         msg = (
             f"Aapke paas {party_type.title()}s dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -3205,10 +3146,12 @@ async def execute_consigner_consignee_tool(
 
     ModelClass = Consigner if party_type == "consigner" else Consignee
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     stmt = select(ModelClass).where(ModelClass.is_active.is_(True)).order_by(ModelClass.name).limit(limit)
 
-    if eff_office_id and eff_office_id != -1:
-        stmt = stmt.where(or_(ModelClass.issuing_office_id == eff_office_id, ModelClass.issuing_office_id.is_(None)))
+    if eff_office_id is not None:
+        stmt = stmt.where(ModelClass.issuing_office_id == eff_office_id)
 
     if query:
         clean_q = query.strip()
@@ -3289,6 +3232,7 @@ async def execute_fleet_maintenance_tool(
     db: AsyncSession,
     user: User,
     tenant: Tenant,
+    current_office: Optional[Branch] = None,
     vehicle_number: Optional[str] = None,
     doc_type: Optional[str] = None,
     is_expiry_check: bool = False,
@@ -3296,11 +3240,12 @@ async def execute_fleet_maintenance_tool(
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """
-    Retrieves vehicle document compliance (Fitness, Insurance, Permit, PUC) and service health.
+    Retrieves vehicle document compliance (Fitness, Insurance, Permit, PUC) and service health
+    strictly scoped by issuing office.
     Directs actions to /fleet/documents or /fleet/vehicle-health.
     """
-    can_docs = is_user_permitted(user, tenant, "fleet", "documents", "view")
-    can_health = is_user_permitted(user, tenant, "fleet", "vehicle_health", "view")
+    can_docs = is_user_permitted(user, tenant, "fleet", "documents", "view", current_office=current_office)
+    can_health = is_user_permitted(user, tenant, "fleet", "vehicle_health", "view", current_office=current_office)
 
     if not can_docs and not can_health:
         msg = (
@@ -3317,8 +3262,14 @@ async def execute_fleet_maintenance_tool(
         )
         return msg, [card]
 
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
+
     clean_v = vehicle_number.strip().upper().replace(" ", "").replace("-", "") if vehicle_number else None
     stmt_docs = select(VehicleDocument).order_by(desc(VehicleDocument.valid_till)).limit(limit)
+    if eff_office_id is not None:
+        stmt_docs = stmt_docs.where(VehicleDocument.issuing_office_id == eff_office_id)
     if clean_v:
         stmt_docs = stmt_docs.where(VehicleDocument.vehicle_number.ilike(f"%{clean_v}%"))
     if doc_type:
@@ -3330,9 +3281,11 @@ async def execute_fleet_maintenance_tool(
     # Vehicle health record lookup
     health_record = None
     if clean_v:
+        stmt_h = select(VehicleHealthRecord).where(VehicleHealthRecord.vehicle_number.ilike(f"%{clean_v}%"))
+        if eff_office_id is not None:
+            stmt_h = stmt_h.where(VehicleHealthRecord.issuing_office_id == eff_office_id)
         res_h = await db.execute(
-            select(VehicleHealthRecord)
-            .where(VehicleHealthRecord.vehicle_number.ilike(f"%{clean_v}%"))
+            stmt_h
             .order_by(desc(VehicleHealthRecord.updated_at))
             .limit(1)
         )
@@ -3403,15 +3356,17 @@ async def execute_einvoice_tool(
     db: AsyncSession,
     user: User,
     tenant: Tenant,
+    current_office: Optional[Branch] = None,
     query: Optional[str] = None,
     limit: int = 5,
     lang: str = "en",
 ) -> Tuple[str, List[StructuredCard]]:
     """
-    Retrieves government E-Invoice (IRN / Ack) records from the NIC portal.
+    Retrieves government E-Invoice (IRN / Ack) records from the NIC portal
+    strictly scoped by issuing office.
     Directs actions to /einvoicing/irn-list.
     """
-    if not is_user_permitted(user, tenant, "einvoicing", "irn_list", "view"):
+    if not is_user_permitted(user, tenant, "einvoicing", "irn_list", "view", current_office=current_office):
         msg = (
             "Aapke paas E-Invoicing records dekhne ki permission nahi hai."
             if lang in ("hinglish", "hi_devanagari")
@@ -3426,6 +3381,10 @@ async def execute_einvoice_tool(
         )
         return msg, [card]
 
+    eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
+
     stmt = (
         select(EInvoiceRecord)
         .options(selectinload(EInvoiceRecord.voucher))
@@ -3433,6 +3392,8 @@ async def execute_einvoice_tool(
         .order_by(desc(EInvoiceRecord.created_at), desc(EInvoiceRecord.id))
         .limit(limit)
     )
+    if eff_office_id is not None:
+        stmt = stmt.where(or_(EInvoiceRecord.issuing_office_id == eff_office_id, Voucher.issuing_office_id == eff_office_id))
 
     if query:
         clean_q = query.strip()
@@ -3520,11 +3481,13 @@ async def execute_document_tool(
 ) -> Tuple[str, List[StructuredCard]]:
     """Unified lookup for Trip Advance, Trip Expense, Loading Slip, Arrival Report, and Account Vouchers."""
     eff_office_id = get_effective_office_id(user, current_office)
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     pattern = f"%{query}%" if query else None
     dt = (doc_type or "").lower()
 
     if dt == "trip_advance":
-        if not is_user_permitted(user, tenant, "fleet", "trip_advance", "view"):
+        if not is_user_permitted(user, tenant, "fleet", "trip_advance", "view", current_office=current_office):
             return "You don't have access to view Trip Advances. Please contact your Company Admin if you need access.", []
         stmt = select(TripAdvance).order_by(desc(TripAdvance.advance_date), desc(TripAdvance.id)).limit(limit)
         if pattern:
@@ -3580,7 +3543,7 @@ async def execute_document_tool(
         return f"Found **{len(rows)} Trip Advance(s)**. Click any item below to print.", [card]
 
     if dt == "trip_expense":
-        if not is_user_permitted(user, tenant, "fleet", "trip_expense", "view"):
+        if not is_user_permitted(user, tenant, "fleet", "trip_expense", "view", current_office=current_office):
             return "You don't have access to view Trip Expenses. Please contact your Company Admin if you need access.", []
         stmt = select(TripExpense).order_by(desc(TripExpense.expense_date), desc(TripExpense.id)).limit(limit)
         if pattern:
@@ -3636,7 +3599,7 @@ async def execute_document_tool(
         return f"Found **{len(rows)} Trip Expense(s)**. Click any item below to print.", [card]
 
     if dt == "loading_slip":
-        if not is_user_permitted(user, tenant, "transport", "loading_slip", "view"):
+        if not is_user_permitted(user, tenant, "transport", "loading_slip", "view", current_office=current_office):
             return "You don't have access to view Loading Slips. Please contact your Company Admin if you need access.", []
         stmt = select(LoadingSlip).order_by(desc(LoadingSlip.slip_date), desc(LoadingSlip.id)).limit(limit)
         if pattern:
@@ -3672,7 +3635,7 @@ async def execute_document_tool(
         return f"### 📄 Loading Slip: **{slip.slip_number}**\n\n- **Vehicle**: **{slip.vehicle_number}** | **Route**: {slip.loading_point or '-'} → {slip.unloading_point or '-'}\n- **Freight**: **₹{float(slip.total_freight or 0):,.2f}**", [card]
 
     if dt == "arrival_report":
-        if not is_user_permitted(user, tenant, "transport", "arrival_reports", "view"):
+        if not is_user_permitted(user, tenant, "transport", "arrival_reports", "view", current_office=current_office):
             return "You don't have access to view Arrival Reports. Please contact your Company Admin if you need access.", []
         stmt = select(ArrivalReport).order_by(desc(ArrivalReport.delivered_date), desc(ArrivalReport.id)).limit(limit)
         if pattern:
@@ -3707,7 +3670,7 @@ async def execute_document_tool(
         return f"### 📦 Arrival Report: **{rep.report_number}**\n\n- **Customer**: {rep.customer_name or 'N/A'} | **Condition**: **{rep.goods_condition}**\n- **Packages**: {rep.delivered_packages}/{rep.booked_packages}", [card]
 
     # Account Voucher fallback (PV / RV / JV / CV / DN / CN / Invoice)
-    if not is_user_permitted(user, tenant, "accounts", "vouchers", "view"):
+    if not is_user_permitted(user, tenant, "accounts", "vouchers", "view", current_office=current_office):
         return "You don't have access to view Accounting Vouchers. Please contact your Company Admin if you need access.", []
     stmt = select(Voucher).order_by(desc(Voucher.voucher_date), desc(Voucher.id)).limit(limit)
     if pattern:
@@ -3790,7 +3753,8 @@ async def execute_universal_search_tool(
         return "Please enter a document, bill, LR, challan, job, or voucher number to search.", []
 
     eff_office_id = get_effective_office_id(user, current_office)
-    is_admin = (user.role or "").upper() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
+    if eff_office_id == -1:
+        return ("You do not have access to the requested issuing office.", [])
     pattern = f"%{clean_q}%"
     q_low = clean_q.lower()
 
@@ -3806,7 +3770,7 @@ async def execute_universal_search_tool(
     async def _run_queries(apply_office_filter: bool):
         # 1. Accounts Vouchers (Invoices, Purchases, Proforma, Receipts, Payments, Journal, Contra, CN/DN)
         if any(
-            is_user_permitted(user, tenant, "accounts", feat, "view")
+            is_user_permitted(user, tenant, "accounts", feat, "view", current_office=current_office)
             for feat in (
                 "vouchers",
                 "transport_invoice",
@@ -3845,7 +3809,7 @@ async def execute_universal_search_tool(
                 label, ptype, href, feat = _VOUCHER_UI_META.get(
                     vt, (vt.replace("_", " ").title(), "voucher", "/accounts/vouchers", "vouchers")
                 )
-                if not (is_user_permitted(user, tenant, "accounts", feat, "view") or is_user_permitted(user, tenant, "accounts", "vouchers", "view")):
+                if not (is_user_permitted(user, tenant, "accounts", feat, "view", current_office=current_office) or is_user_permitted(user, tenant, "accounts", "vouchers", "view", current_office=current_office)):
                     continue
                 party = v.party_name or (v.billing_client.name if v.billing_client else (v.vendor.name if v.vendor else "Party"))
                 ref_str = f" • Bill/Ref #{v.reference_number}" if v.reference_number else ""
@@ -3907,7 +3871,7 @@ async def execute_universal_search_tool(
                 })
 
         # 2. Lorry Receipts (including commercial invoice_no / E-Way bill matches)
-        if is_user_permitted(user, tenant, "transport", "lr_booking", "view"):
+        if is_user_permitted(user, tenant, "transport", "lr_booking", "view", current_office=current_office):
             stmt_lr = (
                 select(LR)
                 .options(selectinload(LR.consigner), selectinload(LR.consignee), selectinload(LR.origin_location), selectinload(LR.destination_location))
@@ -3915,7 +3879,7 @@ async def execute_universal_search_tool(
                 .order_by(desc(LR.lr_date), desc(LR.id))
                 .limit(limit)
             )
-            if apply_office_filter and eff_office_id and eff_office_id != -1:
+            if apply_office_filter and eff_office_id is not None:
                 stmt_lr = stmt_lr.where(LR.issuing_office_id == eff_office_id)
             for l in (await db.execute(stmt_lr)).scalars().all():
                 c1 = l.consigner.name if l.consigner else "Consigner"
@@ -3938,7 +3902,7 @@ async def execute_universal_search_tool(
                 })
 
         # 3. Hire Challans
-        if is_user_permitted(user, tenant, "transport", "hire_challan", "view"):
+        if is_user_permitted(user, tenant, "transport", "hire_challan", "view", current_office=current_office):
             stmt_hc = (
                 select(HireChallan)
                 .options(selectinload(HireChallan.owner), selectinload(HireChallan.lr))
@@ -3966,7 +3930,7 @@ async def execute_universal_search_tool(
                 })
 
         # 4. Jobs
-        if is_user_permitted(user, tenant, "transport", "jobs", "view"):
+        if is_user_permitted(user, tenant, "transport", "jobs", "view", current_office=current_office):
             stmt_j = (
                 select(Job)
                 .options(selectinload(Job.billing_client))
@@ -3993,7 +3957,7 @@ async def execute_universal_search_tool(
                 })
 
         # 5. Trip Advances
-        if is_user_permitted(user, tenant, "fleet", "trip_advance", "view"):
+        if is_user_permitted(user, tenant, "fleet", "trip_advance", "view", current_office=current_office):
             stmt_ta = (
                 select(TripAdvance)
                 .where(or_(TripAdvance.advance_number.ilike(pattern), TripAdvance.instrument_number.ilike(pattern)))
@@ -4019,7 +3983,7 @@ async def execute_universal_search_tool(
                 })
 
         # 6. Trip Expenses
-        if is_user_permitted(user, tenant, "fleet", "trip_expense", "view"):
+        if is_user_permitted(user, tenant, "fleet", "trip_expense", "view", current_office=current_office):
             stmt_te = (
                 select(TripExpense)
                 .where(or_(TripExpense.expense_number.ilike(pattern), TripExpense.receipt_number.ilike(pattern)))
@@ -4045,9 +4009,9 @@ async def execute_universal_search_tool(
                 })
 
         # 7. Loading Slips & Arrival Reports
-        if is_user_permitted(user, tenant, "transport", "loading_slip", "view"):
+        if is_user_permitted(user, tenant, "transport", "loading_slip", "view", current_office=current_office):
             stmt_ls = select(LoadingSlip).where(LoadingSlip.slip_number.ilike(pattern)).order_by(desc(LoadingSlip.id)).limit(limit)
-            if apply_office_filter and eff_office_id and eff_office_id != -1:
+            if apply_office_filter and eff_office_id is not None:
                 stmt_ls = stmt_ls.where(LoadingSlip.issuing_office_id == eff_office_id)
             for slip in (await db.execute(stmt_ls)).scalars().all():
                 _add_candidate({
@@ -4065,7 +4029,7 @@ async def execute_universal_search_tool(
                     "is_exact_primary": (slip.slip_number or "").lower() == q_low,
                 })
 
-        if is_user_permitted(user, tenant, "transport", "arrival_reports", "view"):
+        if is_user_permitted(user, tenant, "transport", "arrival_reports", "view", current_office=current_office):
             stmt_ar = select(ArrivalReport).where(ArrivalReport.report_number.ilike(pattern)).order_by(desc(ArrivalReport.id)).limit(limit)
             if apply_office_filter and eff_office_id and eff_office_id != -1:
                 stmt_ar = stmt_ar.where(ArrivalReport.issuing_office_id == eff_office_id)
@@ -4086,8 +4050,6 @@ async def execute_universal_search_tool(
                 })
 
     await _run_queries(apply_office_filter=True)
-    if not candidates and is_admin:
-        await _run_queries(apply_office_filter=False)
 
     if not candidates:
         return (

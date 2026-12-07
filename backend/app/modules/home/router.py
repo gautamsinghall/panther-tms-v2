@@ -2,7 +2,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user, get_current_office
+from app.auth.dependencies import get_current_user, get_current_office, resolve_office_scope
 from app.tenant_db.session import get_tenant_db
 from app.tenant_db.models import User, Branch
 import app.modules.home.service as home_service
@@ -26,12 +26,11 @@ async def get_business_overview(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = bool(getattr(current_office, "is_head_office", False)) if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await home_service.get_business_overview(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -45,12 +44,11 @@ async def get_financial_analysis(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await home_service.get_financial_analysis(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -64,12 +62,11 @@ async def get_fleet_operations(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await home_service.get_fleet_operations(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -83,12 +80,11 @@ async def get_own_fleet(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await home_service.get_own_fleet(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 
@@ -102,12 +98,11 @@ async def get_real_notifications(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
-    include_unassigned = current_office.is_head_office if current_office else True
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await home_service.get_real_notifications(
         session=db,
         office_id=target_office_id,
-        include_unassigned=include_unassigned,
+        include_unassigned=False,
     )
 
 

@@ -713,7 +713,11 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
 ]
 
 
-async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dict[str, Any]:
+async def seed_indian_accounting_chart_of_accounts(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+    auto_commit: bool = True,
+) -> Dict[str, Any]:
     """
     Safely seeds or synchronizes the complete Tally Prime Chart of Accounts
     as per Indian Accounting Law Standards (AS / Ind AS & Schedule III).
@@ -732,10 +736,14 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
     primary_map: Dict[str, int] = {}
     for pg_data in PRIMARY_GROUPS_DATA:
         stmt = select(PrimaryGroup).where(PrimaryGroup.code == pg_data["code"])
+        if office_id is not None:
+            stmt = stmt.where(PrimaryGroup.issuing_office_id == office_id)
+        else:
+            stmt = stmt.where(PrimaryGroup.issuing_office_id.is_(None))
         res = await session.execute(stmt)
         existing = res.scalar_one_or_none()
         if not existing:
-            existing = PrimaryGroup(**pg_data)
+            existing = PrimaryGroup(**pg_data, issuing_office_id=office_id)
             session.add(existing)
             await session.flush()
             primary_seeded += 1
@@ -749,10 +757,15 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
             continue
 
         stmt = select(GroupInPrimary).where(GroupInPrimary.code == g_data["code"])
+        if office_id is not None:
+            stmt = stmt.where(GroupInPrimary.issuing_office_id == office_id)
+        else:
+            stmt = stmt.where(GroupInPrimary.issuing_office_id.is_(None))
         res = await session.execute(stmt)
         existing = res.scalar_one_or_none()
         if not existing:
             existing = GroupInPrimary(
+                issuing_office_id=office_id,
                 primary_group_id=primary_id,
                 code=g_data["code"],
                 name=g_data["name"],
@@ -775,10 +788,15 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
             continue
 
         stmt = select(SubgroupInGroup).where(SubgroupInGroup.code == sub_data["code"])
+        if office_id is not None:
+            stmt = stmt.where(SubgroupInGroup.issuing_office_id == office_id)
+        else:
+            stmt = stmt.where(SubgroupInGroup.issuing_office_id.is_(None))
         res = await session.execute(stmt)
         existing = res.scalar_one_or_none()
         if not existing:
             existing = SubgroupInGroup(
+                issuing_office_id=office_id,
                 group_id=group_id,
                 code=sub_data["code"],
                 name=sub_data["name"],
@@ -801,10 +819,15 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
             continue
 
         stmt = select(Account).where(Account.code == acc_data["code"])
+        if office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == office_id)
+        else:
+            stmt = stmt.where(Account.issuing_office_id.is_(None))
         res = await session.execute(stmt)
         existing_acc = res.scalar_one_or_none()
         if not existing_acc:
             new_acc = Account(
+                issuing_office_id=office_id,
                 code=acc_data["code"],
                 name=acc_data["name"],
                 group_id=g_id,
@@ -830,7 +853,10 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
                 accounts_healed += 1
 
     # 5. Heal party accounts and any accounts with missing subgroups
-    all_accounts = (await session.execute(select(Account))).scalars().all()
+    acc_stmt = select(Account)
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
+    all_accounts = (await session.execute(acc_stmt)).scalars().all()
     debtors_gid = group_map.get("DEBTORS")
     debtors_sgid = subgroup_map.get("DEBTORS_CORP")
     creditors_gid = group_map.get("CREDITORS")
@@ -898,9 +924,19 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
     # 6. Auto-provision / heal dedicated ledger accounts for all Company Vehicles
     from app.tenant_db.models import CompanyVehicle
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
-    all_vehicles = (await session.execute(select(CompanyVehicle))).scalars().all()
+    veh_stmt = select(CompanyVehicle)
+    if office_id is not None:
+        veh_stmt = veh_stmt.where(CompanyVehicle.issuing_office_id == office_id)
+    all_vehicles = (await session.execute(veh_stmt)).scalars().all()
     for veh in all_vehicles:
-        v_acc = await get_or_create_party_account(session, "COMPANY_VEHICLE", veh.id, veh.vehicle_number, f"VEH_{veh.id:04d}")
+        v_acc = await get_or_create_party_account(
+            session,
+            "COMPANY_VEHICLE",
+            veh.id,
+            veh.vehicle_number,
+            f"VEH_{veh.id:04d}",
+            office_id=getattr(veh, "issuing_office_id", None) or office_id,
+        )
         if hasattr(veh, "account_id") and veh.account_id != v_acc.id:
             veh.account_id = v_acc.id
             accounts_healed += 1
@@ -909,11 +945,14 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
     # 7. Purge legacy hardcoded dummy bank accounts (ACC_HDFC_BANK, ACC_ICICI_BANK, ACC_SBI_BANK, ACC_CHEQUE_CLEARING)
     # Ensure ONLY real bank accounts created by users exist under Bank Accounts.
     dummy_codes = ["ACC_HDFC_BANK", "ACC_ICICI_BANK", "ACC_SBI_BANK", "ACC_CHEQUE_CLEARING"]
-    dummy_accs = (await session.execute(
+    dummy_stmt = (
         select(Account)
         .options(selectinload(Account.company_bank_account))
         .where(Account.code.in_(dummy_codes))
-    )).scalars().all()
+    )
+    if office_id is not None:
+        dummy_stmt = dummy_stmt.where(Account.issuing_office_id == office_id)
+    dummy_accs = (await session.execute(dummy_stmt)).scalars().all()
 
     for d_acc in dummy_accs:
         # If this account was explicitly linked to a real CompanyBankAccount, do not touch it
@@ -921,12 +960,17 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
             continue
 
         # Reassign any orphaned ledger entries or vouchers to default CompanyBankAccount or Cash
-        real_ba = (await session.execute(
-            select(CompanyBankAccount).where(CompanyBankAccount.is_active == True).order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
-        )).scalars().first()
+        ba_stmt = select(CompanyBankAccount).where(CompanyBankAccount.is_active == True)
+        if d_acc.issuing_office_id is not None:
+            ba_stmt = ba_stmt.where(CompanyBankAccount.issuing_office_id == d_acc.issuing_office_id)
+        ba_stmt = ba_stmt.order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
+        real_ba = (await session.execute(ba_stmt)).scalars().first()
         target_acc_id = real_ba.account_id if (real_ba and real_ba.account_id) else None
         if not target_acc_id:
-            cash_a = (await session.execute(select(Account).where(Account.code == "ACC_CASH"))).scalars().first()
+            cash_stmt = select(Account).where(Account.code == "ACC_CASH")
+            if d_acc.issuing_office_id is not None:
+                cash_stmt = cash_stmt.where(Account.issuing_office_id == d_acc.issuing_office_id)
+            cash_a = (await session.execute(cash_stmt)).scalars().first()
             target_acc_id = cash_a.id if cash_a else None
 
         if target_acc_id:
@@ -939,16 +983,26 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
 
         await session.delete(d_acc)
 
-    await session.commit()
+    if auto_commit:
+        await session.commit()
+    else:
+        await session.flush()
     logger.info(
         f"Tally Prime Chart of Accounts sync complete. "
         f"Primary Groups added: {primary_seeded}, Groups added: {groups_seeded}, Subgroups added: {subgroups_seeded}, "
         f"Core Accounts seeded: {accounts_seeded}, Accounts healed: {accounts_healed}"
     )
 
-    total_pg = (await session.execute(select(func.count(PrimaryGroup.id)))).scalar() or len(primary_map)
-    total_g = (await session.execute(select(func.count(GroupInPrimary.id)))).scalar() or len(group_map)
-    total_sg = (await session.execute(select(func.count(SubgroupInGroup.id)))).scalar() or len(subgroup_map)
+    pg_cnt_stmt = select(func.count(PrimaryGroup.id))
+    g_cnt_stmt = select(func.count(GroupInPrimary.id))
+    sg_cnt_stmt = select(func.count(SubgroupInGroup.id))
+    if office_id is not None:
+        pg_cnt_stmt = pg_cnt_stmt.where(PrimaryGroup.issuing_office_id == office_id)
+        g_cnt_stmt = g_cnt_stmt.where(GroupInPrimary.issuing_office_id == office_id)
+        sg_cnt_stmt = sg_cnt_stmt.where(SubgroupInGroup.issuing_office_id == office_id)
+    total_pg = (await session.execute(pg_cnt_stmt)).scalar() or len(primary_map)
+    total_g = (await session.execute(g_cnt_stmt)).scalar() or len(group_map)
+    total_sg = (await session.execute(sg_cnt_stmt)).scalar() or len(subgroup_map)
 
     return {
         "status": "SUCCESS",
@@ -961,3 +1015,8 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
         "total_groups": total_g,
         "total_subgroups": total_sg,
     }
+
+
+async def seed_tally_chart_of_accounts_for_office(session: AsyncSession, office_id: int) -> Dict[str, Any]:
+    """Seeds an isolated Tally Chart of Accounts for a specific issuing office without committing caller txn."""
+    return await seed_indian_accounting_chart_of_accounts(session, office_id=office_id, auto_commit=False)

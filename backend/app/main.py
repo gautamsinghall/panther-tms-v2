@@ -925,7 +925,7 @@ async def lifespan(app: FastAPI):
                             ]
                             for lt_name, lt_code, lt_desc in default_load_types:
                                 await t_conn.execute(
-                                    text("INSERT INTO general_load_types (name, code, description, is_active, created_at, updated_at) VALUES (:name, :code, :desc, TRUE, NOW(), NOW()) ON CONFLICT (name) DO NOTHING;"),
+                                    text("INSERT INTO general_load_types (name, code, description, is_active, created_at, updated_at) VALUES (:name, :code, :desc, TRUE, NOW(), NOW()) ON CONFLICT DO NOTHING;"),
                                     {"name": lt_name, "code": lt_code, "desc": lt_desc}
                                 )
 
@@ -981,18 +981,22 @@ async def lifespan(app: FastAPI):
                             {"email": settings.DEMO_ADMIN_EMAIL.lower().strip()}
                         )
 
-                    # Seed standard Indian Accounting & Tally Prime Chart of Accounts
+                        # Enterprise Multi-Company (Issuing Office) Schema Evolution
+                        from app.tenant_db.migrations.company_isolation_migration import ensure_company_isolation_schema
+                        await ensure_company_isolation_schema(t_conn)
+
+                    # Safe lineage-based historical data backfill + Tally Chart of Accounts sync per office
                     try:
                         from app.core.database import get_tenant_session_maker
                         t_session_maker = get_tenant_session_maker(t_db)
                         async with t_session_maker() as t_session:
-                            from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-                            await seed_indian_accounting_chart_of_accounts(t_session)
+                            from app.tenant_db.migrations.company_isolation_migration import backfill_historical_company_isolation
+                            await backfill_historical_company_isolation(t_session)
                             from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
                             await ensure_unified_creditor_vendors(t_session)
                             await t_session.commit()
                     except Exception as s_err:
-                        print(f"Notice: Tally chart of accounts seeding on {t_db}: {s_err}")
+                        print(f"Notice: Multi-company migration & COA seeding on {t_db}: {s_err}")
                 except Exception as t_err:
                     print(f"Notice: Tenant {t_db} setup: {t_err}")
 
@@ -1043,12 +1047,11 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        if request.method == "GET" and response.status_code == 200:
-            path = request.url.path
-            if any(path.startswith(p) for p in self.CACHEABLE_PREFIXES):
-                response.headers["Cache-Control"] = "private, max-age=30, stale-while-revalidate=60"
-            elif any(path.startswith(p) for p in self.SHORT_CACHE_PREFIXES):
-                response.headers["Cache-Control"] = "private, max-age=10, stale-while-revalidate=30"
+        if request.url.path.startswith("/api/"):
+            # Strictly prevent cross-company browser/proxy cache leakage across office switches
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Vary"] = "X-Office-ID, Authorization, X-Tenant-ID"
         return response
 
 app.add_middleware(CacheControlMiddleware)

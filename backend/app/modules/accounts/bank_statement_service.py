@@ -814,22 +814,35 @@ async def import_and_queue_bank_statement(
             detail=f"File '{file_name}' was already imported on {upload_date_str} (Import #{existing_imp.id}). Duplicate import rejected (0 new rows)."
         )
 
-    # 5. Fetch master data for matching
-    all_bas = (await session.execute(select(CompanyBankAccount).where(CompanyBankAccount.is_active == True))).scalars().all()
-    vendors = (await session.execute(select(Vendor).where(Vendor.is_active == True))).scalars().all()
-    clients = (await session.execute(select(BillingClient).where(BillingClient.is_active == True))).scalars().all()
-    drivers = (await session.execute(select(Driver).where(Driver.is_active == True))).scalars().all()
-    aliases = (await session.execute(select(MasterAlias))).scalars().all()
-
-    # Find GST / Duties & Taxes account and Bank Charges account
+    # 5. Fetch master data strictly for this bank account's issuing office
+    ba_office_id = bank_account.issuing_office_id
+    all_bas_stmt = select(CompanyBankAccount).where(CompanyBankAccount.is_active == True)
+    vendors_stmt = select(Vendor).where(Vendor.is_active == True)
+    clients_stmt = select(BillingClient).where(BillingClient.is_active == True)
+    drivers_stmt = select(Driver).where(Driver.is_active == True)
+    aliases_stmt = select(MasterAlias)
     dt_q = select(Account).where(
         or_(Account.name.ilike("%Duties & Taxes%"), Account.name.ilike("%GST%"), Account.code.ilike("%DUTIES%"))
     )
-    duties_taxes_account = (await session.execute(dt_q)).scalars().first()
-
     bc_q = select(Account).where(
         or_(Account.name.ilike("%Bank Charge%"), Account.name.ilike("%Commission%"), Account.code.ilike("%BANK_CHG%"))
     )
+    if ba_office_id is not None:
+        all_bas_stmt = all_bas_stmt.where(CompanyBankAccount.issuing_office_id == ba_office_id)
+        vendors_stmt = vendors_stmt.where(Vendor.issuing_office_id == ba_office_id)
+        clients_stmt = clients_stmt.where(BillingClient.issuing_office_id == ba_office_id)
+        drivers_stmt = drivers_stmt.where(Driver.issuing_office_id == ba_office_id)
+        aliases_stmt = aliases_stmt.where(MasterAlias.issuing_office_id == ba_office_id)
+        dt_q = dt_q.where(Account.issuing_office_id == ba_office_id)
+        bc_q = bc_q.where(Account.issuing_office_id == ba_office_id)
+
+    all_bas = (await session.execute(all_bas_stmt)).scalars().all()
+    vendors = (await session.execute(vendors_stmt)).scalars().all()
+    clients = (await session.execute(clients_stmt)).scalars().all()
+    drivers = (await session.execute(drivers_stmt)).scalars().all()
+    aliases = (await session.execute(aliases_stmt)).scalars().all()
+
+    duties_taxes_account = (await session.execute(dt_q)).scalars().first()
     bank_charges_account = (await session.execute(bc_q)).scalars().first()
 
     # 6. Create BankStatementImport header
@@ -1286,6 +1299,7 @@ async def map_party_and_reprocess(
 async def get_skipped_entries_report(
     session: AsyncSession,
     bank_account_id: Optional[int] = None,
+    office_id: Optional[int] = None,
 ) -> List[schemas.SkippedEntriesReportItem]:
     """
     Generates report of all skipped / ignored lines across imports for audit.
@@ -1306,6 +1320,8 @@ async def get_skipped_entries_report(
         )
     )
 
+    if office_id is not None:
+        q = q.where(CompanyBankAccount.issuing_office_id == office_id)
     if bank_account_id:
         q = q.where(BankStatementImport.company_bank_account_id == bank_account_id)
 

@@ -664,7 +664,7 @@ async def import_jobs_from_excel(
             consigner_global_cache[k_name] = c
             if c.code:
                 consigner_global_cache[c.code.strip().lower()] = c
-            if c.issuing_office_id == resolved_office_id or c.issuing_office_id is None:
+            if c.issuing_office_id == resolved_office_id:
                 consigner_office_cache[k_name] = c
                 if c.code:
                     consigner_office_cache[c.code.strip().lower()] = c
@@ -675,7 +675,7 @@ async def import_jobs_from_excel(
             consignee_global_cache[k_name] = ce
             if ce.code:
                 consignee_global_cache[ce.code.strip().lower()] = ce
-            if ce.issuing_office_id == resolved_office_id or ce.issuing_office_id is None:
+            if ce.issuing_office_id == resolved_office_id:
                 consignee_office_cache[k_name] = ce
                 if ce.code:
                     consignee_office_cache[ce.code.strip().lower()] = ce
@@ -686,7 +686,7 @@ async def import_jobs_from_excel(
             billing_client_global_cache[k_name] = bc
             if bc.code:
                 billing_client_global_cache[bc.code.strip().lower()] = bc
-            if bc.issuing_office_id == resolved_office_id or bc.issuing_office_id is None:
+            if bc.issuing_office_id == resolved_office_id:
                 billing_client_office_cache[k_name] = bc
                 if bc.code:
                     billing_client_office_cache[bc.code.strip().lower()] = bc
@@ -707,10 +707,8 @@ async def import_jobs_from_excel(
             stmt_s = stmt_s.where(
                 or_(
                     SeriesMaster.issuing_office_id == resolved_office_id,
-                    SeriesMaster.issuing_office_id.is_(None),
                 )
             ).order_by(
-                case((SeriesMaster.issuing_office_id == resolved_office_id, 1), else_=0).desc(),
                 SeriesMaster.is_default.desc(),
                 SeriesMaster.id.desc(),
             )
@@ -1771,7 +1769,7 @@ async def import_lrs_from_excel(
             consigner_global_cache[k_name] = c
             if c.code:
                 consigner_global_cache[c.code.strip().lower()] = c
-            if c.issuing_office_id == resolved_office_id or c.issuing_office_id is None:
+            if c.issuing_office_id == resolved_office_id:
                 consigner_office_cache[k_name] = c
                 if c.code:
                     consigner_office_cache[c.code.strip().lower()] = c
@@ -1782,7 +1780,7 @@ async def import_lrs_from_excel(
             consignee_global_cache[k_name] = ce
             if ce.code:
                 consignee_global_cache[ce.code.strip().lower()] = ce
-            if ce.issuing_office_id == resolved_office_id or ce.issuing_office_id is None:
+            if ce.issuing_office_id == resolved_office_id:
                 consignee_office_cache[k_name] = ce
                 if ce.code:
                     consignee_office_cache[ce.code.strip().lower()] = ce
@@ -1793,7 +1791,7 @@ async def import_lrs_from_excel(
             billing_client_global_cache[k_name] = bc
             if bc.code:
                 billing_client_global_cache[bc.code.strip().lower()] = bc
-            if bc.issuing_office_id == resolved_office_id or bc.issuing_office_id is None:
+            if bc.issuing_office_id == resolved_office_id:
                 billing_client_office_cache[k_name] = bc
                 if bc.code:
                     billing_client_office_cache[bc.code.strip().lower()] = bc
@@ -1824,10 +1822,8 @@ async def import_lrs_from_excel(
             stmt_lr_s = stmt_lr_s.where(
                 or_(
                     SeriesMaster.issuing_office_id == resolved_office_id,
-                    SeriesMaster.issuing_office_id.is_(None),
                 )
             ).order_by(
-                case((SeriesMaster.issuing_office_id == resolved_office_id, 1), else_=0).desc(),
                 SeriesMaster.is_default.desc(),
                 SeriesMaster.id.desc(),
             )
@@ -1867,10 +1863,8 @@ async def import_lrs_from_excel(
             stmt_job_s = stmt_job_s.where(
                 or_(
                     SeriesMaster.issuing_office_id == resolved_office_id,
-                    SeriesMaster.issuing_office_id.is_(None),
                 )
             ).order_by(
-                case((SeriesMaster.issuing_office_id == resolved_office_id, 1), else_=0).desc(),
                 SeriesMaster.is_default.desc(),
                 SeriesMaster.id.desc(),
             )

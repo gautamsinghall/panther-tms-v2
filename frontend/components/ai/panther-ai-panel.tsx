@@ -30,7 +30,7 @@ import {
   Printer,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { getActiveOffice, getStoredAuth, getStoredNavigation } from "@/lib/auth";
+import { getActiveOffice, getOfficeScopedStorageKey, getStoredAuth, getStoredNavigation } from "@/lib/auth";
 import { usePantherAI } from "./panther-ai-context";
 import {
   AICardTargetInput,
@@ -221,14 +221,46 @@ export function PantherAIPanel() {
     }
   }, []);
 
-  // Clear any persisted chat messages on mount so chat is wiped automatically on refresh
+  const scopeKeyRef = useRef<string>("panther_ai_chat_messages:default:none");
+  const loadScopedMessages = useCallback((): Message[] => {
+    if (typeof window === "undefined") return [INITIAL_WELCOME_MESSAGE];
+    try {
+      const raw = sessionStorage.getItem(scopeKeyRef.current);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((m: any) => ({
+            ...m,
+            timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+          }));
+        }
+      }
+    } catch {
+      // ignore corrupted cached conversation
+    }
+    return [{ ...INITIAL_WELCOME_MESSAGE, timestamp: new Date() }];
+  }, []);
+
+  // Load current office conversation on mount & remove legacy unscoped key
   useEffect(() => {
     try {
       localStorage.removeItem("panther_ai_chat_messages");
     } catch {
       // ignore
     }
-  }, []);
+    scopeKeyRef.current = getOfficeScopedStorageKey("panther_ai_chat_messages");
+    setMessages(loadScopedMessages());
+  }, [loadScopedMessages]);
+
+  // Persist current office conversation strictly under current tenant:office key
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      sessionStorage.setItem(scopeKeyRef.current, JSON.stringify(messages));
+    } catch {
+      // ignore storage quota failure
+    }
+  }, [messages]);
 
   const toggleSize = useCallback(() => {
     setIsExpanded((prev) => {
@@ -390,26 +422,37 @@ export function PantherAIPanel() {
     };
   }, [isOpen]);
 
-  // Listen for office changes to clear/re-fetch active drafts
+  // Listen for office changes to isolate AI chat history, active drafts, and UI errors per company
   useEffect(() => {
     const handleOfficeChanged = () => {
+      const nextScope = getOfficeScopedStorageKey("panther_ai_chat_messages");
+      scopeKeyRef.current = nextScope;
+      setMessages(loadScopedMessages());
       setActiveDraftInfo(null);
+      setInput("");
+      setError(null);
+      setShowNewChatConfirm(false);
       apiClient<{ draft_id?: string; missing_fields?: string[] }>("/api/v1/ai/lr-draft/active")
         .then((res) => {
+          if (scopeKeyRef.current !== nextScope) return;
           if (res?.draft_id) {
             setActiveDraftInfo({ draft_id: res.draft_id, missing_fields: res.missing_fields || [] });
           } else {
             setActiveDraftInfo(null);
           }
         })
-        .catch(() => setActiveDraftInfo(null));
+        .catch(() => {
+          if (scopeKeyRef.current === nextScope) setActiveDraftInfo(null);
+        });
     };
 
     window.addEventListener("panther_office_changed", handleOfficeChanged);
+    window.addEventListener("panther_navigation_updated", handleOfficeChanged);
     return () => {
       window.removeEventListener("panther_office_changed", handleOfficeChanged);
+      window.removeEventListener("panther_navigation_updated", handleOfficeChanged);
     };
-  }, []);
+  }, [loadScopedMessages]);
 
   const canAccessModule = useCallback((modId: string, featId?: string) => {
     const auth = getStoredAuth();
@@ -481,6 +524,7 @@ export function PantherAIPanel() {
       },
     ]);
     try {
+      sessionStorage.removeItem(scopeKeyRef.current);
       localStorage.removeItem("panther_ai_chat_messages");
     } catch {
       // ignore
@@ -503,6 +547,7 @@ export function PantherAIPanel() {
     };
     setMessages((prev) => [...prev, userUploadMsg]);
 
+    const requestScope = scopeKeyRef.current;
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -517,6 +562,7 @@ export function PantherAIPanel() {
         body: formData,
       });
 
+      if (scopeKeyRef.current !== requestScope) return;
       const assistantMsg: Message = {
         id: `asst-up-${Date.now()}`,
         role: "assistant",
@@ -526,7 +572,9 @@ export function PantherAIPanel() {
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err: any) {
-      setError(err?.message || "Failed to extract details from the uploaded document.");
+      if (scopeKeyRef.current === requestScope) {
+        setError(err?.message || "Failed to extract details from the uploaded document.");
+      }
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) {
@@ -657,6 +705,7 @@ export function PantherAIPanel() {
     setIsLoading(true);
     scrollToBottom("smooth");
 
+    const requestScope = scopeKeyRef.current;
     try {
       const activeOffice = getActiveOffice();
       const payload = {
@@ -680,6 +729,7 @@ export function PantherAIPanel() {
         body: JSON.stringify(payload),
       });
 
+      if (scopeKeyRef.current !== requestScope) return;
       setIsProviderConfigured(response.provider_configured);
 
       const uniqueAsstId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

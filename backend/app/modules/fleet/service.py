@@ -96,8 +96,11 @@ from app.modules.fleet.fastag_expense_service import (
 # 3. Vehicle Documents & Compliance Service
 # ==============================================================================
 
-async def create_document(session: AsyncSession, data: VehicleDocumentCreate) -> models.VehicleDocument:
+async def create_document(
+    session: AsyncSession, data: VehicleDocumentCreate, office_id: Optional[int] = None
+) -> models.VehicleDocument:
     doc = models.VehicleDocument(
+        issuing_office_id=office_id,
         vehicle_number=data.vehicle_number.strip().upper(),
         vehicle_type=data.vehicle_type.strip().upper(),
         doc_type=data.doc_type.strip().upper(),
@@ -120,8 +123,11 @@ async def list_documents(
     vehicle_number: Optional[str] = None,
     doc_type: Optional[str] = None,
     status: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> List[models.VehicleDocument]:
     stmt = select(models.VehicleDocument).order_by(models.VehicleDocument.valid_till.asc())
+    if office_id is not None:
+        stmt = stmt.where(models.VehicleDocument.issuing_office_id == office_id)
     if vehicle_number:
         stmt = stmt.where(models.VehicleDocument.vehicle_number == vehicle_number.strip().upper())
     if doc_type:
@@ -163,14 +169,19 @@ async def delete_document(session: AsyncSession, doc_id: int) -> None:
 # 4. Vehicle Health & Current Status Service
 # ==============================================================================
 
-async def get_vehicle_health(session: AsyncSession, vehicle_number: str) -> models.VehicleHealthRecord:
+async def get_vehicle_health(
+    session: AsyncSession, vehicle_number: str, office_id: Optional[int] = None
+) -> models.VehicleHealthRecord:
     v_clean = vehicle_number.strip().upper()
     stmt = select(models.VehicleHealthRecord).where(models.VehicleHealthRecord.vehicle_number == v_clean)
+    if office_id is not None:
+        stmt = stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
     res = await session.execute(stmt)
     vh = res.scalar_one_or_none()
     if not vh:
         # Create an initial health record if not found
         vh = models.VehicleHealthRecord(
+            issuing_office_id=office_id,
             vehicle_number=v_clean,
             odometer_km=0,
             engine_health="GOOD",
@@ -188,9 +199,10 @@ async def get_vehicle_health(session: AsyncSession, vehicle_number: str) -> mode
 async def update_vehicle_health(
     session: AsyncSession,
     vehicle_number: str,
-    data: VehicleHealthUpdate
+    data: VehicleHealthUpdate,
+    office_id: Optional[int] = None,
 ) -> models.VehicleHealthRecord:
-    vh = await get_vehicle_health(session, vehicle_number)
+    vh = await get_vehicle_health(session, vehicle_number, office_id=office_id)
     for field, val in data.model_dump(exclude_unset=True).items():
         if val is not None:
             setattr(vh, field, val)
@@ -200,29 +212,41 @@ async def update_vehicle_health(
     return vh
 
 
-async def list_all_vehicle_health(session: AsyncSession) -> List[models.VehicleHealthRecord]:
+async def list_all_vehicle_health(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[models.VehicleHealthRecord]:
     stmt = select(models.VehicleHealthRecord).order_by(models.VehicleHealthRecord.vehicle_number.asc())
+    if office_id is not None:
+        stmt = stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
     res = await session.execute(stmt)
     return res.scalars().all()
 
 
-async def get_all_vehicle_current_status(session: AsyncSession) -> List[dict]:
+async def get_all_vehicle_current_status(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[dict]:
     # Query all company vehicles and market vehicles
     cv_stmt = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
+    mv_stmt = select(models.MarketVehicle).where(models.MarketVehicle.is_active == True)
+    h_stmt = select(models.VehicleHealthRecord)
+    lr_stmt = select(models.LR).where(models.LR.status.in_(["BOOKED", "DISPATCHED", "IN_TRANSIT"]))
+    if office_id is not None:
+        cv_stmt = cv_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
+        mv_stmt = mv_stmt.where(models.MarketVehicle.issuing_office_id == office_id)
+        h_stmt = h_stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
+        lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
+
     cv_res = await session.execute(cv_stmt)
     company_vehicles = cv_res.scalars().all()
 
-    mv_stmt = select(models.MarketVehicle).where(models.MarketVehicle.is_active == True)
     mv_res = await session.execute(mv_stmt)
     market_vehicles = mv_res.scalars().all()
 
     # Query health records map
-    h_stmt = select(models.VehicleHealthRecord)
     h_res = await session.execute(h_stmt)
     health_map = {h.vehicle_number: h for h in h_res.scalars().all()}
 
     # Query recent active LRs map
-    lr_stmt = select(models.LR).where(models.LR.status.in_(["BOOKED", "DISPATCHED", "IN_TRANSIT"]))
     lr_res = await session.execute(lr_stmt)
     active_lrs = lr_res.scalars().all()
     active_lr_map = {l.vehicle_number: l for l in active_lrs}
@@ -279,8 +303,11 @@ async def get_all_vehicle_current_status(session: AsyncSession) -> List[dict]:
 # 5. Tyre Management Service
 # ==============================================================================
 
-async def create_tyre(session: AsyncSession, data: TyreCreate) -> models.TyreRecord:
+async def create_tyre(
+    session: AsyncSession, data: TyreCreate, office_id: Optional[int] = None
+) -> models.TyreRecord:
     tyre = models.TyreRecord(
+        issuing_office_id=office_id,
         serial_number=data.serial_number.strip().upper(),
         brand=data.brand.strip(),
         size=data.size.strip(),
@@ -305,8 +332,11 @@ async def list_tyres(
     session: AsyncSession,
     vehicle_number: Optional[str] = None,
     status: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> List[models.TyreRecord]:
     stmt = select(models.TyreRecord).order_by(models.TyreRecord.serial_number.asc())
+    if office_id is not None:
+        stmt = stmt.where(models.TyreRecord.issuing_office_id == office_id)
     if vehicle_number:
         stmt = stmt.where(models.TyreRecord.vehicle_number == vehicle_number.strip().upper())
     if status:
@@ -347,11 +377,14 @@ async def delete_tyre(session: AsyncSession, tyre_id: int) -> None:
 # 6. Workshop Repair & Service Service
 # ==============================================================================
 
-async def create_service(session: AsyncSession, data: RepairServiceCreate) -> models.RepairServiceRecord:
+async def create_service(
+    session: AsyncSession, data: RepairServiceCreate, office_id: Optional[int] = None
+) -> models.RepairServiceRecord:
     jc_no = data.job_card_number or await _generate_job_card_number(session)
     tot = data.total_cost if data.total_cost > 0 else (data.parts_cost + data.labor_cost)
 
     srv = models.RepairServiceRecord(
+        issuing_office_id=office_id,
         job_card_number=jc_no,
         vehicle_number=data.vehicle_number.strip().upper(),
         service_type=data.service_type.strip().upper(),
@@ -373,6 +406,8 @@ async def create_service(session: AsyncSession, data: RepairServiceCreate) -> mo
     vh_stmt = select(models.VehicleHealthRecord).where(
         models.VehicleHealthRecord.vehicle_number == data.vehicle_number.strip().upper()
     )
+    if office_id is not None:
+        vh_stmt = vh_stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
     vh_res = await session.execute(vh_stmt)
     vh = vh_res.scalar_one_or_none()
     if vh:
@@ -391,8 +426,11 @@ async def list_services(
     vehicle_number: Optional[str] = None,
     service_type: Optional[str] = None,
     status: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> List[models.RepairServiceRecord]:
     stmt = select(models.RepairServiceRecord).order_by(desc(models.RepairServiceRecord.service_date))
+    if office_id is not None:
+        stmt = stmt.where(models.RepairServiceRecord.issuing_office_id == office_id)
     if vehicle_number:
         stmt = stmt.where(models.RepairServiceRecord.vehicle_number == vehicle_number.strip().upper())
     if service_type:
@@ -431,6 +469,7 @@ async def get_truck_pnl(
     vehicle_number: Optional[str] = None,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> TruckPnLResponse:
     """
     DERIVED REPORTING VIEW:
@@ -445,19 +484,23 @@ async def get_truck_pnl(
 
     # 1. Fetch vehicles (Company + Market)
     cv_stmt = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
+    if office_id is not None:
+        cv_stmt = cv_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
     if v_filter:
         cv_stmt = cv_stmt.where(models.CompanyVehicle.vehicle_number == v_filter)
     cv_res = await session.execute(cv_stmt)
     company_vehicles = cv_res.scalars().all()
 
     mv_stmt = select(models.MarketVehicle).where(models.MarketVehicle.is_active == True)
+    if office_id is not None:
+        mv_stmt = mv_stmt.where(models.MarketVehicle.issuing_office_id == office_id)
     if v_filter:
         mv_stmt = mv_stmt.where(models.MarketVehicle.vehicle_number == v_filter)
     mv_res = await session.execute(mv_stmt)
     market_vehicles = mv_res.scalars().all()
 
     all_v_numbers = [v.vehicle_number for v in company_vehicles] + [v.vehicle_number for v in market_vehicles]
-    if v_filter and v_filter not in all_v_numbers:
+    if v_filter and v_filter not in all_v_numbers and office_id is None:
         all_v_numbers.append(v_filter)
 
     # 2. Fetch all LRs for these vehicles
@@ -469,6 +512,8 @@ async def get_truck_pnl(
         )
         .where(models.LR.vehicle_number.in_(all_v_numbers))
     )
+    if office_id is not None:
+        lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
     if from_date:
         lr_stmt = lr_stmt.where(models.LR.lr_date >= from_date)
     if to_date:
@@ -487,6 +532,8 @@ async def get_truck_pnl(
             models.Voucher.voucher_type == models.VoucherType.TRANSPORT_INVOICE.value,
             models.Voucher.is_void == False,
         )
+        if office_id is not None:
+            v_stmt = v_stmt.where(models.Voucher.issuing_office_id == office_id)
         v_res = await session.execute(v_stmt)
         for v in v_res.scalars().all():
             vouchers_map.setdefault(v.lr_id, []).append(v)
@@ -505,6 +552,8 @@ async def get_truck_pnl(
             ),
         )
     )
+    if office_id is not None:
+        exp_stmt = exp_stmt.where(models.TripExpense.issuing_office_id == office_id)
     if from_date:
         exp_stmt = exp_stmt.where(models.TripExpense.expense_date >= from_date)
     if to_date:
@@ -514,6 +563,8 @@ async def get_truck_pnl(
 
     # 5. Workshop Repairs for these vehicles
     srv_stmt = select(models.RepairServiceRecord).where(models.RepairServiceRecord.vehicle_number.in_(all_v_numbers))
+    if office_id is not None:
+        srv_stmt = srv_stmt.where(models.RepairServiceRecord.issuing_office_id == office_id)
     if from_date:
         srv_stmt = srv_stmt.where(models.RepairServiceRecord.service_date >= from_date)
     if to_date:
@@ -523,6 +574,8 @@ async def get_truck_pnl(
 
     # 6. Hire Challans for market vehicles
     hc_stmt = select(models.HireChallan).where(models.HireChallan.vehicle_number.in_(all_v_numbers))
+    if office_id is not None:
+        hc_stmt = hc_stmt.where(models.HireChallan.issuing_office_id == office_id)
     if from_date:
         hc_stmt = hc_stmt.where(models.HireChallan.challan_date >= from_date)
     if to_date:
@@ -549,6 +602,8 @@ async def get_truck_pnl(
             models.FastagExpense.lr_id.in_(lr_ids) if lr_ids else False,
         ),
     )
+    if office_id is not None:
+        fe_stmt = fe_stmt.where(models.FastagExpense.issuing_office_id == office_id)
     if from_date:
         fe_stmt = fe_stmt.where(models.FastagExpense.expense_date >= from_date)
     if to_date:
@@ -763,6 +818,7 @@ async def get_trip_expense_register(
     paid_by: Optional[str] = None,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> TripExpenseRegisterResponse:
     """
     DERIVED REPORTING VIEW:
@@ -776,6 +832,7 @@ async def get_trip_expense_register(
         paid_by=paid_by,
         from_date=from_date,
         to_date=to_date,
+        office_id=office_id,
     )
 
     cat_totals: Dict[str, Decimal] = {}

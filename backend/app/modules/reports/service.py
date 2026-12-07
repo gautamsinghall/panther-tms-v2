@@ -183,6 +183,11 @@ async def get_account_ledger(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Account with id {account_id} not found",
         )
+    if office_id is not None and account.issuing_office_id is not None and account.issuing_office_id != office_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account belongs to another issuing office",
+        )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
     initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
@@ -318,6 +323,7 @@ async def get_account_ledger(
 async def get_trial_balance(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> TrialBalanceResponse:
     effective_date = as_of_date or date.today()
 
@@ -329,6 +335,8 @@ async def get_trial_balance(
         )
         .order_by(PrimaryGroup.id.asc())
     )
+    if office_id is not None:
+        pg_stmt = pg_stmt.where(PrimaryGroup.issuing_office_id == office_id)
     pg_res = await session.execute(pg_stmt)
     primary_groups = pg_res.scalars().all()
 
@@ -346,6 +354,8 @@ async def get_trial_balance(
         )
         .group_by(LedgerEntry.account_id)
     )
+    if office_id is not None:
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_res = await session.execute(le_stmt)
     ledger_map = {row.account_id: (Decimal(str(row.sum_debit)), Decimal(str(row.sum_credit))) for row in le_res.all()}
 
@@ -360,11 +370,15 @@ async def get_trial_balance(
         result_groups: List[TrialBalanceGroup] = []
 
         for grp in pg.groups:
+            if office_id is not None and grp.issuing_office_id not in (office_id, None):
+                continue
             grp_debit = Decimal("0.00")
             grp_credit = Decimal("0.00")
             result_accs: List[TrialBalanceAccount] = []
 
             for acc in grp.accounts:
+                if office_id is not None and acc.issuing_office_id != office_id:
+                    continue
                 open_bal = Decimal(str(acc.opening_balance or "0.00"))
                 init_dr = open_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
                 init_cr = open_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
@@ -449,6 +463,7 @@ async def get_profit_and_loss(
     session: AsyncSession,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> ProfitLossResponse:
     effective_to = to_date or date.today()
 
@@ -463,6 +478,8 @@ async def get_profit_and_loss(
         .where(PrimaryGroup.code.in_(["INCOME", "EXPENSE"]))
         .order_by(GroupInPrimary.code.asc(), Account.code.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     accounts = res.scalars().all()
 
@@ -479,6 +496,8 @@ async def get_profit_and_loss(
             Voucher.is_void == False,
         )
     )
+    if office_id is not None:
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     if from_date:
         le_stmt = le_stmt.where(LedgerEntry.entry_date >= from_date)
 
@@ -561,11 +580,12 @@ async def get_profit_and_loss(
 async def get_balance_sheet(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> BalanceSheetResponse:
     effective_date = as_of_date or date.today()
 
     # 1. First calculate Net Profit up to effective_date from P&L (inception to date)
-    pnl = await get_profit_and_loss(session, from_date=None, to_date=effective_date)
+    pnl = await get_profit_and_loss(session, from_date=None, to_date=effective_date, office_id=office_id)
     net_profit = pnl.net_profit
 
     # 2. Query all accounts under ASSET, LIABILITY, EQUITY
@@ -579,6 +599,8 @@ async def get_balance_sheet(
         .where(PrimaryGroup.code.in_(["ASSET", "LIABILITY", "EQUITY"]))
         .order_by(PrimaryGroup.id.asc(), GroupInPrimary.id.asc(), Account.id.asc())
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     accounts = res.scalars().all()
 
@@ -596,6 +618,8 @@ async def get_balance_sheet(
         )
         .group_by(LedgerEntry.account_id)
     )
+    if office_id is not None:
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_res = await session.execute(le_stmt)
     ledger_map = {row.account_id: (Decimal(str(row.sum_debit)), Decimal(str(row.sum_credit))) for row in le_res.all()}
 
@@ -974,6 +998,7 @@ async def get_bank_reconciliation(
     session: AsyncSession,
     bank_account_id: Optional[int] = None,
     as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> BankReconciliationResponse:
     effective_date = as_of_date or date.today()
 
@@ -983,14 +1008,17 @@ async def get_bank_reconciliation(
             select(Account)
             .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
             .where(GroupInPrimary.code == "BANK")
-            .limit(1)
         )
-        bank_res = await session.execute(bank_stmt)
+        if office_id is not None:
+            bank_stmt = bank_stmt.where(Account.issuing_office_id == office_id)
+        bank_res = await session.execute(bank_stmt.limit(1))
         bank_account = bank_res.scalar_one_or_none()
         if not bank_account:
             # Fallback to any account with 'bank' in name
-            fallback_stmt = select(Account).where(Account.name.ilike("%bank%")).limit(1)
-            f_res = await session.execute(fallback_stmt)
+            fallback_stmt = select(Account).where(Account.name.ilike("%bank%"))
+            if office_id is not None:
+                fallback_stmt = fallback_stmt.where(Account.issuing_office_id == office_id)
+            f_res = await session.execute(fallback_stmt.limit(1))
             bank_account = f_res.scalar_one_or_none()
     else:
         bank_account = await session.get(Account, bank_account_id)
@@ -999,6 +1027,11 @@ async def get_bank_reconciliation(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No operating bank account found for reconciliation",
+        )
+    if office_id is not None and bank_account.issuing_office_id is not None and bank_account.issuing_office_id != office_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bank account belongs to another issuing office",
         )
 
     # 2. Get Ledger Transactions on this Bank Account
@@ -1013,6 +1046,8 @@ async def get_bank_reconciliation(
         )
         .order_by(LedgerEntry.entry_date.asc(), LedgerEntry.id.asc())
     )
+    if office_id is not None:
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_res = await session.execute(le_stmt)
     entries = le_res.scalars().all()
 
@@ -1073,6 +1108,7 @@ async def get_special_report(
     session: AsyncSession,
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
 ) -> SpecialReportResponse:
     # Query LRs with Consigner, Origin, Destination
     stmt = (
@@ -1083,6 +1119,8 @@ async def get_special_report(
             selectinload(LR.destination_location),
         )
     )
+    if office_id is not None:
+        stmt = stmt.where(LR.issuing_office_id == office_id)
     if from_date:
         stmt = stmt.where(LR.lr_date >= from_date)
     if to_date:
@@ -1094,9 +1132,13 @@ async def get_special_report(
 
     lr_ids = [l.id for l in lrs]
     # Query Hire Challans for these LRs
-    hc_stmt = select(HireChallan).where(HireChallan.lr_id.in_(lr_ids))
-    hc_res = await session.execute(hc_stmt)
-    hcs = hc_res.scalars().all()
+    hcs = []
+    if lr_ids:
+        hc_stmt = select(HireChallan).where(HireChallan.lr_id.in_(lr_ids))
+        if office_id is not None:
+            hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+        hc_res = await session.execute(hc_stmt)
+        hcs = hc_res.scalars().all()
     lr_to_hc = {h.lr_id: h.id for h in hcs}
     hc_to_lr = {h.id: h.lr_id for h in hcs}
     hc_ids = [h.id for h in hcs]
@@ -1111,6 +1153,8 @@ async def get_special_report(
             conds.append(Voucher.hire_challan_id.in_(hc_ids))
         from sqlalchemy import or_
         v_stmt = select(Voucher).where(or_(*conds), Voucher.is_void == False)
+        if office_id is not None:
+            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
         v_res = await session.execute(v_stmt)
         for v in v_res.scalars().all():
             matched_lr = v.lr_id or hc_to_lr.get(v.hire_challan_id)

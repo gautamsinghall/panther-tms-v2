@@ -51,7 +51,7 @@ def summarize_lr_statuses(lrs: List[models.LR]) -> Dict[str, int]:
 async def get_business_overview(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> BusinessOverviewData:
     try:
         # Build reusable office filter clause
@@ -285,7 +285,7 @@ async def get_business_overview(
 async def get_financial_analysis(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> FinancialAnalysisData:
     # 1. Total Billed Revenue from Transport Invoices
     v_stmt = select(models.Voucher).where(
@@ -322,6 +322,8 @@ async def get_financial_analysis(
         .options(selectinload(models.TripExpense.lines))
         .where(models.TripExpense.is_void == False, models.TripExpense.status != "REJECTED")
     )
+    if office_id is not None:
+        exp_stmt = exp_stmt.where(models.TripExpense.issuing_office_id == office_id)
     exp_res = await session.execute(exp_stmt)
     expenses = exp_res.scalars().all()
 
@@ -329,6 +331,8 @@ async def get_financial_analysis(
 
     # 3. Workshop Repairs
     srv_stmt = select(models.RepairServiceRecord)
+    if office_id is not None:
+        srv_stmt = srv_stmt.where(models.RepairServiceRecord.issuing_office_id == office_id)
     srv_res = await session.execute(srv_stmt)
     repairs = srv_res.scalars().all()
     workshop_tot = sum((r.total_cost or Decimal("0.00")) for r in repairs)
@@ -366,6 +370,8 @@ async def get_financial_analysis(
             )
         )
     )
+    if office_id is not None:
+        debtor_stmt = debtor_stmt.where(models.LedgerEntry.issuing_office_id == office_id)
     debtor_res = await session.execute(debtor_stmt)
     debtor_entries = debtor_res.scalars().all()
     debtors_bal = sum(
@@ -383,6 +389,8 @@ async def get_financial_analysis(
             )
         )
     )
+    if office_id is not None:
+        creditor_stmt = creditor_stmt.where(models.LedgerEntry.issuing_office_id == office_id)
     creditor_res = await session.execute(creditor_stmt)
     creditor_entries = creditor_res.scalars().all()
     creditors_bal = sum(
@@ -439,14 +447,18 @@ async def get_financial_analysis(
 async def get_fleet_operations(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> FleetOperationsData:
     # 1. Company & Market Vehicles
     cv_count_stmt = select(func.count(models.CompanyVehicle.id)).where(models.CompanyVehicle.is_active == True)
+    if office_id is not None:
+        cv_count_stmt = cv_count_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
     cv_res = await session.execute(cv_count_stmt)
     cv_count = cv_res.scalar() or 0
 
     mv_count_stmt = select(func.count(models.MarketVehicle.id)).where(models.MarketVehicle.is_active == True)
+    if office_id is not None:
+        mv_count_stmt = mv_count_stmt.where(models.MarketVehicle.issuing_office_id == office_id)
     mv_res = await session.execute(mv_count_stmt)
     mv_count = mv_res.scalar() or 0
 
@@ -454,6 +466,8 @@ async def get_fleet_operations(
 
     # 2. Vehicle Health & Operational Statuses
     vh_stmt = select(models.VehicleHealthRecord)
+    if office_id is not None:
+        vh_stmt = vh_stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
     vh_res = await session.execute(vh_stmt)
     health_records = vh_res.scalars().all()
 
@@ -502,6 +516,8 @@ async def get_fleet_operations(
         .where(models.VehicleDocument.valid_till <= threshold)
         .order_by(models.VehicleDocument.valid_till.asc())
     )
+    if office_id is not None:
+        doc_stmt = doc_stmt.where(models.VehicleDocument.issuing_office_id == office_id)
     doc_res = await session.execute(doc_stmt)
     docs = doc_res.scalars().all()
 
@@ -569,9 +585,11 @@ async def get_fleet_operations(
 async def get_own_fleet(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> OwnFleetData:
     cv_stmt = select(models.CompanyVehicle).options(selectinload(models.CompanyVehicle.default_driver))
+    if office_id is not None:
+        cv_stmt = cv_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
     cv_res = await session.execute(cv_stmt)
     company_vehicles = cv_res.scalars().all()
 
@@ -582,10 +600,14 @@ async def get_own_fleet(
     tyres = []
     if v_numbers:
         h_stmt = select(models.VehicleHealthRecord).where(models.VehicleHealthRecord.vehicle_number.in_(v_numbers))
+        if office_id is not None:
+            h_stmt = h_stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
         h_res = await session.execute(h_stmt)
         health_map = {h.vehicle_number: h for h in h_res.scalars().all()}
 
         tyre_stmt = select(models.TyreRecord).where(models.TyreRecord.vehicle_number.in_(v_numbers))
+        if office_id is not None:
+            tyre_stmt = tyre_stmt.where(models.TyreRecord.issuing_office_id == office_id)
         tyre_res = await session.execute(tyre_stmt)
         tyres = tyre_res.scalars().all()
 
@@ -675,7 +697,7 @@ def format_time_ago(dt: Optional[datetime]) -> str:
 async def get_real_notifications(
     session: AsyncSession,
     office_id: Optional[int] = None,
-    include_unassigned: bool = True,
+    include_unassigned: bool = False,
 ) -> List[NotificationItemSchema]:
     """
     Synthesize live, un-mocked notifications strictly from active tenant records:
@@ -697,6 +719,8 @@ async def get_real_notifications(
         .order_by(models.VehicleDocument.valid_till.asc())
         .limit(4)
     )
+    if office_id is not None:
+        doc_stmt = doc_stmt.where(models.VehicleDocument.issuing_office_id == office_id)
     doc_res = await session.execute(doc_stmt)
     for doc in doc_res.scalars().all():
         days_left = (doc.valid_till - today).days if doc.valid_till else 0
@@ -731,6 +755,8 @@ async def get_real_notifications(
         .order_by(desc(models.FastagTripRecord.last_toll_time))
         .limit(3)
     )
+    if office_id is not None:
+        fastag_stmt = fastag_stmt.where(models.FastagTripRecord.issuing_office_id == office_id)
     ft_res = await session.execute(fastag_stmt)
     for ft in ft_res.scalars().all():
         notifications.append(
@@ -795,6 +821,8 @@ async def get_real_notifications(
         .order_by(desc(models.PODRecord.created_at))
         .limit(3)
     )
+    if office_id is not None:
+        pod_stmt = pod_stmt.where(models.PODRecord.issuing_office_id == office_id)
     pod_res = await session.execute(pod_stmt)
     for pod in pod_res.scalars().all():
         lr_num = pod.lr.lr_number if pod.lr else "LR"
@@ -821,6 +849,8 @@ async def get_real_notifications(
         .order_by(models.EWayBill.valid_until.asc())
         .limit(3)
     )
+    if office_id is not None:
+        ewb_stmt = ewb_stmt.where(models.EWayBill.issuing_office_id == office_id)
     ewb_res = await session.execute(ewb_stmt)
     for ewb in ewb_res.scalars().all():
         diff_h = int((ewb.valid_until - now).total_seconds() / 3600)

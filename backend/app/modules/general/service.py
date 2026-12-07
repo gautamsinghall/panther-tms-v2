@@ -362,18 +362,23 @@ async def delete_location(db: AsyncSession, lid: int) -> Location:
     return await _soft_delete(db, Location, lid)
 
 # --- Industry Service ---
-async def list_industries(db: AsyncSession) -> List[Industry]:
-    return await _get_all(db, Industry)
+async def list_industries(db: AsyncSession, office_id: Optional[int] = None, include_unassigned: bool = False) -> List[Industry]:
+    return await _get_all(db, Industry, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_industry(db: AsyncSession, iid: int) -> Industry:
     return await _get_by_id(db, Industry, iid)
 
-async def create_industry(db: AsyncSession, data) -> Industry:
-    # Unique name check
+async def create_industry(db: AsyncSession, data, office_id: Optional[int] = None) -> Industry:
+    # Unique name check per issuing office
     stmt = select(Industry).where(Industry.name == data.name.strip())
+    if office_id is not None:
+        stmt = stmt.where(Industry.issuing_office_id == office_id)
     if (await db.execute(stmt)).scalar_one_or_none():
         raise AppException(status_code=409, error_code="INDUSTRY_EXISTS", message="Industry with this name already exists.")
-    entity = Industry(**data.model_dump())
+    data_dict = data.model_dump()
+    if office_id and not data_dict.get("issuing_office_id"):
+        data_dict["issuing_office_id"] = office_id
+    entity = Industry(**data_dict)
     db.add(entity)
     await db.commit()
     await db.refresh(entity)
@@ -391,16 +396,25 @@ async def delete_industry(db: AsyncSession, iid: int) -> Industry:
     return await _soft_delete(db, Industry, iid)
 
 # --- Group Company Service ---
-async def list_group_companies(db: AsyncSession) -> List[GroupCompany]:
-    result = await db.execute(select(GroupCompany).order_by(GroupCompany.id.desc()))
+async def list_group_companies(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+    include_unassigned: bool = False,
+) -> List[GroupCompany]:
+    stmt = select(GroupCompany).order_by(GroupCompany.id.desc())
+    if office_id is not None:
+        if include_unassigned:
+            stmt = stmt.where(or_(GroupCompany.issuing_office_id == office_id, GroupCompany.issuing_office_id.is_(None)))
+        else:
+            stmt = stmt.where(GroupCompany.issuing_office_id == office_id)
+    result = await db.execute(stmt)
     return list(result.scalars().all())
 
 async def get_group_company(db: AsyncSession, gid: int) -> GroupCompany:
     return await _get_by_id(db, GroupCompany, gid)
 
 async def _assign_billing_clients(db: AsyncSession, gc: GroupCompany, client_ids: List[int]) -> None:
-    """Clear existing assignments for this group then set the new list."""
-    # Unassign clients that were previously assigned to this group but are no longer in the list
+    """Clear existing assignments for this group then set the new list (same office only)."""
     clear_stmt = (
         select(BillingClient)
         .where(BillingClient.group_company_id == gc.id)
@@ -409,19 +423,23 @@ async def _assign_billing_clients(db: AsyncSession, gc: GroupCompany, client_ids
     for c in existing:
         if c.id not in client_ids:
             c.group_company_id = None
-    # Assign new clients (only those not already in another group)
     if client_ids:
         new_stmt = select(BillingClient).where(BillingClient.id.in_(client_ids))
+        if gc.issuing_office_id is not None:
+            new_stmt = new_stmt.where(BillingClient.issuing_office_id == gc.issuing_office_id)
         new_clients = list((await db.execute(new_stmt)).scalars().all())
         for c in new_clients:
             c.group_company_id = gc.id
 
-async def create_group_company(db: AsyncSession, data) -> GroupCompany:
+async def create_group_company(db: AsyncSession, data, office_id: Optional[int] = None) -> GroupCompany:
     stmt = select(GroupCompany).where(GroupCompany.company_name == data.company_name.strip())
+    if office_id is not None:
+        stmt = stmt.where(GroupCompany.issuing_office_id == office_id)
     if (await db.execute(stmt)).scalar_one_or_none():
         raise AppException(status_code=409, error_code="GROUP_COMPANY_EXISTS", message="Group company with this name already exists.")
     client_ids = data.billing_client_ids if hasattr(data, "billing_client_ids") else []
     entity = GroupCompany(
+        issuing_office_id=office_id,
         company_name=data.company_name,
         is_active=data.is_active,
     )
@@ -447,13 +465,16 @@ async def update_group_company(db: AsyncSession, gid: int, data) -> GroupCompany
 async def delete_group_company(db: AsyncSession, gid: int) -> GroupCompany:
     return await _soft_delete(db, GroupCompany, gid)
 
-async def list_unassigned_billing_clients(db: AsyncSession) -> List[BillingClient]:
+async def list_unassigned_billing_clients(db: AsyncSession, office_id: Optional[int] = None) -> List[BillingClient]:
     """Return active billing clients not yet assigned to any group company."""
-    result = await db.execute(
+    stmt = (
         select(BillingClient)
         .where(BillingClient.group_company_id.is_(None), BillingClient.is_active.is_(True))
         .order_by(BillingClient.name)
     )
+    if office_id is not None:
+        stmt = stmt.where(BillingClient.issuing_office_id == office_id)
+    result = await db.execute(stmt)
     return list(result.scalars().all())
 
 async def get_group_company_ledger(
@@ -467,6 +488,8 @@ async def get_group_company_ledger(
     gc = await _get_by_id(db, GroupCompany, gid)
 
     client_stmt = select(BillingClient).where(BillingClient.group_company_id == gc.id)
+    if gc.issuing_office_id is not None:
+        client_stmt = client_stmt.where(BillingClient.issuing_office_id == gc.issuing_office_id)
     clients_res = await db.execute(client_stmt)
     clients = list(clients_res.scalars().all())
 
@@ -522,6 +545,8 @@ async def get_group_company_ledger(
         )
         .where(or_(*voucher_filters))
     )
+    if gc.issuing_office_id is not None:
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == gc.issuing_office_id)
     v_res = await db.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
 
@@ -665,17 +690,22 @@ async def get_group_company_ledger(
     )
 
 # --- Unit Service ---
-async def list_units(db: AsyncSession) -> List[Unit]:
-    return await _get_all(db, Unit)
+async def list_units(db: AsyncSession, office_id: Optional[int] = None, include_unassigned: bool = False) -> List[Unit]:
+    return await _get_all(db, Unit, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_unit(db: AsyncSession, uid: int) -> Unit:
     return await _get_by_id(db, Unit, uid)
 
-async def create_unit(db: AsyncSession, data) -> Unit:
+async def create_unit(db: AsyncSession, data, office_id: Optional[int] = None) -> Unit:
     stmt = select(Unit).where((Unit.name == data.name.strip()) | (Unit.code == data.code.strip()))
+    if office_id is not None:
+        stmt = stmt.where(Unit.issuing_office_id == office_id)
     if (await db.execute(stmt)).scalar_one_or_none():
         raise AppException(status_code=409, error_code="UNIT_EXISTS", message="Unit with this name or code already exists.")
-    entity = Unit(**data.model_dump())
+    data_dict = data.model_dump()
+    if office_id and not data_dict.get("issuing_office_id"):
+        data_dict["issuing_office_id"] = office_id
+    entity = Unit(**data_dict)
     db.add(entity)
     await db.commit()
     await db.refresh(entity)
@@ -693,17 +723,22 @@ async def delete_unit(db: AsyncSession, uid: int) -> Unit:
     return await _soft_delete(db, Unit, uid)
 
 # --- Method of Packing Service ---
-async def list_packing_methods(db: AsyncSession) -> List[MethodOfPacking]:
-    return await _get_all(db, MethodOfPacking)
+async def list_packing_methods(db: AsyncSession, office_id: Optional[int] = None, include_unassigned: bool = False) -> List[MethodOfPacking]:
+    return await _get_all(db, MethodOfPacking, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_packing_method(db: AsyncSession, mid: int) -> MethodOfPacking:
     return await _get_by_id(db, MethodOfPacking, mid)
 
-async def create_packing_method(db: AsyncSession, data) -> MethodOfPacking:
+async def create_packing_method(db: AsyncSession, data, office_id: Optional[int] = None) -> MethodOfPacking:
     stmt = select(MethodOfPacking).where(MethodOfPacking.name == data.name.strip())
+    if office_id is not None:
+        stmt = stmt.where(MethodOfPacking.issuing_office_id == office_id)
     if (await db.execute(stmt)).scalar_one_or_none():
         raise AppException(status_code=409, error_code="PACKING_METHOD_EXISTS", message="Packing method with this name already exists.")
-    entity = MethodOfPacking(**data.model_dump())
+    data_dict = data.model_dump()
+    if office_id and not data_dict.get("issuing_office_id"):
+        data_dict["issuing_office_id"] = office_id
+    entity = MethodOfPacking(**data_dict)
     db.add(entity)
     await db.commit()
     await db.refresh(entity)
@@ -721,17 +756,22 @@ async def delete_packing_method(db: AsyncSession, mid: int) -> MethodOfPacking:
     return await _soft_delete(db, MethodOfPacking, mid)
 
 # --- Load Type Service ---
-async def list_load_types(db: AsyncSession) -> List[LoadType]:
-    return await _get_all(db, LoadType)
+async def list_load_types(db: AsyncSession, office_id: Optional[int] = None, include_unassigned: bool = False) -> List[LoadType]:
+    return await _get_all(db, LoadType, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_load_type(db: AsyncSession, lid: int) -> LoadType:
     return await _get_by_id(db, LoadType, lid)
 
-async def create_load_type(db: AsyncSession, data) -> LoadType:
+async def create_load_type(db: AsyncSession, data, office_id: Optional[int] = None) -> LoadType:
     stmt = select(LoadType).where(LoadType.name == data.name.strip())
+    if office_id is not None:
+        stmt = stmt.where(LoadType.issuing_office_id == office_id)
     if (await db.execute(stmt)).scalar_one_or_none():
         raise AppException(status_code=409, error_code="LOAD_TYPE_EXISTS", message="Load type with this name already exists.")
-    entity = LoadType(**data.model_dump())
+    data_dict = data.model_dump()
+    if office_id and not data_dict.get("issuing_office_id"):
+        data_dict["issuing_office_id"] = office_id
+    entity = LoadType(**data_dict)
     db.add(entity)
     await db.commit()
     await db.refresh(entity)
@@ -798,7 +838,7 @@ async def list_vendors(
 ) -> List[Vendor]:
     try:
         from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
-        await ensure_unified_creditor_vendors(db)
+        await ensure_unified_creditor_vendors(db, office_id=office_id)
         return await _get_all(db, Vendor, office_id=office_id, include_unassigned=include_unassigned)
     except Exception as exc:
         err_msg = str(exc).lower()

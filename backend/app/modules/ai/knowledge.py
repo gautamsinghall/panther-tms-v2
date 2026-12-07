@@ -996,19 +996,24 @@ def detect_language(text: str) -> str:
 def get_authorized_navigation_catalog(
     tenant: Optional[Tenant] = None,
     user: Optional[User] = None,
+    current_office: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
     Returns only the navigation modules and features that the current tenant plan
-    and user role are authorized to access.
+    and user role (resolved for current_office) are authorized to access.
     """
+    from app.auth.dependencies import is_admin_user, get_effective_role, _matches_permission
+
     try:
         plan = getattr(tenant, "plan", None)
         plan_code = (getattr(plan, "code", "PRO") or "PRO").upper()
     except Exception:
         plan_code = "PRO"
     user_tier = PLAN_TIERS.get(plan_code, 2)
-    user_role = (getattr(user, "role", "") or "").upper().strip() if user else ""
-    is_admin = user_role in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
+    is_admin = is_admin_user(user) if user else False
+    office_id = getattr(current_office, "id", None) if current_office is not None else None
+    eff_role = get_effective_role(user, office_id) if (user and not is_admin) else None
+    perms = getattr(eff_role, "permissions", None) if eff_role else None
 
     authorized_modules = []
     for mod in ALL_NAVIGATION_MODULES:
@@ -1025,23 +1030,24 @@ def get_authorized_navigation_catalog(
             if user_tier < f_min_tier:
                 continue
 
-            # RBAC check for employees
+            # Strict deny-by-default RBAC check for non-admin employees
             if not is_admin:
-                perms = None
-                try:
-                    custom_role = getattr(user, "custom_role", None) if user else None
-                    perms = getattr(custom_role, "permissions", None) if custom_role else None
-                except Exception:
-                    perms = None
-
-                if perms is not None:
+                if mod_id not in ("home", "profile"):
+                    if not perms:
+                        continue
                     has_perm = any(
-                        getattr(p, "module", "").replace("-", "_").lower() == mod_id.replace("-", "_").lower()
-                        and getattr(p, "feature", "").lower() in (feat_id.lower(), "all", "*")
-                        and getattr(p, "is_allowed", False)
+                        _matches_permission(
+                            req_mod=mod_id,
+                            req_feat=feat_id,
+                            req_perm="view",
+                            p_mod=getattr(p, "module", "") or "",
+                            p_feat=getattr(p, "feature", "") or "",
+                            p_perm=getattr(p, "permission", "view") or "view",
+                            p_allowed=bool(getattr(p, "is_allowed", False)),
+                        )
                         for p in perms
                     )
-                    if not has_perm and mod_id not in ("home", "profile"):
+                    if not has_perm:
                         continue
 
             allowed_items.append(it)

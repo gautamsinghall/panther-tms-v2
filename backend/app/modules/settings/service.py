@@ -140,20 +140,26 @@ async def create_new_user(db: AsyncSession, data: UserCreate) -> User:
     )).scalars().all()
     all_branch_ids = [b.id for b in all_active_branches]
 
+    office_roles = getattr(data, "office_roles", None) or {}
     if is_admin:
         # Admin must have all issuing offices assigned by default
         office_ids = all_branch_ids
         default_id = data.default_office_id or (all_branch_ids[0] if all_branch_ids else None)
     else:
-        office_ids = data.assigned_office_ids or []
+        office_ids = data.assigned_office_ids if data.assigned_office_ids is not None else []
         default_id = data.default_office_id
-        if not office_ids and all_branch_ids:
+        if data.assigned_office_ids is None and all_branch_ids:
             office_ids = [all_branch_ids[0]]
             default_id = all_branch_ids[0]
 
     for oid in office_ids:
         is_def = (oid == default_id) if default_id else (oid == office_ids[0])
-        assignment = UserOfficeAssignment(user_id=user.id, office_id=oid, is_default=is_def)
+        assignment = UserOfficeAssignment(
+            user_id=user.id,
+            office_id=oid,
+            role_id=None if is_admin else office_roles.get(oid),
+            is_default=is_def,
+        )
         db.add(assignment)
 
     await db.commit()
@@ -232,6 +238,7 @@ async def update_existing_user(
     )).scalars().all()
     all_branch_ids = [b.id for b in all_active_branches]
 
+    office_roles = getattr(data, "office_roles", None) or {}
     if is_admin:
         # Company Admin must have all issuing offices assigned by default
         await db.execute(delete(UserOfficeAssignment).where(UserOfficeAssignment.user_id == user.id))
@@ -246,8 +253,17 @@ async def update_existing_user(
         default_id = data.default_office_id or (office_ids[0] if office_ids else None)
         for oid in office_ids:
             is_def = (oid == default_id)
-            assignment = UserOfficeAssignment(user_id=user.id, office_id=oid, is_default=is_def)
+            assignment = UserOfficeAssignment(
+                user_id=user.id,
+                office_id=oid,
+                role_id=office_roles.get(oid),
+                is_default=is_def,
+            )
             db.add(assignment)
+    elif office_roles:
+        for a in (user.office_assignments or []):
+            if a.office_id in office_roles:
+                a.role_id = office_roles[a.office_id]
 
     await db.commit()
     refreshed = (await db.execute(
@@ -639,14 +655,24 @@ async def set_default_series(db: AsyncSession, series_id: int) -> dict:
 
 # --- Admin Settings ---
 
-async def get_admin_settings(db: AsyncSession) -> List[AdminSetting]:
+async def get_admin_settings(
+    db: AsyncSession, office_id: Optional[int] = None
+) -> List[AdminSetting]:
     stmt = select(AdminSetting).order_by(AdminSetting.setting_key)
+    if office_id is not None:
+        stmt = stmt.where(AdminSetting.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def update_admin_settings(db: AsyncSession, settings_items: List[AdminSettingItem]) -> List[AdminSetting]:
+async def update_admin_settings(
+    db: AsyncSession, settings_items: List[AdminSettingItem], office_id: Optional[int] = None
+) -> List[AdminSetting]:
     for item in settings_items:
         stmt = select(AdminSetting).where(AdminSetting.setting_key == item.setting_key)
+        if office_id is not None:
+            stmt = stmt.where(AdminSetting.issuing_office_id == office_id)
+        else:
+            stmt = stmt.where(AdminSetting.issuing_office_id.is_(None))
         res = await db.execute(stmt)
         record = res.scalar_one_or_none()
         if record:
@@ -657,13 +683,14 @@ async def update_admin_settings(db: AsyncSession, settings_items: List[AdminSett
                 record.description = item.description
         else:
             db.add(AdminSetting(
+                issuing_office_id=office_id,
                 setting_key=item.setting_key,
                 setting_value=item.setting_value,
                 category=item.category,
                 description=item.description,
             ))
     await db.commit()
-    return await get_admin_settings(db)
+    return await get_admin_settings(db, office_id=office_id)
 
 
 # --- User Activity (Audit Log) ---
@@ -785,13 +812,18 @@ async def _ensure_email_tables_exist(db: AsyncSession) -> None:
         await db.rollback()
 
 
-async def get_email_setting(db: AsyncSession) -> EmailSetting:
+async def get_email_setting(
+    db: AsyncSession, office_id: Optional[int] = None
+) -> EmailSetting:
     """Retrieves tenant outbound email gateway settings, creating defaults if missing."""
     await _ensure_email_tables_exist(db)
-    stmt = select(EmailSetting).limit(1)
-    setting = (await db.execute(stmt)).scalar_one_or_none()
+    stmt = select(EmailSetting)
+    if office_id is not None:
+        stmt = stmt.where(EmailSetting.issuing_office_id == office_id)
+    setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     if not setting:
         setting = EmailSetting(
+            issuing_office_id=office_id,
             smtp_host="smtp.gmail.com",
             smtp_port=587,
             sender_email="notifications@panthertms.com",
@@ -806,9 +838,11 @@ async def get_email_setting(db: AsyncSession) -> EmailSetting:
     return setting
 
 
-async def update_email_setting(db: AsyncSession, data: EmailSettingUpdate) -> EmailSetting:
+async def update_email_setting(
+    db: AsyncSession, data: EmailSettingUpdate, office_id: Optional[int] = None
+) -> EmailSetting:
     """Updates outbound SMTP credentials and configuration."""
-    setting = await get_email_setting(db)
+    setting = await get_email_setting(db, office_id=office_id)
 
     setting.smtp_host = data.smtp_host.strip()
     setting.smtp_port = data.smtp_port
@@ -883,21 +917,29 @@ def _format_recipient_response(r: StaffEmailRecipient) -> dict:
     }
 
 
-async def list_staff_recipients(db: AsyncSession) -> List[dict]:
+async def list_staff_recipients(
+    db: AsyncSession, office_id: Optional[int] = None
+) -> List[dict]:
     """Retrieves all staff email recipients."""
     await _ensure_email_tables_exist(db)
     stmt = select(StaffEmailRecipient).order_by(StaffEmailRecipient.department.asc(), StaffEmailRecipient.name.asc())
+    if office_id is not None:
+        stmt = stmt.where(StaffEmailRecipient.issuing_office_id == office_id)
     rows = (await db.execute(stmt)).scalars().all()
     return [_format_recipient_response(r) for r in rows]
 
 
-async def create_staff_recipient(db: AsyncSession, data: StaffRecipientCreate) -> dict:
+async def create_staff_recipient(
+    db: AsyncSession, data: StaffRecipientCreate, office_id: Optional[int] = None
+) -> dict:
     """Creates a new staff email recipient for alert routing."""
     await _ensure_email_tables_exist(db)
     clean_email = str(data.email).strip().lower()
 
     # Check duplicate
     stmt = select(StaffEmailRecipient).where(StaffEmailRecipient.email == clean_email)
+    if office_id is not None:
+        stmt = stmt.where(StaffEmailRecipient.issuing_office_id == office_id)
     existing = (await db.execute(stmt)).scalar_one_or_none()
     if existing:
         raise AppException(
@@ -908,6 +950,7 @@ async def create_staff_recipient(db: AsyncSession, data: StaffRecipientCreate) -
 
     types_str = ",".join(data.notification_types) if data.notification_types else "lr_booking,invoicing,pod_delivery"
     recipient = StaffEmailRecipient(
+        issuing_office_id=office_id,
         name=data.name.strip(),
         email=clean_email,
         department=data.department.strip() if data.department else "Operations",
@@ -933,11 +976,13 @@ async def update_staff_recipient(db: AsyncSession, recipient_id: int, data: Staf
         recipient.name = data.name.strip()
     if data.email is not None:
         clean_email = str(data.email).strip().lower()
-        # Verify uniqueness
+        # Verify uniqueness within office
         dup_stmt = select(StaffEmailRecipient).where(
             StaffEmailRecipient.email == clean_email,
             StaffEmailRecipient.id != recipient_id
         )
+        if getattr(recipient, "issuing_office_id", None) is not None:
+            dup_stmt = dup_stmt.where(StaffEmailRecipient.issuing_office_id == recipient.issuing_office_id)
         if (await db.execute(dup_stmt)).scalar_one_or_none():
             raise AppException(status_code=409, error_code="EMAIL_EXISTS", message=f"Email '{clean_email}' is already in use by another recipient.")
         recipient.email = clean_email

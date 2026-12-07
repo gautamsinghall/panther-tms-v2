@@ -27,8 +27,12 @@ from app.modules.misc.schemas import (
 # ------------------------------------------------------------------------------
 # Primary Group Service
 # ------------------------------------------------------------------------------
-async def get_primary_groups(session: AsyncSession) -> List[PrimaryGroup]:
+async def get_primary_groups(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[PrimaryGroup]:
     stmt = select(PrimaryGroup).order_by(PrimaryGroup.id)
+    if office_id is not None:
+        stmt = stmt.where(PrimaryGroup.issuing_office_id == office_id)
     res = await session.execute(stmt)
     return list(res.scalars().all())
 
@@ -40,13 +44,20 @@ async def get_primary_group_by_id(session: AsyncSession, item_id: int) -> Primar
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Primary Group not found")
     return item
 
-async def create_primary_group(session: AsyncSession, data: PrimaryGroupCreate) -> PrimaryGroup:
+async def create_primary_group(
+    session: AsyncSession, data: PrimaryGroupCreate, office_id: Optional[int] = None
+) -> PrimaryGroup:
     stmt = select(PrimaryGroup).where(PrimaryGroup.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(PrimaryGroup.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Primary Group with code '{data.code}' already exists")
 
-    item = PrimaryGroup(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = PrimaryGroup(**payload)
     session.add(item)
     await session.commit()
     await session.refresh(item)
@@ -71,8 +82,12 @@ async def delete_primary_group(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Group in Primary Service
 # ------------------------------------------------------------------------------
-async def get_groups_in_primary(session: AsyncSession) -> List[GroupInPrimary]:
+async def get_groups_in_primary(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[GroupInPrimary]:
     stmt = select(GroupInPrimary).options(selectinload(GroupInPrimary.primary_group)).order_by(GroupInPrimary.id)
+    if office_id is not None:
+        stmt = stmt.where(GroupInPrimary.issuing_office_id == office_id)
     res = await session.execute(stmt)
     return list(res.scalars().all())
 
@@ -84,13 +99,20 @@ async def get_group_in_primary_by_id(session: AsyncSession, item_id: int) -> Gro
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group in Primary not found")
     return item
 
-async def create_group_in_primary(session: AsyncSession, data: GroupInPrimaryCreate) -> GroupInPrimary:
+async def create_group_in_primary(
+    session: AsyncSession, data: GroupInPrimaryCreate, office_id: Optional[int] = None
+) -> GroupInPrimary:
     stmt = select(GroupInPrimary).where(GroupInPrimary.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(GroupInPrimary.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Group with code '{data.code}' already exists")
 
-    item = GroupInPrimary(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = GroupInPrimary(**payload)
     session.add(item)
     await session.commit()
     await session.refresh(item)
@@ -114,8 +136,12 @@ async def delete_group_in_primary(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Subgroup in Group Service
 # ------------------------------------------------------------------------------
-async def get_subgroups(session: AsyncSession) -> List[SubgroupInGroup]:
+async def get_subgroups(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[SubgroupInGroup]:
     stmt = select(SubgroupInGroup).options(selectinload(SubgroupInGroup.group)).order_by(SubgroupInGroup.id)
+    if office_id is not None:
+        stmt = stmt.where(SubgroupInGroup.issuing_office_id == office_id)
     res = await session.execute(stmt)
     return list(res.scalars().all())
 
@@ -127,13 +153,20 @@ async def get_subgroup_by_id(session: AsyncSession, item_id: int) -> SubgroupInG
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subgroup not found")
     return item
 
-async def create_subgroup(session: AsyncSession, data: SubgroupInGroupCreate) -> SubgroupInGroup:
+async def create_subgroup(
+    session: AsyncSession, data: SubgroupInGroupCreate, office_id: Optional[int] = None
+) -> SubgroupInGroup:
     stmt = select(SubgroupInGroup).where(SubgroupInGroup.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(SubgroupInGroup.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Subgroup with code '{data.code}' already exists")
 
-    item = SubgroupInGroup(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = SubgroupInGroup(**payload)
     session.add(item)
     await session.commit()
     return await get_subgroup_by_id(session, item.id)
@@ -156,7 +189,9 @@ async def delete_subgroup(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Account Service
 # ------------------------------------------------------------------------------
-async def get_accounts(session: AsyncSession) -> List[Account]:
+async def get_accounts(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[Account]:
     stmt = (
         select(Account)
         .options(
@@ -170,6 +205,8 @@ async def get_accounts(session: AsyncSession) -> List[Account]:
         )
         .order_by(Account.id)
     )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     accounts = list(res.scalars().all())
 
@@ -196,13 +233,20 @@ async def get_account_by_id(session: AsyncSession, item_id: int) -> Account:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
     return item
 
-async def create_account(session: AsyncSession, data: AccountCreate) -> Account:
+async def create_account(
+    session: AsyncSession, data: AccountCreate, office_id: Optional[int] = None
+) -> Account:
     stmt = select(Account).where(Account.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Account with code '{data.code}' already exists")
 
-    item = Account(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = Account(**payload)
     session.add(item)
     await session.commit()
     return await get_account_by_id(session, item.id)
@@ -308,7 +352,9 @@ async def ensure_employee_schema(session: AsyncSession) -> None:
                 pass
 
 
-async def get_employees(session: AsyncSession) -> List[EmployeeMaster]:
+async def get_employees(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[EmployeeMaster]:
     stmt = (
         select(EmployeeMaster)
         .options(
@@ -316,6 +362,8 @@ async def get_employees(session: AsyncSession) -> List[EmployeeMaster]:
         )
         .order_by(EmployeeMaster.id)
     )
+    if office_id is not None:
+        stmt = stmt.where(EmployeeMaster.issuing_office_id == office_id)
     try:
         res = await session.execute(stmt)
         items = list(res.scalars().all())
@@ -417,9 +465,13 @@ async def get_employee_by_id(session: AsyncSession, item_id: int) -> EmployeeMas
 
     return item
 
-async def create_employee(session: AsyncSession, data: EmployeeMasterCreate) -> EmployeeMaster:
+async def create_employee(
+    session: AsyncSession, data: EmployeeMasterCreate, office_id: Optional[int] = None
+) -> EmployeeMaster:
     await ensure_employee_schema(session)
     emp_data = data.model_dump()
+    if office_id is not None:
+        emp_data["issuing_office_id"] = office_id
     if not emp_data.get("employee_code"):
         stmt = select(func.max(EmployeeMaster.id))
         try:
@@ -429,13 +481,19 @@ async def create_employee(session: AsyncSession, data: EmployeeMasterCreate) -> 
             max_id = (await session.execute(stmt)).scalar() or 0
         emp_code = f"EMP-{(max_id + 1):04d}"
         chk_stmt = select(EmployeeMaster.id).where(EmployeeMaster.employee_code == emp_code)
+        if office_id is not None:
+            chk_stmt = chk_stmt.where(EmployeeMaster.issuing_office_id == office_id)
         while (await session.execute(chk_stmt)).scalar_one_or_none():
             max_id += 1
             emp_code = f"EMP-{(max_id + 1):04d}"
             chk_stmt = select(EmployeeMaster.id).where(EmployeeMaster.employee_code == emp_code)
+            if office_id is not None:
+                chk_stmt = chk_stmt.where(EmployeeMaster.issuing_office_id == office_id)
         emp_data["employee_code"] = emp_code
     else:
         stmt = select(EmployeeMaster).where(EmployeeMaster.employee_code == emp_data["employee_code"])
+        if office_id is not None:
+            stmt = stmt.where(EmployeeMaster.issuing_office_id == office_id)
         try:
             existing = (await session.execute(stmt)).scalar_one_or_none()
         except Exception:
@@ -464,6 +522,8 @@ async def update_employee(session: AsyncSession, item_id: int, data: EmployeeMas
             EmployeeMaster.employee_code == update_data["employee_code"],
             EmployeeMaster.id != item_id,
         )
+        if getattr(item, "issuing_office_id", None) is not None:
+            stmt = stmt.where(EmployeeMaster.issuing_office_id == item.issuing_office_id)
         existing = (await session.execute(stmt)).scalar_one_or_none()
         if existing:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Employee code '{update_data['employee_code']}' already exists")
@@ -504,11 +564,17 @@ async def activate_employee_imprest(
         res = await session.execute(stmt)
         account = res.scalar_one_or_none()
 
-    # Find group LOANS_ADV_ASSET or CA
+    emp_office_id = getattr(employee, "issuing_office_id", None)
+    # Find group LOANS_ADV_ASSET or CA scoped to employee's office
     grp_stmt = select(GroupInPrimary).where(GroupInPrimary.code.in_(["LOANS_ADV_ASSET", "CA"]))
+    if emp_office_id is not None:
+        grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == emp_office_id)
     grp = (await session.execute(grp_stmt)).scalars().first()
     if not grp:
-        grp = (await session.execute(select(GroupInPrimary).where(or_(GroupInPrimary.name.ilike("%Loans & Advances%"), GroupInPrimary.code == "CA")))).scalars().first()
+        grp_fallback = select(GroupInPrimary).where(or_(GroupInPrimary.name.ilike("%Loans & Advances%"), GroupInPrimary.code == "CA"))
+        if emp_office_id is not None:
+            grp_fallback = grp_fallback.where(GroupInPrimary.issuing_office_id == emp_office_id)
+        grp = (await session.execute(grp_fallback)).scalars().first()
     group_id = grp.id if grp else 1
 
     # Find or create Subgroup Staff Imprest
@@ -519,9 +585,12 @@ async def activate_employee_imprest(
             SubgroupInGroup.name.ilike("%Imprest%"),
         )
     )
+    if emp_office_id is not None:
+        subgrp_stmt = subgrp_stmt.where(SubgroupInGroup.issuing_office_id == emp_office_id)
     subgrp = (await session.execute(subgrp_stmt)).scalars().first()
     if not subgrp:
         subgrp = SubgroupInGroup(
+            issuing_office_id=emp_office_id,
             name="Staff Imprest & Operating Float",
             code="CA_STAFF_IMPREST",
             group_id=group_id,
@@ -532,6 +601,7 @@ async def activate_employee_imprest(
 
     if not account:
         account = Account(
+            issuing_office_id=emp_office_id,
             name=f"Imprest - {employee.name}",
             code=f"EMP_IMP_{employee.id:04d}",
             group_id=group_id,
@@ -572,8 +642,12 @@ async def delete_employee(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Charge Head Service
 # ------------------------------------------------------------------------------
-async def get_charge_heads(session: AsyncSession) -> List[ChargeHead]:
+async def get_charge_heads(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[ChargeHead]:
     stmt = select(ChargeHead).options(selectinload(ChargeHead.tax_category)).order_by(ChargeHead.id)
+    if office_id is not None:
+        stmt = stmt.where(ChargeHead.issuing_office_id == office_id)
     res = await session.execute(stmt)
     return list(res.scalars().all())
 
@@ -585,13 +659,20 @@ async def get_charge_head_by_id(session: AsyncSession, item_id: int) -> ChargeHe
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Charge Head not found")
     return item
 
-async def create_charge_head(session: AsyncSession, data: ChargeHeadCreate) -> ChargeHead:
+async def create_charge_head(
+    session: AsyncSession, data: ChargeHeadCreate, office_id: Optional[int] = None
+) -> ChargeHead:
     stmt = select(ChargeHead).where(ChargeHead.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(ChargeHead.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Charge Head with code '{data.code}' already exists")
 
-    item = ChargeHead(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = ChargeHead(**payload)
     session.add(item)
     await session.commit()
     return await get_charge_head_by_id(session, item.id)
@@ -614,8 +695,12 @@ async def delete_charge_head(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Tax Category Service
 # ------------------------------------------------------------------------------
-async def get_tax_categories(session: AsyncSession) -> List[TaxCategory]:
+async def get_tax_categories(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[TaxCategory]:
     stmt = select(TaxCategory).order_by(TaxCategory.igst_rate.asc(), TaxCategory.id.asc())
+    if office_id is not None:
+        stmt = stmt.where(TaxCategory.issuing_office_id == office_id)
     res = await session.execute(stmt)
     items = list(res.scalars().all())
     if not items:
@@ -628,9 +713,12 @@ async def get_tax_categories(session: AsyncSession) -> List[TaxCategory]:
             {"code": "GTA_RCM_5", "name": "GST 5% (GTA RCM)", "igst_rate": Decimal("5.00"), "cgst_rate": Decimal("2.50"), "sgst_rate": Decimal("2.50"), "is_rcm": True},
         ]
         for cat_data in standard_categories:
-            session.add(TaxCategory(**cat_data))
+            session.add(TaxCategory(issuing_office_id=office_id, **cat_data))
         await session.commit()
-        res = await session.execute(select(TaxCategory).order_by(TaxCategory.igst_rate.asc(), TaxCategory.id.asc()))
+        res_q = select(TaxCategory).order_by(TaxCategory.igst_rate.asc(), TaxCategory.id.asc())
+        if office_id is not None:
+            res_q = res_q.where(TaxCategory.issuing_office_id == office_id)
+        res = await session.execute(res_q)
         items = list(res.scalars().all())
     else:
         existing_rates = {Decimal(str(c.igst_rate)) for c in items}
@@ -643,11 +731,14 @@ async def get_tax_categories(session: AsyncSession) -> List[TaxCategory]:
         ]
         for n in needed:
             if n["igst_rate"] not in existing_rates and n["code"] not in existing_codes and not (n["code"] == "GST_0" and "EXEMPT" in existing_codes):
-                session.add(TaxCategory(**n))
+                session.add(TaxCategory(issuing_office_id=office_id, **n))
                 added = True
         if added:
             await session.commit()
-            res = await session.execute(select(TaxCategory).order_by(TaxCategory.igst_rate.asc(), TaxCategory.id.asc()))
+            res_q = select(TaxCategory).order_by(TaxCategory.igst_rate.asc(), TaxCategory.id.asc())
+            if office_id is not None:
+                res_q = res_q.where(TaxCategory.issuing_office_id == office_id)
+            res = await session.execute(res_q)
             items = list(res.scalars().all())
     return items
 
@@ -659,13 +750,20 @@ async def get_tax_category_by_id(session: AsyncSession, item_id: int) -> TaxCate
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tax Category not found")
     return item
 
-async def create_tax_category(session: AsyncSession, data: TaxCategoryCreate) -> TaxCategory:
+async def create_tax_category(
+    session: AsyncSession, data: TaxCategoryCreate, office_id: Optional[int] = None
+) -> TaxCategory:
     stmt = select(TaxCategory).where(TaxCategory.code == data.code)
+    if office_id is not None:
+        stmt = stmt.where(TaxCategory.issuing_office_id == office_id)
     existing = (await session.execute(stmt)).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Tax Category with code '{data.code}' already exists")
 
-    item = TaxCategory(**data.model_dump())
+    payload = data.model_dump()
+    if office_id is not None:
+        payload["issuing_office_id"] = office_id
+    item = TaxCategory(**payload)
     session.add(item)
     await session.commit()
     await session.refresh(item)

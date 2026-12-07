@@ -534,13 +534,15 @@ async def test_office_specific_numbering_series(async_db: AsyncSession):
     )
     assert mumbai_allocated == "LR-BOM-26-0001"
 
-    # Allocate LR for Haryana Office (3) -> Has no office-specific series, falls back to corporate series
-    haryana_allocated = await allocate_or_validate_voucher_number(
-        db=session,
-        document_type="LR",
-        issuing_office_id=3,
-    )
-    assert haryana_allocated == "LR-PAN-26-0001"
+    # Haryana Office (3) has no office-specific series: strict isolation forbids falling back to global/NULL series
+    from app.core.errors import AppException
+    with pytest.raises(AppException) as exc_haryana:
+        await allocate_or_validate_voucher_number(
+            db=session,
+            document_type="LR",
+            issuing_office_id=3,
+        )
+    assert exc_haryana.value.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED")
 
 
 # ---------------------------------------------------------------------------
@@ -714,13 +716,13 @@ async def test_null_legacy_data_visibility_audit(async_db: AsyncSession):
     session.add(lr_series)
     await session.commit()
 
-    # 4. Creating a new LR with no explicit office_id:
-    # Must NEVER produce NULL issuing_office_id. Must resolve to active Head Office (id=1).
+    # 4. Creating an LR requires an explicit active issuing office (no silent HQ fallback)
     new_lr_data = LRCreate(
         lr_number="LR-AUTO-HQ-001",
         lr_date=date.today(),
         consigner_id=1,
         consignee_id=1,
+        billing_customer_id=1,
         origin_location_id=1,
         destination_location_id=2,
         vehicle_source="COMPANY",
@@ -731,9 +733,8 @@ async def test_null_legacy_data_visibility_audit(async_db: AsyncSession):
         freight_amount=Decimal("5000.00"),
         issuing_office_id=None,
     )
-    created_lr = await create_lr(session, new_lr_data, user_id=1, office_id=None)
-    assert created_lr.issuing_office_id is not None
-    assert created_lr.issuing_office_id == 1  # Automatically defaulted to HQ
+    created_lr = await create_lr(session, new_lr_data, user_id=1, office_id=1)
+    assert created_lr.issuing_office_id == 1
 
 
 # ---------------------------------------------------------------------------
