@@ -50,7 +50,7 @@ import { toast } from "@/lib/toast";
 // Types
 // ------------------------------------------------------------------------------
 
-type LedgerCategory = "OVERVIEW" | "BILLING_CLIENT" | "VENDOR" | "DRIVER" | "COMPANY_VEHICLE" | "COMPANY_BANK_ACCOUNT" | "DUTIES_AND_TAXES" | "STAFF_IMPREST";
+type LedgerCategory = "OVERVIEW" | "BILLING_CLIENT" | "VENDOR" | "DRIVER" | "COMPANY_VEHICLE" | "COMPANY_BANK_ACCOUNT" | "DUTIES_AND_TAXES" | "STAFF_IMPREST" | "VEHICLE_FASTAG";
 
 interface CategoryStat {
   total_accounts: number;
@@ -76,7 +76,31 @@ interface MasterLedgerOverview {
   company_bank_accounts?: CategoryStat;
   duties_and_taxes?: CategoryStat;
   staff_imprest?: CategoryStat;
+  vehicle_fastag_ledgers?: CategoryStat;
   hierarchy?: HierarchyOverviewStat;
+}
+
+export interface VehicleFastagLedgerItem {
+  id: number;
+  name: string;
+  code: string;
+  ledger_type: string;
+  source_type: "DEFAULT" | "MANUAL";
+  company_vehicle_id?: number | null;
+  vehicle_number?: string | null;
+  vehicle_type?: string | null;
+  primary_group_name: string;
+  group_name: string;
+  subgroup_name: string;
+  opening_balance: number | string;
+  opening_balance_type: string;
+  total_debit: number | string;
+  total_credit: number | string;
+  current_balance: number | string;
+  balance_type: string;
+  is_active: boolean;
+  transaction_count: number;
+  last_transaction_date?: string | null;
 }
 
 export interface StaffImprestLedgerItem {
@@ -330,6 +354,7 @@ export default function MasterLedgerPage() {
   const [bankAccounts, setBankAccounts] = useState<CompanyBankAccountLedgerItem[]>([]);
   const [dutiesAndTaxes, setDutiesAndTaxes] = useState<DutiesAndTaxesLedgerItem[]>([]);
   const [staffImprests, setStaffImprests] = useState<StaffImprestLedgerItem[]>([]);
+  const [fastagLedgers, setFastagLedgers] = useState<VehicleFastagLedgerItem[]>([]);
   const [isVerifyingHierarchy, setIsVerifyingHierarchy] = useState(false);
   const [hierarchyStats, setHierarchyStats] = useState<{
     primary_groups: number;
@@ -353,7 +378,8 @@ export default function MasterLedgerPage() {
       tabParam === "VENDOR" ||
       tabParam === "DRIVER" ||
       tabParam === "DUTIES_AND_TAXES" ||
-      tabParam === "STAFF_IMPREST"
+      tabParam === "STAFF_IMPREST" ||
+      tabParam === "VEHICLE_FASTAG"
     ) {
       setActiveCategory(tabParam);
       if (idParam) {
@@ -402,7 +428,7 @@ export default function MasterLedgerPage() {
     try {
       setIsLoading(true);
       // Fetch master ledger summaries as well as category lists in parallel
-      const [sumRes, bcRes, vendRes, drvRes, vehRes, bankRes, dutiesRes, staffImpRes] = await Promise.all([
+      const [sumRes, bcRes, vendRes, drvRes, vehRes, bankRes, dutiesRes, staffImpRes, fastagRes] = await Promise.all([
         apiClient<MasterLedgerOverview>("/api/v1/accounts/master-ledger/summary").catch(() => null),
         apiClient<BillingClientLedgerItem[]>("/api/v1/accounts/master-ledger/billing-clients").catch(() => []),
         apiClient<VendorLedgerItem[]>("/api/v1/accounts/master-ledger/vendors").catch(() => []),
@@ -411,6 +437,7 @@ export default function MasterLedgerPage() {
         apiClient<CompanyBankAccountLedgerItem[]>("/api/v1/accounts/master-ledger/company-bank-accounts").catch(() => []),
         apiClient<DutiesAndTaxesLedgerItem[]>("/api/v1/accounts/master-ledger/duties-and-taxes").catch(() => []),
         apiClient<StaffImprestLedgerItem[]>("/api/v1/accounts/master-ledger/staff-imprest").catch(() => []),
+        apiClient<VehicleFastagLedgerItem[]>("/api/v1/accounts/fastag-ledgers").catch(() => []),
       ]);
       const rawClients: any[] = [];
       const rawVendors: any[] = [];
@@ -419,6 +446,7 @@ export default function MasterLedgerPage() {
       setBankAccounts(bankRes || []);
       setDutiesAndTaxes(dutiesRes || []);
       setStaffImprests(staffImpRes || []);
+      setFastagLedgers(fastagRes || []);
       if (sumRes?.hierarchy) {
         setHierarchyStats({
           primary_groups: sumRes.hierarchy.primary_groups_count,
@@ -633,6 +661,14 @@ export default function MasterLedgerPage() {
           settled_count: (staffImpRes || []).filter((si) => Number(si.current_balance) === 0 || si.balance_type === "NIL").length,
           pending_count: (staffImpRes || []).filter((si) => Number(si.current_balance) > 0 && si.balance_type === "DR").length,
         },
+        vehicle_fastag_ledgers: sumRes?.vehicle_fastag_ledgers || {
+          total_accounts: (fastagRes || []).length,
+          total_outstanding: (fastagRes || []).reduce((s, ft) => s + (ft.balance_type === "CR" ? -Number(ft.current_balance || 0) : Number(ft.current_balance || 0)), 0),
+          total_debit: (fastagRes || []).reduce((s, ft) => s + Number(ft.total_debit || 0), 0),
+          total_credit: (fastagRes || []).reduce((s, ft) => s + Number(ft.total_credit || 0), 0),
+          settled_count: (fastagRes || []).filter((ft) => ft.is_active).length,
+          pending_count: (fastagRes || []).filter((ft) => !ft.is_active).length,
+        },
         hierarchy: sumRes?.hierarchy,
       });
     } catch (err) {
@@ -730,6 +766,8 @@ export default function MasterLedgerPage() {
         endpoint = `/api/v1/accounts/master-ledger/accounts/${id}`;
       } else if (category === "STAFF_IMPREST") {
         endpoint = `/api/v1/accounts/master-ledger/staff-imprest/${id}`;
+      } else if (category === "VEHICLE_FASTAG") {
+        endpoint = `/api/v1/accounts/fastag-ledgers/${id}`;
       }
 
       const params = new URLSearchParams();
@@ -1211,6 +1249,24 @@ export default function MasterLedgerPage() {
     });
   }, [staffImprests, searchQuery, statusFilter]);
 
+  const filteredFastagLedgers = useMemo(() => {
+    return fastagLedgers.filter((f) => {
+      const matchSearch =
+        !searchQuery ||
+        f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        f.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (f.vehicle_number && f.vehicle_number.toLowerCase().includes(searchQuery.toLowerCase()));
+
+      const matchStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "DEFAULT" && f.source_type === "DEFAULT") ||
+        (statusFilter === "MANUAL" && f.source_type === "MANUAL") ||
+        (statusFilter === "SETTLED" && (f.balance_type === "NIL" || Number(f.current_balance) === 0));
+
+      return matchSearch && matchStatus;
+    });
+  }, [fastagLedgers, searchQuery, statusFilter]);
+
   // ----------------------------------------------------------------------------
   // Universal Direct Ledger Search Memo & Indexing
   // ----------------------------------------------------------------------------
@@ -1358,6 +1414,24 @@ export default function MasterLedgerPage() {
       });
     });
 
+    // 8. Vehicle Fastag Ledgers
+    fastagLedgers.forEach((ft) => {
+      items.push({
+        id: ft.id,
+        name: ft.name,
+        code: ft.code,
+        category: "VEHICLE_FASTAG",
+        categoryLabel: "Vehicle Fastag",
+        badgeClass: "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800",
+        icon: CreditCard,
+        group: ft.group_name || "Current Assets",
+        subgroup: ft.subgroup_name || "Vehicle FASTag Wallets",
+        balance: ft.current_balance,
+        balanceType: ft.balance_type || "DR",
+        extraInfo: [ft.source_type === "DEFAULT" ? "Auto Vehicle" : "Manual", ft.vehicle_number].filter(Boolean).join(" • "),
+      });
+    });
+
     return items;
   }, [billingClients, vendors, drivers, companyVehicles, bankAccounts, dutiesAndTaxes, staffImprests]);
 
@@ -1502,6 +1576,7 @@ export default function MasterLedgerPage() {
                       { key: "DRIVER", label: "Drivers" },
                       { key: "COMPANY_BANK_ACCOUNT", label: "Banks" },
                       { key: "COMPANY_VEHICLE", label: "Vehicles" },
+                      { key: "VEHICLE_FASTAG", label: "FASTag" },
                       { key: "DUTIES_AND_TAXES", label: "Taxes" },
                       { key: "STAFF_IMPREST", label: "Imprest" },
                     ].map((tab) => {
@@ -2206,6 +2281,81 @@ export default function MasterLedgerPage() {
                 </div>
               </div>
 
+              {/* Card 8: Vehicle Fastag Ledger */}
+              <div
+                onClick={() => {
+                  setActiveCategory("VEHICLE_FASTAG");
+                  setSearchQuery("");
+                  setStatusFilter("ALL");
+                }}
+                className="group cursor-pointer relative bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs hover:border-[#6366F1] dark:hover:border-indigo-500 hover:shadow-[0_10px_25px_-5px_rgba(99,102,241,0.12)] transition-all duration-200 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-11 h-11 rounded-xl bg-[#EEF2FF] dark:bg-indigo-950/60 border border-[#C7D2FE] dark:border-indigo-800 flex items-center justify-center text-[#4F46E5] dark:text-indigo-400 group-hover:scale-105 transition-transform shrink-0">
+                      <CreditCard className="w-5 h-5" />
+                    </div>
+                    <Badge variant="primary" className="text-[10px] font-semibold px-2 py-0.5 bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 whitespace-nowrap">
+                      Current Assets • Dr
+                    </Badge>
+                  </div>
+
+                  <h3 className="text-base font-bold text-[#101828] dark:text-white group-hover:text-[#4F46E5] dark:group-hover:text-indigo-400 transition-colors">
+                    Vehicle Fastag Ledger
+                  </h3>
+                  <p className="text-[11px] text-[#667085] dark:text-slate-400 mt-0.5 min-h-[34px] line-clamp-2 leading-relaxed">
+                    Auto-created Fastag wallet ledgers for every Company Vehicle plus manual FASTag ledgers.
+                  </p>
+
+                  <div className="mt-3 p-2.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-100 dark:border-[#303036]/60 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Primary Group:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">Assets</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Group in Primary:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">Current Assets (CA)</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Subgroup:</span>
+                      <span className="font-semibold text-[#4F46E5] dark:text-indigo-400">Vehicle FASTag Wallets</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-[#303036] space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Ledgers</span>
+                      <span className="font-semibold text-[#101828] dark:text-slate-200">
+                        {overview?.vehicle_fastag_ledgers?.total_accounts || fastagLedgers.length} wallets
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Recharges (Dr)</span>
+                      <span className="font-semibold text-[#027A48] dark:text-emerald-400">
+                        {formatCurrency(overview?.vehicle_fastag_ledgers?.total_debit || 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Tolls Used (Cr)</span>
+                      <span className="font-semibold text-[#B42318] dark:text-rose-400">
+                        {formatCurrency(overview?.vehicle_fastag_ledgers?.total_credit || 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs font-bold pt-1.5 border-t border-dashed border-slate-200/90 dark:border-[#303036]">
+                      <span className="text-[#101828] dark:text-slate-300">Wallet Balance</span>
+                      <span className="text-[#4F46E5] dark:text-indigo-400 font-extrabold">
+                        {formatCurrency(overview?.vehicle_fastag_ledgers?.total_outstanding || 0)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-2.5 flex items-center justify-between text-xs font-semibold text-[#4F46E5] dark:text-indigo-400 border-t border-slate-100 dark:border-[#303036]">
+                  <span>Open Fastag Ledgers</span>
+                  <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
+
               {/* Card 7: Ind AS Chart of Accounts Health (Spans 1 Column) */}
               <div className="xl:col-span-1 bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs flex flex-col justify-between">
                 <div>
@@ -2377,6 +2527,18 @@ export default function MasterLedgerPage() {
                   <Wallet className="w-3.5 h-3.5 shrink-0" />
                   <span>Staff Imprest ({staffImprests.length})</span>
                 </button>
+                <button
+                  onClick={() => setActiveCategory("VEHICLE_FASTAG")}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                    activeCategory === "VEHICLE_FASTAG"
+                      ? "bg-white dark:bg-[#101013] text-[#4F46E5] dark:text-indigo-400 shadow-sm"
+                      : "text-[#667085] dark:text-slate-400 hover:text-[#101828] dark:hover:text-white"
+                  )}
+                >
+                  <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                  <span>Vehicle Fastag ({fastagLedgers.length})</span>
+                </button>
               </div>
             </div>
 
@@ -2399,6 +2561,8 @@ export default function MasterLedgerPage() {
                       ? "bank accounts"
                       : activeCategory === "STAFF_IMPREST"
                       ? "staff imprest"
+                      : activeCategory === "VEHICLE_FASTAG"
+                      ? "fastag ledgers"
                       : "tax accounts"
                   }...`}
                   value={searchQuery}
@@ -2470,6 +2634,13 @@ export default function MasterLedgerPage() {
                     <option value="SETTLED">Settled (NIL)</option>
                   </>
                 )}
+                {activeCategory === "VEHICLE_FASTAG" && (
+                  <>
+                    <option value="DEFAULT">Default Vehicle Ledgers</option>
+                    <option value="MANUAL">Manual FASTag Ledgers</option>
+                    <option value="SETTLED">Settled (NIL)</option>
+                  </>
+                )}
               </select>
             </div>
           </div>
@@ -2487,7 +2658,8 @@ export default function MasterLedgerPage() {
                     activeCategory === "COMPANY_VEHICLE" && "bg-blue-50 border-blue-200 text-blue-600 dark:bg-blue-950/60 dark:border-blue-800 dark:text-blue-400",
                     activeCategory === "COMPANY_BANK_ACCOUNT" && "bg-teal-50 border-teal-200 text-teal-600 dark:bg-teal-950/60 dark:border-teal-800 dark:text-teal-400",
                     activeCategory === "DUTIES_AND_TAXES" && "bg-purple-50 border-purple-200 text-purple-600 dark:bg-purple-950/60 dark:border-purple-800 dark:text-purple-400",
-                    activeCategory === "STAFF_IMPREST" && "bg-sky-50 border-sky-200 text-sky-600 dark:bg-sky-950/60 dark:border-sky-800 dark:text-sky-400"
+                    activeCategory === "STAFF_IMPREST" && "bg-sky-50 border-sky-200 text-sky-600 dark:bg-sky-950/60 dark:border-sky-800 dark:text-sky-400",
+                    activeCategory === "VEHICLE_FASTAG" && "bg-indigo-50 border-indigo-200 text-indigo-600 dark:bg-indigo-950/60 dark:border-indigo-800 dark:text-indigo-400"
                   )}
                 >
                   {activeCategory === "BILLING_CLIENT" && <Building2 className="w-5 h-5" />}
@@ -2497,6 +2669,7 @@ export default function MasterLedgerPage() {
                   {activeCategory === "COMPANY_BANK_ACCOUNT" && <Landmark className="w-5 h-5" />}
                   {activeCategory === "DUTIES_AND_TAXES" && <Receipt className="w-5 h-5" />}
                   {activeCategory === "STAFF_IMPREST" && <Wallet className="w-5 h-5" />}
+                  {activeCategory === "VEHICLE_FASTAG" && <CreditCard className="w-5 h-5" />}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
@@ -2508,6 +2681,7 @@ export default function MasterLedgerPage() {
                       {activeCategory === "COMPANY_BANK_ACCOUNT" && "Company Bank Accounts & Liquidity"}
                       {activeCategory === "DUTIES_AND_TAXES" && "Statutory Duties & Taxes (GST, TDS & TCS)"}
                       {activeCategory === "STAFF_IMPREST" && "Staff Imprest & Operating Float"}
+                      {activeCategory === "VEHICLE_FASTAG" && "Vehicle Fastag Ledgers (Prepaid Toll Wallets)"}
                     </h4>
                     <Badge variant="neutral" className="text-[10px] font-mono whitespace-nowrap">
                       Ind AS &amp; TallyPrime Linked
@@ -2521,6 +2695,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Commercial bank accounts linked to issuing offices for automated inflows, disbursements & contra transfers."}
                     {activeCategory === "DUTIES_AND_TAXES" && "Statutory tax accounts mapped under Duties & Taxes for GST returns (GSTR-1, GSTR-3B) and TDS quarterly returns."}
                     {activeCategory === "STAFF_IMPREST" && "Employee cash float advance ledgers bound to Current Assets for petty cash, field operations, and bill settlements."}
+                    {activeCategory === "VEHICLE_FASTAG" && "Auto-created 'Fastag {Vehicle Number}' and manual FASTag wallet ledgers bound to Misc Current Assets."}
                   </p>
                 </div>
               </div>
@@ -2537,6 +2712,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Current Assets / Liab"}
                     {activeCategory === "DUTIES_AND_TAXES" && "Liabilities & Assets (ITC)"}
                     {activeCategory === "STAFF_IMPREST" && "Assets (Dr)"}
+                    {activeCategory === "VEHICLE_FASTAG" && "Assets (Dr)"}
                   </span>
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
@@ -2550,6 +2726,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Bank Accounts / OD"}
                     {activeCategory === "DUTIES_AND_TAXES" && "Duties & Taxes (TAX)"}
                     {activeCategory === "STAFF_IMPREST" && "Current Assets (CA)"}
+                    {activeCategory === "VEHICLE_FASTAG" && "Current Assets (CA)"}
                   </span>
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
@@ -2563,7 +2740,8 @@ export default function MasterLedgerPage() {
                     activeCategory === "COMPANY_VEHICLE" && "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800",
                     activeCategory === "COMPANY_BANK_ACCOUNT" && "text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800",
                     activeCategory === "DUTIES_AND_TAXES" && "text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/60 border-purple-200 dark:border-purple-800",
-                    activeCategory === "STAFF_IMPREST" && "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800"
+                    activeCategory === "STAFF_IMPREST" && "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800",
+                    activeCategory === "VEHICLE_FASTAG" && "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800"
                   )}>
                     {activeCategory === "BILLING_CLIENT" && "Corporate Billing Clients"}
                     {activeCategory === "VENDOR" && "Market Vehicle Vendors"}
@@ -2572,6 +2750,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Current & OD Accounts"}
                     {activeCategory === "DUTIES_AND_TAXES" && "GST Output / Input ITC / TDS"}
                     {activeCategory === "STAFF_IMPREST" && "Staff Imprest & Operating Float"}
+                    {activeCategory === "VEHICLE_FASTAG" && "Vehicle FASTag Wallets"}
                   </span>
                 </div>
               </div>
@@ -3371,6 +3550,93 @@ export default function MasterLedgerPage() {
                   </tbody>
                 </table>
               )}
+
+              {/* Category 7: Vehicle Fastag Ledgers Table */}
+              {activeCategory === "VEHICLE_FASTAG" && (
+                <table className="w-full text-left border-separate border-spacing-0">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-[#101013] border-b border-slate-200/90 dark:border-[#303036] text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">FASTag Ledger</th>
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Code / Source</th>
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Group / Subgroup</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Opening Bal</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Recharges (Dr)</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Tolls Used (Cr)</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Current Balance</th>
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Activity</th>
+                      <th className="py-3 px-4 text-center w-36 min-w-[130px] whitespace-nowrap sm:sticky sm:right-0 sm:z-20 bg-slate-50 dark:bg-[#101013] border-b border-slate-200/90 dark:border-[#303036]">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F2F4F7] dark:divide-[#303036]/70 text-xs">
+                    {filteredFastagLedgers.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-12 text-center text-[#667085] dark:text-slate-400">
+                          <CreditCard className="w-8 h-8 mx-auto text-[#98A2B3] mb-2" />
+                          <p className="font-semibold text-sm text-[#101828] dark:text-slate-200">No Vehicle FASTag Ledgers Found</p>
+                          <p className="text-xs mt-0.5">Company Vehicles auto-create &ldquo;Fastag &#123;Vehicle Number&#125;&rdquo; ledgers, or add one manually in Accounts → Fastag Ledger.</p>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredFastagLedgers.map((ft) => (
+                        <tr key={ft.id} className="hover:bg-[#F9FAFB] dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="font-semibold text-[#101828] dark:text-white">{ft.name}</div>
+                            {ft.vehicle_number && (
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                                Vehicle: {ft.vehicle_number}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-mono text-xs text-slate-700 dark:text-slate-300">{ft.code}</div>
+                            <Badge variant={ft.source_type === "DEFAULT" ? "primary" : "success"} className="mt-1 text-[10px] px-1.5 py-0">
+                              {ft.source_type === "DEFAULT" ? "Default Vehicle" : "Manual"}
+                            </Badge>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                            <div className="font-medium text-xs text-slate-800 dark:text-slate-200">{ft.subgroup_name}</div>
+                            <div className="text-[10px] text-[#98A2B3]">{ft.primary_group_name} → {ft.group_name}</div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono text-slate-600 dark:text-slate-300">
+                            {formatCurrency(ft.opening_balance)} <span className="text-[10px] text-[#98A2B3]">{ft.opening_balance_type}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-medium text-[#027A48] dark:text-emerald-400 font-mono">
+                            {formatCurrency(ft.total_debit)}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-medium text-[#B42318] dark:text-rose-400 font-mono">
+                            {formatCurrency(ft.total_credit)}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-bold font-mono text-indigo-700 dark:text-indigo-400">
+                            {formatCurrency(ft.current_balance)} <span className="text-[10px]">{ft.balance_type}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                            <div className="text-[11px]">{ft.last_transaction_date ? formatDate(ft.last_transaction_date) : "No vouchers"}</div>
+                            <div className="text-[10px] text-[#98A2B3]">{ft.transaction_count} voucher lines</div>
+                          </td>
+                          <td className="py-3.5 px-4 text-center whitespace-nowrap w-36 min-w-[130px] sm:sticky sm:right-0 sm:z-10 bg-white dark:bg-[#17171B] border-b border-[#F2F4F7] dark:border-[#303036]/70">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setSelectedAccountId(ft.id);
+                                setDatePreset("ALL");
+                                setDetailFromDate("");
+                                setDetailToDate("");
+                                setDetailSearch("");
+                                setDetailTxType("ALL");
+                              }}
+                              className="text-xs h-7.5 px-3 gap-1.5 font-semibold whitespace-nowrap inline-flex items-center justify-center hover:border-[#4F46E5] hover:text-[#4F46E5]"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Ledger
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         </div>
@@ -3411,6 +3677,8 @@ export default function MasterLedgerPage() {
                       ? "Bank Accounts"
                       : activeCategory === "STAFF_IMPREST"
                       ? "Staff Imprest"
+                      : activeCategory === "VEHICLE_FASTAG"
+                      ? "Vehicle Fastag"
                       : "Duties & Taxes"
                   } List`}
             </Button>
@@ -3453,6 +3721,7 @@ export default function MasterLedgerPage() {
                     {detailedLedger.category === "COMPANY_BANK_ACCOUNT" && "Current Assets / Liab → Bank Accounts → Current & OD"}
                     {detailedLedger.category === "DUTIES_AND_TAXES" && "Liabilities & Assets → Duties & Taxes → Statutory Dues"}
                     {detailedLedger.category === "STAFF_IMPREST" && "Assets → Current Assets → Staff Imprest & Operating Float"}
+                    {detailedLedger.category === "VEHICLE_FASTAG" && "Assets → Current Assets → Vehicle FASTag Wallets"}
                   </span>
                   {detailedLedger.party.code && (
                     <span className="font-mono text-xs text-[#667085] dark:text-slate-400">
@@ -3766,6 +4035,14 @@ export default function MasterLedgerPage() {
                       <option value="PAYMENT_VOUCHER">Payment Voucher (Advance Issued)</option>
                       <option value="JOURNAL_VOUCHER">Journal Voucher (Expense Settlement)</option>
                       <option value="RECEIPT_VOUCHER">Receipt Voucher (Cash Refund)</option>
+                    </>
+                  )}
+                  {detailedLedger.category === "VEHICLE_FASTAG" && (
+                    <>
+                      <option value="CONTRA_VOUCHER">Contra Transfer (Wallet Recharge)</option>
+                      <option value="PAYMENT_VOUCHER">Payment Voucher (Recharge)</option>
+                      <option value="FASTAG_EXPENSE">FASTag Toll Expense</option>
+                      <option value="JOURNAL_VOUCHER">Journal Adjustment</option>
                     </>
                   )}
                 </select>

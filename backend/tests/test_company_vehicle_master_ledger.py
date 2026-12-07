@@ -147,4 +147,89 @@ async def test_company_vehicle_master_ledger_listing_and_summary(test_session: A
     assert summary.company_vehicles is not None
     assert summary.company_vehicles.total_accounts == 2
     assert summary.company_vehicles.settled_count == 2
+    assert summary.vehicle_fastag_ledgers is not None
+    assert summary.vehicle_fastag_ledgers.total_accounts == 2
+
+
+@pytest.mark.asyncio
+async def test_vehicle_fastag_ledger_auto_sync_and_manual_creation(test_session: AsyncSession):
+    from sqlalchemy import select
+    from app.modules.accounts.schemas import VehicleFastagLedgerCreate, VehicleFastagLedgerUpdate
+    from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
+
+    session = test_session
+    await seed_indian_accounting_chart_of_accounts(session)
+
+    # 1. Pre-existing CompanyVehicle without a FASTag ledger (simulates already-existing vehicles)
+    legacy_veh = CompanyVehicle(
+        vehicle_number="GJ01OLD1001",
+        vehicle_type="32ft MXL",
+        capacity_mt=Decimal("18.000"),
+        is_active=True,
+    )
+    session.add(legacy_veh)
+    await session.commit()
+
+    # 2. Creating a new CompanyVehicle automatically creates "Fastag {vehicle_number}"
+    new_veh = await transport_service.create_company_vehicle(
+        session,
+        CompanyVehicleCreate(
+            vehicle_number="MH14FT2026",
+            vehicle_type="HCV 40ft",
+            capacity_mt=Decimal("25.000"),
+        ),
+    )
+
+    # 3. Listing Vehicle FASTag ledgers auto-provisions existing vehicles and returns both
+    ft_ledgers = await master_ledger_service.list_vehicle_fastag_ledgers(session)
+    names = {item.name for item in ft_ledgers}
+    assert "Fastag GJ01OLD1001" in names
+    assert "Fastag MH14FT2026" in names
+
+    mh_ft = next(item for item in ft_ledgers if item.name == "Fastag MH14FT2026")
+    assert mh_ft.ledger_type == "VEHICLE_FASTAG_LEDGER"
+    assert mh_ft.source_type == "DEFAULT"
+    assert mh_ft.primary_group_code == "ASSET"
+    assert mh_ft.group_code == "CA"
+    assert mh_ft.subgroup_code == "CA_FASTAG_WALLET"
+
+    # 4. Updating CompanyVehicle.vehicle_number keeps Fastag ledger name in sync
+    await transport_service.update_company_vehicle(
+        session,
+        new_veh.id,
+        CompanyVehicleUpdate(vehicle_number="MH14FT9999"),
+    )
+    updated_acc = (
+        await session.execute(select(Account).where(Account.fastag_vehicle_id == new_veh.id))
+    ).scalar_one()
+    assert updated_acc.name == "Fastag MH14FT9999"
+
+    # 5. Creating a manual FASTag ledger with minimum details (misc hierarchy defaulted)
+    manual_ft = await master_ledger_service.create_manual_fastag_ledger(
+        session,
+        VehicleFastagLedgerCreate(
+            name="IDFC Parent FASTag Wallet",
+            opening_balance=Decimal("25000.00"),
+            opening_balance_type="DR",
+        ),
+    )
+    assert manual_ft.name == "IDFC Parent FASTag Wallet"
+    assert manual_ft.source_type == "MANUAL"
+    assert manual_ft.ledger_type == "VEHICLE_FASTAG_LEDGER"
+    assert manual_ft.primary_group_code == "ASSET"
+    assert manual_ft.group_code == "CA"
+    assert manual_ft.subgroup_code == "CA_FASTAG_WALLET"
+    assert manual_ft.opening_balance == Decimal("25000.00")
+
+    # 6. Updating manual FASTag ledger opening balance & detail view
+    edited_ft = await master_ledger_service.update_manual_fastag_ledger(
+        session,
+        manual_ft.id,
+        VehicleFastagLedgerUpdate(opening_balance=Decimal("30000.00")),
+    )
+    assert edited_ft.opening_balance == Decimal("30000.00")
+
+    detail = await master_ledger_service.get_generic_account_ledger_detail(session, mh_ft.id)
+    assert detail.category == "VEHICLE_FASTAG"
+    assert detail.party.vehicle_number == "MH14FT9999"
 

@@ -1588,6 +1588,68 @@ async def get_company_vehicle_ledger_detail(
     )
 
 
+# ==============================================================================
+# Vehicle FASTag Ledgers Endpoints (Accounts -> Fastag Ledger & Master Ledger)
+# ==============================================================================
+
+@router.get("/fastag-ledgers", response_model=List[schemas.VehicleFastagLedgerListItem])
+async def list_vehicle_fastag_ledgers_endpoint(
+    office_id: Optional[int] = Query(None, description="Filter by office"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    search: Optional[str] = Query(None, description="Search ledger name, code, or vehicle number"),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("view")),
+):
+    return await master_ledger_service.list_vehicle_fastag_ledgers(
+        session,
+        office_id=office_id,
+        search=search,
+        is_active=is_active,
+    )
+
+
+@router.post("/fastag-ledgers", response_model=schemas.VehicleFastagLedgerListItem, status_code=status.HTTP_201_CREATED)
+async def create_manual_fastag_ledger_endpoint(
+    data: schemas.VehicleFastagLedgerCreate,
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("create")),
+):
+    return await master_ledger_service.create_manual_fastag_ledger(session, data)
+
+
+@router.put("/fastag-ledgers/{account_id}", response_model=schemas.VehicleFastagLedgerListItem)
+async def update_manual_fastag_ledger_endpoint(
+    account_id: int,
+    data: schemas.VehicleFastagLedgerUpdate,
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("edit")),
+):
+    return await master_ledger_service.update_manual_fastag_ledger(session, account_id, data)
+
+
+@router.get("/fastag-ledgers/{account_id}", response_model=schemas.DetailedLedgerResponse)
+async def get_vehicle_fastag_ledger_detail_endpoint(
+    account_id: int,
+    from_date: Optional[date] = Query(None, description="Start date of statement"),
+    to_date: Optional[date] = Query(None, description="End date of statement"),
+    search: Optional[str] = Query(None, description="Search reference or particulars"),
+    tx_type: Optional[str] = Query(None, description="Filter by transaction type"),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("view")),
+):
+    office_id = current_office.id if current_office else None
+    return await master_ledger_service.get_generic_account_ledger_detail(
+        session,
+        account_id=account_id,
+        from_date=from_date,
+        to_date=to_date,
+        search=search,
+        tx_type=tx_type,
+        office_id=office_id,
+    )
+
+
 
 # ==============================================================================
 # Journal Voucher Endpoints (TallyPrime-Style Accounting Adjustments)

@@ -189,6 +189,15 @@ const COMMAND_ITEMS: CommandItem[] = [
     keywords: ["general purchase", "office", "admin", "rent", "software", "utilities"],
   },
   {
+    id: "fastag-ledger",
+    title: "Fastag Ledger",
+    description: "Vehicle FASTag toll wallets and manual FASTag ledgers",
+    category: "Accounts",
+    href: "/accounts/fastag-ledger",
+    icon: <CreditCard className="w-4 h-4 text-[#4F46E5]" />,
+    keywords: ["fastag ledger", "vehicle fastag", "toll wallet", "fastag"],
+  },
+  {
     id: "master-ledger",
     title: "Master Ledger",
     description: "Automated ledgers for Billing Clients, Vendors, and Drivers",

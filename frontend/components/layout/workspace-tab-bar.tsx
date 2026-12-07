@@ -114,6 +114,7 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/accounts/payment-voucher": { title: "Payment Voucher", icon: Calculator },
   "/accounts/contra-voucher": { title: "Contra Voucher", icon: Calculator },
   "/accounts/credit-debit-notes": { title: "Credit / Debit Note", icon: Coins },
+  "/accounts/fastag-ledger": { title: "Fastag Ledger", icon: CreditCard },
   "/accounts/master-ledger": { title: "Master Ledger", icon: BookOpen },
 
   // Misc Masters

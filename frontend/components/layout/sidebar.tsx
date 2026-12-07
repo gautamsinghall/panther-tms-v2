@@ -214,6 +214,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
       { feature: "journal_voucher", title: "Journal Voucher", href: "/accounts/journal-voucher" },
       { feature: "credit_debit_notes", title: "Credit / Debit Note", href: "/accounts/credit-debit-notes" },
       { feature: "company_bank_accounts", title: "Company Bank Accounts", href: "/accounts/bank-accounts" },
+      { feature: "fastag_ledger", title: "Fastag Ledger", href: "/accounts/fastag-ledger" },
       { feature: "master_ledger", title: "Master Ledger", href: "/accounts/master-ledger" },
     ],
   },
@@ -408,6 +409,7 @@ const SUB_ITEM_ICONS_BY_HREF: Record<string, React.ComponentType<{ className?: s
   "/accounts/journal-voucher": Scale,
   "/accounts/credit-debit-notes": Coins,
   "/accounts/bank-accounts": Landmark,
+  "/accounts/fastag-ledger": CreditCard,
   "/accounts/master-ledger": BookOpen,
 
   // Misc
@@ -529,6 +531,7 @@ const SUB_ITEM_ICONS_BY_FEATURE: Record<string, React.ComponentType<{ className?
   payment_voucher: ArrowUpRight,
   contra_voucher: ArrowLeftRight,
   credit_debit_notes: Coins,
+  fastag_ledger: CreditCard,
   master_ledger: BookOpen,
   primary_group: Folder,
   group_in_primary: FolderTree,
@@ -618,6 +621,12 @@ function normalizeNavGroups(groups: NavGroup[]): NavGroup[] {
       items = [
         ...items,
         { feature: "company_bank_accounts", title: "Company Bank Accounts", href: "/accounts/bank-accounts" },
+      ];
+    }
+    if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/fastag-ledger" || it.feature === "fastag_ledger")) {
+      items = [
+        ...items,
+        { feature: "fastag_ledger", title: "Fastag Ledger", href: "/accounts/fastag-ledger" },
       ];
     }
     if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/master-ledger" || it.feature === "master_ledger")) {

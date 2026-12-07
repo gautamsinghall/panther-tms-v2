@@ -338,7 +338,7 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate) -
     db.add(vehicle)
     await db.flush()
 
-    # Automatically create dedicated Fixed Asset master ledger account per Indian Accounting Standards
+    # Automatically create dedicated Fixed Asset & Vehicle FASTag ledgers per Indian Accounting Standards
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
     acc = await get_or_create_party_account(
         db,
@@ -349,6 +349,13 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate) -
     )
     if hasattr(vehicle, "account_id") and acc:
         vehicle.account_id = acc.id
+    await get_or_create_party_account(
+        db,
+        party_type="VEHICLE_FASTAG",
+        party_id=vehicle.id,
+        party_name=vehicle.vehicle_number,
+        party_code=f"FTAG_{vehicle.id:04d}",
+    )
 
     await db.commit()
     await db.refresh(vehicle)
@@ -371,7 +378,7 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
     for field, val in update_data.items():
         setattr(vehicle, field, val)
 
-    # If vehicle number changed, keep the linked ledger account in sync
+    # If vehicle number changed, keep the linked vehicle & FASTag ledger accounts in sync
     if data.vehicle_number and data.vehicle_number != old_number:
         from app.modules.accounts.master_ledger_service import get_or_create_party_account
         acc = await get_or_create_party_account(
@@ -383,6 +390,13 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
         )
         if hasattr(vehicle, "account_id") and acc:
             vehicle.account_id = acc.id
+        await get_or_create_party_account(
+            db,
+            party_type="VEHICLE_FASTAG",
+            party_id=vehicle.id,
+            party_name=vehicle.vehicle_number,
+            party_code=f"FTAG_{vehicle.id:04d}",
+        )
 
     await db.commit()
     await db.refresh(vehicle)

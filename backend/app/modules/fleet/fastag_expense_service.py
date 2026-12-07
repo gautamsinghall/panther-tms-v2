@@ -51,13 +51,29 @@ def _suggest_accounts_for_vehicle(
                 dr_acc_id = acc.id
                 break
 
-        for acc in accounts:
-            if acc.id == dr_acc_id:
-                continue
-            clean = _clean_alnum(acc.name)
-            if pure_veh in clean:
-                cr_acc_id = acc.id
-                break
+        if company_vehicle_id:
+            for acc in accounts:
+                if acc.id != dr_acc_id and getattr(acc, "fastag_vehicle_id", None) == company_vehicle_id:
+                    cr_acc_id = acc.id
+                    break
+
+        if not cr_acc_id:
+            for acc in accounts:
+                if acc.id == dr_acc_id:
+                    continue
+                clean = _clean_alnum(acc.name)
+                if pure_veh in clean and "fastag" in clean:
+                    cr_acc_id = acc.id
+                    break
+
+        if not cr_acc_id:
+            for acc in accounts:
+                if acc.id == dr_acc_id:
+                    continue
+                clean = _clean_alnum(acc.name)
+                if pure_veh in clean:
+                    cr_acc_id = acc.id
+                    break
 
     if not dr_acc_id:
         toll_acc = next((a for a in accounts if (a.code or "").upper() == "ACC_TOLL_EXP"), None)

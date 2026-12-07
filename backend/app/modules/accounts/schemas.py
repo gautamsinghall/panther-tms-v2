@@ -514,6 +514,7 @@ class MasterLedgerOverviewResponse(BaseModel):
     company_bank_accounts: Optional[CategoryOverviewStat] = None
     duties_and_taxes: Optional[CategoryOverviewStat] = None
     staff_imprest: Optional[CategoryOverviewStat] = None
+    vehicle_fastag_ledgers: Optional[CategoryOverviewStat] = None
     hierarchy: Optional[HierarchyOverviewStat] = None
 
 
@@ -609,6 +610,56 @@ class DutiesAndTaxesLedgerListItem(BaseModel):
     last_transaction_date: Optional[date] = None
     transaction_count: int = 0
     tax_type: str = "GST"  # GST, TDS, TCS, STATUTORY
+
+
+class VehicleFastagLedgerListItem(BaseModel):
+    id: int  # Account ID
+    name: str
+    code: str
+    ledger_type: str = "VEHICLE_FASTAG_LEDGER"
+    source_type: str = "DEFAULT"  # DEFAULT (Company Vehicle) or MANUAL
+    company_vehicle_id: Optional[int] = None
+    vehicle_number: Optional[str] = None
+    vehicle_type: Optional[str] = None
+    primary_group_id: Optional[int] = None
+    primary_group_code: str = "ASSET"
+    primary_group_name: str = "Assets"
+    group_id: Optional[int] = None
+    group_code: str = "CA"
+    group_name: str = "Current Assets"
+    subgroup_id: Optional[int] = None
+    subgroup_code: str = "CA_FASTAG_WALLET"
+    subgroup_name: str = "Vehicle FASTag Wallets"
+    opening_balance: Decimal = Decimal("0.00")
+    opening_balance_type: str = "DR"
+    total_debit: Decimal = Decimal("0.00")
+    total_credit: Decimal = Decimal("0.00")
+    current_balance: Decimal = Decimal("0.00")
+    balance_type: str = "DR"
+    is_active: bool = True
+    transaction_count: int = 0
+    last_transaction_date: Optional[date] = None
+
+
+class VehicleFastagLedgerCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    code: Optional[str] = Field(default=None, max_length=50)
+    group_id: Optional[int] = None
+    subgroup_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    opening_balance: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    opening_balance_type: str = Field(default="DR", description="DR or CR")
+
+
+class VehicleFastagLedgerUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    code: Optional[str] = Field(default=None, max_length=50)
+    group_id: Optional[int] = None
+    subgroup_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    opening_balance: Optional[Decimal] = Field(default=None, ge=Decimal("0.00"))
+    opening_balance_type: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class HierarchyVerificationResponse(BaseModel):

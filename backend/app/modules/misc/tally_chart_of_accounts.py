@@ -618,6 +618,12 @@ SUBGROUPS_IN_GROUP_DATA = [
         "name": "Staff Imprest & Operating Float",
         "description": "Field executives' operational cash floats for RTO and border checkpost clearance",
     },
+    {
+        "group": "CA",
+        "code": "CA_FASTAG_WALLET",
+        "name": "Vehicle FASTag Wallets",
+        "description": "Prepaid NHAI FASTag toll wallet balances linked to commercial fleet vehicles",
+    },
 
     # --- Under CAPITAL_GRP ---
     {
@@ -898,6 +904,7 @@ async def seed_indian_accounting_chart_of_accounts(session: AsyncSession) -> Dic
         if hasattr(veh, "account_id") and veh.account_id != v_acc.id:
             veh.account_id = v_acc.id
             accounts_healed += 1
+        await get_or_create_party_account(session, "VEHICLE_FASTAG", veh.id, veh.vehicle_number, f"FTAG_{veh.id:04d}")
 
     # 7. Purge legacy hardcoded dummy bank accounts (ACC_HDFC_BANK, ACC_ICICI_BANK, ACC_SBI_BANK, ACC_CHEQUE_CLEARING)
     # Ensure ONLY real bank accounts created by users exist under Bank Accounts.

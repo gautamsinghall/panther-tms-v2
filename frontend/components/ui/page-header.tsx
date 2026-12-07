@@ -79,6 +79,7 @@ const SUBROUTE_TITLES: Record<string, string> = {
   "payment-voucher": "Payment Vouchers",
   "contra-voucher": "Contra Vouchers",
   "credit-debit-notes": "Credit / Debit Notes",
+  "fastag-ledger": "Fastag Ledger",
   "lr-register": "LR Register",
   "invoice-register": "Invoice Register",
   "hc-register": "Hire Challan Register",

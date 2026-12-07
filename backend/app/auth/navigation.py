@@ -128,6 +128,7 @@ ALL_NAVIGATION_MODULES = [
             {"feature": "payment_voucher", "title": "Payment Voucher", "href": "/accounts/payment-voucher"},
             {"feature": "contra_voucher", "title": "Contra Voucher", "href": "/accounts/contra-voucher"},
             {"feature": "credit_debit_notes", "title": "Credit / Debit Note", "href": "/accounts/credit-debit-notes"},
+            {"feature": "fastag_ledger", "title": "Fastag Ledger", "href": "/accounts/fastag-ledger"},
             {"feature": "master_ledger", "title": "Master Ledger", "href": "/accounts/master-ledger"},
         ],
     },

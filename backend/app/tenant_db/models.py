@@ -1470,6 +1470,8 @@ class Account(TenantBase):
     vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
     driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
     company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    fastag_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    ledger_type = Column(String(80), nullable=True, index=True)
     employee_id = Column(Integer, ForeignKey("misc_employees.id"), nullable=True, index=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -1487,6 +1489,7 @@ class Account(TenantBase):
     vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
     driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
     company_vehicle = relationship("CompanyVehicle", foreign_keys=[company_vehicle_id], lazy="selectin")
+    fastag_vehicle = relationship("CompanyVehicle", foreign_keys=[fastag_vehicle_id], lazy="selectin")
     company_bank_account = relationship("CompanyBankAccount", back_populates="account", uselist=False, lazy="selectin")
     employee = relationship("EmployeeMaster", foreign_keys=[employee_id], lazy="selectin")
 

@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_, desc
+from sqlalchemy import select, func, or_, and_, desc, text
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 
@@ -35,6 +35,80 @@ from app.modules.accounts import schemas
 # ------------------------------------------------------------------------------
 # Helpers: Account auto-linking and resolution
 # ------------------------------------------------------------------------------
+
+VEHICLE_FASTAG_LEDGER_TYPE = "VEHICLE_FASTAG_LEDGER"
+
+
+async def ensure_fastag_ledger_schema(session: AsyncSession) -> None:
+    """Idempotently add FASTag ledger columns on misc_accounts for PostgreSQL tenant schemas."""
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    for ddl in (
+        "ALTER TABLE misc_accounts ADD COLUMN IF NOT EXISTS fastag_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+        "ALTER TABLE misc_accounts ADD COLUMN IF NOT EXISTS ledger_type VARCHAR(80);",
+        "CREATE INDEX IF NOT EXISTS ix_misc_accounts_fastag_vehicle_id ON misc_accounts (fastag_vehicle_id);",
+        "CREATE INDEX IF NOT EXISTS ix_misc_accounts_ledger_type ON misc_accounts (ledger_type);",
+    ):
+        await session.execute(text(ddl))
+
+
+async def ensure_fastag_ledger_hierarchy(session: AsyncSession) -> Tuple[int, Optional[int]]:
+    """
+    Resolve (or create if missing) the Indian accounting hierarchy for Vehicle FASTag Ledgers
+    from the Misc masters: Assets (ASSET) -> Current Assets (CA) -> Vehicle FASTag Wallets (CA_FASTAG_WALLET).
+    """
+    pg = (
+        await session.execute(
+            select(PrimaryGroup).where(or_(PrimaryGroup.code == "ASSET", PrimaryGroup.name.ilike("Assets")))
+        )
+    ).scalars().first()
+    if not pg:
+        pg = PrimaryGroup(
+            code="ASSET",
+            name="Assets",
+            nature="DEBIT",
+            description="Economic resources, properties, vehicles, bank & cash balances owned by the business",
+        )
+        session.add(pg)
+        await session.flush()
+
+    grp = (
+        await session.execute(
+            select(GroupInPrimary).where(
+                or_(GroupInPrimary.code == "CA", GroupInPrimary.name.ilike("%Current Asset%"))
+            )
+        )
+    ).scalars().first()
+    if not grp:
+        grp = GroupInPrimary(
+            primary_group_id=pg.id,
+            code="CA",
+            name="Current Assets",
+            description="Short-term operating assets: Prepaid taxes, prepaid insurance, wallets, and operating advances",
+        )
+        session.add(grp)
+        await session.flush()
+
+    subgrp = (
+        await session.execute(
+            select(SubgroupInGroup).where(
+                SubgroupInGroup.group_id == grp.id,
+                or_(SubgroupInGroup.code == "CA_FASTAG_WALLET", SubgroupInGroup.name.ilike("%FASTag%")),
+            )
+        )
+    ).scalars().first()
+    if not subgrp:
+        subgrp = SubgroupInGroup(
+            group_id=grp.id,
+            code="CA_FASTAG_WALLET",
+            name="Vehicle FASTag Wallets",
+            description="Prepaid NHAI FASTag toll wallet balances linked to commercial fleet vehicles",
+        )
+        session.add(subgrp)
+        await session.flush()
+
+    return grp.id, subgrp.id
 
 async def get_or_create_party_account(
     session: AsyncSession,
@@ -381,6 +455,61 @@ async def get_or_create_party_account(
             emp.imprest_account_id = account.id
             await session.flush()
 
+    elif party_type == "VEHICLE_FASTAG":
+        await ensure_fastag_ledger_schema(session)
+        raw_reg = party_name.replace("Fastag ", "").replace("FASTag ", "").strip()
+        clean_ft_name = f"Fastag {raw_reg}"
+        code_val = party_code or f"FTAG_{party_id:04d}"
+
+        stmt = select(Account).where(
+            or_(
+                Account.fastag_vehicle_id == party_id,
+                Account.code == code_val,
+                Account.code == f"FTAG_{party_id}",
+                func.lower(Account.name) == clean_ft_name.lower(),
+            ),
+            Account.company_vehicle_id.is_(None),
+            Account.billing_client_id.is_(None),
+            Account.vendor_id.is_(None),
+            Account.driver_id.is_(None),
+        )
+        account = (await session.execute(stmt)).scalars().first()
+        group_id, subgroup_id = await ensure_fastag_ledger_hierarchy(session)
+
+        if not account:
+            account = Account(
+                name=clean_ft_name,
+                code=code_val,
+                group_id=group_id,
+                subgroup_id=subgroup_id,
+                opening_balance=Decimal("0.00"),
+                opening_balance_type="DR",
+                ledger_type=VEHICLE_FASTAG_LEDGER_TYPE,
+                fastag_vehicle_id=party_id,
+                is_active=True,
+            )
+            session.add(account)
+            await session.flush()
+        else:
+            updated = False
+            if account.name != clean_ft_name:
+                account.name = clean_ft_name
+                updated = True
+            if account.fastag_vehicle_id != party_id:
+                account.fastag_vehicle_id = party_id
+                updated = True
+            if account.ledger_type != VEHICLE_FASTAG_LEDGER_TYPE:
+                account.ledger_type = VEHICLE_FASTAG_LEDGER_TYPE
+                updated = True
+            if not account.group_id:
+                account.group_id = group_id
+                updated = True
+            if subgroup_id and not account.subgroup_id:
+                account.subgroup_id = subgroup_id
+                updated = True
+            if updated:
+                await session.flush()
+
     return account
 
 
@@ -462,6 +591,15 @@ async def get_master_ledger_summary(
     si_settled = sum(1 for item in staff_imp_list if item.balance_type == "NIL" or item.current_balance == Decimal("0.00"))
     si_pending = si_total_accounts - si_settled
 
+    # 8. Vehicle FASTag Ledgers Summary
+    ft_list = await list_vehicle_fastag_ledgers(session, office_id=office_id)
+    ft_total_accounts = len(ft_list)
+    ft_total_debit = sum(item.total_debit for item in ft_list)
+    ft_total_credit = sum(item.total_credit for item in ft_list)
+    ft_net_balance = sum(item.current_balance for item in ft_list if item.balance_type == "DR") - sum(item.current_balance for item in ft_list if item.balance_type == "CR")
+    ft_settled = sum(1 for item in ft_list if item.is_active)
+    ft_pending = ft_total_accounts - ft_settled
+
     # 8. Live Hierarchy Counts (Ind AS / Tally 3-tier)
     pg_count = (await session.execute(select(func.count(PrimaryGroup.id)))).scalar() or 0
     g_count = (await session.execute(select(func.count(GroupInPrimary.id)))).scalar() or 0
@@ -530,6 +668,14 @@ async def get_master_ledger_summary(
             total_credit=si_total_expenses,
             settled_count=si_settled,
             pending_count=si_pending,
+        ),
+        vehicle_fastag_ledgers=schemas.CategoryOverviewStat(
+            total_accounts=ft_total_accounts,
+            total_outstanding=ft_net_balance,
+            total_debit=ft_total_debit,
+            total_credit=ft_total_credit,
+            settled_count=ft_settled,
+            pending_count=ft_pending,
         ),
         hierarchy=schemas.HierarchyOverviewStat(
             primary_groups_count=pg_count,
@@ -863,7 +1009,9 @@ async def get_generic_account_ledger_detail(
             closing_balance = abs(current_running)
             closing_balance_type = "CR"
 
-    if grp and grp.code == "TAX":
+    if getattr(acc, "ledger_type", None) == VEHICLE_FASTAG_LEDGER_TYPE or getattr(acc, "fastag_vehicle_id", None):
+        cat_name = "VEHICLE_FASTAG"
+    elif grp and grp.code == "TAX":
         cat_name = "DUTIES_AND_TAXES"
     elif acc.billing_client_id:
         cat_name = "BILLING_CLIENT"
@@ -880,6 +1028,7 @@ async def get_generic_account_ledger_detail(
         id=acc.id,
         name=acc.name,
         code=acc.code,
+        vehicle_number=acc.fastag_vehicle.vehicle_number if getattr(acc, "fastag_vehicle", None) else None,
         group_name=grp.name if grp else None,
         subgroup_name=subgrp.name if subgrp else None,
         primary_group_name=pg.name if pg else None,
@@ -3523,3 +3672,342 @@ async def get_company_vehicle_ledger_detail(
         total_transactions=len(transactions),
         transactions=transactions,
     )
+
+
+# ------------------------------------------------------------------------------
+# 8. Vehicle FASTag Ledgers (Auto-provisioned per Company Vehicle + Manual)
+# ------------------------------------------------------------------------------
+
+def _serialize_fastag_ledger_item(
+    acc: Account,
+    tot_dr: Decimal,
+    tot_cr: Decimal,
+    tx_cnt: int,
+    last_dt: Optional[date],
+) -> schemas.VehicleFastagLedgerListItem:
+    open_bal = Decimal(str(acc.opening_balance or "0.00"))
+    open_type = (acc.opening_balance_type or "DR").upper()
+    open_dr = open_bal if open_type == "DR" else Decimal("0.00")
+    open_cr = open_bal if open_type == "CR" else Decimal("0.00")
+
+    net = (open_dr + tot_dr) - (open_cr + tot_cr)
+    if net > Decimal("0.00"):
+        cur_bal = net
+        bal_type = "DR"
+    elif net < Decimal("0.00"):
+        cur_bal = abs(net)
+        bal_type = "CR"
+    else:
+        cur_bal = Decimal("0.00")
+        bal_type = "NIL"
+
+    grp = acc.group
+    subgrp = acc.subgroup
+    pg = grp.primary_group if grp else None
+    veh = getattr(acc, "fastag_vehicle", None)
+
+    return schemas.VehicleFastagLedgerListItem(
+        id=acc.id,
+        name=acc.name,
+        code=acc.code,
+        ledger_type=getattr(acc, "ledger_type", None) or VEHICLE_FASTAG_LEDGER_TYPE,
+        source_type="DEFAULT" if getattr(acc, "fastag_vehicle_id", None) else "MANUAL",
+        company_vehicle_id=getattr(acc, "fastag_vehicle_id", None),
+        vehicle_number=veh.vehicle_number if veh else None,
+        vehicle_type=veh.vehicle_type if veh else None,
+        primary_group_id=pg.id if pg else None,
+        primary_group_code=pg.code if pg else "ASSET",
+        primary_group_name=pg.name if pg else "Assets",
+        group_id=grp.id if grp else None,
+        group_code=grp.code if grp else "CA",
+        group_name=grp.name if grp else "Current Assets",
+        subgroup_id=subgrp.id if subgrp else None,
+        subgroup_code=subgrp.code if subgrp else "CA_FASTAG_WALLET",
+        subgroup_name=subgrp.name if subgrp else "Vehicle FASTag Wallets",
+        opening_balance=open_bal,
+        opening_balance_type=open_type,
+        total_debit=tot_dr,
+        total_credit=tot_cr,
+        current_balance=cur_bal,
+        balance_type=bal_type,
+        is_active=bool(acc.is_active),
+        transaction_count=tx_cnt or 0,
+        last_transaction_date=last_dt,
+    )
+
+
+async def _ensure_all_company_vehicle_fastag_ledgers(session: AsyncSession) -> None:
+    """Ensure every existing CompanyVehicle has its default 'Fastag {vehicle_number}' ledger."""
+    vehicles = (
+        await session.execute(select(CompanyVehicle).order_by(CompanyVehicle.id.asc()))
+    ).scalars().all()
+    if not vehicles:
+        return
+
+    existing_ids = set(
+        (
+            await session.execute(
+                select(Account.fastag_vehicle_id).where(Account.fastag_vehicle_id.is_not(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    created_any = False
+    for veh in vehicles:
+        if veh.id not in existing_ids:
+            await get_or_create_party_account(
+                session,
+                party_type="VEHICLE_FASTAG",
+                party_id=veh.id,
+                party_name=veh.vehicle_number,
+                party_code=f"FTAG_{veh.id:04d}",
+            )
+            created_any = True
+    if created_any:
+        await session.commit()
+
+
+async def list_vehicle_fastag_ledgers(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+    search: Optional[str] = None,
+    is_active: Optional[bool] = None,
+) -> List[schemas.VehicleFastagLedgerListItem]:
+    """
+    List all Vehicle FASTag Ledgers (both auto-created per Company Vehicle as 'Fastag {vehicle_number}'
+    and manually created FASTag ledgers), with live balances and 3-tier Misc hierarchy.
+    """
+    await ensure_fastag_ledger_schema(session)
+    await _ensure_all_company_vehicle_fastag_ledgers(session)
+
+    stmt = (
+        select(Account)
+        .options(
+            selectinload(Account.group).selectinload(GroupInPrimary.primary_group),
+            selectinload(Account.subgroup),
+            selectinload(Account.fastag_vehicle),
+        )
+        .where(
+            or_(
+                Account.ledger_type == VEHICLE_FASTAG_LEDGER_TYPE,
+                Account.fastag_vehicle_id.is_not(None),
+                Account.subgroup.has(SubgroupInGroup.code == "CA_FASTAG_WALLET"),
+            )
+        )
+        .order_by(Account.name.asc(), Account.id.asc())
+    )
+    if is_active is not None:
+        stmt = stmt.where(Account.is_active == is_active)
+
+    accounts = list((await session.execute(stmt)).scalars().all())
+    if search:
+        s_lower = search.strip().lower()
+        accounts = [
+            a for a in accounts
+            if s_lower in (a.name or "").lower()
+            or s_lower in (a.code or "").lower()
+            or (getattr(a, "fastag_vehicle", None) and s_lower in (a.fastag_vehicle.vehicle_number or "").lower())
+        ]
+
+    acc_ids = [a.id for a in accounts]
+    le_batch: Dict[int, Tuple[Decimal, Decimal, int, Optional[date]]] = {}
+    if acc_ids:
+        le_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                func.count(LedgerEntry.id),
+                func.max(LedgerEntry.entry_date),
+            )
+            .join(LedgerEntry.voucher)
+            .where(
+                LedgerEntry.account_id.in_(acc_ids),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
+            .group_by(LedgerEntry.account_id)
+        )
+        if office_id:
+            le_q = le_q.where(
+                or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None))
+            )
+        for row in (await session.execute(le_q)).all():
+            le_batch[row[0]] = (
+                Decimal(str(row[1] or "0.00")),
+                Decimal(str(row[2] or "0.00")),
+                int(row[3] or 0),
+                row[4],
+            )
+
+    items: List[schemas.VehicleFastagLedgerListItem] = []
+    for acc in accounts:
+        tot_dr, tot_cr, tx_cnt, last_dt = le_batch.get(acc.id, (Decimal("0.00"), Decimal("0.00"), 0, None))
+        items.append(_serialize_fastag_ledger_item(acc, tot_dr, tot_cr, tx_cnt, last_dt))
+    return items
+
+
+async def create_manual_fastag_ledger(
+    session: AsyncSession,
+    data: schemas.VehicleFastagLedgerCreate,
+) -> schemas.VehicleFastagLedgerListItem:
+    """Create a manual Vehicle FASTag Ledger using Misc hierarchy and minimum default fields."""
+    await ensure_fastag_ledger_schema(session)
+    clean_name = data.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Ledger name is required.")
+
+    dup_name = (
+        await session.execute(select(Account).where(func.lower(Account.name) == clean_name.lower()))
+    ).scalar_one_or_none()
+    if dup_name:
+        raise HTTPException(status_code=400, detail=f"Ledger '{clean_name}' already exists.")
+
+    default_gid, default_sgid = await ensure_fastag_ledger_hierarchy(session)
+    group_id = data.group_id or default_gid
+    subgroup_id = data.subgroup_id
+
+    grp = await session.get(GroupInPrimary, group_id)
+    if not grp:
+        raise HTTPException(status_code=400, detail="Selected Group in Primary does not exist in Misc masters.")
+
+    if subgroup_id is not None:
+        subgrp = await session.get(SubgroupInGroup, subgroup_id)
+        if not subgrp or subgrp.group_id != group_id:
+            raise HTTPException(status_code=400, detail="Selected Subgroup does not belong to the chosen Group in Primary.")
+    elif group_id == default_gid:
+        subgroup_id = default_sgid
+    else:
+        first_sub = (
+            await session.execute(select(SubgroupInGroup.id).where(SubgroupInGroup.group_id == group_id).limit(1))
+        ).scalar_one_or_none()
+        subgroup_id = first_sub
+
+    if data.company_vehicle_id:
+        veh = await session.get(CompanyVehicle, data.company_vehicle_id)
+        if not veh:
+            raise HTTPException(status_code=404, detail="Selected Company Vehicle not found.")
+        existing_veh_ft = (
+            await session.execute(
+                select(Account).where(Account.fastag_vehicle_id == data.company_vehicle_id)
+            )
+        ).scalar_one_or_none()
+        if existing_veh_ft:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Vehicle {veh.vehicle_number} already has FASTag ledger '{existing_veh_ft.name}'.",
+            )
+
+    code_val = (data.code or "").strip().upper()
+    if not code_val:
+        base_slug = re.sub(r"[^A-Z0-9]+", "_", clean_name.upper()).strip("_")[:24] or "FASTAG"
+        cnt = (
+            await session.execute(
+                select(func.count(Account.id)).where(Account.ledger_type == VEHICLE_FASTAG_LEDGER_TYPE)
+            )
+        ).scalar() or 0
+        code_val = f"FTAG_{base_slug}_{cnt + 1:03d}"[:50]
+
+    dup_code = (await session.execute(select(Account).where(Account.code == code_val))).scalar_one_or_none()
+    if dup_code:
+        raise HTTPException(status_code=400, detail=f"Ledger code '{code_val}' already exists.")
+
+    open_type = (data.opening_balance_type or "DR").strip().upper()
+    if open_type not in ("DR", "CR"):
+        raise HTTPException(status_code=400, detail="Opening balance type must be DR or CR.")
+
+    acc = Account(
+        name=clean_name,
+        code=code_val,
+        group_id=group_id,
+        subgroup_id=subgroup_id,
+        opening_balance=Decimal(str(data.opening_balance or "0.00")),
+        opening_balance_type=open_type,
+        ledger_type=VEHICLE_FASTAG_LEDGER_TYPE,
+        fastag_vehicle_id=data.company_vehicle_id,
+        is_active=True,
+    )
+    session.add(acc)
+    await session.commit()
+
+    acc = (
+        await session.execute(
+            select(Account)
+            .options(
+                selectinload(Account.group).selectinload(GroupInPrimary.primary_group),
+                selectinload(Account.subgroup),
+                selectinload(Account.fastag_vehicle),
+            )
+            .where(Account.id == acc.id)
+        )
+    ).scalar_one()
+    return _serialize_fastag_ledger_item(acc, Decimal("0.00"), Decimal("0.00"), 0, None)
+
+
+async def update_manual_fastag_ledger(
+    session: AsyncSession,
+    account_id: int,
+    data: schemas.VehicleFastagLedgerUpdate,
+) -> schemas.VehicleFastagLedgerListItem:
+    """Update an existing Vehicle FASTag Ledger (name, code, misc hierarchy, opening balance, status)."""
+    await ensure_fastag_ledger_schema(session)
+    acc = await session.get(Account, account_id)
+    if not acc or (
+        getattr(acc, "ledger_type", None) != VEHICLE_FASTAG_LEDGER_TYPE
+        and not getattr(acc, "fastag_vehicle_id", None)
+    ):
+        raise HTTPException(status_code=404, detail="Vehicle FASTag ledger not found.")
+
+    if data.name is not None:
+        clean_name = data.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Ledger name cannot be empty.")
+        dup = (
+            await session.execute(
+                select(Account).where(func.lower(Account.name) == clean_name.lower(), Account.id != account_id)
+            )
+        ).scalar_one_or_none()
+        if dup:
+            raise HTTPException(status_code=400, detail=f"Ledger '{clean_name}' already exists.")
+        acc.name = clean_name
+
+    if data.code is not None and data.code.strip():
+        clean_code = data.code.strip().upper()
+        dup_c = (
+            await session.execute(select(Account).where(Account.code == clean_code, Account.id != account_id))
+        ).scalar_one_or_none()
+        if dup_c:
+            raise HTTPException(status_code=400, detail=f"Ledger code '{clean_code}' already exists.")
+        acc.code = clean_code
+
+    if data.group_id is not None:
+        grp = await session.get(GroupInPrimary, data.group_id)
+        if not grp:
+            raise HTTPException(status_code=400, detail="Selected Group in Primary not found.")
+        acc.group_id = data.group_id
+
+    if data.subgroup_id is not None:
+        subgrp = await session.get(SubgroupInGroup, data.subgroup_id)
+        if not subgrp or subgrp.group_id != acc.group_id:
+            raise HTTPException(status_code=400, detail="Selected Subgroup does not belong to the chosen Group in Primary.")
+        acc.subgroup_id = data.subgroup_id
+
+    if data.opening_balance is not None:
+        acc.opening_balance = Decimal(str(data.opening_balance))
+
+    if data.opening_balance_type is not None:
+        ot = data.opening_balance_type.strip().upper()
+        if ot not in ("DR", "CR"):
+            raise HTTPException(status_code=400, detail="Opening balance type must be DR or CR.")
+        acc.opening_balance_type = ot
+
+    if data.is_active is not None:
+        acc.is_active = data.is_active
+
+    await session.commit()
+    items = await list_vehicle_fastag_ledgers(session)
+    for itm in items:
+        if itm.id == account_id:
+            return itm
+    raise HTTPException(status_code=404, detail="Updated Vehicle FASTag ledger not found.")
