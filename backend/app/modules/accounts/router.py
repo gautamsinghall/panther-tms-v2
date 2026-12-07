@@ -298,6 +298,43 @@ async def create_transport_invoice(
     )
     return map_voucher_response(voucher)
 
+
+@router.put("/transport-invoices/{voucher_id}", response_model=schemas.VoucherResponse)
+async def update_transport_invoice_endpoint(
+    voucher_id: int,
+    data: schemas.TransportInvoiceCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(get_current_user),
+    _perm: bool = Depends(require_permission("accounts", "transport_invoice", "edit")),
+):
+    """
+    Update an unpaid, unsettled transport invoice and refresh its double-entry ledger postings.
+    """
+    office_id = current_office.id if current_office else None
+    voucher = await service.update_transport_invoice(
+        session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
+    )
+    await log_activity(
+        db=session,
+        user=current_user,
+        action="INVOICE_UPDATED",
+        module="accounts",
+        entity_type="Voucher",
+        entity_id=str(voucher.id),
+        entity_identifier=voucher.voucher_number,
+        office_id=voucher.issuing_office_id or office_id,
+        office_name=current_office.name if current_office else None,
+        office_code=current_office.code if current_office else None,
+        details_json={
+            "voucher_number": voucher.voucher_number,
+            "total_amount": float(voucher.total_amount or 0),
+            "net_amount": float(voucher.net_amount or 0),
+            "lr_id": data.lr_id,
+        },
+    )
+    return map_voucher_response(voucher)
+
 @router.get("/billing-clients/with-due-bills", response_model=List[schemas.BillingClientDueBillSummary])
 async def get_billing_clients_with_due_bills_endpoint(
     session: AsyncSession = Depends(get_tenant_db),

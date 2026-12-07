@@ -206,6 +206,7 @@ class TransportInvoiceCreate(BaseModel):
     advance_adjusted: Optional[Decimal] = None
     additional_charges: List[VoucherItemCreate] = []
     narration: Optional[str] = None
+    print_narration: Optional[str] = None
 
 class ReceiptAllocationItem(BaseModel):
     invoice_id: int

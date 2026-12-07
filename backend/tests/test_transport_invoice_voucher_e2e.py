@@ -14,6 +14,7 @@ from app.tenant_db.models import (
     Consignee,
     LR,
     LRStatus,
+    Location,
     TaxCategory,
     ChargeHead,
     Voucher,
@@ -550,3 +551,253 @@ async def test_unbilled_and_invoice_register_reports(e2e_session: AsyncSession):
     inv_numbers = [r.invoice_number for r in inv_reg]
     assert "TI-2026-0001" in inv_numbers
     assert "TI-2026-0002" in inv_numbers
+
+
+@pytest.mark.asyncio
+async def test_update_transport_invoice_only_when_unpaid_and_not_settled(e2e_session: AsyncSession):
+    """
+    Scenario 6: Edit Transport Invoice Rules
+    - Unpaid / unsettled invoice can be edited; voucher_number is preserved and ledger entries are regenerated cleanly.
+    - Partially paid invoice CANNOT be edited.
+    - Fully settled (0 outstanding / PAID) invoice CANNOT be edited.
+    - Voided invoice CANNOT be edited.
+    - Voiding the linked receipt restores UNPAID status so the invoice can be edited again.
+    """
+    from fastapi import HTTPException
+
+    session = e2e_session
+
+    inv = await accounts_service.create_transport_invoice_from_lr(
+        session,
+        TransportInvoiceCreate(
+            lr_id=1,
+            voucher_number="TI-2026-0001",
+            voucher_date=date(2026, 4, 20),
+            tax_category_id=1,
+            gst_treatment="FCM",
+            place_of_supply="Maharashtra",
+            basic_freight=Decimal("40000.00"),
+            loading_charges=Decimal("1000.00"),
+            unloading_charges=Decimal("0.00"),
+            other_charges=Decimal("0.00"),
+            narration="Initial freight invoice",
+            print_narration="Steel Coils Mumbai to Pune",
+        ),
+        office_id=1,
+    )
+    assert inv.voucher_number == "TI-2026-0001"
+    assert inv.net_amount == Decimal("45920.00")  # 41,000 + 12% GST (4,920)
+    assert inv.payment_status == "UNPAID"
+    assert inv.tax_breakup["print_narration"] == "Steel Coils Mumbai to Pune"
+
+    # 1. Edit while UNPAID -> succeeds, preserves voucher_number, switches to inter-state IGST
+    updated = await accounts_service.update_transport_invoice(
+        session,
+        inv.id,
+        TransportInvoiceCreate(
+            lr_id=1,
+            tax_category_id=1,
+            gst_treatment="FCM",
+            place_of_supply="Gujarat",
+            basic_freight=Decimal("45000.00"),
+            loading_charges=Decimal("2000.00"),
+            unloading_charges=Decimal("1000.00"),
+            detention_charges=Decimal("500.00"),
+            toll_charges=Decimal("500.00"),
+            other_charges=Decimal("1000.00"),
+            discount_amount=Decimal("0.00"),
+            credit_period_days=45,
+            narration="Revised freight charges",
+            print_narration="Revised Steel Coils Delivery",
+        ),
+        office_id=1,
+    )
+    assert updated.voucher_number == "TI-2026-0001"
+    assert updated.voucher_date == date(2026, 4, 20)
+    assert updated.total_amount == Decimal("50000.00")
+    assert updated.tax_amount == Decimal("6000.00")
+    assert updated.net_amount == Decimal("56000.00")
+    assert updated.balance_amount == Decimal("56000.00")
+    assert updated.payment_status == "UNPAID"
+    assert updated.place_of_supply == "Gujarat"
+    assert updated.tax_breakup["basic_freight"] == 45000.0
+    assert updated.tax_breakup["other_charges"] == 1000.0
+    assert updated.tax_breakup["print_narration"] == "Revised Steel Coils Delivery"
+    assert sum(e.debit_amount for e in updated.ledger_entries) == Decimal("56000.00")
+    assert sum(e.credit_amount for e in updated.ledger_entries) == Decimal("56000.00")
+    assert any("IGST" in (e.narration or "") for e in updated.ledger_entries)
+
+    # 2. Partial payment -> edit must be blocked
+    rcpt1 = await accounts_service.create_receipt_against_invoice(
+        session,
+        ReceiptAgainstInvoiceCreate(invoice_id=inv.id, amount=Decimal("20000.00")),
+        office_id=1,
+    )
+    with pytest.raises(HTTPException) as exc_partial:
+        await accounts_service.update_transport_invoice(
+            session,
+            inv.id,
+            TransportInvoiceCreate(lr_id=1, basic_freight=Decimal("48000.00")),
+            office_id=1,
+        )
+    assert exc_partial.value.status_code == 400
+    assert "paid or settled" in exc_partial.value.detail.lower()
+
+    # 3. Full settlement (0 outstanding) -> edit must still be blocked
+    rcpt2 = await accounts_service.create_receipt_against_invoice(
+        session,
+        ReceiptAgainstInvoiceCreate(invoice_id=inv.id, amount=Decimal("36000.00")),
+        office_id=1,
+    )
+    inv_paid = await accounts_service.get_voucher_by_id(session, inv.id)
+    assert inv_paid.balance_amount == Decimal("0.00")
+    assert inv_paid.payment_status == "PAID"
+
+    with pytest.raises(HTTPException) as exc_paid:
+        await accounts_service.update_transport_invoice(
+            session,
+            inv.id,
+            TransportInvoiceCreate(lr_id=1, basic_freight=Decimal("48000.00")),
+            office_id=1,
+        )
+    assert exc_paid.value.status_code == 400
+    assert "paid or settled" in exc_paid.value.detail.lower()
+
+    # 4. Void both receipts -> invoice is UNPAID again -> edit succeeds!
+    await accounts_service.void_voucher(session, rcpt1.id, VoidVoucherRequest(void_reason="Reversing partial receipt"))
+    await accounts_service.void_voucher(session, rcpt2.id, VoidVoucherRequest(void_reason="Reversing final receipt"))
+
+    re_edited = await accounts_service.update_transport_invoice(
+        session,
+        inv.id,
+        TransportInvoiceCreate(
+            lr_id=1,
+            tax_category_id=1,
+            gst_treatment="FCM",
+            place_of_supply="Maharashtra",
+            basic_freight=Decimal("42000.00"),
+            loading_charges=Decimal("0.00"),
+            unloading_charges=Decimal("0.00"),
+            other_charges=Decimal("0.00"),
+        ),
+        office_id=1,
+    )
+    assert re_edited.net_amount == Decimal("47040.00")
+
+    # 5. Void invoice -> edit must be blocked
+    await accounts_service.void_voucher(session, inv.id, VoidVoucherRequest(void_reason="Testing void edit guard"))
+    with pytest.raises(HTTPException) as exc_void:
+        await accounts_service.update_transport_invoice(
+            session,
+            inv.id,
+            TransportInvoiceCreate(lr_id=1, basic_freight=Decimal("40000.00")),
+            office_id=1,
+        )
+    assert exc_void.value.status_code == 400
+    assert "void" in exc_void.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_place_of_supply_uses_lr_origin_hub_state_and_decides_gst_split(e2e_session: AsyncSession):
+    """
+    Scenario 7: Place of Supply (Origin Hub State) from LR
+    - _build_lr_response exposes origin_state (state only).
+    - create_transport_invoice_from_lr picks place_of_supply from lr.origin_location.state
+      (authoritative over caller-provided place_of_supply).
+    - Same state as issuing office -> CGST + SGST; different state -> IGST.
+    """
+    from app.modules.transport.router import _build_lr_response
+    from app.modules.transport.service import get_lr_by_id
+
+    session = e2e_session
+
+    delhi_branch = Branch(
+        id=2,
+        code="DEL-01",
+        name="Delhi Hub Office",
+        city="New Delhi",
+        state="Delhi",
+        gstin="07AAACP0123M1Z9",
+        is_head_office=False,
+        is_active=True,
+    )
+    loc_delhi = Location(id=10, state="Delhi", city_name="New Delhi", address="Okhla Phase 2")
+    loc_haryana = Location(id=11, state="Haryana", city_name="Gurugram", address="IMT Manesar")
+    session.add_all([delhi_branch, loc_delhi, loc_haryana])
+
+    lr_delhi = LR(
+        id=10,
+        lr_number="LR-2026-0010",
+        lr_date=date(2026, 4, 21),
+        consigner_id=1,
+        consignee_id=1,
+        billing_customer_id=1,
+        origin_location_id=10,
+        freight_amount=Decimal("20000.00"),
+        total_freight_amount=Decimal("20000.00"),
+        status=LRStatus.POD_VERIFIED.value,
+        issuing_office_id=2,
+        is_billed=False,
+    )
+    lr_haryana = LR(
+        id=11,
+        lr_number="LR-2026-0011",
+        lr_date=date(2026, 4, 21),
+        consigner_id=1,
+        consignee_id=1,
+        billing_customer_id=1,
+        origin_location_id=11,
+        freight_amount=Decimal("20000.00"),
+        total_freight_amount=Decimal("20000.00"),
+        status=LRStatus.POD_VERIFIED.value,
+        issuing_office_id=2,
+        is_billed=False,
+    )
+    session.add_all([lr_delhi, lr_haryana])
+    await session.commit()
+
+    lr_loaded = await get_lr_by_id(session, 11)
+    lr_resp = _build_lr_response(lr_loaded)
+    assert lr_resp.origin_state == "Haryana"
+    assert lr_resp.origin_city == "Gurugram"
+
+    # 1. Delhi Office + Delhi Origin Hub -> Intra-state CGST + SGST (even if caller passes Maharashtra)
+    inv_intra = await accounts_service.create_transport_invoice_from_lr(
+        session,
+        TransportInvoiceCreate(
+            lr_id=10,
+            voucher_number="TI-2026-0101",
+            tax_category_id=1,
+            gst_treatment="FCM",
+            place_of_supply="Maharashtra",
+            basic_freight=Decimal("20000.00"),
+        ),
+        office_id=2,
+    )
+    assert inv_intra.place_of_supply == "Delhi"
+    assert inv_intra.tax_breakup["is_intra_state"] is True
+    assert inv_intra.tax_breakup["cgst_amount"] == 1200.0
+    assert inv_intra.tax_breakup["sgst_amount"] == 1200.0
+    assert inv_intra.tax_breakup["igst_amount"] == 0.0
+    assert any("CGST" in (e.narration or "") for e in inv_intra.ledger_entries)
+    assert any("SGST" in (e.narration or "") for e in inv_intra.ledger_entries)
+
+    # 2. Delhi Office + Haryana Origin Hub -> Inter-state IGST (even if caller passes Delhi)
+    inv_inter = await accounts_service.create_transport_invoice_from_lr(
+        session,
+        TransportInvoiceCreate(
+            lr_id=11,
+            voucher_number="TI-2026-0102",
+            tax_category_id=1,
+            gst_treatment="FCM",
+            place_of_supply="Delhi",
+            basic_freight=Decimal("20000.00"),
+        ),
+        office_id=2,
+    )
+    assert inv_inter.place_of_supply == "Haryana"
+    assert inv_inter.tax_breakup["is_intra_state"] is False
+    assert inv_inter.tax_breakup["igst_amount"] == 2400.0
+    assert inv_inter.tax_breakup["cgst_amount"] == 0.0
+    assert inv_inter.tax_breakup["sgst_amount"] == 0.0
+    assert any("IGST" in (e.narration or "") for e in inv_inter.ledger_entries)

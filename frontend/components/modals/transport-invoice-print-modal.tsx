@@ -340,8 +340,19 @@ export function TransportInvoicePrintModal({
   const taxAmount = parseFloat(String(invoice.tax_amount || 0));
   const netAmount = parseFloat(String(invoice.net_amount || taxableAmount + taxAmount));
 
-  // Determine tax rates
-  const taxBreakup = invoice.tax_breakup || {};
+  // Determine tax rates & custom print narration
+  const rawTaxBreakup = invoice.tax_breakup;
+  const taxBreakup =
+    typeof rawTaxBreakup === "string"
+      ? (() => {
+          try {
+            return JSON.parse(rawTaxBreakup) || {};
+          } catch {
+            return {};
+          }
+        })()
+      : rawTaxBreakup || {};
+  const customPrintNarration = String(taxBreakup.print_narration || "").trim();
   let cgstRate = taxBreakup.cgst_rate !== undefined ? Number(taxBreakup.cgst_rate) : 0;
   let sgstRate = taxBreakup.sgst_rate !== undefined ? Number(taxBreakup.sgst_rate) : 0;
   let igstRate = taxBreakup.igst_rate !== undefined ? Number(taxBreakup.igst_rate) : 0;
@@ -704,7 +715,9 @@ export function TransportInvoicePrintModal({
                             )}
                           </td>
                           <td className="p-2 border-r border-slate-200 text-left uppercase text-[11px] font-medium">
-                            {itm.charge_head_name || itm.description || itm.narration || "FREIGHT CHARGES"}
+                            {idx === 0 && customPrintNarration
+                              ? customPrintNarration
+                              : itm.charge_head_name || itm.description || itm.narration || "FREIGHT CHARGES"}
                           </td>
                           <td className="p-2 border-r border-slate-200 text-center font-mono">
                             {itm.hsn_sac || "996511"}
@@ -741,7 +754,7 @@ export function TransportInvoicePrintModal({
                         )}
                       </td>
                       <td className="p-2.5 border-r border-slate-200 text-left uppercase text-[11px] font-medium">
-                        {resolvedLr?.particulars || invoice.narration || "FREIGHT CHARGES"}
+                        {customPrintNarration || resolvedLr?.particulars || invoice.narration || "FREIGHT CHARGES"}
                       </td>
                       <td className="p-2.5 border-r border-slate-200 text-center font-mono">996511</td>
                       <td className="p-2.5 border-r border-slate-200 text-right font-mono font-semibold">

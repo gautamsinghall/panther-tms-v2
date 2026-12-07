@@ -505,6 +505,106 @@ async def get_voucher_by_id(session: AsyncSession, voucher_id: int) -> Voucher:
     return voucher
 
 
+async def _post_transport_invoice_ledger_entries(
+    session: AsyncSession,
+    voucher_id: int,
+    voucher_number: str,
+    voucher_date: date,
+    party_name: Optional[str],
+    debtor_id: int,
+    tot_amt: Decimal,
+    tax_amt: Decimal,
+    net_amt: Decimal,
+    is_rcm: bool,
+    tax_breakup: Optional[dict] = None,
+    place_of_supply: Optional[str] = None,
+) -> None:
+    """Post balanced double-entry ledger entries for a transport invoice."""
+    rev_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
+    tb = tax_breakup or {}
+    cgst_amt = Decimal(str(tb.get("cgst_amount", 0)))
+    sgst_amt = Decimal(str(tb.get("sgst_amount", 0)))
+    igst_amt = Decimal(str(tb.get("igst_amount", 0)))
+
+    # Fallback if tax_amount > 0 and no specific split passed
+    if tax_amt > Decimal("0.00") and (cgst_amt == 0 and sgst_amt == 0 and igst_amt == 0):
+        pos = str(place_of_supply or "").lower()
+        if "maharashtra" in pos or pos in ("27", "mh"):
+            cgst_amt = (tax_amt / Decimal("2.00")).quantize(Decimal("0.01"))
+            sgst_amt = tax_amt - cgst_amt
+        else:
+            igst_amt = tax_amt
+
+    if is_rcm:
+        # Under Reverse Charge Mechanism (GTA RCM under Sec 9(3)):
+        # Recipient pays GST to Govt. GTA does not charge output GST.
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            account_id=debtor_id,
+            entry_date=voucher_date,
+            debit_amount=tot_amt,
+            credit_amount=Decimal("0.00"),
+            narration=f"Freight Invoice (GTA RCM) {voucher_number} - {party_name or 'Client'}",
+        ))
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            account_id=rev_id,
+            entry_date=voucher_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=tot_amt,
+            narration=f"Freight Revenue (RCM) {voucher_number}",
+        ))
+        return
+
+    # Forward Charge Mechanism (FCM)
+    session.add(LedgerEntry(
+        voucher_id=voucher_id,
+        account_id=debtor_id,
+        entry_date=voucher_date,
+        debit_amount=net_amt,
+        credit_amount=Decimal("0.00"),
+        narration=f"Freight Invoice {voucher_number} - {party_name or 'Client'}",
+    ))
+    session.add(LedgerEntry(
+        voucher_id=voucher_id,
+        account_id=rev_id,
+        entry_date=voucher_date,
+        debit_amount=Decimal("0.00"),
+        credit_amount=tot_amt,
+        narration=f"Freight Revenue {voucher_number}",
+    ))
+    if cgst_amt > Decimal("0.00"):
+        cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            account_id=cgst_id,
+            entry_date=voucher_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=cgst_amt,
+            narration=f"CGST Output for {voucher_number}",
+        ))
+    if sgst_amt > Decimal("0.00"):
+        sgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            account_id=sgst_id,
+            entry_date=voucher_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=sgst_amt,
+            narration=f"SGST Output for {voucher_number}",
+        ))
+    if igst_amt > Decimal("0.00"):
+        igst_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            account_id=igst_id,
+            entry_date=voucher_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=igst_amt,
+            narration=f"IGST Output for {voucher_number}",
+        ))
+
+
 # ------------------------------------------------------------------------------
 # Double-Entry Posting Engine
 # ------------------------------------------------------------------------------
@@ -611,93 +711,20 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
     if data.voucher_type == VoucherType.TRANSPORT_INVOICE.value:
         # Transport Sales Invoice
         debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
-        rev_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
-
-        tax_breakup = getattr(data, "tax_breakup", {}) or {}
-        cgst_amt = Decimal(str(tax_breakup.get("cgst_amount", 0)))
-        sgst_amt = Decimal(str(tax_breakup.get("sgst_amount", 0)))
-        igst_amt = Decimal(str(tax_breakup.get("igst_amount", 0)))
-
-        # Fallback if tax_amount > 0 and no specific split passed
-        if tax_amt > Decimal("0.00") and (cgst_amt == 0 and sgst_amt == 0 and igst_amt == 0):
-            pos = str(getattr(data, "place_of_supply", "") or "").lower()
-            if "maharashtra" in pos or pos in ("27", "mh"):
-                cgst_amt = (tax_amt / Decimal("2.00")).quantize(Decimal("0.01"))
-                sgst_amt = tax_amt - cgst_amt
-            else:
-                igst_amt = tax_amt
-
-        if is_rcm:
-            # Under Reverse Charge Mechanism (GTA RCM under Sec 9(3)):
-            # Recipient pays GST to Govt. GTA does not charge output GST.
-            # Entry: Debtor Dr. [Taxable Amount], Freight Income Cr. [Taxable Amount]
-            session.add(LedgerEntry(
-                voucher_id=voucher.id,
-                account_id=debtor_id,
-                entry_date=data.voucher_date,
-                debit_amount=tot_amt,
-                credit_amount=Decimal("0.00"),
-                narration=f"Freight Invoice (GTA RCM) {v_num} - {data.party_name or 'Client'}",
-            ))
-            session.add(LedgerEntry(
-                voucher_id=voucher.id,
-                account_id=rev_id,
-                entry_date=data.voucher_date,
-                debit_amount=Decimal("0.00"),
-                credit_amount=tot_amt,
-                narration=f"Freight Revenue (RCM) {v_num}",
-            ))
-        else:
-            # Forward Charge Mechanism (FCM)
-            # 1. Debit Debtor (Net Amount)
-            session.add(LedgerEntry(
-                voucher_id=voucher.id,
-                account_id=debtor_id,
-                entry_date=data.voucher_date,
-                debit_amount=net_amt,
-                credit_amount=Decimal("0.00"),
-                narration=f"Freight Invoice {v_num} - {data.party_name or 'Client'}",
-            ))
-            # 2. Credit Freight Revenue (Total Base Amount)
-            session.add(LedgerEntry(
-                voucher_id=voucher.id,
-                account_id=rev_id,
-                entry_date=data.voucher_date,
-                debit_amount=Decimal("0.00"),
-                credit_amount=tot_amt,
-                narration=f"Freight Revenue {v_num}",
-            ))
-            # 3. Credit Separate Output GST Accounts
-            if cgst_amt > Decimal("0.00"):
-                cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    account_id=cgst_id,
-                    entry_date=data.voucher_date,
-                    debit_amount=Decimal("0.00"),
-                    credit_amount=cgst_amt,
-                    narration=f"CGST Output for {v_num}",
-                ))
-            if sgst_amt > Decimal("0.00"):
-                sgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    account_id=sgst_id,
-                    entry_date=data.voucher_date,
-                    debit_amount=Decimal("0.00"),
-                    credit_amount=sgst_amt,
-                    narration=f"SGST Output for {v_num}",
-                ))
-            if igst_amt > Decimal("0.00"):
-                igst_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    account_id=igst_id,
-                    entry_date=data.voucher_date,
-                    debit_amount=Decimal("0.00"),
-                    credit_amount=igst_amt,
-                    narration=f"IGST Output for {v_num}",
-                ))
+        await _post_transport_invoice_ledger_entries(
+            session=session,
+            voucher_id=voucher.id,
+            voucher_number=v_num,
+            voucher_date=data.voucher_date,
+            party_name=data.party_name,
+            debtor_id=debtor_id,
+            tot_amt=tot_amt,
+            tax_amt=tax_amt,
+            net_amt=net_amt,
+            is_rcm=is_rcm,
+            tax_breakup=getattr(data, "tax_breakup", {}) or {},
+            place_of_supply=getattr(data, "place_of_supply", None),
+        )
 
         # Mark linked LR as invoiced
         if voucher.lr_id:
@@ -926,30 +953,34 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 # ------------------------------------------------------------------------------
 # Specialized Transport Invoice Workflow
 # ------------------------------------------------------------------------------
-async def create_transport_invoice_from_lr(
+async def _prepare_transport_invoice_payload(
     session: AsyncSession,
     data: TransportInvoiceCreate,
     office_id: Optional[int] = None,
-) -> Voucher:
-    # 1. Fetch LR with relationships
+    existing_voucher: Optional[Voucher] = None,
+) -> tuple[LR, dict]:
+    """Resolve LR, party details, freight breakdown, GST calculation, and line items for a transport invoice."""
     stmt = select(LR).options(
         selectinload(LR.consigner),
         selectinload(LR.consignee),
         selectinload(LR.billing_customer),
         selectinload(LR.issuing_office),
+        selectinload(LR.origin_location),
     ).where(LR.id == data.lr_id)
     res = await session.execute(stmt)
     lr = res.scalar_one_or_none()
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"LR with id {data.lr_id} not found")
 
-    # Check if already billed in an active invoice
+    # Check if already billed in another active invoice
     if getattr(lr, "is_billed", False):
         existing_stmt = select(Voucher).where(
             Voucher.lr_id == lr.id,
             Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
             Voucher.is_void == False,
         )
+        if existing_voucher is not None:
+            existing_stmt = existing_stmt.where(Voucher.id != existing_voucher.id)
         existing_res = await session.execute(existing_stmt)
         existing_v = existing_res.scalar_one_or_none()
         if existing_v:
@@ -958,7 +989,7 @@ async def create_transport_invoice_from_lr(
                 detail=f"LR {lr.lr_number} is already invoiced under Voucher {existing_v.voucher_number}"
             )
 
-    # 2. Determine Billing Client & Billed Party
+    # Determine Billing Client & Billed Party
     b_client_id = data.billing_client_id or lr.billing_customer_id
     b_client = None
     if b_client_id:
@@ -973,12 +1004,24 @@ async def create_transport_invoice_from_lr(
         b_client.gstin if b_client and b_client.gstin
         else (lr.consigner.gstin if lr.consigner and lr.consigner.gstin else None)
     )
-    credit_days = data.credit_period_days or (b_client.credit_period_days if b_client and b_client.credit_period_days else 30)
-    v_date = data.voucher_date or date.today()
+    credit_days = (
+        data.credit_period_days
+        if data.credit_period_days is not None
+        else (b_client.credit_period_days if b_client and b_client.credit_period_days else 30)
+    )
+    v_date = data.voucher_date or (existing_voucher.voucher_date if existing_voucher else date.today())
     due_date = data.due_date or (v_date + timedelta(days=credit_days))
 
-    # 3. Determine Supplier State & Place of Supply
+    # Determine Supplier State & Place of Supply (Origin Hub State from LR)
     target_office = office_id or lr.issuing_office_id
+    if not target_office:
+        br_res = await session.execute(
+            select(Branch.id)
+            .where(Branch.is_active == True)
+            .order_by(Branch.is_head_office.desc(), Branch.id.asc())
+            .limit(1)
+        )
+        target_office = br_res.scalar_one_or_none()
     supplier_state = "Maharashtra"
     if target_office:
         br_stmt = select(Branch).where(Branch.id == target_office)
@@ -986,14 +1029,20 @@ async def create_transport_invoice_from_lr(
         if branch and branch.state:
             supplier_state = branch.state
 
+    origin_hub_state = (
+        lr.origin_location.state.strip()
+        if (lr.origin_location and getattr(lr.origin_location, "state", None) and lr.origin_location.state.strip())
+        else None
+    )
     recipient_state = (
-        data.place_of_supply
+        origin_hub_state
+        or data.place_of_supply
         or (b_client.state if b_client and b_client.state else None)
         or (lr.consignee.state if lr.consignee and lr.consignee.state else None)
         or (lr.consigner.state if lr.consigner and lr.consigner.state else supplier_state)
     )
 
-    # 4. Itemize Transport Charges
+    # Itemize Transport Charges
     basic_freight = data.basic_freight if data.basic_freight is not None else (lr.freight_amount or Decimal("0.00"))
     loading_amt = data.loading_charges if data.loading_charges is not None else (lr.loading_charges or Decimal("0.00"))
     unloading_amt = data.unloading_charges if data.unloading_charges is not None else (lr.unloading_charges or Decimal("0.00"))
@@ -1008,7 +1057,7 @@ async def create_transport_invoice_from_lr(
         basic_freight + loading_amt + unloading_amt + detention_amt + toll_amt + other_amt - discount_amt + add_items_total
     )
 
-    # 5. GST Treatment & Calculation
+    # GST Treatment & Calculation
     tax_cat = None
     if data.tax_category_id:
         t_stmt = select(TaxCategory).where(TaxCategory.id == data.tax_category_id)
@@ -1032,7 +1081,6 @@ async def create_transport_invoice_from_lr(
         tax_amount = Decimal("0.00")
         net_amount = taxable_freight
     elif is_intra_state:
-        # Intra-state: CGST + SGST (50% each)
         cgst_rate = (total_rate / Decimal("2.00")).quantize(Decimal("0.01"))
         sgst_rate = total_rate - cgst_rate
         igst_rate = Decimal("0.00")
@@ -1042,7 +1090,6 @@ async def create_transport_invoice_from_lr(
         tax_amount = cgst_amt + sgst_amt
         net_amount = taxable_freight + tax_amount
     else:
-        # Inter-state: IGST
         cgst_rate = Decimal("0.00")
         sgst_rate = Decimal("0.00")
         igst_rate = total_rate
@@ -1053,8 +1100,7 @@ async def create_transport_invoice_from_lr(
         net_amount = taxable_freight + tax_amount
 
     # Build line items
-    items = []
-    items.append({
+    items = [{
         "charge_head_id": None,
         "description": f"Freight Charges for LR {lr.lr_number} ({lr.package_count} pkgs, {lr.chargeable_weight_mt} MT)",
         "quantity": lr.chargeable_weight_mt or Decimal("1.00"),
@@ -1062,7 +1108,7 @@ async def create_transport_invoice_from_lr(
         "tax_category_id": data.tax_category_id,
         "tax_amount": tax_amount,
         "total_amount": basic_freight,
-    })
+    }]
     if loading_amt > Decimal("0.00"):
         items.append({
             "charge_head_id": None,
@@ -1119,35 +1165,231 @@ async def create_transport_invoice_from_lr(
         "is_intra_state": is_intra_state,
         "supplier_state": supplier_state,
         "place_of_supply": recipient_state,
+        "tax_category_id": data.tax_category_id,
+        "basic_freight": float(basic_freight),
+        "loading_charges": float(loading_amt),
+        "unloading_charges": float(unloading_amt),
+        "detention_charges": float(detention_amt),
+        "toll_charges": float(toll_amt),
+        "other_charges": float(other_amt),
+        "discount_amount": float(discount_amt),
+        "print_narration": data.print_narration.strip() if data.print_narration and data.print_narration.strip() else None,
     }
+
+    return lr, {
+        "v_date": v_date,
+        "due_date": due_date,
+        "credit_days": credit_days,
+        "party_name": party_name,
+        "party_type": "BILLING_CLIENT" if b_client_id else "CONSIGNER",
+        "party_gstin": party_gstin,
+        "b_client_id": b_client_id,
+        "target_office": target_office,
+        "taxable_freight": taxable_freight,
+        "tax_amount": tax_amount,
+        "net_amount": net_amount,
+        "gst_treatment": gst_treatment,
+        "is_rcm": is_rcm,
+        "recipient_state": recipient_state,
+        "tax_breakup": tax_breakup,
+        "items": items,
+        "narration": data.narration or f"Freight Billing for Consignment LR {lr.lr_number}",
+        "party_account_id": data.party_account_id,
+    }
+
+
+async def create_transport_invoice_from_lr(
+    session: AsyncSession,
+    data: TransportInvoiceCreate,
+    office_id: Optional[int] = None,
+) -> Voucher:
+    lr, p = await _prepare_transport_invoice_payload(session, data, office_id=office_id)
 
     voucher_create = VoucherCreate(
         voucher_number=data.voucher_number or data.invoice_number,
         voucher_type=VoucherType.TRANSPORT_INVOICE.value,
-        voucher_date=v_date,
-        due_date=due_date,
-        credit_period_days=credit_days,
-        party_name=party_name,
-        party_type="BILLING_CLIENT" if b_client_id else "CONSIGNER",
+        voucher_date=p["v_date"],
+        due_date=p["due_date"],
+        credit_period_days=p["credit_days"],
+        party_name=p["party_name"],
+        party_type=p["party_type"],
         reference_number=lr.lr_number,
         reference_date=lr.lr_date,
-        total_amount=taxable_freight,
-        tax_amount=tax_amount,
-        net_amount=net_amount,
-        narration=data.narration or f"Freight Billing for Consignment LR {lr.lr_number}",
-        account_id=data.party_account_id,
+        total_amount=p["taxable_freight"],
+        tax_amount=p["tax_amount"],
+        net_amount=p["net_amount"],
+        narration=p["narration"],
+        account_id=p["party_account_id"],
         lr_id=lr.id,
-        issuing_office_id=target_office,
+        issuing_office_id=p["target_office"],
         series_id=data.series_id,
-        billing_client_id=b_client_id,
-        gst_treatment=gst_treatment,
-        place_of_supply=recipient_state,
-        party_gstin=party_gstin,
-        tax_breakup=tax_breakup,
-        items=items,
+        billing_client_id=p["b_client_id"],
+        gst_treatment=p["gst_treatment"],
+        place_of_supply=p["recipient_state"],
+        party_gstin=p["party_gstin"],
+        tax_breakup=p["tax_breakup"],
+        items=p["items"],
     )
 
-    return await post_voucher(session, voucher_create, office_id=target_office)
+    return await post_voucher(session, voucher_create, office_id=p["target_office"])
+
+
+async def update_transport_invoice(
+    session: AsyncSession,
+    voucher_id: int,
+    data: TransportInvoiceCreate,
+    office_id: Optional[int] = None,
+    user_id: Optional[int] = None,
+) -> Voucher:
+    """
+    Update an unpaid, unsettled Transport Invoice in place, preserving its voucher number
+    and regenerating line items and balanced double-entry ledger postings.
+    """
+    await ensure_standard_accounts(session)
+
+    voucher = await get_voucher_by_id(session, voucher_id)
+    if voucher.voucher_type != VoucherType.TRANSPORT_INVOICE.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voucher is not a Transport Invoice.",
+        )
+    if voucher.is_void:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voided transport invoice cannot be edited.",
+        )
+
+    paid = voucher.paid_amount or Decimal("0.00")
+    p_status = (voucher.payment_status or "UNPAID").upper()
+    net = voucher.net_amount or Decimal("0.00")
+    bal = voucher.balance_amount if voucher.balance_amount is not None else net
+
+    active_alloc = (
+        await session.execute(
+            select(BillAllocation.id)
+            .join(Voucher, BillAllocation.voucher_id == Voucher.id)
+            .where(BillAllocation.invoice_id == voucher.id, Voucher.is_void == False)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    active_against = (
+        await session.execute(
+            select(Voucher.id)
+            .where(Voucher.against_voucher_id == voucher.id, Voucher.is_void == False)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    is_settled = (
+        paid > Decimal("0.00")
+        or p_status != "UNPAID"
+        or (net > Decimal("0.00") and bal <= Decimal("0.00"))
+        or abs(bal - net) > Decimal("0.01")
+        or active_alloc is not None
+        or active_against is not None
+    )
+    if is_settled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot edit transport invoice {voucher.voucher_number} because it is already paid or settled.",
+        )
+
+    lr, p = await _prepare_transport_invoice_payload(
+        session,
+        data,
+        office_id=office_id or voucher.issuing_office_id,
+        existing_voucher=voucher,
+    )
+
+    old_lr_id = voucher.lr_id
+    if old_lr_id and old_lr_id != lr.id:
+        other_lr_inv = (
+            await session.execute(
+                select(Voucher.id)
+                .where(
+                    Voucher.lr_id == old_lr_id,
+                    Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
+                    Voucher.is_void == False,
+                    Voucher.id != voucher.id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if not other_lr_inv:
+            old_lr = (await session.execute(select(LR).where(LR.id == old_lr_id))).scalar_one_or_none()
+            if old_lr:
+                old_lr.is_billed = False
+
+    lr.is_billed = True
+
+    party_acc_id = p["party_account_id"]
+    if not party_acc_id and p["b_client_id"]:
+        from app.modules.accounts.master_ledger_service import get_or_create_party_account
+        c_acc = await get_or_create_party_account(session, "BILLING_CLIENT", p["b_client_id"], p["party_name"] or "Billing Client")
+        party_acc_id = c_acc.id
+    debtor_id = party_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+
+    net_amt = p["taxable_freight"] if p["is_rcm"] else p["net_amount"]
+    tax_amt = Decimal("0.00") if p["is_rcm"] else p["tax_amount"]
+
+    await session.execute(delete(VoucherItem).where(VoucherItem.voucher_id == voucher.id))
+    await session.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id))
+    await session.flush()
+
+    voucher.voucher_date = p["v_date"]
+    voucher.due_date = p["due_date"]
+    voucher.credit_period_days = p["credit_days"]
+    voucher.party_name = p["party_name"]
+    voucher.party_type = p["party_type"]
+    voucher.party_gstin = p["party_gstin"]
+    voucher.reference_number = lr.lr_number
+    voucher.reference_date = lr.lr_date
+    voucher.total_amount = p["taxable_freight"]
+    voucher.tax_amount = tax_amt
+    voucher.net_amount = net_amt
+    voucher.paid_amount = Decimal("0.00")
+    voucher.balance_amount = net_amt
+    voucher.payment_status = "UNPAID"
+    voucher.narration = p["narration"]
+    voucher.account_id = debtor_id
+    voucher.lr_id = lr.id
+    voucher.issuing_office_id = p["target_office"]
+    voucher.billing_client_id = p["b_client_id"]
+    voucher.gst_treatment = p["gst_treatment"]
+    voucher.place_of_supply = p["recipient_state"]
+    voucher.tax_breakup = p["tax_breakup"]
+
+    for item in p["items"]:
+        session.add(VoucherItem(
+            voucher_id=voucher.id,
+            charge_head_id=item.get("charge_head_id"),
+            description=item.get("description", "Item"),
+            quantity=item.get("quantity", Decimal("1.00")),
+            rate=item.get("rate", Decimal("0.00")),
+            tax_category_id=item.get("tax_category_id"),
+            tax_amount=item.get("tax_amount", Decimal("0.00")),
+            total_amount=item.get("total_amount", Decimal("0.00")),
+        ))
+
+    await _post_transport_invoice_ledger_entries(
+        session=session,
+        voucher_id=voucher.id,
+        voucher_number=voucher.voucher_number,
+        voucher_date=p["v_date"],
+        party_name=p["party_name"],
+        debtor_id=debtor_id,
+        tot_amt=p["taxable_freight"],
+        tax_amt=tax_amt,
+        net_amt=net_amt,
+        is_rcm=p["is_rcm"],
+        tax_breakup=p["tax_breakup"],
+        place_of_supply=p["recipient_state"],
+    )
+
+    v_id = voucher.id
+    await session.commit()
+    return await get_voucher_by_id(session, v_id)
 
 
 # ------------------------------------------------------------------------------

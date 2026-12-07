@@ -22,6 +22,7 @@ import {
   Check,
   FileSpreadsheet,
   Info,
+  Pencil,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -131,6 +132,7 @@ interface VoucherItem {
   description: string;
   quantity?: number;
   rate?: number;
+  tax_category_id?: number;
   tax_amount?: number;
   total_amount?: number;
   hsn_sac?: string;
@@ -180,6 +182,15 @@ interface VoucherRecord {
     is_intra_state?: boolean;
     supplier_state?: string;
     place_of_supply?: string;
+    tax_category_id?: number;
+    basic_freight?: number;
+    loading_charges?: number;
+    unloading_charges?: number;
+    detention_charges?: number;
+    toll_charges?: number;
+    other_charges?: number;
+    discount_amount?: number;
+    print_narration?: string;
   };
   bill_allocations?: BillAllocationItem[];
   items?: VoucherItem[];
@@ -207,6 +218,14 @@ interface LRRecord {
   billing_customer_id?: number;
   is_billed?: boolean;
   destination_city?: string;
+  origin_state?: string;
+  issuing_office_id?: number;
+}
+
+interface BranchRecord {
+  id: number;
+  state?: string;
+  is_head_office?: boolean;
 }
 
 interface TaxCategoryRecord {
@@ -224,6 +243,7 @@ function TransportInvoiceContent() {
   const handledLrParamRef = useRef<string | null>(null);
   const [data, setData] = useState<VoucherRecord[]>([]);
   const [lrs, setLrs] = useState<LRRecord[]>([]);
+  const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [taxCategories, setTaxCategories] = useState<TaxCategoryRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
@@ -235,12 +255,14 @@ function TransportInvoiceContent() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
 
-  // Create Invoice Drawer state
+  // Create / Edit Invoice Drawer state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingVoucher, setEditingVoucher] = useState<VoucherRecord | null>(null);
   const [selectedLrId, setSelectedLrId] = useState<string>("");
   const [selectedTaxCatId, setSelectedTaxCatId] = useState<string>("");
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
   const [narration, setNarration] = useState<string>("");
+  const [printNarration, setPrintNarration] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Itemized Transport Charges & GST settings
@@ -251,7 +273,7 @@ function TransportInvoiceContent() {
   const [tollCharges, setTollCharges] = useState<string>("0.00");
   const [otherCharges, setOtherCharges] = useState<string>("0.00");
   const [discountAmount, setDiscountAmount] = useState<string>("0.00");
-  const [placeOfSupply, setPlaceOfSupply] = useState<string>("Maharashtra");
+  const [placeOfSupply, setPlaceOfSupply] = useState<string>("");
   const [gstTreatment, setGstTreatment] = useState<string>("FCM");
   const [creditPeriodDays, setCreditPeriodDays] = useState<number>(30);
 
@@ -326,16 +348,18 @@ function TransportInvoiceContent() {
     try {
       const activeOffice = getActiveOffice();
       const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
-      const [vouchersRes, lrsRes, taxesRes, seriesRes, manualRangesRes] = await Promise.all([
+      const [vouchersRes, lrsRes, taxesRes, branchesRes, seriesRes, manualRangesRes] = await Promise.all([
         apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=TRANSPORT_INVOICE"),
         apiClient<LRRecord[]>("/api/v1/transport/lrs").catch(() => []),
         apiClient<TaxCategoryRecord[]>("/api/v1/misc/tax-categories").catch(() => []),
+        apiClient<BranchRecord[]>("/api/v1/profile/branches").catch(() => []),
         apiClient<any>(`/api/v1/settings/series/check/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
         apiClient<any>(`/api/v1/settings/series/manual-ranges/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
       ]);
       setData(Array.isArray(vouchersRes) ? vouchersRes : []);
       setLrs(Array.isArray(lrsRes) ? lrsRes : []);
       setTaxCategories(Array.isArray(taxesRes) ? taxesRes : []);
+      setBranches(Array.isArray(branchesRes) ? branchesRes : []);
       setSeriesInfo(seriesRes);
       setManualSeriesData(manualRangesRes);
       if (taxesRes.length > 0 && !selectedTaxCatId) {
@@ -380,9 +404,51 @@ function TransportInvoiceContent() {
     [lrs, selectedLrId]
   );
 
-  // When an LR is selected in the creation drawer, populate transport charges
+  const supplierState = useMemo(() => {
+    const activeOffice = getActiveOffice();
+    if (activeOffice?.state) return activeOffice.state;
+    const targetOfficeId = activeOffice?.id || selectedLr?.issuing_office_id;
+    const matched =
+      branches.find((b) => b.id === targetOfficeId) ||
+      branches.find((b) => b.is_head_office) ||
+      branches[0];
+    return matched?.state || "Maharashtra";
+  }, [branches, selectedLr]);
+
+  // Real-time fetch of LR Origin Hub state whenever an LR is selected in Create/Edit drawer
+  useEffect(() => {
+    if (!isCreateOpen || !selectedLrId) return;
+    let cancelled = false;
+    apiClient<LRRecord>(`/api/v1/transport/lrs/${selectedLrId}`)
+      .then((lrData) => {
+        if (cancelled || !lrData || !lrData.id) return;
+        setLrs((prev) => {
+          if (prev.some((item) => String(item.id) === String(lrData.id))) {
+            return prev.map((item) =>
+              String(item.id) === String(lrData.id) ? { ...item, ...lrData } : item
+            );
+          }
+          return [lrData, ...prev];
+        });
+        if (lrData.origin_state) {
+          setPlaceOfSupply(lrData.origin_state.trim());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isCreateOpen, selectedLrId]);
+
+  // When an LR is selected in the creation drawer, populate transport charges & Origin Hub state
   useEffect(() => {
     if (selectedLr) {
+      if (selectedLr.origin_state) {
+        setPlaceOfSupply(selectedLr.origin_state.trim());
+      }
+      if (editingVoucher && String(editingVoucher.lr_id) === String(selectedLr.id)) {
+        return;
+      }
       setBasicFreight(String(selectedLr.freight_amount ?? selectedLr.total_freight_amount ?? 0));
       setLoadingCharges(String(selectedLr.loading_charges ?? 0));
       setUnloadingCharges(String(selectedLr.unloading_charges ?? 0));
@@ -390,11 +456,8 @@ function TransportInvoiceContent() {
       setDetentionCharges("0.00");
       setTollCharges("0.00");
       setDiscountAmount("0.00");
-      if (selectedLr.destination_city) {
-        setPlaceOfSupply("Maharashtra");
-      }
     }
-  }, [selectedLr]);
+  }, [selectedLr, editingVoucher]);
 
   const filteredData = useMemo(() => {
     return data.filter((v) => {
@@ -484,7 +547,10 @@ function TransportInvoiceContent() {
 
     const isRcm = gstTreatment === "RCM";
     const isExempt = gstTreatment === "EXEMPT";
-    const isIntra = placeOfSupply.toLowerCase().includes("maharashtra") || placeOfSupply === "27";
+    const cleanState = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+    const sClean = cleanState(supplierState);
+    const rClean = cleanState(placeOfSupply);
+    const isIntra = Boolean(sClean && rClean && sClean === rClean);
 
     let cgstRate = 0;
     let sgstRate = 0;
@@ -537,52 +603,151 @@ function TransportInvoiceContent() {
     selectedTaxCatId,
     gstTreatment,
     placeOfSupply,
+    supplierState,
     taxCategories,
   ]);
 
-  const handleCreateInvoice = async (e: React.FormEvent) => {
+  const isInvoiceEditable = (row: VoucherRecord): boolean => {
+    if (row.is_void) return false;
+    const payStatus = (row.payment_status || "UNPAID").toUpperCase();
+    if (payStatus !== "UNPAID") return false;
+    const paid = parseFloat(String(row.paid_amount ?? 0)) || 0;
+    if (paid > 0) return false;
+    const net = parseFloat(String(row.net_amount ?? 0)) || 0;
+    const bal = parseFloat(String(row.balance_amount ?? net)) || 0;
+    if (net > 0 && bal <= 0) return false;
+    if (Math.abs(bal - net) > 0.01) return false;
+    return true;
+  };
+
+  const handleOpenEdit = (row: VoucherRecord) => {
+    if (!isInvoiceEditable(row)) {
+      toast.error(`Invoice ${row.voucher_number} cannot be edited because it is already paid or settled.`);
+      return;
+    }
+
+    let tb: any = row.tax_breakup;
+    if (typeof tb === "string") {
+      try {
+        tb = JSON.parse(tb);
+      } catch {
+        tb = {};
+      }
+    }
+    tb = tb || {};
+
+    setEditingVoucher(row);
+    setSelectedLrId(row.lr_id ? String(row.lr_id) : "");
+    setInvoiceNumber(row.voucher_number || "");
+    const matchedLr = lrs.find((lr) => String(lr.id) === String(row.lr_id));
+    setPlaceOfSupply((matchedLr?.origin_state || row.place_of_supply || tb.place_of_supply || "").trim());
+    setGstTreatment(row.gst_treatment || "FCM");
+    setCreditPeriodDays(row.credit_period_days ?? 30);
+    setNarration(row.narration || "");
+    setPrintNarration(tb.print_narration || "");
+
+    if (tb.basic_freight !== undefined) {
+      setBasicFreight(String(tb.basic_freight ?? 0));
+      setLoadingCharges(String(tb.loading_charges ?? 0));
+      setUnloadingCharges(String(tb.unloading_charges ?? 0));
+      setDetentionCharges(String(tb.detention_charges ?? 0));
+      setTollCharges(String(tb.toll_charges ?? 0));
+      setOtherCharges(String(tb.other_charges ?? 0));
+      setDiscountAmount(String(tb.discount_amount ?? 0));
+    } else {
+      const items = Array.isArray(row.items) ? row.items : [];
+      const findAmt = (re: RegExp) => {
+        const itm = items.find((i) => re.test(i.description || ""));
+        return itm ? parseFloat(String(itm.total_amount ?? itm.rate ?? 0)) || 0 : 0;
+      };
+      const bf = items.length > 0 ? (findAmt(/freight charges/i) || parseFloat(String(row.total_amount || 0)) || 0) : (parseFloat(String(row.total_amount || 0)) || 0);
+      const lc = findAmt(/hamali|loading charges/i);
+      const uc = findAmt(/unloading charges/i);
+      const dc = findAmt(/detention|halting/i);
+      const tc = findAmt(/toll charges/i);
+      const taxable = parseFloat(String(row.total_amount || 0)) || 0;
+      const diff = taxable - (bf + lc + uc + dc + tc);
+
+      setBasicFreight(String(bf));
+      setLoadingCharges(String(lc));
+      setUnloadingCharges(String(uc));
+      setDetentionCharges(String(dc));
+      setTollCharges(String(tc));
+      setOtherCharges(diff > 0.005 ? diff.toFixed(2) : "0.00");
+      setDiscountAmount(diff < -0.005 ? Math.abs(diff).toFixed(2) : "0.00");
+    }
+
+    const itemTaxCatId = row.items?.find((i) => i.tax_category_id)?.tax_category_id;
+    const savedTaxCatId = tb.tax_category_id || itemTaxCatId;
+    if (savedTaxCatId) {
+      setSelectedTaxCatId(String(savedTaxCatId));
+    } else if (taxCategories.length > 0) {
+      const totalRate = Number(tb.igst_rate || 0) || (Number(tb.cgst_rate || 0) + Number(tb.sgst_rate || 0));
+      const matched = taxCategories.find((t) => Number(t.igst_rate) === totalRate);
+      if (matched) setSelectedTaxCatId(String(matched.id));
+    }
+
+    setIsCreateOpen(true);
+  };
+
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedLrId) {
       toast.warning("Please select a valid LR.");
       return;
     }
 
-    const effectiveNumber = activeNextNumber || invoiceNumber.trim();
-    const parsedSeriesId = selectedRangeId && selectedRangeId !== "default" ? parseInt(selectedRangeId, 10) : undefined;
-
     setIsSubmitting(true);
     setErrorMessage(null);
+    const basePayload = {
+      lr_id: parseInt(selectedLrId, 10),
+      tax_category_id: selectedTaxCatId ? parseInt(selectedTaxCatId, 10) : undefined,
+      basic_freight: parseFloat(basicFreight) || 0,
+      loading_charges: parseFloat(loadingCharges) || 0,
+      unloading_charges: parseFloat(unloadingCharges) || 0,
+      detention_charges: parseFloat(detentionCharges) || 0,
+      toll_charges: parseFloat(tollCharges) || 0,
+      other_charges: parseFloat(otherCharges) || 0,
+      discount_amount: parseFloat(discountAmount) || 0,
+      place_of_supply: placeOfSupply,
+      gst_treatment: gstTreatment,
+      credit_period_days: creditPeriodDays,
+      narration: narration || undefined,
+      print_narration: printNarration.trim() || undefined,
+    };
+
     try {
-      await apiClient("/api/v1/accounts/transport-invoices", {
-        method: "POST",
-        body: JSON.stringify({
-          lr_id: parseInt(selectedLrId, 10),
-          invoice_number: effectiveNumber || undefined,
-          voucher_number: effectiveNumber || undefined,
-          series_id: parsedSeriesId,
-          tax_category_id: selectedTaxCatId ? parseInt(selectedTaxCatId, 10) : undefined,
-          basic_freight: parseFloat(basicFreight) || 0,
-          loading_charges: parseFloat(loadingCharges) || 0,
-          unloading_charges: parseFloat(unloadingCharges) || 0,
-          detention_charges: parseFloat(detentionCharges) || 0,
-          toll_charges: parseFloat(tollCharges) || 0,
-          other_charges: parseFloat(otherCharges) || 0,
-          discount_amount: parseFloat(discountAmount) || 0,
-          place_of_supply: placeOfSupply,
-          gst_treatment: gstTreatment,
-          credit_period_days: creditPeriodDays,
-          narration: narration || undefined,
-        }),
-      });
-      toast.success("Transport invoice generated and posted to double-entry ledger successfully.");
-      setSuccessMessage("Transport invoice generated and posted to financial ledger successfully.");
+      if (editingVoucher) {
+        await apiClient(`/api/v1/accounts/transport-invoices/${editingVoucher.id}`, {
+          method: "PUT",
+          body: JSON.stringify(basePayload),
+        });
+        toast.success(`Transport invoice ${editingVoucher.voucher_number} updated successfully.`);
+        setSuccessMessage(`Transport invoice ${editingVoucher.voucher_number} updated and ledger postings refreshed.`);
+      } else {
+        const effectiveNumber = activeNextNumber || invoiceNumber.trim();
+        const parsedSeriesId = selectedRangeId && selectedRangeId !== "default" ? parseInt(selectedRangeId, 10) : undefined;
+        await apiClient("/api/v1/accounts/transport-invoices", {
+          method: "POST",
+          body: JSON.stringify({
+            ...basePayload,
+            invoice_number: effectiveNumber || undefined,
+            voucher_number: effectiveNumber || undefined,
+            series_id: parsedSeriesId,
+          }),
+        });
+        toast.success("Transport invoice generated and posted to double-entry ledger successfully.");
+        setSuccessMessage("Transport invoice generated and posted to financial ledger successfully.");
+      }
       setIsCreateOpen(false);
+      setEditingVoucher(null);
       setSelectedLrId("");
       setNarration("");
+      setPrintNarration("");
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to create invoice.");
-      setErrorMessage(err.message || "Failed to create invoice.");
+      toast.error(err.message || (editingVoucher ? "Failed to update invoice." : "Failed to create invoice."));
+      setErrorMessage(err.message || (editingVoucher ? "Failed to update invoice." : "Failed to create invoice."));
     } finally {
       setIsSubmitting(false);
     }
@@ -1024,6 +1189,12 @@ function TransportInvoiceContent() {
 
   const actions: RowAction<VoucherRecord>[] = [
     {
+      label: "Edit Invoice",
+      icon: <Pencil className="w-3.5 h-3.5 text-indigo-600" />,
+      hidden: (row) => !isInvoiceEditable(row),
+      onClick: (row) => handleOpenEdit(row),
+    },
+    {
       label: "Print Tax Invoice",
       icon: <Printer className="w-3.5 h-3.5" />,
       onClick: (row) => setPrintInvoice(row),
@@ -1064,7 +1235,8 @@ function TransportInvoiceContent() {
     },
   ];
 
-  const openCreateDrawer = (preselectedLrId?: string) => {
+  const openCreateDrawer = (preselectedLrId?: string | unknown) => {
+    setEditingVoucher(null);
     const firstOption = seriesInfo?.series_options?.[0];
     const initialRangeId = firstOption
       ? String(firstOption.id)
@@ -1080,8 +1252,22 @@ function TransportInvoiceContent() {
       setSelectedRangeId(initialRangeId);
     }
     setInvoiceNumber(initialNo);
-    if (preselectedLrId) {
-      setSelectedLrId(String(preselectedLrId));
+    if (typeof preselectedLrId === "string" && preselectedLrId) {
+      setSelectedLrId(preselectedLrId);
+    } else {
+      setSelectedLrId("");
+      setBasicFreight("0.00");
+      setLoadingCharges("0.00");
+      setUnloadingCharges("0.00");
+      setDetentionCharges("0.00");
+      setTollCharges("0.00");
+      setOtherCharges("0.00");
+      setDiscountAmount("0.00");
+      setPlaceOfSupply("");
+      setGstTreatment("FCM");
+      setCreditPeriodDays(30);
+      setNarration("");
+      setPrintNarration("");
     }
     setIsCreateOpen(true);
   };
@@ -1129,6 +1315,8 @@ function TransportInvoiceContent() {
                   billing_customer_id: lrData.billing_customer_id,
                   is_billed: lrData.is_billed,
                   destination_city: lrData.destination_city,
+                  origin_state: lrData.origin_state,
+                  issuing_office_id: lrData.issuing_office_id,
                 },
                 ...prev,
               ];
@@ -1273,51 +1461,72 @@ function TransportInvoiceContent() {
       />
 
       {/* ---------------------------------------------------------------------- */}
-      {/* 1. Create Invoice Drawer (Tally-Style Full Freight Breakdown & GST)      */}
+      {/* 1. Create / Edit Invoice Drawer (Tally-Style Freight Breakdown & GST)  */}
       {/* ---------------------------------------------------------------------- */}
       <EntityDrawer
         isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        title="Generate Transport Freight Invoice"
-        description="Select an unbilled LR to calculate itemized freight charges, apply FCM/RCM GST, and post double-entry vouchers."
+        onClose={() => {
+          setIsCreateOpen(false);
+          setEditingVoucher(null);
+        }}
+        title={
+          editingVoucher
+            ? `Edit Transport Invoice (${editingVoucher.voucher_number})`
+            : "Generate Transport Freight Invoice"
+        }
+        description={
+          editingVoucher
+            ? "Update freight charges, GST treatment, place of supply, or narration on this unpaid invoice."
+            : "Select an unbilled LR to calculate itemized freight charges, apply FCM/RCM GST, and post double-entry vouchers."
+        }
         width="xl"
       >
-        <form onSubmit={handleCreateInvoice} className="space-y-6">
+        <form onSubmit={handleSaveInvoice} className="space-y-6">
           {/* Active Series & Numbering Header */}
           <div className="p-5 rounded-2xl bg-white dark:bg-[#12131A] border border-slate-200/90 dark:border-[#22232E] grid grid-cols-1 sm:grid-cols-2 gap-4 shadow-2xs">
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Numbering Series Sequence
               </label>
-              <select
-                value={selectedRangeId || (seriesOptions[0]?.value ?? "default")}
-                disabled={seriesOptions.length <= 1}
-                onChange={(e) => {
-                  const newId = e.target.value;
-                  setSelectedRangeId(newId);
-                  const matched = seriesInfo?.series_options?.find((s: any) => String(s.id) === String(newId));
-                  if (matched && matched.next_number_formatted) {
-                    setInvoiceNumber(matched.next_number_formatted);
-                  }
-                }}
-                className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
-              >
-                {seriesOptions.map((opt: any) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              {editingVoucher ? (
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value="Existing Series (Preserved on Edit)"
+                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-slate-100 dark:bg-[#17171B] text-slate-600 dark:text-slate-400 cursor-not-allowed shadow-2xs"
+                />
+              ) : (
+                <select
+                  value={selectedRangeId || (seriesOptions[0]?.value ?? "default")}
+                  disabled={seriesOptions.length <= 1}
+                  onChange={(e) => {
+                    const newId = e.target.value;
+                    setSelectedRangeId(newId);
+                    const matched = seriesInfo?.series_options?.find((s: any) => String(s.id) === String(newId));
+                    if (matched && matched.next_number_formatted) {
+                      setInvoiceNumber(matched.next_number_formatted);
+                    }
+                  }}
+                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
+                >
+                  {seriesOptions.map((opt: any) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div className="space-y-1">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Invoice Number (Auto-Allocated)
+                {editingVoucher ? "Invoice Number (Locked)" : "Invoice Number (Auto-Allocated)"}
               </label>
               <input
                 type="text"
                 readOnly
                 disabled
-                value={activeNextNumber || invoiceNumber || ""}
+                value={editingVoucher ? editingVoucher.voucher_number : (activeNextNumber || invoiceNumber || "")}
                 placeholder={activeNextNumber || "Auto-allocated"}
                 className="w-full h-10 px-3.5 text-xs sm:text-sm font-mono font-bold rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-slate-100 dark:bg-[#17171B] text-slate-700 dark:text-slate-300 cursor-not-allowed shadow-2xs"
               />
@@ -1483,15 +1692,28 @@ function TransportInvoiceContent() {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Place of Supply (State)
+                  Place of Supply (Origin Hub State)
                 </label>
                 <input
                   type="text"
+                  readOnly
+                  disabled
                   value={placeOfSupply}
-                  onChange={(e) => setPlaceOfSupply(e.target.value)}
-                  placeholder="Enter place of supply state"
-                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
+                  placeholder="Auto-fetched from LR Origin Hub"
+                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-slate-100 dark:bg-[#17171B] text-slate-700 dark:text-slate-300 cursor-not-allowed shadow-2xs"
                 />
+                {placeOfSupply && (
+                  <p className="mt-1 text-[10px] text-slate-500 font-medium">
+                    Office: {supplierState} · Origin: {placeOfSupply} →{" "}
+                    <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                      {gstTreatment !== "FCM"
+                        ? gstTreatment
+                        : previewCalculation.isIntra
+                        ? "CGST + SGST (Intra-State)"
+                        : "IGST (Inter-State)"}
+                    </span>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1617,21 +1839,44 @@ function TransportInvoiceContent() {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-slate-900 dark:text-white">
-              Voucher Narration / Audit Note
-            </label>
-            <textarea
-              rows={2}
-              value={narration}
-              onChange={(e) => setNarration(e.target.value)}
-              placeholder="Enter invoice narration or remarks"
-              className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-900 dark:text-white">
+                Remarks
+              </label>
+              <textarea
+                rows={2}
+                value={narration}
+                onChange={(e) => setNarration(e.target.value)}
+                placeholder="Enter invoice remarks"
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-900 dark:text-white">
+                Narration
+              </label>
+              <textarea
+                rows={2}
+                value={printNarration}
+                onChange={(e) => setPrintNarration(e.target.value)}
+                placeholder="Enter narration to show in invoice print"
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200/90 dark:border-[#22232E]">
-            <Button type="button" variant="outline" size="sm" onClick={() => setIsCreateOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setIsCreateOpen(false);
+                setEditingVoucher(null);
+              }}
+            >
               Cancel
             </Button>
             <Button
@@ -1641,7 +1886,7 @@ function TransportInvoiceContent() {
               isLoading={isSubmitting}
               disabled={isSubmitting || !selectedLrId}
             >
-              Generate & Post Transport Invoice
+              {editingVoucher ? "Update Transport Invoice" : "Generate & Post Transport Invoice"}
             </Button>
           </div>
         </form>

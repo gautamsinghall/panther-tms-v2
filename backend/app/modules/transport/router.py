@@ -771,6 +771,7 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         consignee_address=", ".join(consignee_addr_parts) if consignee_addr_parts else None,
         origin_location_id=l.origin_location_id,
         origin_city=l.origin_location.city_name if l.origin_location else None,
+        origin_state=l.origin_location.state if l.origin_location else None,
         origin_location_display=_location_display(l.origin_location),
         destination_location_id=l.destination_location_id,
         destination_city=l.destination_location.city_name if l.destination_location else None,

@@ -671,6 +671,7 @@ class LRResponse(LRBase):
     load_type_name: Optional[str] = None
     packing_method_name: Optional[str] = None
     origin_city: Optional[str] = None
+    origin_state: Optional[str] = None
     origin_location_display: Optional[str] = None
     destination_city: Optional[str] = None
     destination_location_display: Optional[str] = None
@@ -1100,6 +1101,7 @@ class LoadingSlipResponse(LoadingSlipBase):
     id: int
     slip_number: str
     origin_city: Optional[str] = None
+    origin_state: Optional[str] = None
     origin_location_display: Optional[str] = None
     destination_city: Optional[str] = None
     destination_location_display: Optional[str] = None
