@@ -2596,6 +2596,7 @@ async def track_fastag_vehicle_endpoint(
     manual_from: Optional[str] = Query(None, description="Manual origin location name"),
     manual_to: Optional[str] = Query(None, description="Manual destination location name"),
     current_user: User = Depends(require_permission("transport", "tracking", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2605,6 +2606,7 @@ async def track_fastag_vehicle_endpoint(
     and returns full route waypoints and timeline.
     Checks tenant API credit balance in panther_control and blocks live calls if 0.
     """
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.track_fastag_vehicle(
         db=db,
         vehicle_number=vehicle,
@@ -2613,6 +2615,7 @@ async def track_fastag_vehicle_endpoint(
         manual_to=manual_to,
         tenant_id=tenant.tenant_id,
         company_code=tenant.company_code,
+        office_id=office_id,
     )
 
 
@@ -2735,13 +2738,21 @@ async def delete_fastag_trip_endpoint(
 @router.post("/tracking/fastag/auto-sync")
 async def auto_sync_fastag_endpoint(
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """
     Auto-syncs all vehicles that currently have an active FASTag trip or an in-transit LR.
     Equivalent to legacy action=auto_sync.
     """
-    return await service.auto_sync_all_in_transit_fastag(db)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.auto_sync_all_in_transit_fastag(
+        db,
+        tenant_id=tenant.tenant_id,
+        company_code=tenant.company_code,
+        office_id=office_id,
+    )
 
 
 # ==============================================================================

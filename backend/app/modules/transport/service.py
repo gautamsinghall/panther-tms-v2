@@ -2979,6 +2979,7 @@ async def check_and_deduct_fastag_credit(
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
     vehicle_number: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> Tuple[bool, int, str]:
     """
     Checks if tenant has at least 1 credit remaining in panther_control database.
@@ -3021,6 +3022,7 @@ async def check_and_deduct_fastag_credit(
 
         # Record audit transaction strictly in tenant-specific database (NEVER in panther_control)
         tx_data = {
+            "issuing_office_id": office_id,
             "transaction_type": "DEBIT",
             "api_calls_count": 1,
             "rate_per_call": Decimal("1.50"),
@@ -3037,6 +3039,7 @@ async def check_and_deduct_fastag_credit(
                 tenant_db.add(tx)
                 await tenant_db.commit()
             except Exception as tx_err:
+                await tenant_db.rollback()
                 logger.warning(f"Could not record fastag transaction in tenant DB session: {tx_err}")
         elif target_company_code:
             try:
@@ -3062,6 +3065,7 @@ async def track_fastag_vehicle(
     manual_to: Optional[str] = None,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Tracks a vehicle using Logitrack/NETC FASTag telemetry.
@@ -3075,7 +3079,7 @@ async def track_fastag_vehicle(
         raise AppException("Invalid vehicle number provided.", status_code=status.HTTP_400_BAD_REQUEST)
 
     # 1. Cooldown Check (Default 10 minutes = 600s, configurable in API Center)
-    company_rec = await get_company_setting(db)
+    company_rec = await get_company_setting(db, office_id=office_id)
     cooldown_minutes = (
         company_rec.fastag_cooldown_minutes
         if company_rec and company_rec.fastag_cooldown_minutes is not None
@@ -3084,6 +3088,8 @@ async def track_fastag_vehicle(
     cooldown_seconds = max(60, cooldown_minutes * 60)
 
     cooldown_stmt = select(FastagCooldown).where(FastagCooldown.vehicle_number == clean_vehicle)
+    if office_id is not None:
+        cooldown_stmt = cooldown_stmt.where(FastagCooldown.issuing_office_id == office_id)
     cooldown_res = await db.execute(cooldown_stmt)
     cooldown_rec = cooldown_res.scalars().first()
 
@@ -3110,6 +3116,7 @@ async def track_fastag_vehicle(
             tenant_id=tenant_id,
             company_code=company_code,
             vehicle_number=clean_vehicle,
+            office_id=office_id,
         )
         if not has_credit:
             should_call_api = False
@@ -3169,6 +3176,7 @@ async def track_fastag_vehicle(
                 if sig not in existing_signatures:
                     existing_signatures.add(sig)
                     t_log = TollLog(
+                        issuing_office_id=office_id,
                         vehicle_number=clean_vehicle,
                         lr_id=latest_lr_id,
                         lr_no=latest_lr_no,
@@ -3205,6 +3213,7 @@ async def track_fastag_vehicle(
                         existing_ping.last_longitude = Decimal(str(latest_txn_coord[1]))
                 else:
                     new_ping = TrackingPing(
+                        issuing_office_id=office_id,
                         vehicle_number=clean_vehicle,
                         tracking_mode="FASTAG",
                         identifier=clean_vehicle,
@@ -3220,7 +3229,7 @@ async def track_fastag_vehicle(
         if cooldown_rec:
             cooldown_rec.last_sync = now_utc
         else:
-            cooldown_rec = FastagCooldown(vehicle_number=clean_vehicle, last_sync=now_utc)
+            cooldown_rec = FastagCooldown(issuing_office_id=office_id, vehicle_number=clean_vehicle, last_sync=now_utc)
             db.add(cooldown_rec)
 
         await db.commit()
@@ -3589,21 +3598,26 @@ async def auto_sync_all_in_transit_fastag(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Auto-syncs all vehicles that currently have an active FASTag trip or an in-transit LR.
     Direct equivalent of legacy action=auto_sync.
     """
     # 1. Distinct vehicles from active FASTag trips
-    active_trips_stmt = select(FastagTripRecord.vehicle_number).where(FastagTripRecord.status == "ACTIVE").distinct()
-    trip_res = await db.execute(active_trips_stmt)
+    active_trips_stmt = select(FastagTripRecord.vehicle_number).where(FastagTripRecord.status == "ACTIVE")
+    if office_id is not None:
+        active_trips_stmt = active_trips_stmt.where(FastagTripRecord.issuing_office_id == office_id)
+    trip_res = await db.execute(active_trips_stmt.distinct())
     trip_vehicles = set(trip_res.scalars().all())
 
     # 2. Distinct vehicles from in-transit LRs
     lr_stmt = select(LR.vehicle_number).where(
         LR.booking_status.in_(["Dispatched", "In Transit", "Booked"])
-    ).distinct()
-    lr_res = await db.execute(lr_stmt)
+    )
+    if office_id is not None:
+        lr_stmt = lr_stmt.where(LR.issuing_office_id == office_id)
+    lr_res = await db.execute(lr_stmt.distinct())
     for v in lr_res.scalars().all():
         if v:
             trip_vehicles.add(clean_vehicle_number(v))
@@ -3622,6 +3636,7 @@ async def auto_sync_all_in_transit_fastag(
                 force_sync=False,
                 tenant_id=tenant_id,
                 company_code=company_code,
+                office_id=office_id,
             )
             if res.get("api_called"):
                 synced_count += 1

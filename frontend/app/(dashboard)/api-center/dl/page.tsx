@@ -386,17 +386,17 @@ export default function DLApiPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
-                Logitrack DL Endpoint URL
+                DL Endpoint URL
               </label>
               <input
                 type="text"
                 value={dlApiUrlOverride}
                 onChange={(e) => setDlApiUrlOverride(e.target.value)}
-                placeholder="https://logitrack.webcorevision.com:5000/api/v1/driver"
+                placeholder="https://api.example.com/v1/driver"
                 className="w-full h-9 px-3 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono"
               />
               <p className="text-[11px] text-slate-400">
-                Leave empty to use the system default: <code className="text-slate-600">https://logitrack.webcorevision.com:5000/api/v1/driver</code>
+                Leave empty to use the system default DL gateway endpoint.
               </p>
             </div>
 
@@ -414,7 +414,7 @@ export default function DLApiPage() {
                   type={showKey ? "text" : "password"}
                   value={dlApiKeyOverride}
                   onChange={(e) => setDlApiKeyOverride(e.target.value)}
-                  placeholder="Paste your Logitrack / Sarathi API key here"
+                  placeholder="Paste your Sarathi DL API key here"
                   className="w-full h-9 pl-3 pr-10 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 font-mono"
                 />
                 <button
@@ -426,7 +426,7 @@ export default function DLApiPage() {
                 </button>
               </div>
               <p className="text-[11px] text-slate-400">
-                Shared or dedicated x-api-key for driver verification. Defaults to project FASTag/Logitrack key if unset.
+                Shared or dedicated x-api-key for driver verification. Defaults to the platform key if unset.
               </p>
             </div>
           </div>

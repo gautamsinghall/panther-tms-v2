@@ -1867,7 +1867,13 @@ async def get_fastag_wallet_info(
         if tenant_db:
             tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
             if office_id is not None:
-                tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
+                # Show active office deductions plus historical/company-level entries with NULL issuing_office_id.
+                tx_stmt = tx_stmt.where(
+                    or_(
+                        FastagWalletTransaction.issuing_office_id == office_id,
+                        FastagWalletTransaction.issuing_office_id.is_(None),
+                    )
+                )
             tx_res = await tenant_db.execute(tx_stmt)
             tx_objs = tx_res.scalars().all()
         elif resolved_company_code:
@@ -1876,7 +1882,12 @@ async def get_fastag_wallet_info(
             async with t_session_maker() as t_session:
                 tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
                 if office_id is not None:
-                    tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
+                    tx_stmt = tx_stmt.where(
+                        or_(
+                            FastagWalletTransaction.issuing_office_id == office_id,
+                            FastagWalletTransaction.issuing_office_id.is_(None),
+                        )
+                    )
                 tx_res = await t_session.execute(tx_stmt)
                 tx_objs = tx_res.scalars().all()
     except Exception as tx_err:

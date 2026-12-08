@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.tenant_db.base import TenantBase
 import app.tenant_db.models  # noqa: F401
-from app.tenant_db.models import Branch, LR
+from app.tenant_db.models import Branch, LR, FastagWalletTransaction
 from app.tenant_db.migrations.company_isolation_migration import (
     NEW_OFFICE_SCOPED_TABLES,
     ensure_company_isolation_schema,
@@ -133,5 +133,32 @@ async def test_company_isolation_schema_covers_all_office_tables():
             assert tbl in NEW_OFFICE_SCOPED_TABLES
             cols = {r[1] for r in (await conn.execute(text(f"PRAGMA table_info({tbl})"))).fetchall()}
             assert "issuing_office_id" in cols
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fastag_wallet_shows_office_and_legacy_unassigned_history():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    Session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    async with Session() as db:
+        hq = Branch(code="HQ", name="Head Office", is_head_office=True, is_active=True)
+        mum = Branch(code="MUM", name="Mumbai", is_head_office=False, is_active=True)
+        db.add_all([hq, mum])
+        await db.flush()
+
+        db.add_all([
+            FastagWalletTransaction(issuing_office_id=hq.id, transaction_type="DEBIT", vehicle_number="DL01AA1111", description="HQ fetch", balance_after=9),
+            FastagWalletTransaction(issuing_office_id=None, transaction_type="DEBIT", vehicle_number="MH01BB2222", description="Legacy fetch", balance_after=8),
+            FastagWalletTransaction(issuing_office_id=mum.id, transaction_type="DEBIT", vehicle_number="MH02CC3333", description="Mumbai fetch", balance_after=7),
+        ])
+        await db.commit()
+
+        hq_wallet = await profile_service.get_fastag_wallet_info(tenant_db=db, office_id=hq.id)
+        vehicles = {tx.vehicle_number for tx in hq_wallet.transactions}
+        assert vehicles == {"DL01AA1111", "MH01BB2222"}
 
     await engine.dispose()
