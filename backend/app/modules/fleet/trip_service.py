@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 
 from app.core.errors import AppException
 import app.tenant_db.models as models
@@ -550,41 +550,78 @@ def serialize_trip_advance(adv: models.TripAdvance) -> TripAdvanceResponse:
     )
 
 
-async def serialize_trip_expense(session: AsyncSession, exp: models.TripExpense) -> TripExpenseResponse:
+def _build_linked_advance_items(adv_rows: List[models.TripAdvance]) -> List[LinkedAdvanceSummaryItem]:
+    return [
+        LinkedAdvanceSummaryItem(
+            id=a.id,
+            advance_number=a.advance_number,
+            advance_date=a.advance_date,
+            payment_type=a.payment_type or "TRIP_ADVANCE",
+            payment_mode=a.payment_mode,
+            advance_amount=Decimal(str(a.advance_amount or "0.00")),
+            settled_amount=Decimal(str(a.settled_amount or "0.00")),
+            balance_due=Decimal(str(a.balance_due or "0.00")),
+            status=a.status,
+        )
+        for a in adv_rows
+    ]
+
+
+async def serialize_trip_expense(
+    session: AsyncSession,
+    exp: models.TripExpense,
+    preloaded_advances: Optional[List[models.TripAdvance]] = None,
+) -> TripExpenseResponse:
     linked_advances: List[LinkedAdvanceSummaryItem] = []
     alloc_ids = [
         a["advance_id"]
         for a in (getattr(exp, "settlement_allocations", None) or [])
         if isinstance(a, dict) and a.get("advance_id")
     ]
-    adv_conds = [models.TripAdvance.trip_expense_id == exp.id]
-    if exp.hire_challan_id:
-        adv_conds.append(models.TripAdvance.hire_challan_id == exp.hire_challan_id)
-    if alloc_ids:
-        adv_conds.append(models.TripAdvance.id.in_(alloc_ids))
+    if preloaded_advances is not None:
+        alloc_id_set = set(alloc_ids)
+        seen_ids: set[int] = set()
+        matched: List[models.TripAdvance] = []
+        for a in preloaded_advances:
+            if a.id in seen_ids:
+                continue
+            if (
+                a.trip_expense_id == exp.id
+                or (exp.hire_challan_id and a.hire_challan_id == exp.hire_challan_id)
+                or a.id in alloc_id_set
+            ):
+                seen_ids.add(a.id)
+                matched.append(a)
+        linked_advances = _build_linked_advance_items(matched)
+    elif exp.hire_challan_id or alloc_ids:
+        adv_conds = [models.TripAdvance.trip_expense_id == exp.id]
+        if exp.hire_challan_id:
+            adv_conds.append(models.TripAdvance.hire_challan_id == exp.hire_challan_id)
+        if alloc_ids:
+            adv_conds.append(models.TripAdvance.id.in_(alloc_ids))
 
-    if exp.hire_challan_id or alloc_ids:
         adv_rows = (
             await session.execute(
                 select(models.TripAdvance)
+                .options(
+                    raiseload("*"),
+                    load_only(
+                        models.TripAdvance.id,
+                        models.TripAdvance.advance_number,
+                        models.TripAdvance.advance_date,
+                        models.TripAdvance.payment_type,
+                        models.TripAdvance.payment_mode,
+                        models.TripAdvance.advance_amount,
+                        models.TripAdvance.settled_amount,
+                        models.TripAdvance.balance_due,
+                        models.TripAdvance.status,
+                    ),
+                )
                 .where(or_(*adv_conds), models.TripAdvance.is_void == False)
                 .order_by(models.TripAdvance.advance_date.asc(), models.TripAdvance.id.asc())
             )
         ).scalars().all()
-        for a in adv_rows:
-            linked_advances.append(
-                LinkedAdvanceSummaryItem(
-                    id=a.id,
-                    advance_number=a.advance_number,
-                    advance_date=a.advance_date,
-                    payment_type=a.payment_type or "TRIP_ADVANCE",
-                    payment_mode=a.payment_mode,
-                    advance_amount=Decimal(str(a.advance_amount or "0.00")),
-                    settled_amount=Decimal(str(a.settled_amount or "0.00")),
-                    balance_due=Decimal(str(a.balance_due or "0.00")),
-                    status=a.status,
-                )
-            )
+        linked_advances = _build_linked_advance_items(list(adv_rows))
 
     hc = getattr(exp, "hire_challan", None)
     return TripExpenseResponse(
@@ -968,8 +1005,8 @@ async def get_trip_context_by_hc(
         existing_settlement_expense_id=existing_set.id if existing_set else None,
         existing_settlement_expense_number=existing_set.expense_number if existing_set else None,
     )
-    # Persist any auto-created party ledger accounts (session.new/dirty are empty after flush()).
-    if session.in_transaction():
+    # Persist only when auto-created party ledger accounts dirtied the session.
+    if session.new or session.dirty or session.deleted:
         await session.commit()
     return resp
 
@@ -1213,22 +1250,50 @@ async def create_trip_advance(
     return await get_trip_advance(session, advance.id)
 
 
+def _trip_advance_load_options():
+    return (
+        raiseload("*"),
+        selectinload(models.TripAdvance.lines).options(
+            raiseload("*"),
+            selectinload(models.TripAdvanceLine.account).options(
+                raiseload("*"), load_only(models.Account.id, models.Account.name, models.Account.code)
+            ),
+        ),
+        selectinload(models.TripAdvance.lr).options(
+            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
+        ),
+        selectinload(models.TripAdvance.hire_challan).options(
+            raiseload("*"), load_only(models.HireChallan.id, models.HireChallan.challan_number)
+        ),
+        selectinload(models.TripAdvance.vendor).options(
+            raiseload("*"), load_only(models.Vendor.id, models.Vendor.name)
+        ),
+        selectinload(models.TripAdvance.driver).options(
+            raiseload("*"), load_only(models.Driver.id, models.Driver.name)
+        ),
+        selectinload(models.TripAdvance.issuing_office).options(
+            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
+        ),
+        selectinload(models.TripAdvance.debit_account).options(
+            raiseload("*"), load_only(models.Account.id, models.Account.name)
+        ),
+        selectinload(models.TripAdvance.driver_account).options(
+            raiseload("*"), load_only(models.Account.id, models.Account.name)
+        ),
+        selectinload(models.TripAdvance.employee).options(
+            raiseload("*"), load_only(models.EmployeeMaster.id, models.EmployeeMaster.name)
+        ),
+        selectinload(models.TripAdvance.voucher).options(
+            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
+        ),
+    )
+
+
 async def get_trip_advance(session: AsyncSession, advance_id: int) -> TripAdvanceResponse:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripAdvance)
-        .options(
-            selectinload(models.TripAdvance.lines).selectinload(models.TripAdvanceLine.account),
-            selectinload(models.TripAdvance.lr),
-            selectinload(models.TripAdvance.hire_challan),
-            selectinload(models.TripAdvance.vendor),
-            selectinload(models.TripAdvance.driver),
-            selectinload(models.TripAdvance.issuing_office),
-            selectinload(models.TripAdvance.debit_account),
-            selectinload(models.TripAdvance.driver_account),
-            selectinload(models.TripAdvance.employee),
-            selectinload(models.TripAdvance.voucher),
-        )
+        .options(*_trip_advance_load_options())
         .where(models.TripAdvance.id == advance_id)
     )
     adv = (await session.execute(stmt)).scalar_one_or_none()
@@ -1250,22 +1315,13 @@ async def list_trip_advances(
     voucher_number: Optional[str] = None,
     include_void: bool = False,
     office_id: Optional[int] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[TripAdvanceResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripAdvance)
-        .options(
-            selectinload(models.TripAdvance.lines).selectinload(models.TripAdvanceLine.account),
-            selectinload(models.TripAdvance.lr),
-            selectinload(models.TripAdvance.hire_challan),
-            selectinload(models.TripAdvance.vendor),
-            selectinload(models.TripAdvance.driver),
-            selectinload(models.TripAdvance.issuing_office),
-            selectinload(models.TripAdvance.debit_account),
-            selectinload(models.TripAdvance.driver_account),
-            selectinload(models.TripAdvance.employee),
-            selectinload(models.TripAdvance.voucher),
-        )
+        .options(*_trip_advance_load_options())
         .order_by(desc(models.TripAdvance.advance_date), desc(models.TripAdvance.id))
     )
     if office_id is not None:
@@ -1290,6 +1346,10 @@ async def list_trip_advances(
         stmt = stmt.where(models.TripAdvance.advance_date <= to_date)
     if voucher_number:
         stmt = stmt.where(models.TripAdvance.advance_number.ilike(f"%{voucher_number.strip()}%"))
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
 
     res = await session.execute(stmt)
     return [serialize_trip_advance(a) for a in res.scalars().all()]
@@ -1892,20 +1952,50 @@ async def create_trip_expense(
     return await get_trip_expense(session, expense.id)
 
 
+def _trip_expense_load_options():
+    return (
+        raiseload("*"),
+        selectinload(models.TripExpense.lines).options(
+            raiseload("*"),
+            selectinload(models.TripExpenseLine.lr).options(
+                raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
+            ),
+        ),
+        selectinload(models.TripExpense.lr).options(
+            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
+        ),
+        selectinload(models.TripExpense.hire_challan).options(
+            raiseload("*"),
+            load_only(
+                models.HireChallan.id,
+                models.HireChallan.challan_number,
+                models.HireChallan.from_location,
+                models.HireChallan.to_location,
+            ),
+        ),
+        selectinload(models.TripExpense.vendor).options(
+            raiseload("*"), load_only(models.Vendor.id, models.Vendor.name)
+        ),
+        selectinload(models.TripExpense.driver).options(
+            raiseload("*"), load_only(models.Driver.id, models.Driver.name)
+        ),
+        selectinload(models.TripExpense.issuing_office).options(
+            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
+        ),
+        selectinload(models.TripExpense.driver_account).options(
+            raiseload("*"), load_only(models.Account.id, models.Account.name)
+        ),
+        selectinload(models.TripExpense.voucher).options(
+            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
+        ),
+    )
+
+
 async def get_trip_expense(session: AsyncSession, expense_id: int) -> TripExpenseResponse:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripExpense)
-        .options(
-            selectinload(models.TripExpense.lines).selectinload(models.TripExpenseLine.lr),
-            selectinload(models.TripExpense.lr),
-            selectinload(models.TripExpense.hire_challan),
-            selectinload(models.TripExpense.vendor),
-            selectinload(models.TripExpense.driver),
-            selectinload(models.TripExpense.issuing_office),
-            selectinload(models.TripExpense.driver_account),
-            selectinload(models.TripExpense.voucher),
-        )
+        .options(*_trip_expense_load_options())
         .where(models.TripExpense.id == expense_id)
     )
     exp = (await session.execute(stmt)).scalar_one_or_none()
@@ -1930,20 +2020,13 @@ async def list_trip_expenses(
     voucher_number: Optional[str] = None,
     include_void: bool = False,
     office_id: Optional[int] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[TripExpenseResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripExpense)
-        .options(
-            selectinload(models.TripExpense.lines).selectinload(models.TripExpenseLine.lr),
-            selectinload(models.TripExpense.lr),
-            selectinload(models.TripExpense.hire_challan),
-            selectinload(models.TripExpense.vendor),
-            selectinload(models.TripExpense.driver),
-            selectinload(models.TripExpense.issuing_office),
-            selectinload(models.TripExpense.driver_account),
-            selectinload(models.TripExpense.voucher),
-        )
+        .options(*_trip_expense_load_options())
         .order_by(desc(models.TripExpense.expense_date), desc(models.TripExpense.id))
     )
     if office_id is not None:
@@ -1980,10 +2063,90 @@ async def list_trip_expenses(
         stmt = stmt.where(models.TripExpense.expense_date <= to_date)
     if voucher_number:
         stmt = stmt.where(models.TripExpense.expense_number.ilike(f"%{voucher_number.strip()}%"))
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
 
     res = await session.execute(stmt)
-    items = res.scalars().all()
-    return [await serialize_trip_expense(session, item) for item in items]
+    items = list(res.scalars().all())
+    if not items:
+        return []
+
+    # Batch-fetch all linked TripAdvances in a single query (eliminates N+1)
+    exp_ids = [item.id for item in items]
+    hc_ids = {item.hire_challan_id for item in items if item.hire_challan_id}
+    alloc_ids = {
+        a["advance_id"]
+        for item in items
+        for a in (getattr(item, "settlement_allocations", None) or [])
+        if isinstance(a, dict) and a.get("advance_id")
+    }
+    adv_conds = [models.TripAdvance.trip_expense_id.in_(exp_ids)]
+    if hc_ids:
+        adv_conds.append(models.TripAdvance.hire_challan_id.in_(list(hc_ids)))
+    if alloc_ids:
+        adv_conds.append(models.TripAdvance.id.in_(list(alloc_ids)))
+
+    adv_rows = list(
+        (
+            await session.execute(
+                select(models.TripAdvance)
+                .options(
+                    raiseload("*"),
+                    load_only(
+                        models.TripAdvance.id,
+                        models.TripAdvance.advance_number,
+                        models.TripAdvance.advance_date,
+                        models.TripAdvance.payment_type,
+                        models.TripAdvance.payment_mode,
+                        models.TripAdvance.advance_amount,
+                        models.TripAdvance.settled_amount,
+                        models.TripAdvance.balance_due,
+                        models.TripAdvance.status,
+                        models.TripAdvance.trip_expense_id,
+                        models.TripAdvance.hire_challan_id,
+                    ),
+                )
+                .where(or_(*adv_conds), models.TripAdvance.is_void == False)
+                .order_by(models.TripAdvance.advance_date.asc(), models.TripAdvance.id.asc())
+            )
+        ).scalars().all()
+    )
+
+    adv_by_exp: Dict[int, List[models.TripAdvance]] = {}
+    adv_by_hc: Dict[int, List[models.TripAdvance]] = {}
+    adv_by_id: Dict[int, models.TripAdvance] = {}
+    for a in adv_rows:
+        adv_by_id[a.id] = a
+        if a.trip_expense_id:
+            adv_by_exp.setdefault(a.trip_expense_id, []).append(a)
+        if a.hire_challan_id:
+            adv_by_hc.setdefault(a.hire_challan_id, []).append(a)
+
+    out: List[TripExpenseResponse] = []
+    for item in items:
+        item_advs: List[models.TripAdvance] = []
+        has_allocs = any(
+            isinstance(a, dict) and a.get("advance_id")
+            for a in (getattr(item, "settlement_allocations", None) or [])
+        )
+        if item.hire_challan_id or item.id in adv_by_exp or has_allocs:
+            seen: set[int] = set()
+            candidates: List[models.TripAdvance] = []
+            candidates.extend(adv_by_exp.get(item.id, []))
+            if item.hire_challan_id:
+                candidates.extend(adv_by_hc.get(item.hire_challan_id, []))
+            for a in getattr(item, "settlement_allocations", None) or []:
+                if isinstance(a, dict) and a.get("advance_id") and a["advance_id"] in adv_by_id:
+                    candidates.append(adv_by_id[a["advance_id"]])
+            for c in candidates:
+                if c.id not in seen:
+                    seen.add(c.id)
+                    item_advs.append(c)
+            item_advs.sort(key=lambda x: (x.advance_date or date.min, x.id))
+        out.append(await serialize_trip_expense(session, item, preloaded_advances=item_advs))
+    return out
 
 
 async def update_trip_expense(

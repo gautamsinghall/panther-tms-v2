@@ -1,0 +1,185 @@
+from datetime import date
+from decimal import Decimal
+import pytest
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.cache import bump_tenant_cache_version, cache_get, cache_set, get_tenant_cache_version
+from app.modules.accounts.service import get_vouchers
+from app.modules.fleet.trip_service import list_trip_expenses
+from app.modules.transport.service import get_all_hire_challans, get_all_lrs
+from app.tenant_db.base import TenantBase
+import app.tenant_db.models as models
+
+
+@pytest.mark.asyncio
+async def test_trip_expenses_no_n_plus_1_and_no_selectin_cascade():
+    """
+    Verify list_trip_expenses batches TripAdvance lookups (no N+1)
+    and blocks cascading selectin trees on LR / HireChallan / Voucher.
+    """
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    queries: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _track(conn, cursor, stmt, params, ctx, executemany):
+        if stmt.lstrip().upper().startswith("SELECT"):
+            queries.append(stmt.splitlines()[0][:100])
+
+    sm = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    async with sm() as session:
+        branch = models.Branch(id=1, code="HQ", name="Head Office", is_head_office=True, is_active=True)
+        vendor = models.Vendor(id=1, name="Vendor One", issuing_office_id=1, is_active=True)
+        driver = models.Driver(id=1, name="Driver One", phone="9999999999", issuing_office_id=1, is_active=True)
+        session.add_all([branch, vendor, driver])
+        await session.flush()
+
+        for i in range(1, 11):
+            lr = models.LR(
+                id=i,
+                lr_number=f"LR-2026-{i:04d}",
+                lr_date=date(2026, 4, i),
+                vehicle_source="COMPANY",
+                vehicle_number=f"MH01AB{1000 + i}",
+                issuing_office_id=1,
+            )
+            session.add(lr)
+            await session.flush()
+
+            hc = models.HireChallan(
+                id=i,
+                challan_number=f"HC-2026-{i:04d}",
+                challan_date=date(2026, 4, i),
+                lr_id=lr.id,
+                vendor_id=vendor.id,
+                driver_id=driver.id,
+                vehicle_number=lr.vehicle_number,
+                issuing_office_id=1,
+            )
+            session.add(hc)
+            await session.flush()
+
+            adv = models.TripAdvance(
+                advance_number=f"ADV-2026-{i:04d}",
+                issuing_office_id=1,
+                lr_id=lr.id,
+                hire_challan_id=hc.id,
+                vendor_id=vendor.id,
+                vehicle_number=lr.vehicle_number,
+                driver_id=driver.id,
+                advance_amount=Decimal("5000.00"),
+                settled_amount=Decimal("0.00"),
+                balance_due=Decimal("5000.00"),
+                advance_date=date(2026, 4, i),
+                status="OPEN",
+                is_void=False,
+            )
+            te = models.TripExpense(
+                expense_number=f"EXP-2026-{i:04d}",
+                issuing_office_id=1,
+                lr_id=lr.id,
+                hire_challan_id=hc.id,
+                vendor_id=vendor.id,
+                driver_id=driver.id,
+                vehicle_number=lr.vehicle_number,
+                expense_category="DIESEL",
+                amount=Decimal("3000.00"),
+                expense_date=date(2026, 4, i),
+                is_settlement=True,
+                is_void=False,
+            )
+            session.add_all([adv, te])
+            await session.flush()
+
+            session.add(
+                models.TripExpenseLine(
+                    trip_expense_id=te.id,
+                    lr_id=lr.id,
+                    lr_number=lr.lr_number,
+                    expense_category="DIESEL",
+                    expense_amount=Decimal("3000.00"),
+                )
+            )
+        await session.commit()
+
+    # Warm up ensure_fleet_trip_schema cache for :memory:
+    async with sm() as session:
+        await list_trip_expenses(session, office_id=1)
+
+    async with sm() as session:
+        queries.clear()
+        res_all = await list_trip_expenses(session, office_id=1)
+        count_10 = len(queries)
+        assert len(res_all) == 10
+        assert all(len(r.linked_advances) == 1 for r in res_all)
+
+        queries.clear()
+        res_2 = await list_trip_expenses(session, office_id=1, limit=2)
+        count_2 = len(queries)
+        assert len(res_2) == 2
+
+        # Constant query count regardless of row count (no N+1) and no cascading LR.sim_trips/fastag_trips
+        assert count_10 == count_2
+        assert count_10 <= 12
+        joined = "\n".join(queries)
+        assert "transport_sim_trips" not in joined
+        assert "transport_fastag_trips" not in joined
+        assert "transport_pod_records" not in joined
+
+    # Verify LR and HireChallan lists also avoid cascading sub-tables
+    async with sm() as session:
+        queries.clear()
+        lrs = await get_all_lrs(session, office_id=1, limit=5)
+        assert len(lrs) == 5
+        joined_lr = "\n".join(queries)
+        assert "transport_sim_trips" not in joined_lr
+        assert "transport_fastag_trips" not in joined_lr
+
+        queries.clear()
+        hcs = await get_all_hire_challans(session, office_id=1, limit=5)
+        assert len(hcs) == 5
+        assert len(queries) <= 5
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_comma_separated_voucher_types_and_cache_versioning():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    sm = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with sm() as session:
+        for idx, vt in enumerate(["PAYMENT_VOUCHER", "PAYMENT_ATH", "PAYMENT_BTH", "RECEIPT_VOUCHER"], start=1):
+            session.add(
+                models.Voucher(
+                    voucher_number=f"V-{idx:04d}",
+                    voucher_type=vt,
+                    voucher_date=date(2026, 4, 1),
+                    total_amount=Decimal("100.00"),
+                    net_amount=Decimal("100.00"),
+                    is_void=False,
+                )
+            )
+        await session.commit()
+
+    async with sm() as session:
+        vouchers = await get_vouchers(session, voucher_type="PAYMENT_VOUCHER,PAYMENT_ATH,PAYMENT_BTH")
+        assert {v.voucher_type for v in vouchers} == {"PAYMENT_VOUCHER", "PAYMENT_ATH", "PAYMENT_BTH"}
+        assert len(vouchers) == 3
+
+    # Verify cache fallback + version invalidation
+    scope = "test_perf_scope"
+    v1 = await get_tenant_cache_version(scope)
+    await cache_set(f"panther:{scope}:v{v1}:k", {"ok": True}, ttl_seconds=30)
+    assert await cache_get(f"panther:{scope}:v{v1}:k") == {"ok": True}
+    await bump_tenant_cache_version(scope)
+    v2 = await get_tenant_cache_version(scope)
+    assert v2 == v1 + 1
+
+    await engine.dispose()

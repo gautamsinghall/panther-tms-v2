@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
   CheckCircle,
@@ -155,13 +155,19 @@ export default function TripAdvancePage() {
     }
   }, [txFilter, statusFilter, fromDate, toDate]);
 
+  const lookupsLoadedRef = useRef(false);
+
   const fetchLookups = useCallback(async () => {
+    if (lookupsLoadedRef.current) return;
+    lookupsLoadedRef.current = true;
     const activeOff = getActiveOffice();
+    const hcQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
+    const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
     const [hcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, bankRes, empRes, serRes] =
       await Promise.all([
-        apiClient<any[]>(`/api/v1/transport/hire-challans${officeParam}`).catch(() => []),
-        apiClient<any[]>(`/api/v1/transport/lrs${officeParam}`).catch(() => []),
+        apiClient<any[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+        apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
         apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
         apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
         apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
@@ -186,10 +192,6 @@ export default function TripAdvancePage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
-  useEffect(() => {
-    fetchLookups();
-  }, [fetchLookups]);
 
   const cashAccountId = useMemo(() => {
     const c = accounts.find((a) => a.code === "ACC_CASH") || accounts.find((a) => a.code === "ACC_PETTY_CASH");
@@ -254,11 +256,13 @@ export default function TripAdvancePage() {
 
   const openCreateForm = () => {
     resetForm();
-    refreshNextSeries();
     setIsFormOpen(true);
+    fetchLookups();
+    refreshNextSeries();
   };
 
   const openEditForm = (adv: TripAdvanceRecord) => {
+    fetchLookups();
     setEditingItem(adv);
     setLinkedHcContext(null);
     if (adv.hire_challan_id) {

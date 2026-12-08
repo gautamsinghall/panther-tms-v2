@@ -402,23 +402,24 @@ export default function LRBookingPage() {
     );
   }, []);
 
-  const loadData = useCallback(async (targetOffice?: OfficeSummary | null) => {
+  const formMastersLoadedRef = useRef(false);
+  const isDrawerOpenRef = useRef(false);
+  isDrawerOpenRef.current = isDrawerOpen;
+
+  const loadFormMasters = useCallback(async (targetOffice?: OfficeSummary | null, force = false) => {
     if (!isPermitted) {
-      setIsLoading(false);
       setIsSeriesLoading(false);
       return;
     }
-    setIsLoading(true);
+    if (formMastersLoadedRef.current && !force) return;
+    formMastersLoadedRef.current = true;
     setIsSeriesLoading(true);
-    setIsError(false);
-    setErrorMessage(null);
     try {
       const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
-      setActiveOfficeState(office);
       const officeParam = office?.id ? `?office_id=${office.id}` : "";
+      const jobsQs = office?.id ? `?office_id=${office.id}&limit=200` : "?limit=200";
 
       const [
-        lrsRes,
         consignersRes,
         consigneesRes,
         locationsRes,
@@ -432,11 +433,10 @@ export default function LRBookingPage() {
         seriesRes,
         manualRangesRes,
       ] = await Promise.all([
-        apiClient<LRRecord[]>(`/api/v1/transport/lrs${officeParam}`).catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/consigners").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/consignees").catch(() => []),
         apiClient<{ items: SelectOption[] }>("/api/v1/general/locations?page_size=100").catch(() => ({ items: [] })),
-        apiClient<LinkedJobData[]>(`/api/v1/transport/jobs${officeParam}`).catch(() => []),
+        apiClient<LinkedJobData[]>(`/api/v1/transport/jobs${jobsQs}`).catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/billing-clients").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/packing-methods").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/load-types").catch(() => []),
@@ -447,7 +447,6 @@ export default function LRBookingPage() {
         apiClient<any>(`/api/v1/settings/series/manual-ranges/LR${officeParam}`).catch(() => null),
       ]);
 
-      setData(Array.isArray(lrsRes) ? lrsRes : []);
       setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
       setConsignees(Array.isArray(consigneesRes) ? consigneesRes : []);
       setLocations(locationsRes.items || []);
@@ -461,7 +460,6 @@ export default function LRBookingPage() {
       setSeriesInfo(seriesRes);
       setManualSeriesData(manualRangesRes);
 
-      // Auto-sync open create drawer with the new office's series, number and display name
       if (!editingLrIdRef.current) {
         const autoSeries = seriesRes?.series_options?.[0];
         const defaultSeries = manualRangesRes?.ranges?.find((r: any) => r.is_default) || manualRangesRes?.ranges?.[0];
@@ -485,14 +483,33 @@ export default function LRBookingPage() {
           formSetFieldValueRef.current("lr_number", newLrNo);
         }
       }
+    } finally {
+      setIsSeriesLoading(false);
+    }
+  }, [isPermitted]);
+
+  const loadData = useCallback(async (targetOffice?: OfficeSummary | null) => {
+    if (!isPermitted) {
+      setIsLoading(false);
+      setIsSeriesLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    setIsError(false);
+    setErrorMessage(null);
+    try {
+      const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
+      setActiveOfficeState(office);
+      const officeParam = office?.id ? `?office_id=${office.id}` : "";
+      const lrsRes = await apiClient<LRRecord[]>(`/api/v1/transport/lrs${officeParam}`);
+      setData(Array.isArray(lrsRes) ? lrsRes : []);
     } catch (err: any) {
       setIsError(true);
       setErrorMessage(err.message || "Failed to load LRs.");
     } finally {
       setIsLoading(false);
-      setIsSeriesLoading(false);
     }
-  }, []);
+  }, [isPermitted]);
 
   // Silent refresh when user returns from creating party in a new tab
   const refreshDropdownsSilently = useCallback(async () => {
@@ -535,15 +552,27 @@ export default function LRBookingPage() {
 
   useEffect(() => {
     loadData();
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("job_id") || sp.get("id") || sp.get("edit")) {
+        loadFormMasters();
+      }
+    }
 
     const handleOfficeChange = (e: Event) => {
       const customEvent = e as CustomEvent<OfficeSummary>;
       const newOffice = customEvent.detail || getActiveOffice();
+      formMastersLoadedRef.current = false;
       loadData(newOffice);
+      if (isDrawerOpenRef.current) {
+        loadFormMasters(newOffice, true);
+      }
     };
 
     const handleFocus = () => {
-      refreshDropdownsSilently();
+      if (isDrawerOpenRef.current) {
+        refreshDropdownsSilently();
+      }
     };
 
     const handleCloseDrawerEvent = () => {
@@ -567,7 +596,13 @@ export default function LRBookingPage() {
       window.removeEventListener("panther_load_types_changed", refreshDropdownsSilently);
       window.removeEventListener("panther_close_active_drawer", handleCloseDrawerEvent);
     };
-  }, [loadData, refreshDropdownsSilently]);
+  }, [loadData, loadFormMasters, refreshDropdownsSilently]);
+
+  useEffect(() => {
+    if (isDrawerOpen || isImportModalOpen) {
+      loadFormMasters();
+    }
+  }, [isDrawerOpen, isImportModalOpen, loadFormMasters]);
 
   const stats = useMemo(() => {
     const total = data.length;

@@ -190,6 +190,45 @@ export default function JobsPage() {
     }
   };
 
+  const mastersLoadedRef = useRef(false);
+
+  const loadMasters = useCallback(async (targetOffice?: any, force = false) => {
+    if (mastersLoadedRef.current && !force) return;
+    mastersLoadedRef.current = true;
+    const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
+    const officeParam = office?.id ? `?office_id=${office.id}` : "";
+    const [billingClientsRes, consignersRes, consigneesRes, locationsRes, seriesRes] = await Promise.all([
+      apiClient<SelectOption[]>("/api/v1/general/billing-clients").catch(() => []),
+      apiClient<SelectOption[]>("/api/v1/general/consigners").catch(() => []),
+      apiClient<SelectOption[]>("/api/v1/general/consignees").catch(() => []),
+      apiClient<{ items: SelectOption[] }>("/api/v1/general/locations?page_size=100").catch(() => ({ items: [] })),
+      apiClient<any>(`/api/v1/settings/series/check/JOB${officeParam}`).catch(() => null),
+    ]);
+    setBillingClients(Array.isArray(billingClientsRes) ? billingClientsRes : []);
+    setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
+    setConsignees(Array.isArray(consigneesRes) ? consigneesRes : []);
+    setLocations(locationsRes.items || []);
+    setSeriesInfo(seriesRes);
+
+    const initialSeries = seriesRes?.series_options?.[0];
+    const initialSeriesId = initialSeries ? String(initialSeries.id) : "default";
+    setSelectedSeriesId(initialSeriesId);
+    const initialJobNo = initialSeries?.next_number_formatted || seriesRes?.next_number_formatted || "";
+
+    if (!editingJobRef.current) {
+      setFormInitialValues((prev) => ({
+        ...prev,
+        job_series_id: initialSeriesId,
+        job_number: initialJobNo,
+        issuing_office_id: office?.id,
+      }));
+      if (formSetFieldValueRef.current) {
+        formSetFieldValueRef.current("job_series_id", initialSeriesId);
+        formSetFieldValueRef.current("job_number", initialJobNo);
+      }
+    }
+  }, []);
+
   const loadData = useCallback(async (targetOffice?: any) => {
     setIsLoading(true);
     setIsError(false);
@@ -198,39 +237,8 @@ export default function JobsPage() {
       const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
       setActiveOfficeState(office);
       const officeParam = office?.id ? `?office_id=${office.id}` : "";
-      const [jobsRes, billingClientsRes, consignersRes, consigneesRes, locationsRes, seriesRes] = await Promise.all([
-        apiClient<JobRecord[]>(`/api/v1/transport/jobs${officeParam}`),
-        apiClient<SelectOption[]>("/api/v1/general/billing-clients").catch(() => []),
-        apiClient<SelectOption[]>("/api/v1/general/consigners"),
-        apiClient<SelectOption[]>("/api/v1/general/consignees"),
-        apiClient<{ items: SelectOption[] }>("/api/v1/general/locations?page_size=100"),
-        apiClient<any>(`/api/v1/settings/series/check/JOB${officeParam}`).catch(() => null),
-      ]);
+      const jobsRes = await apiClient<JobRecord[]>(`/api/v1/transport/jobs${officeParam}`);
       setData(Array.isArray(jobsRes) ? jobsRes : []);
-      setBillingClients(Array.isArray(billingClientsRes) ? billingClientsRes : []);
-      setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
-      setConsignees(Array.isArray(consigneesRes) ? consigneesRes : []);
-      setLocations(locationsRes.items || []);
-      setSeriesInfo(seriesRes);
-
-      // If create drawer is open, auto-refresh form with new office's series and next number
-      const initialSeries = seriesRes?.series_options?.[0];
-      const initialSeriesId = initialSeries ? String(initialSeries.id) : "default";
-      setSelectedSeriesId(initialSeriesId);
-      const initialJobNo = initialSeries?.next_number_formatted || seriesRes?.next_number_formatted || "";
-
-      if (!editingJobRef.current) {
-        setFormInitialValues((prev) => ({
-          ...prev,
-          job_series_id: initialSeriesId,
-          job_number: initialJobNo,
-          issuing_office_id: office?.id,
-        }));
-        if (formSetFieldValueRef.current) {
-          formSetFieldValueRef.current("job_series_id", initialSeriesId);
-          formSetFieldValueRef.current("job_number", initialJobNo);
-        }
-      }
     } catch (err: any) {
       setIsError(true);
       setErrorMessage(err.message || "Failed to load jobs.");
@@ -245,6 +253,7 @@ export default function JobsPage() {
     const handleOfficeChange = (e: Event) => {
       const customEvent = e as CustomEvent<any>;
       const newOffice = customEvent.detail || getActiveOffice();
+      mastersLoadedRef.current = false;
       loadData(newOffice);
     };
     const handleJobsUpdated = () => {
@@ -252,13 +261,17 @@ export default function JobsPage() {
     };
     window.addEventListener("panther_office_changed", handleOfficeChange);
     window.addEventListener("panther_jobs_updated", handleJobsUpdated);
-    window.addEventListener("focus", handleJobsUpdated);
     return () => {
       window.removeEventListener("panther_office_changed", handleOfficeChange);
       window.removeEventListener("panther_jobs_updated", handleJobsUpdated);
-      window.removeEventListener("focus", handleJobsUpdated);
     };
   }, [loadData]);
+
+  useEffect(() => {
+    if (isDrawerOpen || isImportModalOpen) {
+      loadMasters();
+    }
+  }, [isDrawerOpen, isImportModalOpen, loadMasters]);
 
   const stats = useMemo(() => {
     const total = data.length;

@@ -174,8 +174,10 @@ def map_voucher_response(v) -> schemas.VoucherResponse:
 
 @router.get("/vouchers", response_model=List[schemas.VoucherResponse])
 async def list_vouchers(
-    voucher_type: Optional[str] = Query(None, description="Filter by VoucherType"),
+    voucher_type: Optional[str] = Query(None, description="Filter by VoucherType (supports comma-separated list)"),
     lr_id: Optional[int] = Query(None, description="Filter by LR ID"),
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(get_current_user),
@@ -184,15 +186,17 @@ async def list_vouchers(
         effective_role = get_effective_role(current_user, current_office.id if current_office else None)
         if not effective_role or not effective_role.permissions:
             raise ForbiddenException("Access denied to accounts.vouchers.view")
-        
-        target_feat = VOUCHER_TYPE_TO_FEATURE.get(voucher_type.upper()) if voucher_type else None
-        if target_feat:
-            has_perm = any(
-                _matches_permission("accounts", target_feat, "view", p.module, p.feature, p.permission, p.is_allowed)
-                for p in effective_role.permissions
-            )
-            if not has_perm:
-                raise ForbiddenException(f"Access denied. Missing permission: accounts.{target_feat}.view")
+
+        req_types = [t.strip().upper() for t in voucher_type.split(",") if t.strip()] if voucher_type else []
+        target_feats = [VOUCHER_TYPE_TO_FEATURE.get(vt) for vt in req_types if VOUCHER_TYPE_TO_FEATURE.get(vt)]
+        if target_feats:
+            for tf in set(target_feats):
+                has_perm = any(
+                    _matches_permission("accounts", tf, "view", p.module, p.feature, p.permission, p.is_allowed)
+                    for p in effective_role.permissions
+                )
+                if not has_perm:
+                    raise ForbiddenException(f"Access denied. Missing permission: accounts.{tf}.view")
         else:
             has_any = any(
                 _matches_permission("accounts", "*", "view", p.module, p.feature, p.permission, p.is_allowed)
@@ -209,6 +213,8 @@ async def list_vouchers(
         lr_id=lr_id,
         office_id=office_id,
         include_unassigned=include_unassigned,
+        limit=limit,
+        offset=offset,
     )
     return [map_voucher_response(v) for v in vouchers]
 

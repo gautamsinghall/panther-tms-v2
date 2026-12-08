@@ -820,10 +820,10 @@ class LR(TenantBase):
 
     id = Column(Integer, primary_key=True, index=True)
     lr_number = Column(String(50), unique=False, nullable=False, index=True)
-    lr_date = Column(Date, default=date.today, nullable=False)
-    job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True)
-    consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=True)
-    consignee_id = Column(Integer, ForeignKey("general_consignees.id"), nullable=True)
+    lr_date = Column(Date, default=date.today, nullable=False, index=True)
+    job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True, index=True)
+    consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=True, index=True)
+    consignee_id = Column(Integer, ForeignKey("general_consignees.id"), nullable=True, index=True)
     origin_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
     destination_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
     vehicle_source = Column(String(20), default="MARKET", nullable=False)  # COMPANY or MARKET
@@ -867,7 +867,7 @@ class LR(TenantBase):
     booking_status = Column(String(50), default="Booked", nullable=True)
     dispatch_date = Column(Date, default=date.today, nullable=True)
     appointment_date = Column(Date, nullable=True)
-    billing_customer_id = Column(Integer, ForeignKey("general_billing_clients.id"), nullable=True)
+    billing_customer_id = Column(Integer, ForeignKey("general_billing_clients.id"), nullable=True, index=True)
     via = Column(String(255), nullable=True)
     vehicle_type = Column(String(100), nullable=True)
     eway_bill_date = Column(Date, nullable=True)
@@ -913,13 +913,13 @@ class HireChallan(TenantBase):
 
     id = Column(Integer, primary_key=True, index=True)
     challan_number = Column(String(50), unique=False, nullable=False, index=True)
-    challan_date = Column(Date, default=date.today, nullable=False)
-    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True)
+    challan_date = Column(Date, default=date.today, nullable=False, index=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     market_vehicle_id = Column(Integer, ForeignKey("transport_market_vehicles.id"), nullable=True)
     owner_id = Column(Integer, ForeignKey("transport_vehicle_owners.id"), nullable=True)
-    vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True)
-    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True)
+    vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
     driver_name = Column(String(150), nullable=True)
     driver_phone = Column(String(20), nullable=True)
     from_location = Column(String(150), nullable=True)
@@ -971,8 +971,8 @@ class ArrivalReport(TenantBase):
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     arrival_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     delivered_date = Column(Date, default=date.today, nullable=False)
-    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=False)
-    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=False, index=True)
+    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
     job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     created_by_user_id = Column(Integer, nullable=True)
@@ -1688,8 +1688,8 @@ class Voucher(TenantBase):
     voided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     # Cross-module links
-    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True)
-    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
     account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)  # Primary party ledger account
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     billing_client_id = Column(Integer, ForeignKey("general_billing_clients.id"), nullable=True, index=True)
@@ -1879,7 +1879,7 @@ class TripExpense(TenantBase):
     expense_category = Column(String(50), nullable=False, index=True)  # DIESEL, TOLL, MAINTENANCE, DRIVER_ALLOWANCE, POLICE_RTO, LOADING_UNLOADING, MISC, SETTLEMENT
     amount = Column(Numeric(12, 2), default=0, nullable=False)
     payment_mode = Column(String(50), default="PETROCARD", nullable=False)  # PETROCARD, FASTAG, CASH, BANK, UPI
-    expense_date = Column(Date, default=date.today, nullable=False)
+    expense_date = Column(Date, default=date.today, nullable=False, index=True)
     from_date = Column(Date, nullable=True)
     to_date = Column(Date, nullable=True)
     receipt_number = Column(String(100), nullable=True)
@@ -1975,7 +1975,7 @@ class TripAdvance(TenantBase):
     settled_amount = Column(Numeric(12, 2), default=0, nullable=False)
     balance_due = Column(Numeric(12, 2), default=0, nullable=False)
     payment_mode = Column(String(50), default="BANK_TRANSFER", nullable=False)  # BANK_TRANSFER, CASH, UPI, PETROCARD, STAFF_IMPREST
-    advance_date = Column(Date, default=date.today, nullable=False)
+    advance_date = Column(Date, default=date.today, nullable=False, index=True)
     settlement_date = Column(Date, nullable=True)
     trip_expense_id = Column(Integer, ForeignKey("fleet_trip_expenses.id"), nullable=True, index=True)
     voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)

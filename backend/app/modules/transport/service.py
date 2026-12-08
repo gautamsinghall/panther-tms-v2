@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple, Union
 from sqlalchemy import select, func, desc, or_, case, and_, delete
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import status
 from app.core.config import settings
@@ -470,13 +470,24 @@ async def get_all_jobs(
     stmt = (
         select(Job)
         .options(
-            selectinload(Job.consigner),
-            selectinload(Job.consignee),
-            selectinload(Job.origin_location),
-            selectinload(Job.destination_location),
-            selectinload(Job.billing_client),
-            selectinload(Job.issuing_office),
-            selectinload(Job.lrs).selectinload(LR.hire_challan),
+            raiseload("*"),
+            selectinload(Job.consigner).options(raiseload("*"), load_only(Consigner.id, Consigner.name)),
+            selectinload(Job.consignee).options(raiseload("*"), load_only(Consignee.id, Consignee.name)),
+            selectinload(Job.origin_location).options(
+                raiseload("*"), load_only(Location.id, Location.city_name, Location.state, Location.pincode, Location.address)
+            ),
+            selectinload(Job.destination_location).options(
+                raiseload("*"), load_only(Location.id, Location.city_name, Location.state, Location.pincode, Location.address)
+            ),
+            selectinload(Job.billing_client).options(raiseload("*"), load_only(BillingClient.id, BillingClient.name)),
+            selectinload(Job.issuing_office).options(raiseload("*"), load_only(BranchModel.id, BranchModel.name)),
+            selectinload(Job.lrs).options(
+                raiseload("*"),
+                load_only(LR.id, LR.job_id, LR.lr_number, LR.is_billed),
+                selectinload(LR.hire_challan).options(
+                    raiseload("*"), load_only(HireChallan.id, HireChallan.lr_id, HireChallan.challan_number)
+                ),
+            ),
         )
         .order_by(desc(Job.created_at))
     )
@@ -600,16 +611,46 @@ async def get_all_lrs(
     offset: int = 0,
     search: Optional[str] = None,
 ) -> List[LR]:
+    from app.tenant_db.models import (
+        Consigner, Consignee, Location, BillingClient, Branch as BranchModel,
+        MethodOfPacking, LoadType,
+    )
     stmt = (
         select(LR)
         .options(
-            selectinload(LR.job),
-            selectinload(LR.consigner),
-            selectinload(LR.consignee),
-            selectinload(LR.origin_location),
-            selectinload(LR.destination_location),
-            selectinload(LR.issuing_office),
-            selectinload(LR.billing_customer),
+            raiseload("*"),
+            selectinload(LR.job).options(raiseload("*"), load_only(Job.id, Job.job_number)),
+            selectinload(LR.consigner).options(
+                raiseload("*"),
+                load_only(Consigner.id, Consigner.name, Consigner.address, Consigner.city, Consigner.state, Consigner.pincode),
+            ),
+            selectinload(LR.consignee).options(
+                raiseload("*"),
+                load_only(Consignee.id, Consignee.name, Consignee.address, Consignee.city, Consignee.state, Consignee.pincode),
+            ),
+            selectinload(LR.origin_location).options(
+                raiseload("*"),
+                load_only(Location.id, Location.address, Location.city_name, Location.state, Location.pincode),
+            ),
+            selectinload(LR.destination_location).options(
+                raiseload("*"),
+                load_only(Location.id, Location.address, Location.city_name, Location.state, Location.pincode),
+            ),
+            selectinload(LR.issuing_office).options(
+                raiseload("*"), load_only(BranchModel.id, BranchModel.name, BranchModel.code)
+            ),
+            selectinload(LR.billing_customer).options(
+                raiseload("*"), load_only(BillingClient.id, BillingClient.name, BillingClient.email)
+            ),
+            selectinload(LR.packing_method).options(
+                raiseload("*"), load_only(MethodOfPacking.id, MethodOfPacking.name)
+            ),
+            selectinload(LR.load_type_rel).options(
+                raiseload("*"), load_only(LoadType.id, LoadType.name)
+            ),
+            selectinload(LR.hire_challan).options(
+                raiseload("*"), load_only(HireChallan.id, HireChallan.lr_id, HireChallan.challan_number)
+            ),
         )
         .order_by(desc(LR.created_at))
     )
@@ -1043,14 +1084,25 @@ async def transition_lr_status(db: AsyncSession, lr_id: int, target_status: LRSt
 # Hire Challan Services
 # ===========================================================================
 
-async def get_all_hire_challans(db: AsyncSession, office_id: Optional[int] = None, include_unassigned: bool = False, vendor_id: Optional[int] = None) -> List[HireChallan]:
+async def get_all_hire_challans(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+    include_unassigned: bool = False,
+    vendor_id: Optional[int] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> List[HireChallan]:
+    from app.tenant_db.models import Branch as BranchModel
     stmt = (
         select(HireChallan)
         .options(
-            selectinload(HireChallan.vendor),
-            selectinload(HireChallan.owner),
-            selectinload(HireChallan.lr),
-            selectinload(HireChallan.issuing_office),
+            raiseload("*"),
+            selectinload(HireChallan.vendor).options(raiseload("*"), load_only(Vendor.id, Vendor.name)),
+            selectinload(HireChallan.owner).options(raiseload("*"), load_only(VehicleOwner.id, VehicleOwner.name)),
+            selectinload(HireChallan.lr).options(raiseload("*"), load_only(LR.id, LR.lr_number)),
+            selectinload(HireChallan.issuing_office).options(
+                raiseload("*"), load_only(BranchModel.id, BranchModel.name, BranchModel.code)
+            ),
         )
         .order_by(desc(HireChallan.created_at))
     )
@@ -1061,6 +1113,10 @@ async def get_all_hire_challans(db: AsyncSession, office_id: Optional[int] = Non
             stmt = stmt.where(HireChallan.issuing_office_id == office_id)
     if vendor_id:
         stmt = stmt.where(HireChallan.vendor_id == vendor_id)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

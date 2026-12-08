@@ -107,11 +107,24 @@ async def get_user_navigation(
     Includes plan tier hierarchy so higher-tier plans (Enterprise / Business) inherit
     lower-tier (Pro) features.
     """
-    return build_user_navigation(
+    from app.core.cache import cache_get, cache_set, get_tenant_cache_version
+
+    scope = tenant.db_name or tenant.tenant_id
+    ver = await get_tenant_cache_version(scope)
+    office_key = current_office.id if current_office else "all"
+    plan_key = tenant.plan.code if getattr(tenant, "plan", None) else "none"
+    cache_key = f"panther:{scope}:v{ver}:nav:{current_user.id}:{office_key}:{plan_key}"
+    cached = await cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    nav = build_user_navigation(
         current_user=current_user,
         tenant=tenant,
         active_office_id=current_office.id if current_office else None,
     )
+    await cache_set(cache_key, nav, ttl_seconds=60)
+    return nav
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK, summary="Logout user")

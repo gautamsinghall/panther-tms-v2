@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user, get_current_office, resolve_office_scope
+from app.core.cache import cache_get, cache_set, get_tenant_cache_version
 from app.tenant_db.session import get_tenant_db
 from app.tenant_db.models import User, Branch
 import app.modules.home.service as home_service
@@ -16,6 +17,26 @@ from app.modules.home.schemas import (
 
 router = APIRouter(prefix="/home", tags=["Home Module Dashboards"])
 
+
+def _home_scope(db: AsyncSession) -> str:
+    return getattr(getattr(db.get_bind(), "url", None), "database", None) or "default"
+
+
+async def _cached_home_call(db: AsyncSession, name: str, office_id: Optional[int], ttl: int, fn):
+    scope = _home_scope(db)
+    if scope == ":memory:":
+        return await fn()
+    ver = await get_tenant_cache_version(scope)
+    key = f"panther:{scope}:v{ver}:home:{name}:{office_id if office_id is not None else 'all'}"
+    cached = await cache_get(key)
+    if cached is not None:
+        return cached
+    res = await fn()
+    payload = [item.model_dump() for item in res] if isinstance(res, list) else res.model_dump()
+    await cache_set(key, payload, ttl_seconds=ttl)
+    return res
+
+
 @router.get(
     "/business-overview",
     response_model=BusinessOverviewData,
@@ -27,10 +48,16 @@ async def get_business_overview(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await home_service.get_business_overview(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
+    return await _cached_home_call(
+        db,
+        "business_overview",
+        target_office_id,
+        30,
+        lambda: home_service.get_business_overview(
+            session=db,
+            office_id=target_office_id,
+            include_unassigned=False,
+        ),
     )
 
 
@@ -45,10 +72,16 @@ async def get_financial_analysis(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await home_service.get_financial_analysis(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
+    return await _cached_home_call(
+        db,
+        "financial_analysis",
+        target_office_id,
+        30,
+        lambda: home_service.get_financial_analysis(
+            session=db,
+            office_id=target_office_id,
+            include_unassigned=False,
+        ),
     )
 
 
@@ -63,10 +96,16 @@ async def get_fleet_operations(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await home_service.get_fleet_operations(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
+    return await _cached_home_call(
+        db,
+        "fleet_operations",
+        target_office_id,
+        30,
+        lambda: home_service.get_fleet_operations(
+            session=db,
+            office_id=target_office_id,
+            include_unassigned=False,
+        ),
     )
 
 
@@ -81,10 +120,16 @@ async def get_own_fleet(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await home_service.get_own_fleet(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
+    return await _cached_home_call(
+        db,
+        "own_fleet",
+        target_office_id,
+        30,
+        lambda: home_service.get_own_fleet(
+            session=db,
+            office_id=target_office_id,
+            include_unassigned=False,
+        ),
     )
 
 
@@ -99,10 +144,16 @@ async def get_real_notifications(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await home_service.get_real_notifications(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
+    return await _cached_home_call(
+        db,
+        "notifications",
+        target_office_id,
+        30,
+        lambda: home_service.get_real_notifications(
+            session=db,
+            office_id=target_office_id,
+            include_unassigned=False,
+        ),
     )
 
 

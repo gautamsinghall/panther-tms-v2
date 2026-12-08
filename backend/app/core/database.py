@@ -42,13 +42,13 @@ _tenant_session_makers: Dict[str, async_sessionmaker] = {}
 def get_tenant_engine(db_name: str) -> AsyncEngine:
     if db_name not in _tenant_engines:
         url = settings.get_tenant_db_async_url(db_name)
-        # Pool sizing: 2 workers × pool_size=5 = 10 connections per tenant engine
+        # Pool sizing: 2 workers × (10 + 10) = 40 max connections per tenant DB
         _tenant_engines[db_name] = create_async_engine(
             url,
             echo=False,
-            pool_size=5,
-            max_overflow=5,
-            pool_timeout=10,
+            pool_size=10,
+            max_overflow=10,
+            pool_timeout=15,
             pool_recycle=1800,
             pool_pre_ping=True,
         )

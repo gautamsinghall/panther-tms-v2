@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, update, delete
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 from fastapi import HTTPException, status
 
 from app.tenant_db.models import (
@@ -421,43 +421,76 @@ async def ensure_tally_schema(session: AsyncSession) -> None:
                 pass
 
 
+def _expand_voucher_type_filter(voucher_type: str) -> List[str]:
+    types: List[str] = []
+    for raw in voucher_type.split(","):
+        v = raw.strip()
+        if not v:
+            continue
+        v_upper = v.upper()
+        if v_upper in ("ATH_PAYMENT", "PAYMENT_ATH", "ATH"):
+            types.extend(["ATH_PAYMENT", "PAYMENT_ATH"])
+        elif v_upper in ("BTH_PAYMENT", "PAYMENT_BTH", "BTH"):
+            types.extend(["BTH_PAYMENT", "PAYMENT_BTH"])
+        elif v_upper in ("PAYMENT_VOUCHER", "PAYMENT"):
+            types.extend(["PAYMENT_VOUCHER", "PAYMENT"])
+        elif v_upper in ("CREDIT_DEBIT_NOTE", "CREDIT_DEBIT_NOTES", "CD_NOTE"):
+            types.extend(["CREDIT_NOTE", "DEBIT_NOTE"])
+        else:
+            types.append(v)
+    return list(dict.fromkeys(types))
+
+
 async def get_vouchers(
     session: AsyncSession,
     voucher_type: Optional[str] = None,
     lr_id: Optional[int] = None,
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[Voucher]:
     stmt = select(Voucher).options(
-        selectinload(Voucher.items).selectinload(VoucherItem.charge_head),
-        selectinload(Voucher.items).selectinload(VoucherItem.tax_category),
-        selectinload(Voucher.ledger_entries).selectinload(LedgerEntry.account),
-        selectinload(Voucher.bill_allocations).selectinload(BillAllocation.voucher),
-        selectinload(Voucher.bill_allocations).selectinload(BillAllocation.invoice),
-        selectinload(Voucher.allocations_made).selectinload(BillAllocation.voucher),
-        selectinload(Voucher.allocations_made).selectinload(BillAllocation.invoice),
-        selectinload(Voucher.against_voucher),
-        selectinload(Voucher.lr),
-        selectinload(Voucher.hire_challan),
-        selectinload(Voucher.einvoice),
-        selectinload(Voucher.issuing_office),
-        selectinload(Voucher.billing_client),
-        selectinload(Voucher.vendor),
-        selectinload(Voucher.driver),
+        raiseload("*"),
+        selectinload(Voucher.items).options(
+            raiseload("*"),
+            selectinload(VoucherItem.charge_head).options(raiseload("*"), load_only(ChargeHead.id, ChargeHead.name)),
+            selectinload(VoucherItem.tax_category).options(raiseload("*"), load_only(TaxCategory.id, TaxCategory.name)),
+        ),
+        selectinload(Voucher.ledger_entries).options(
+            raiseload("*"),
+            selectinload(LedgerEntry.account).options(raiseload("*"), load_only(Account.id, Account.name)),
+        ),
+        selectinload(Voucher.bill_allocations).options(
+            raiseload("*"),
+            selectinload(BillAllocation.voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+            selectinload(BillAllocation.invoice).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+        ),
+        selectinload(Voucher.allocations_made).options(
+            raiseload("*"),
+            selectinload(BillAllocation.voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+            selectinload(BillAllocation.invoice).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+        ),
+        selectinload(Voucher.against_voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+        selectinload(Voucher.lr).options(raiseload("*"), load_only(LR.id, LR.lr_number)),
+        selectinload(Voucher.hire_challan).options(raiseload("*"), load_only(HireChallan.id, HireChallan.challan_number)),
+        selectinload(Voucher.einvoice).options(
+            raiseload("*"), load_only(EInvoiceRecord.id, EInvoiceRecord.voucher_id, EInvoiceRecord.irn, EInvoiceRecord.status)
+        ),
+        selectinload(Voucher.issuing_office).options(raiseload("*"), load_only(Branch.id, Branch.name)),
+        selectinload(Voucher.billing_client).options(
+            raiseload("*"), load_only(BillingClient.id, BillingClient.name, BillingClient.gstin)
+        ),
+        selectinload(Voucher.vendor).options(raiseload("*"), load_only(Vendor.id, Vendor.name, Vendor.gstin)),
+        selectinload(Voucher.driver).options(raiseload("*"), load_only(Driver.id, Driver.name)),
     ).order_by(Voucher.id.desc())
 
     if voucher_type:
-        v_upper = voucher_type.upper()
-        if v_upper in ("ATH_PAYMENT", "PAYMENT_ATH", "ATH"):
-            stmt = stmt.where(Voucher.voucher_type.in_(["ATH_PAYMENT", "PAYMENT_ATH"]))
-        elif v_upper in ("BTH_PAYMENT", "PAYMENT_BTH", "BTH"):
-            stmt = stmt.where(Voucher.voucher_type.in_(["BTH_PAYMENT", "PAYMENT_BTH"]))
-        elif v_upper in ("PAYMENT_VOUCHER", "PAYMENT"):
-            stmt = stmt.where(Voucher.voucher_type.in_(["PAYMENT_VOUCHER", "PAYMENT"]))
-        elif v_upper in ("CREDIT_DEBIT_NOTE", "CREDIT_DEBIT_NOTES", "CD_NOTE"):
-            stmt = stmt.where(Voucher.voucher_type.in_(["CREDIT_NOTE", "DEBIT_NOTE"]))
-        else:
-            stmt = stmt.where(Voucher.voucher_type == voucher_type)
+        expanded = _expand_voucher_type_filter(voucher_type)
+        if len(expanded) == 1:
+            stmt = stmt.where(Voucher.voucher_type == expanded[0])
+        elif expanded:
+            stmt = stmt.where(Voucher.voucher_type.in_(expanded))
     if lr_id:
         stmt = stmt.where(Voucher.lr_id == lr_id)
     if office_id:
@@ -465,6 +498,10 @@ async def get_vouchers(
             stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
         else:
             stmt = stmt.where(Voucher.issuing_office_id == office_id)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
 
     try:
         res = await session.execute(stmt)

@@ -3,8 +3,9 @@ from typing import Callable, Optional, List
 from fastapi import Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select, func
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.cache import cache_get, cache_set, get_tenant_cache_version
 from app.core.config import settings
 from app.core.errors import (
     AppException, UnauthorizedException, ForbiddenException,
@@ -66,13 +67,35 @@ async def get_current_user(
     except ValueError:
         raise UnauthorizedException("Invalid subject format.")
 
-    # Eager load role, permissions, and office assignments
+    # Eager load ONLY role, permissions, and office assignments (block Branch->company_bank_accounts cascade)
     stmt = (
         select(User)
         .options(
-            selectinload(User.custom_role).selectinload(Role.permissions),
-            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.office),
-            selectinload(User.office_assignments).selectinload(UserOfficeAssignment.role).selectinload(Role.permissions),
+            raiseload("*"),
+            selectinload(User.custom_role).options(
+                raiseload("*"),
+                selectinload(Role.permissions).options(raiseload("*")),
+            ),
+            selectinload(User.office_assignments).options(
+                raiseload("*"),
+                selectinload(UserOfficeAssignment.office).options(
+                    raiseload("*"),
+                    load_only(
+                        Branch.id,
+                        Branch.code,
+                        Branch.name,
+                        Branch.city,
+                        Branch.state,
+                        Branch.gstin,
+                        Branch.is_head_office,
+                        Branch.is_active,
+                    ),
+                ),
+                selectinload(UserOfficeAssignment.role).options(
+                    raiseload("*"),
+                    selectinload(Role.permissions).options(raiseload("*")),
+                ),
+            ),
         )
         .where(User.id == user_id)
     )
@@ -136,11 +159,56 @@ async def get_current_office(
             except ValueError:
                 target_office_id = None
 
-    # Load all active branches for validation/fallback
-    branches_res = await db.execute(
-        select(Branch).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc())
-    )
-    all_branches = list(branches_res.scalars().all())
+    # Load all active branches (cached per tenant cache version, blocking Branch.company_bank_accounts cascade)
+    db_name = getattr(getattr(db.get_bind(), "url", None), "database", None) or "default"
+    all_branches: Optional[List[Branch]] = None
+    if db_name != ":memory:":
+        ver = await get_tenant_cache_version(db_name)
+        b_cache_key = f"panther:{db_name}:v{ver}:active_branches"
+        cached_rows = await cache_get(b_cache_key)
+        if isinstance(cached_rows, list):
+            all_branches = [Branch(**row) for row in cached_rows]
+
+    if all_branches is None:
+        branches_res = await db.execute(
+            select(Branch)
+            .options(
+                raiseload("*"),
+                load_only(
+                    Branch.id,
+                    Branch.code,
+                    Branch.name,
+                    Branch.city,
+                    Branch.state,
+                    Branch.gstin,
+                    Branch.is_head_office,
+                    Branch.is_active,
+                ),
+            )
+            .where(Branch.is_active == True)
+            .order_by(Branch.is_head_office.desc(), Branch.id.asc())
+        )
+        all_branches = list(branches_res.scalars().all())
+        if db_name != ":memory:":
+            ver = await get_tenant_cache_version(db_name)
+            b_cache_key = f"panther:{db_name}:v{ver}:active_branches"
+            await cache_set(
+                b_cache_key,
+                [
+                    {
+                        "id": b.id,
+                        "code": b.code,
+                        "name": b.name,
+                        "city": b.city,
+                        "state": b.state,
+                        "gstin": b.gstin,
+                        "is_head_office": bool(b.is_head_office),
+                        "is_active": bool(b.is_active),
+                    }
+                    for b in all_branches
+                ],
+                ttl_seconds=60,
+            )
 
     if not all_branches:
         request.state.office = None

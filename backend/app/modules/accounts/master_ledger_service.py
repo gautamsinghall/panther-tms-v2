@@ -1716,7 +1716,16 @@ async def list_vendor_ledgers(
     total payables/credits (Purchases & confirmed Hire Challans), total debits (Payments),
     and outstanding payable balance.
     """
-    await ensure_unified_creditor_vendors(session)
+    db_name = getattr(getattr(session.get_bind(), "url", None), "database", None) or "default"
+    if db_name == ":memory:":
+        await ensure_unified_creditor_vendors(session)
+    else:
+        from app.core.cache import cache_get, cache_set, get_tenant_cache_version
+        ver = await get_tenant_cache_version(db_name)
+        sync_key = f"panther:{db_name}:v{ver}:vendor_sync"
+        if not await cache_get(sync_key):
+            await ensure_unified_creditor_vendors(session)
+            await cache_set(sync_key, True, ttl_seconds=300)
 
     stmt = (
         select(Vendor)

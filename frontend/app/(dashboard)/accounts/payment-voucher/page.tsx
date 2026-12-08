@@ -1,7 +1,7 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Plus,
@@ -356,74 +356,77 @@ export default function PaymentVoucherPage() {
   const [voidReason, setVoidReason] = useState("");
   const [isVoiding, setIsVoiding] = useState(false);
 
+  const lookupsLoadedRef = useRef(false);
+
+  const loadLookups = async () => {
+    if (lookupsLoadedRef.current) return;
+    lookupsLoadedRef.current = true;
+    const activeOffice = getActiveOffice();
+    const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
+    const hcQs = activeOffice?.id ? `?office_id=${activeOffice.id}&limit=200` : "?limit=200";
+
+    const [sInfo, vendorsRes, dueVendorsRes, driversRes, challansRes, accountsRes, realBanksRes, compRes, branchesRes] = await Promise.all([
+      apiClient<any>(`/api/v1/settings/series/check/PAYMENT_VOUCHER${officeParam}`).catch(() => null),
+      apiClient<VendorOption[]>("/api/v1/general/vendors").catch(() => []),
+      apiClient<VendorOption[]>("/api/v1/accounts/vendors/with-due-bills").catch(() => []),
+      apiClient<DriverOption[]>("/api/v1/transport/drivers").catch(() => []),
+      apiClient<HireChallanOption[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+      apiClient<AccountOption[]>("/api/v1/misc/accounts").catch(() => []),
+      apiClient<CompanyBankAccount[]>("/api/v1/accounts/bank-accounts").catch(() => []),
+      apiClient<CompanySettingData>("/api/v1/profile/company").catch(() => null),
+      apiClient<BranchOption[]>("/api/v1/profile/branches").catch(() => []),
+    ]);
+
+    setSeriesInfo(sInfo);
+    setVendors(vendorsRes);
+    setVendorsWithDueBills(dueVendorsRes);
+    setDrivers(driversRes);
+    setHireChallans(challansRes);
+    if (compRes) setCompany(compRes);
+    if (branchesRes) setBranches(Array.isArray(branchesRes) ? branchesRes : []);
+
+    const activeRealBanks = (realBanksRes || []).filter((b) => b.is_active);
+    setCompanyBankAccounts(activeRealBanks);
+
+    if (activeRealBanks.length > 0) {
+      const defaultBank = activeRealBanks.find((b) => b.is_default) || activeRealBanks[0];
+      setBankAccountId((prev) => (!prev ? String(defaultBank.id) : prev));
+    }
+
+    const liquid = accountsRes.filter((a) => {
+      const code = (a.code || "").toUpperCase();
+      const name = (a.name || "").toLowerCase();
+      return code.includes("BANK") || code.includes("CASH") || name.includes("bank") || name.includes("cash");
+    });
+    setBankAccounts(liquid.length > 0 ? liquid : accountsRes);
+
+    const exp = accountsRes.filter((a) => {
+      const code = (a.code || "").toUpperCase();
+      const name = (a.name || "").toLowerCase();
+      return (
+        code.includes("EXP") ||
+        code.includes("ADVANCES") ||
+        code.includes("PAYABLE") ||
+        code.includes("IMP") ||
+        code.includes("EMP") ||
+        name.includes("imprest") ||
+        name.includes("expense") ||
+        name.includes("advance")
+      );
+    });
+    setExpenseAccounts(exp.length > 0 ? exp : accountsRes);
+  };
+
   const loadData = async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const activeOffice = getActiveOffice();
-      const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
-
-      const [stdRes, athRes, bthRes, sInfo, vendorsRes, dueVendorsRes, driversRes, challansRes, accountsRes, realBanksRes, compRes, branchesRes] = await Promise.all([
-        apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=PAYMENT_VOUCHER").catch(() => []),
-        apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=PAYMENT_ATH").catch(() => []),
-        apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=PAYMENT_BTH").catch(() => []),
-        apiClient<any>(`/api/v1/settings/series/check/PAYMENT_VOUCHER${officeParam}`).catch(() => null),
-        apiClient<VendorOption[]>("/api/v1/general/vendors").catch(() => []),
-        apiClient<VendorOption[]>("/api/v1/accounts/vendors/with-due-bills").catch(() => []),
-        apiClient<DriverOption[]>("/api/v1/transport/drivers").catch(() => []),
-        apiClient<HireChallanOption[]>("/api/v1/transport/hire-challans").catch(() => []),
-        apiClient<AccountOption[]>("/api/v1/misc/accounts").catch(() => []),
-        apiClient<CompanyBankAccount[]>("/api/v1/accounts/bank-accounts").catch(() => []),
-        apiClient<CompanySettingData>("/api/v1/profile/company").catch(() => null),
-        apiClient<BranchOption[]>("/api/v1/profile/branches").catch(() => []),
-      ]);
-
-      const all = [...stdRes, ...athRes, ...bthRes];
-      const unique = Array.from(new Map(all.map((v) => [v.id, v])).values());
-      // Sort newest first
-      unique.sort((a, b) => b.id - a.id);
-
-      setData(unique);
-      setSeriesInfo(sInfo);
-      setVendors(vendorsRes);
-      setVendorsWithDueBills(dueVendorsRes);
-      setDrivers(driversRes);
-      setHireChallans(challansRes);
-      if (compRes) setCompany(compRes);
-      if (branchesRes) setBranches(Array.isArray(branchesRes) ? branchesRes : []);
-
-      const activeRealBanks = (realBanksRes || []).filter((b) => b.is_active);
-      setCompanyBankAccounts(activeRealBanks);
-
-      // Pre-select default bank account if none chosen
-      if (activeRealBanks.length > 0) {
-        const defaultBank = activeRealBanks.find((b) => b.is_default) || activeRealBanks[0];
-        setBankAccountId((prev) => (!prev ? String(defaultBank.id) : prev));
-      }
-
-      // Separate bank/cash vs expense accounts
-      const liquid = accountsRes.filter((a) => {
-        const code = (a.code || "").toUpperCase();
-        const name = (a.name || "").toLowerCase();
-        return code.includes("BANK") || code.includes("CASH") || name.includes("bank") || name.includes("cash");
-      });
-      setBankAccounts(liquid.length > 0 ? liquid : accountsRes);
-
-      const exp = accountsRes.filter((a) => {
-        const code = (a.code || "").toUpperCase();
-        const name = (a.name || "").toLowerCase();
-        return (
-          code.includes("EXP") ||
-          code.includes("ADVANCES") ||
-          code.includes("PAYABLE") ||
-          code.includes("IMP") ||
-          code.includes("EMP") ||
-          name.includes("imprest") ||
-          name.includes("expense") ||
-          name.includes("advance")
-        );
-      });
-      setExpenseAccounts(exp.length > 0 ? exp : accountsRes);
+      const vouchers = await apiClient<VoucherRecord[]>(
+        "/api/v1/accounts/vouchers?voucher_type=PAYMENT_VOUCHER,PAYMENT_ATH,PAYMENT_BTH"
+      );
+      const list = Array.isArray(vouchers) ? vouchers : [];
+      list.sort((a, b) => b.id - a.id);
+      setData(list);
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to load payment vouchers.");
     } finally {
@@ -435,6 +438,12 @@ export default function PaymentVoucherPage() {
     setMounted(true);
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (isCreateOpen || isImportModalOpen || isPrintModalOpen) {
+      loadLookups();
+    }
+  }, [isCreateOpen, isImportModalOpen, isPrintModalOpen]);
 
   useEffect(() => {
     if (isPrintModalOpen && !company) {

@@ -1542,6 +1542,8 @@ def _build_hire_challan_response(c: Any) -> HireChallanResponse:
 @router.get("/hire-challans", response_model=List[HireChallanResponse])
 async def list_hire_challans(
     vendor_id: Optional[int] = Query(None),
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
@@ -1572,7 +1574,14 @@ async def list_hire_challans(
 
     target_office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
-    challans = await service.get_all_hire_challans(db, office_id=target_office_id, include_unassigned=include_unassigned, vendor_id=vendor_id)
+    challans = await service.get_all_hire_challans(
+        db,
+        office_id=target_office_id,
+        include_unassigned=include_unassigned,
+        vendor_id=vendor_id,
+        limit=limit,
+        offset=offset,
+    )
     return [_build_hire_challan_response(c) for c in challans]
 
 @router.get("/hire-challans/{id}", response_model=HireChallanResponse)

@@ -428,13 +428,17 @@ export default function HireChallansPage() {
   // -------------------------------------------------------------
   // Data Fetching: Drawer Master Data (Branches, Drivers, Vehicles, etc.)
   // -------------------------------------------------------------
-  const fetchMasterData = useCallback(async (targetOffice?: OfficeSummary | null) => {
+  const mastersLoadedRef = useRef(false);
+
+  const fetchMasterData = useCallback(async (targetOffice?: OfficeSummary | null, force = false) => {
+    if (mastersLoadedRef.current && !force) return;
+    mastersLoadedRef.current = true;
     try {
       const activeOfficeData = targetOffice !== undefined ? targetOffice : getActiveOffice();
       if (activeOfficeData) {
         setActiveOfficeState(activeOfficeData);
       }
-      const officeParam = activeOfficeData?.id ? `?office_id=${activeOfficeData.id}` : "";
+      const lrQs = activeOfficeData?.id ? `?office_id=${activeOfficeData.id}&limit=200` : "?limit=200";
 
       const [
         branchesRes,
@@ -454,7 +458,7 @@ export default function HireChallansPage() {
         apiClient<DriverOption[]>("/api/v1/transport/drivers").catch(() => []),
         apiClient<OwnerOption[]>("/api/v1/transport/vehicle-owners").catch(() => []),
         apiClient<VendorOption[]>("/api/v1/general/vendors").catch(() => []),
-        apiClient<LROption[]>(`/api/v1/transport/lrs${officeParam}`).catch(() => []),
+        apiClient<LROption[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
         apiClient<ChargeHeadOption[]>("/api/v1/misc/charge-heads").catch(() => []),
       ]);
 
@@ -518,13 +522,13 @@ export default function HireChallansPage() {
   useEffect(() => {
     setMounted(true);
     fetchChallans(false);
-    fetchMasterData();
 
     const handleOfficeChanged = (e: Event) => {
       const customEvent = e as CustomEvent<OfficeSummary>;
       const office = customEvent.detail || getActiveOffice();
       if (office) {
         setActiveOfficeState(office);
+        mastersLoadedRef.current = false;
         if (!editingIdRef.current) {
           const newOfficeId =
             office.id && office.id > 0
@@ -536,13 +540,12 @@ export default function HireChallansPage() {
           }
         }
         fetchChallans(true, office);
-        fetchMasterData(office);
       }
     };
 
     window.addEventListener("panther_office_changed", handleOfficeChanged);
     return () => window.removeEventListener("panther_office_changed", handleOfficeChanged);
-  }, [fetchChallans, fetchMasterData, autoFillSeriesAndHCNo]);
+  }, [fetchChallans, autoFillSeriesAndHCNo]);
 
   const handleSeriesChange = (newSeriesId: string) => {
     setSelectedSeriesId(newSeriesId);
@@ -1142,6 +1145,7 @@ export default function HireChallansPage() {
 
   // Open Create Drawer
   const openCreateDrawer = () => {
+    fetchMasterData();
     setEditingId(null);
     const activeOfficeData = getActiveOffice();
     if (activeOfficeData) {
@@ -1210,6 +1214,7 @@ export default function HireChallansPage() {
 
   // Open Edit Drawer
   const openEditDrawer = (row: HireChallanRecord) => {
+    fetchMasterData();
     setEditingId(row.id);
     setIssuingOfficeId(row.issuing_office_id ? String(row.issuing_office_id) : "");
     setSelectedSeriesId(row.hc_series_id ? String(row.hc_series_id) : "");

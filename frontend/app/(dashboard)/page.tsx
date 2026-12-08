@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
   Truck,
@@ -304,47 +304,49 @@ export default function DashboardPage() {
     [isAdmin, navGroups]
   );
 
-  const loadDashboardData = useCallback(async () => {
+  const loadedTabsRef = useRef<Set<ActiveTab>>(new Set());
+
+  const loadTabData = useCallback(async (tab: ActiveTab, force = false) => {
+    if (!force && loadedTabsRef.current.has(tab)) return;
     setIsLoading(true);
-    setLoadErrors([]);
-    const requests = [
-      apiClient<any>("/api/v1/home/business-overview"),
-      apiClient<any>("/api/v1/home/financial-analysis"),
-      apiClient<any>("/api/v1/home/fleet-operations"),
-      apiClient<any>("/api/v1/home/own-fleet"),
-    ];
-    const keys: ActiveTab[] = ["overview", "finance", "operations", "own_fleet"];
+    const endpointMap: Record<ActiveTab, string> = {
+      overview: "/api/v1/home/business-overview",
+      finance: "/api/v1/home/financial-analysis",
+      operations: "/api/v1/home/fleet-operations",
+      own_fleet: "/api/v1/home/own-fleet",
+    };
     try {
-      const results = await Promise.allSettled(requests);
-      const errors: ActiveTab[] = [];
-      results.forEach((result, index) => {
-        if (result.status === "rejected") {
-          errors.push(keys[index]);
-          return;
-        }
-        if (index === 0 && result.value) setBusinessData(result.value);
-        if (index === 1 && result.value) setFinanceData(result.value);
-        if (index === 2 && result.value) setOperationsData(result.value);
-        if (index === 3 && result.value) setOwnFleetData(result.value);
-      });
-      setLoadErrors(errors);
+      const res = await apiClient<any>(endpointMap[tab]);
+      loadedTabsRef.current.add(tab);
+      setLoadErrors((prev) => prev.filter((t) => t !== tab));
+      if (tab === "overview" && res) setBusinessData(res);
+      else if (tab === "finance" && res) setFinanceData(res);
+      else if (tab === "operations" && res) setOperationsData(res);
+      else if (tab === "own_fleet" && res) setOwnFleetData(res);
     } catch {
-      // Gracefully maintain clean defaults
+      setLoadErrors((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
     } finally {
       setIsLoading(false);
     }
   }, []);
 
+  const loadDashboardData = useCallback(async () => {
+    loadedTabsRef.current.clear();
+    await loadTabData(activeTab, true);
+  }, [activeTab, loadTabData]);
+
   useEffect(() => {
+    loadTabData(activeTab);
+  }, [activeTab, loadTabData]);
 
-    loadDashboardData();
-
+  useEffect(() => {
     const handleOfficeChange = () => {
-      loadDashboardData();
+      loadedTabsRef.current.clear();
+      loadTabData(activeTab, true);
     };
     window.addEventListener("panther_office_changed", handleOfficeChange);
     return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
-  }, [loadDashboardData]);
+  }, [activeTab, loadTabData]);
 
   const activeTabFailed = loadErrors.includes(activeTab);
 

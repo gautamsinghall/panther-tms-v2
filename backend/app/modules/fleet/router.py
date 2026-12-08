@@ -134,6 +134,8 @@ async def list_trip_expenses(
     to_date: Optional[date] = Query(None),
     voucher_number: Optional[str] = Query(None),
     include_void: bool = Query(False),
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
@@ -155,6 +157,8 @@ async def list_trip_expenses(
         voucher_number=voucher_number,
         include_void=include_void,
         office_id=office_id,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -275,6 +279,8 @@ async def list_trip_advances(
     to_date: Optional[date] = Query(None),
     voucher_number: Optional[str] = Query(None),
     include_void: bool = Query(False),
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
@@ -293,6 +299,8 @@ async def list_trip_advances(
         voucher_number=voucher_number,
         include_void=include_void,
         office_id=office_id,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -824,6 +832,8 @@ async def list_fastag_expenses(
     hire_challan_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
     include_void: bool = Query(False),
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
@@ -839,6 +849,8 @@ async def list_fastag_expenses(
         status=status,
         include_void=include_void,
         office_id=office_id,
+        limit=limit,
+        offset=offset,
     )
 
 

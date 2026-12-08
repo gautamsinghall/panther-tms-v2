@@ -997,6 +997,34 @@ async def lifespan(app: FastAPI):
                             await t_session.commit()
                     except Exception as s_err:
                         logger.exception("Notice: Multi-company migration & COA seeding on %s: %s", t_db, s_err)
+
+                    # Performance indexes for high-traffic filter, join & sort columns
+                    async with t_engine.begin() as idx_conn:
+                        await idx_conn.execute(text("SELECT pg_advisory_xact_lock(84729106);"))
+                        perf_indexes = [
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_lr_date ON transport_lrs (lr_date);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_job_id ON transport_lrs (job_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_consigner_id ON transport_lrs (consigner_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_consignee_id ON transport_lrs (consignee_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_billing_customer_id ON transport_lrs (billing_customer_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_lrs_office_created ON transport_lrs (issuing_office_id, created_at DESC);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_hc_challan_date ON transport_hire_challans (challan_date);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_hc_lr_id ON transport_hire_challans (lr_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_hc_vendor_id ON transport_hire_challans (vendor_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_hc_driver_id ON transport_hire_challans (driver_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_hc_office_created ON transport_hire_challans (issuing_office_id, created_at DESC);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_ar_lr_id ON transport_arrival_reports (lr_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_ar_hc_id ON transport_arrival_reports (hire_challan_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_lr_id ON accounts_vouchers (lr_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_hc_id ON accounts_vouchers (hire_challan_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_office_type_void ON accounts_vouchers (issuing_office_id, voucher_type, is_void, id DESC);",
+                            "CREATE INDEX IF NOT EXISTS ix_fleet_te_expense_date ON fleet_trip_expenses (expense_date);",
+                            "CREATE INDEX IF NOT EXISTS ix_fleet_te_office_void_date ON fleet_trip_expenses (issuing_office_id, is_void, expense_date DESC, id DESC);",
+                            "CREATE INDEX IF NOT EXISTS ix_fleet_ta_advance_date ON fleet_trip_advances (advance_date);",
+                            "CREATE INDEX IF NOT EXISTS ix_fleet_ta_office_void_date ON fleet_trip_advances (issuing_office_id, is_void, advance_date DESC, id DESC);",
+                        ]
+                        for idx_sql in perf_indexes:
+                            await idx_conn.execute(text(idx_sql))
                 except Exception as t_err:
                     logger.exception("Notice: Tenant %s setup: %s", t_db, t_err)
 
@@ -1048,6 +1076,15 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
+            # Invalidate tenant-scoped server cache on successful writes
+            if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400:
+                t_db = getattr(request.state, "tenant_db_name", None)
+                if t_db:
+                    try:
+                        from app.core.cache import bump_tenant_cache_version
+                        await bump_tenant_cache_version(t_db)
+                    except Exception:
+                        pass
             # Strictly prevent cross-company browser/proxy cache leakage across office switches
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -147,7 +147,7 @@ export default function TripExpensePage() {
 
   const [lines, setLines] = useState<ExpenseLineRow[]>([{ ...EMPTY_LINE }]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (skipCache = false) => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
@@ -159,7 +159,7 @@ export default function TripExpensePage() {
       if (toDate) params.append("to_date", toDate);
 
       const qs = params.toString() ? `?${params.toString()}` : "";
-      const res = await apiClient<TripExpenseRecord[]>(`/api/v1/fleet/trip-expenses${qs}`);
+      const res = await apiClient<TripExpenseRecord[]>(`/api/v1/fleet/trip-expenses${qs}`, { skipCache });
       setData(Array.isArray(res) ? res : []);
     } catch (e) {
       console.error("Failed to load trip expenses:", e);
@@ -169,12 +169,18 @@ export default function TripExpensePage() {
     }
   }, [activeTab, categoryFilter, fromDate, toDate]);
 
+  const lookupsLoadedRef = useRef(false);
+
   const fetchLookups = useCallback(async () => {
+    if (lookupsLoadedRef.current) return;
+    lookupsLoadedRef.current = true;
     const activeOff = getActiveOffice();
+    const hcQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
+    const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
     const [hcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, serRes] = await Promise.all([
-      apiClient<any[]>(`/api/v1/transport/hire-challans${officeParam}`).catch(() => []),
-      apiClient<any[]>(`/api/v1/transport/lrs${officeParam}`).catch(() => []),
+      apiClient<any[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+      apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
       apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
       apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
       apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
@@ -194,10 +200,6 @@ export default function TripExpensePage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
-  useEffect(() => {
-    fetchLookups();
-  }, [fetchLookups]);
 
   const resetForm = (mode: "SETTLEMENT" | "QUICK" = "SETTLEMENT") => {
     setEditingItem(null);
@@ -240,8 +242,9 @@ export default function TripExpensePage() {
 
   const openCreateForm = (mode: "SETTLEMENT" | "QUICK" = "SETTLEMENT") => {
     resetForm(mode);
-    refreshNextSeries();
     setIsFormOpen(true);
+    fetchLookups();
+    refreshNextSeries();
   };
 
   const loadHcContext = async (hcIdStr: string, excludeExpenseId?: number, populateLines = true) => {
@@ -294,6 +297,7 @@ export default function TripExpensePage() {
   };
 
   const openEditForm = async (exp: TripExpenseRecord) => {
+    fetchLookups();
     setEditingItem(exp);
     const mode: "SETTLEMENT" | "QUICK" = exp.is_settlement || (exp.lines && exp.lines.length > 0) ? "SETTLEMENT" : "QUICK";
     setEntryMode(mode);
@@ -582,25 +586,31 @@ export default function TripExpensePage() {
     document.body.removeChild(link);
   };
 
-  // KPIs
-  const totalAmount = filteredData.reduce((s, d) => s + Number(d.amount || 0), 0);
-  const totalAdvances = filteredData.reduce((s, d) => s + Number(d.advance_total || 0), 0);
-  const totalFastag = filteredData.reduce(
-    (s, d) => s + Number(d.fastag_amount || 0) + (d.expense_category === "TOLL" || d.payment_mode === "FASTAG" ? Number(d.amount || 0) : 0),
-    0
-  );
-  const dieselAmount = filteredData.reduce((s, d) => {
-    if (d.lines && d.lines.length > 0) {
-      return (
-        s +
-        d.lines
-          .filter((l) => l.expense_category === "DIESEL")
-          .reduce((ls, l) => ls + Number(l.expense_amount ?? l.amount_release ?? 0), 0)
-      );
+  // KPIs (memoized so drawer keystrokes don't re-scan table rows)
+  const { totalAmount, totalAdvances, totalFastag, dieselAmount, pendingCount } = useMemo(() => {
+    let amt = 0;
+    let adv = 0;
+    let ft = 0;
+    let dsl = 0;
+    let pend = 0;
+    for (const d of filteredData) {
+      const dAmt = Number(d.amount || 0);
+      amt += dAmt;
+      adv += Number(d.advance_total || 0);
+      ft += Number(d.fastag_amount || 0) + (d.expense_category === "TOLL" || d.payment_mode === "FASTAG" ? dAmt : 0);
+      if (d.lines && d.lines.length > 0) {
+        for (const l of d.lines) {
+          if (l.expense_category === "DIESEL") {
+            dsl += Number(l.expense_amount ?? l.amount_release ?? 0);
+          }
+        }
+      } else if (d.expense_category === "DIESEL") {
+        dsl += dAmt;
+      }
+      if (d.status === "PENDING") pend += 1;
     }
-    return d.expense_category === "DIESEL" ? s + Number(d.amount || 0) : s;
-  }, 0);
-  const pendingCount = filteredData.filter((d) => d.status === "PENDING").length;
+    return { totalAmount: amt, totalAdvances: adv, totalFastag: ft, dieselAmount: dsl, pendingCount: pend };
+  }, [filteredData]);
 
   const lrSelectOptions = useMemo(() => {
     if (hcContext && hcContext.lrs.length > 0) {
@@ -621,7 +631,7 @@ export default function TripExpensePage() {
     ];
   }, [hcContext, lrs]);
 
-  const columns: ColumnDef<TripExpenseRecord>[] = [
+  const columns: ColumnDef<TripExpenseRecord>[] = useMemo(() => [
     {
       key: "expense_number",
       header: "Trip Exp #",
@@ -757,9 +767,9 @@ export default function TripExpensePage() {
         />
       ),
     },
-  ];
+  ], []);
 
-  const rowActions: RowAction<TripExpenseRecord>[] = [
+  const rowActions: RowAction<TripExpenseRecord>[] = useMemo(() => [
     {
       label: "View / Print Sheet",
       icon: <Eye className="w-3.5 h-3.5" />,
@@ -784,7 +794,7 @@ export default function TripExpensePage() {
       hidden: (row) => row.is_void || row.status === "VOIDED",
       onClick: (row) => setVoidItem(row),
     },
-  ];
+  ], []);
 
   return (
     <div className="space-y-6">
@@ -817,7 +827,7 @@ export default function TripExpensePage() {
             label: "Refresh",
             icon: <RefreshCw className="w-4 h-4" />,
             variant: "outline",
-            onClick: fetchData,
+            onClick: () => fetchData(true),
           },
         ]}
       />

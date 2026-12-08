@@ -6,6 +6,66 @@ interface ApiClientOptions extends RequestInit {
   tenantId?: string;
   companyCode?: string;
   officeId?: number | string;
+  skipCache?: boolean;
+  cacheTtlMs?: number;
+}
+
+interface CacheEntry {
+  data: any;
+  expiresAt: number;
+}
+
+const _getCache = new Map<string, CacheEntry>();
+const _inflightGets = new Map<string, Promise<any>>();
+const _MAX_CACHE_ENTRIES = 250;
+
+function _resolveDefaultTtlMs(endpoint: string): number {
+  if (
+    endpoint.includes("/profile/branches") ||
+    endpoint.includes("/profile/company") ||
+    endpoint.includes("/auth/navigation") ||
+    endpoint.includes("/auth/me") ||
+    endpoint.includes("/general/") ||
+    endpoint.includes("/misc/") ||
+    endpoint.includes("/transport/drivers") ||
+    endpoint.includes("/transport/company-vehicles") ||
+    endpoint.includes("/transport/market-vehicles") ||
+    endpoint.includes("/transport/vehicle-owners") ||
+    endpoint.includes("/accounts/bank-accounts")
+  ) {
+    return 120_000; // 2 minutes for stable masters/navigation/branches
+  }
+  return 10_000; // 10 seconds for list/dashboard views (deduplicates mount bursts & back-nav)
+}
+
+function _cloneResponse<T>(val: T): T {
+  if (val === null || typeof val !== "object") return val;
+  if (typeof structuredClone === "function") {
+    try {
+      return structuredClone(val);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    _getCache.clear();
+    _inflightGets.clear();
+    return;
+  }
+  for (const k of Array.from(_getCache.keys())) {
+    if (k.includes(prefix)) _getCache.delete(k);
+  }
+  for (const k of Array.from(_inflightGets.keys())) {
+    if (k.includes(prefix)) _inflightGets.delete(k);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("panther_office_changed", () => invalidateApiCache());
 }
 
 export async function apiClient<T = any>(
@@ -57,24 +117,11 @@ export async function apiClient<T = any>(
     headers["Content-Type"] = "application/json";
   }
 
-  // Prevent browser/proxy caching of dynamic API responses
-  if (!headers["Cache-Control"]) {
-    headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
-  }
-  if (!headers["Pragma"]) {
-    headers["Pragma"] = "no-cache";
-  }
-
-  // Append cache buster to GET requests
-  let finalUrl = url;
   const reqMethod = (options.method || "GET").toUpperCase();
-  if (reqMethod === "GET") {
-    const sep = finalUrl.includes("?") ? "&" : "?";
-    finalUrl = `${finalUrl}${sep}_t=${Date.now()}`;
-  }
+  const cacheKey = `${tenantId || "anon"}::${officeId ?? "all"}::${url}`;
 
   // HARD RULE 0 — NO DELETION OF LRs IN PANTHER TMS
-  if (options.method === "DELETE" && (endpoint.includes("/transport/lrs") || endpoint.match(/\/lrs(\/|$)/))) {
+  if (reqMethod === "DELETE" && (endpoint.includes("/transport/lrs") || endpoint.match(/\/lrs(\/|$)/))) {
     const msg = "You cannot delete this LR. Deletion is not allowed in Panther TMS. Please contact your Company Admin if this LR needs correction or cancellation.";
     if (typeof window !== "undefined") {
       try {
@@ -89,125 +136,163 @@ export async function apiClient<T = any>(
     throw error;
   }
 
-  let response: Response;
-  try {
-    response = await fetch(finalUrl, {
-      cache: options.cache || "no-store",
-      ...options,
-      headers,
-    });
-  } catch (networkErr) {
-    // Network-level failure (CORS block, server down, ERR_FAILED)
-    const error = new Error("Unable to connect to the server. Please check your connection and try again.") as Error & { status: number };
-    error.status = 0;
-    throw error;
+  // Client-side GET cache & in-flight deduplication (avoids CORS preflights and mount storms)
+  if (reqMethod === "GET" && !options.skipCache) {
+    const cached = _getCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return _cloneResponse(cached.data) as T;
+    }
+    const inflight = _inflightGets.get(cacheKey);
+    if (inflight) {
+      return _cloneResponse(await inflight) as T;
+    }
+  } else if (reqMethod !== "GET") {
+    // Any mutation invalidates client GET cache for the active tenant/office
+    invalidateApiCache();
   }
 
-  if (!response.ok) {
-    if (response.status === 401) {
-      // Attempt token refresh if refresh_token is present
-      if (storedAuth?.refreshToken && tenantId && !endpoint.includes("/auth/")) {
-        try {
-          const refreshRes = await fetch(`${backendBaseUrl}/api/v1/auth/refresh`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Tenant-ID": tenantId,
-              "X-Company-Code": companyCode || "",
-            },
-            body: JSON.stringify({ refresh_token: storedAuth.refreshToken }),
-          });
+  const executeFetch = async (): Promise<T> => {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        cache: options.cache || "no-store",
+        ...options,
+        headers,
+      });
+    } catch (networkErr) {
+      // Network-level failure (CORS block, server down, ERR_FAILED)
+      const error = new Error("Unable to connect to the server. Please check your connection and try again.") as Error & { status: number };
+      error.status = 0;
+      throw error;
+    }
 
-          if (refreshRes.ok) {
-            const refreshData = await refreshRes.json();
-            const updatedAuth = {
-              ...storedAuth,
-              accessToken: refreshData.access_token,
-              refreshToken: refreshData.refresh_token || storedAuth.refreshToken,
-            };
-            setStoredAuth(updatedAuth);
-
-            // Retry original request with newly refreshed token
-            const retryHeaders = {
-              ...headers,
-              Authorization: `Bearer ${refreshData.access_token}`,
-            };
-            const retryRes = await fetch(url, {
-              ...options,
-              headers: retryHeaders,
+    if (!response.ok) {
+      if (response.status === 401) {
+        // Attempt token refresh if refresh_token is present
+        if (storedAuth?.refreshToken && tenantId && !endpoint.includes("/auth/")) {
+          try {
+            const refreshRes = await fetch(`${backendBaseUrl}/api/v1/auth/refresh`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Tenant-ID": tenantId,
+                "X-Company-Code": companyCode || "",
+              },
+              body: JSON.stringify({ refresh_token: storedAuth.refreshToken }),
             });
 
-            if (retryRes.ok) {
-              const retryContentType = retryRes.headers.get("content-type");
-              if (retryContentType && retryContentType.includes("application/json")) {
-                return (await retryRes.json()) as T;
+            if (refreshRes.ok) {
+              const refreshData = await refreshRes.json();
+              const updatedAuth = {
+                ...storedAuth,
+                accessToken: refreshData.access_token,
+                refreshToken: refreshData.refresh_token || storedAuth.refreshToken,
+              };
+              setStoredAuth(updatedAuth);
+
+              // Retry original request with newly refreshed token
+              const retryHeaders = {
+                ...headers,
+                Authorization: `Bearer ${refreshData.access_token}`,
+              };
+              const retryRes = await fetch(url, {
+                ...options,
+                headers: retryHeaders,
+              });
+
+              if (retryRes.ok) {
+                const retryContentType = retryRes.headers.get("content-type");
+                if (retryContentType && retryContentType.includes("application/json")) {
+                  return (await retryRes.json()) as T;
+                }
+                return (await retryRes.text()) as unknown as T;
               }
-              return (await retryRes.text()) as unknown as T;
             }
+          } catch {
+            // Token refresh failed, proceed to logout
           }
-        } catch {
-          // Token refresh failed, proceed to logout
+        }
+
+        invalidateApiCache();
+        clearStoredAuth();
+        if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+          window.location.href = "/login";
         }
       }
 
-      clearStoredAuth();
-      if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-        window.location.href = "/login";
+      let errorDetail = `API Error ${response.status}: ${response.statusText}`;
+      let errorPayload: any = null;
+      try {
+        const errorJson = await response.json();
+        errorPayload = errorJson;
+
+        const rawErrors = Array.isArray(errorJson.details)
+          ? errorJson.details
+          : Array.isArray(errorJson.detail)
+          ? errorJson.detail
+          : null;
+
+        if (rawErrors && rawErrors.length > 0) {
+          const messages = rawErrors.map((d: any) => {
+            if (typeof d === "string") return d;
+            let locPath = Array.isArray(d.loc)
+              ? d.loc.filter((p: any) => p !== "body").join(" → ")
+              : (d.loc || "");
+
+            if (locPath.includes("invoice_items")) {
+              locPath = locPath.replace(/invoice_items\s*→\s*(\d+)\s*→\s*([a-zA-Z0-9_]+)/g, (_: any, idx: string, field: string) => {
+                const prettyField = field.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+                return `Invoice Line #${Number(idx) + 1} (${prettyField})`;
+              });
+            } else if (locPath) {
+              locPath = locPath.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+            }
+
+            const msg = d.msg || "Invalid value";
+            return locPath ? `${locPath}: ${msg}` : msg;
+          });
+          errorDetail = messages.join("; ");
+        } else {
+          errorDetail = errorJson.detail || errorJson.message || errorDetail;
+        }
+      } catch {
+        // response wasn't JSON
       }
+
+      const error = new Error(errorDetail) as Error & { status: number; details?: any; data?: any };
+      error.status = response.status;
+      error.details = errorPayload?.details || errorPayload?.detail || null;
+      error.data = errorPayload;
+      throw error;
     }
 
-    let errorDetail = `API Error ${response.status}: ${response.statusText}`;
-    let errorPayload: any = null;
-    try {
-      const errorJson = await response.json();
-      errorPayload = errorJson;
-
-      const rawErrors = Array.isArray(errorJson.details)
-        ? errorJson.details
-        : Array.isArray(errorJson.detail)
-        ? errorJson.detail
-        : null;
-
-      if (rawErrors && rawErrors.length > 0) {
-        const messages = rawErrors.map((d: any) => {
-          if (typeof d === "string") return d;
-          let locPath = Array.isArray(d.loc)
-            ? d.loc.filter((p: any) => p !== "body").join(" → ")
-            : (d.loc || "");
-
-          if (locPath.includes("invoice_items")) {
-            locPath = locPath.replace(/invoice_items\s*→\s*(\d+)\s*→\s*([a-zA-Z0-9_]+)/g, (_: any, idx: string, field: string) => {
-              const prettyField = field.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-              return `Invoice Line #${Number(idx) + 1} (${prettyField})`;
-            });
-          } else if (locPath) {
-            locPath = locPath.replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-          }
-
-          const msg = d.msg || "Invalid value";
-          return locPath ? `${locPath}: ${msg}` : msg;
-        });
-        errorDetail = messages.join("; ");
-      } else {
-        errorDetail = errorJson.detail || errorJson.message || errorDetail;
-      }
-    } catch {
-      // response wasn't JSON
+    const contentType = response.headers.get("content-type");
+    if (contentType && contentType.includes("application/json")) {
+      return (await response.json()) as T;
     }
 
-    const error = new Error(errorDetail) as Error & { status: number; details?: any; data?: any };
-    error.status = response.status;
-    error.details = errorPayload?.details || errorPayload?.detail || null;
-    error.data = errorPayload;
-    throw error;
+    return (await response.text()) as unknown as T;
+  };
+
+  if (reqMethod === "GET") {
+    const promise = executeFetch().then((res) => {
+      const ttl = options.cacheTtlMs ?? _resolveDefaultTtlMs(endpoint);
+      if (ttl > 0) {
+        if (_getCache.size >= _MAX_CACHE_ENTRIES) {
+          const oldest = _getCache.keys().next().value;
+          if (oldest) _getCache.delete(oldest);
+        }
+        _getCache.set(cacheKey, { data: res, expiresAt: Date.now() + ttl });
+      }
+      return res;
+    }).finally(() => {
+      _inflightGets.delete(cacheKey);
+    });
+    _inflightGets.set(cacheKey, promise);
+    return _cloneResponse(await promise) as T;
   }
 
-  const contentType = response.headers.get("content-type");
-  if (contentType && contentType.includes("application/json")) {
-    return (await response.json()) as T;
-  }
-
-  return (await response.text()) as unknown as T;
+  return executeFetch();
 }
 
 apiClient.get = <T = any>(endpoint: string, options?: ApiClientOptions) =>

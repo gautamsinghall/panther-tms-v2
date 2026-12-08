@@ -2,7 +2,8 @@ from typing import List, Optional, Dict, Any
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, func
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
+from app.tenant_db.models import CompanyBankAccount
 from fastapi import HTTPException, status
 from app.tenant_db.models import (
     PrimaryGroup,
@@ -195,9 +196,16 @@ async def get_accounts(
     stmt = (
         select(Account)
         .options(
-            selectinload(Account.group),
-            selectinload(Account.subgroup),
-            selectinload(Account.company_bank_account),
+            raiseload("*"),
+            selectinload(Account.group).options(
+                raiseload("*"), load_only(GroupInPrimary.id, GroupInPrimary.name, GroupInPrimary.code)
+            ),
+            selectinload(Account.subgroup).options(
+                raiseload("*"), load_only(SubgroupInGroup.id, SubgroupInGroup.name)
+            ),
+            selectinload(Account.company_bank_account).options(
+                raiseload("*"), load_only(CompanyBankAccount.id, CompanyBankAccount.account_id, CompanyBankAccount.is_active)
+            ),
         )
         .where(
             Account.is_active == True,

@@ -1,7 +1,7 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Plus,
@@ -319,58 +319,71 @@ export default function ReceiptVoucherPage() {
     setMounted(true);
   }, []);
 
+  const lookupsLoadedRef = useRef(false);
+
+  const loadLookups = async () => {
+    if (lookupsLoadedRef.current) return;
+    lookupsLoadedRef.current = true;
+    const activeOffice = getActiveOffice();
+    const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
+
+    const [sInfo, clientsRes, dueClientsRes, accountsRes, realBanksRes, companyRes, branchesRes] = await Promise.all([
+      apiClient<any>(`/api/v1/settings/series/check/RECEIPT_VOUCHER${officeParam}`).catch(() => null),
+      apiClient<BillingClientOption[]>("/api/v1/general/billing-clients").catch(() => []),
+      apiClient<BillingClientOption[]>("/api/v1/accounts/billing-clients/with-due-bills").catch(() => []),
+      apiClient<AccountOption[]>("/api/v1/misc/accounts").catch(() => []),
+      apiClient<CompanyBankAccount[]>("/api/v1/accounts/bank-accounts").catch(() => []),
+      apiClient<CompanySettingData>("/api/v1/profile/company").catch(() => null),
+      apiClient<BranchOption[]>("/api/v1/profile/branches").catch(() => []),
+    ]);
+
+    setSeriesInfo(sInfo);
+    setBillingClients(clientsRes);
+    setBillingClientsWithDueBills(dueClientsRes || []);
+    setAllAccounts(accountsRes);
+    setCompany(companyRes);
+    setBranches(Array.isArray(branchesRes) ? branchesRes : []);
+
+    const activeRealBanks = (realBanksRes || []).filter((b) => b.is_active);
+    setCompanyBankAccounts(activeRealBanks);
+
+    const liquidAccounts = accountsRes.filter((a) => {
+      const name = (a.name || "").toLowerCase();
+      const code = (a.code || "").toUpperCase();
+      return code.includes("BANK") || code.includes("CASH") || name.includes("bank") || name.includes("cash");
+    });
+    setBankAccounts(liquidAccounts.length > 0 ? liquidAccounts : accountsRes);
+
+    if (activeRealBanks.length > 0) {
+      const defaultBank = activeRealBanks.find((b) => b.is_default) || activeRealBanks[0];
+      if (defaultBank) {
+        setBankAccountId((prev) => prev || String(defaultBank.id));
+      }
+    } else if (liquidAccounts.length > 0) {
+      setBankAccountId((prev) => prev || String(liquidAccounts[0].id));
+    }
+  };
+
   const loadData = async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const activeOffice = getActiveOffice();
-      const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
-
-      const [vouchersRes, sInfo, clientsRes, dueClientsRes, accountsRes, realBanksRes, companyRes, branchesRes] = await Promise.all([
-        apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=RECEIPT_VOUCHER"),
-        apiClient<any>(`/api/v1/settings/series/check/RECEIPT_VOUCHER${officeParam}`).catch(() => null),
-        apiClient<BillingClientOption[]>("/api/v1/general/billing-clients").catch(() => []),
-        apiClient<BillingClientOption[]>("/api/v1/accounts/billing-clients/with-due-bills").catch(() => []),
-        apiClient<AccountOption[]>("/api/v1/misc/accounts").catch(() => []),
-        apiClient<CompanyBankAccount[]>("/api/v1/accounts/bank-accounts").catch(() => []),
-        apiClient<CompanySettingData>("/api/v1/profile/company").catch(() => null),
-        apiClient<BranchOption[]>("/api/v1/profile/branches").catch(() => []),
-      ]);
-
-      setData(vouchersRes);
-      setSeriesInfo(sInfo);
-      setBillingClients(clientsRes);
-      setBillingClientsWithDueBills(dueClientsRes || []);
-      setAllAccounts(accountsRes);
-      setCompany(companyRes);
-      setBranches(Array.isArray(branchesRes) ? branchesRes : []);
-
-      const activeRealBanks = (realBanksRes || []).filter((b) => b.is_active);
-      setCompanyBankAccounts(activeRealBanks);
-      
-      // Filter bank and cash accounts as fallback
-      const liquidAccounts = accountsRes.filter((a) => {
-        const name = (a.name || "").toLowerCase();
-        const code = (a.code || "").toUpperCase();
-        return code.includes("BANK") || code.includes("CASH") || name.includes("bank") || name.includes("cash");
-      });
-      setBankAccounts(liquidAccounts.length > 0 ? liquidAccounts : accountsRes);
-
-      // Pre-select default real bank account if none chosen
-      if (activeRealBanks.length > 0) {
-        const defaultBank = activeRealBanks.find((b) => b.is_default) || activeRealBanks[0];
-        if (defaultBank) {
-          setBankAccountId((prev) => prev || String(defaultBank.id));
-        }
-      } else if (liquidAccounts.length > 0) {
-        setBankAccountId((prev) => prev || String(liquidAccounts[0].id));
-      }
+      const vouchersRes = await apiClient<VoucherRecord[]>(
+        "/api/v1/accounts/vouchers?voucher_type=RECEIPT_VOUCHER"
+      );
+      setData(Array.isArray(vouchersRes) ? vouchersRes : []);
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to load receipt vouchers.");
     } finally {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (isCreateOpen || isImportModalOpen || isPrintModalOpen) {
+      loadLookups();
+    }
+  }, [isCreateOpen, isImportModalOpen, isPrintModalOpen]);
 
   useEffect(() => {
     loadData();

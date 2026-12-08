@@ -134,25 +134,18 @@ function FastagExpenseContent() {
     return list;
   }, []);
 
-  const fetchLookups = useCallback(async () => {
-    const activeOff = getActiveOffice();
-    const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
-    const [accRes, serRes] = await Promise.all([
-      apiClient<any[]>("/api/v1/misc/accounts").catch(() => []),
-      apiClient<any>(`/api/v1/settings/series/check/FASTAG_EXPENSE${officeParam}`).catch(() => null),
-    ]);
+  const accountsLoadedRef = useRef(false);
+
+  const ensureAccountsLoaded = useCallback(async () => {
+    if (accountsLoadedRef.current) return;
+    accountsLoadedRef.current = true;
+    const accRes = await apiClient<any[]>("/api/v1/misc/accounts").catch(() => []);
     setAccounts(Array.isArray(accRes) ? accRes : []);
-    setNextSeriesNumber(serRes?.next_number_formatted || "");
-    await fetchEligibleHcs();
-  }, [fetchEligibleHcs]);
+  }, []);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
-  useEffect(() => {
-    fetchLookups();
-  }, [fetchLookups]);
 
   const refreshNextSeries = useCallback(async () => {
     const activeOff = getActiveOffice();
@@ -273,8 +266,8 @@ function FastagExpenseContent() {
   const openCreateForm = useCallback(async () => {
     resetForm();
     setIsFormOpen(true);
-    await Promise.all([fetchEligibleHcs(), refreshNextSeries()]);
-  }, [fetchEligibleHcs, refreshNextSeries, resetForm]);
+    await Promise.all([ensureAccountsLoaded(), fetchEligibleHcs(), refreshNextSeries()]);
+  }, [ensureAccountsLoaded, fetchEligibleHcs, refreshNextSeries, resetForm]);
 
   const openEditForm = async (item: FastagExpenseRecord) => {
     setEditingItem(item);
@@ -308,7 +301,7 @@ function FastagExpenseContent() {
       ]);
     }
     setIsFormOpen(true);
-    await fetchEligibleHcs(item.id);
+    await Promise.all([ensureAccountsLoaded(), fetchEligibleHcs(item.id)]);
   };
 
   // Auto-select HC when navigated with ?auto_hc=<hc_id> (mirrors PHP auto_hc flow)
@@ -811,18 +804,18 @@ function FastagExpenseContent() {
         emptyAction={
           searchQuery || statusFilter !== "ALL" || fromDate || toDate
             ? {
-                label: "Reset Filters",
-                onClick: () => {
-                  setSearchQuery("");
-                  setStatusFilter("ALL");
-                  setFromDate("");
-                  setToDate("");
-                },
-              }
+              label: "Reset Filters",
+              onClick: () => {
+                setSearchQuery("");
+                setStatusFilter("ALL");
+                setFromDate("");
+                setToDate("");
+              },
+            }
             : {
-                label: "Add New FASTag Expense",
-                onClick: openCreateForm,
-              }
+              label: "Add New FASTag Expense",
+              onClick: openCreateForm,
+            }
         }
       />
 

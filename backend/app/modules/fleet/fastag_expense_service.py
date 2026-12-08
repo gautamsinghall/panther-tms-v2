@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, raiseload, selectinload
 
 from app.core.errors import AppException
 import app.tenant_db.models as models
@@ -254,7 +254,26 @@ async def list_eligible_hcs_for_fastag(
 
     hc_stmt = (
         select(models.HireChallan)
-        .options(selectinload(models.HireChallan.lr).selectinload(models.LR.job))
+        .options(
+            raiseload("*"),
+            load_only(
+                models.HireChallan.id,
+                models.HireChallan.challan_number,
+                models.HireChallan.challan_date,
+                models.HireChallan.vehicle_number,
+                models.HireChallan.from_location,
+                models.HireChallan.to_location,
+                models.HireChallan.lr_id,
+                models.HireChallan.issuing_office_id,
+            ),
+            selectinload(models.HireChallan.lr).options(
+                raiseload("*"),
+                load_only(models.LR.id, models.LR.lr_number, models.LR.job_id),
+                selectinload(models.LR.job).options(
+                    raiseload("*"), load_only(models.Job.id, models.Job.job_number)
+                ),
+            ),
+        )
         .where(models.HireChallan.vehicle_number.in_(list(veh_map.keys())))
         .order_by(desc(models.HireChallan.id))
     )
@@ -296,7 +315,21 @@ async def list_eligible_hcs_for_fastag(
             te_by_hc[te.hire_challan_id] = te
 
     accounts = list(
-        (await session.execute(select(models.Account).where(models.Account.is_active == True))).scalars().all()
+        (
+            await session.execute(
+                select(models.Account)
+                .options(
+                    raiseload("*"),
+                    load_only(
+                        models.Account.id,
+                        models.Account.name,
+                        models.Account.code,
+                        models.Account.fastag_vehicle_id,
+                    ),
+                )
+                .where(models.Account.is_active == True)
+            )
+        ).scalars().all()
     )
 
     out: List[FastagEligibleHCResponse] = []
@@ -349,7 +382,21 @@ async def get_fastag_hc_context(session: AsyncSession, hc_id: int) -> FastagElig
     ).scalar_one_or_none()
     te = await _resolve_trip_expense_for_hc(session, hc.id)
     accounts = list(
-        (await session.execute(select(models.Account).where(models.Account.is_active == True))).scalars().all()
+        (
+            await session.execute(
+                select(models.Account)
+                .options(
+                    raiseload("*"),
+                    load_only(
+                        models.Account.id,
+                        models.Account.name,
+                        models.Account.code,
+                        models.Account.fastag_vehicle_id,
+                    ),
+                )
+                .where(models.Account.is_active == True)
+            )
+        ).scalars().all()
     )
     dr_acc_id, cr_acc_id = _suggest_accounts_for_vehicle(hc.vehicle_number, accounts, cv.id if cv else None)
     job_num = hc.lr.job.job_number if (hc.lr and getattr(hc.lr, "job", None)) else None
@@ -507,18 +554,51 @@ async def create_fastag_expense(
     return await get_fastag_expense(session, fe.id)
 
 
+def _fastag_expense_load_options():
+    return (
+        raiseload("*"),
+        selectinload(models.FastagExpense.lines).options(
+            raiseload("*"),
+            selectinload(models.FastagExpenseLine.account).options(
+                raiseload("*"), load_only(models.Account.id, models.Account.name, models.Account.code)
+            ),
+        ),
+        selectinload(models.FastagExpense.hire_challan).options(
+            raiseload("*"),
+            load_only(
+                models.HireChallan.id,
+                models.HireChallan.challan_number,
+                models.HireChallan.from_location,
+                models.HireChallan.to_location,
+            ),
+        ),
+        selectinload(models.FastagExpense.lr).options(
+            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
+        ),
+        selectinload(models.FastagExpense.trip_expense).options(
+            raiseload("*"),
+            load_only(
+                models.TripExpense.id,
+                models.TripExpense.expense_number,
+                models.TripExpense.expense_date,
+                models.TripExpense.amount,
+                models.TripExpense.is_void,
+            ),
+        ),
+        selectinload(models.FastagExpense.issuing_office).options(
+            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
+        ),
+        selectinload(models.FastagExpense.voucher).options(
+            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
+        ),
+    )
+
+
 async def get_fastag_expense(session: AsyncSession, fastag_expense_id: int) -> FastagExpenseResponse:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.FastagExpense)
-        .options(
-            selectinload(models.FastagExpense.lines).selectinload(models.FastagExpenseLine.account),
-            selectinload(models.FastagExpense.hire_challan),
-            selectinload(models.FastagExpense.lr),
-            selectinload(models.FastagExpense.trip_expense),
-            selectinload(models.FastagExpense.issuing_office),
-            selectinload(models.FastagExpense.voucher),
-        )
+        .options(*_fastag_expense_load_options())
         .where(models.FastagExpense.id == fastag_expense_id)
     )
     fe = (await session.execute(stmt)).scalar_one_or_none()
@@ -538,18 +618,13 @@ async def list_fastag_expenses(
     status: Optional[str] = None,
     include_void: bool = False,
     office_id: Optional[int] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[FastagExpenseResponse]:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.FastagExpense)
-        .options(
-            selectinload(models.FastagExpense.lines).selectinload(models.FastagExpenseLine.account),
-            selectinload(models.FastagExpense.hire_challan),
-            selectinload(models.FastagExpense.lr),
-            selectinload(models.FastagExpense.trip_expense),
-            selectinload(models.FastagExpense.issuing_office),
-            selectinload(models.FastagExpense.voucher),
-        )
+        .options(*_fastag_expense_load_options())
         .order_by(desc(models.FastagExpense.expense_date), desc(models.FastagExpense.id))
     )
     if office_id is not None:
@@ -568,6 +643,10 @@ async def list_fastag_expenses(
         stmt = stmt.where(models.FastagExpense.vehicle_number == vehicle_number.strip().upper())
     if hire_challan_id:
         stmt = stmt.where(models.FastagExpense.hire_challan_id == hire_challan_id)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
 
     rows = list((await session.execute(stmt)).scalars().all())
     hc_ids = [r.hire_challan_id for r in rows if r.hire_challan_id]
@@ -576,6 +655,17 @@ async def list_fastag_expenses(
         te_rows = (
             await session.execute(
                 select(models.TripExpense)
+                .options(
+                    raiseload("*"),
+                    load_only(
+                        models.TripExpense.id,
+                        models.TripExpense.hire_challan_id,
+                        models.TripExpense.expense_number,
+                        models.TripExpense.expense_date,
+                        models.TripExpense.amount,
+                        models.TripExpense.is_settlement,
+                    ),
+                )
                 .where(models.TripExpense.hire_challan_id.in_(hc_ids), models.TripExpense.is_void == False)
                 .order_by(desc(models.TripExpense.is_settlement), desc(models.TripExpense.id))
             )

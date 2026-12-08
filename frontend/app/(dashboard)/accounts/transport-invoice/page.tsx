@@ -341,31 +341,40 @@ function TransportInvoiceContent() {
     }
   };
 
+  const invoiceLookupsLoadedRef = useRef(false);
+
+  const loadInvoiceLookups = async () => {
+    if (invoiceLookupsLoadedRef.current) return;
+    invoiceLookupsLoadedRef.current = true;
+    const activeOffice = getActiveOffice();
+    const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
+    const [lrsRes, taxesRes, branchesRes, seriesRes, manualRangesRes] = await Promise.all([
+      apiClient<LRRecord[]>("/api/v1/transport/lrs?limit=200").catch(() => []),
+      apiClient<TaxCategoryRecord[]>("/api/v1/misc/tax-categories").catch(() => []),
+      apiClient<BranchRecord[]>("/api/v1/profile/branches").catch(() => []),
+      apiClient<any>(`/api/v1/settings/series/check/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
+      apiClient<any>(`/api/v1/settings/series/manual-ranges/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
+    ]);
+    setLrs(Array.isArray(lrsRes) ? lrsRes : []);
+    setTaxCategories(Array.isArray(taxesRes) ? taxesRes : []);
+    setBranches(Array.isArray(branchesRes) ? branchesRes : []);
+    setSeriesInfo(seriesRes);
+    setManualSeriesData(manualRangesRes);
+    if (taxesRes.length > 0 && !selectedTaxCatId) {
+      const g12 = taxesRes.find((t) => t.name.includes("12") || t.igst_rate === 12) || taxesRes[0];
+      setSelectedTaxCatId(g12.id.toString());
+    }
+  };
+
   const loadData = async (isRetry = false) => {
     setIsLoading(true);
     setIsError(false);
     setErrorMessage(null);
     try {
-      const activeOffice = getActiveOffice();
-      const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
-      const [vouchersRes, lrsRes, taxesRes, branchesRes, seriesRes, manualRangesRes] = await Promise.all([
-        apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=TRANSPORT_INVOICE"),
-        apiClient<LRRecord[]>("/api/v1/transport/lrs").catch(() => []),
-        apiClient<TaxCategoryRecord[]>("/api/v1/misc/tax-categories").catch(() => []),
-        apiClient<BranchRecord[]>("/api/v1/profile/branches").catch(() => []),
-        apiClient<any>(`/api/v1/settings/series/check/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
-        apiClient<any>(`/api/v1/settings/series/manual-ranges/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
-      ]);
+      const vouchersRes = await apiClient<VoucherRecord[]>(
+        "/api/v1/accounts/vouchers?voucher_type=TRANSPORT_INVOICE"
+      );
       setData(Array.isArray(vouchersRes) ? vouchersRes : []);
-      setLrs(Array.isArray(lrsRes) ? lrsRes : []);
-      setTaxCategories(Array.isArray(taxesRes) ? taxesRes : []);
-      setBranches(Array.isArray(branchesRes) ? branchesRes : []);
-      setSeriesInfo(seriesRes);
-      setManualSeriesData(manualRangesRes);
-      if (taxesRes.length > 0 && !selectedTaxCatId) {
-        const g12 = taxesRes.find((t) => t.name.includes("12") || t.igst_rate === 12) || taxesRes[0];
-        setSelectedTaxCatId(g12.id.toString());
-      }
     } catch (err: any) {
       const msg = err.message || "";
       const isSchemaErr =
@@ -397,7 +406,16 @@ function TransportInvoiceContent() {
 
   useEffect(() => {
     loadData();
+    if (searchParams.get("lr_id")) {
+      loadInvoiceLookups();
+    }
   }, []);
+
+  useEffect(() => {
+    if (isCreateOpen) {
+      loadInvoiceLookups();
+    }
+  }, [isCreateOpen]);
 
   const selectedLr = useMemo(
     () => lrs.find((lr) => String(lr.id) === selectedLrId),
