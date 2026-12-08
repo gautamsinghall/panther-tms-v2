@@ -137,11 +137,8 @@ async def lifespan(app: FastAPI):
                 try:
                     t_engine = get_tenant_engine(t_db)
                     async with t_engine.begin() as t_conn:
-                        # Transaction advisory lock prevents concurrent worker DDL collisions (UniqueViolationError in pg_type)
-                        t_lock = await t_conn.execute(text("SELECT pg_try_advisory_xact_lock(84729104);"))
-                        if not t_lock.scalar():
-                            # Another worker process is actively running migrations on this tenant database
-                            continue
+                        # Blocking xact lock ensures secondary workers wait for migration commit before serving traffic
+                        await t_conn.execute(text("SELECT pg_advisory_xact_lock(84729104);"))
 
                         has_legacy_thn = (await t_conn.execute(text("SELECT to_regclass('public.transport_truck_hiring_notes');"))).scalar()
                         has_loading_slips = (await t_conn.execute(text("SELECT to_regclass('public.transport_loading_slips');"))).scalar()
@@ -981,9 +978,12 @@ async def lifespan(app: FastAPI):
                             {"email": settings.DEMO_ADMIN_EMAIL.lower().strip()}
                         )
 
-                        # Enterprise Multi-Company (Issuing Office) Schema Evolution
+                    # Enterprise Multi-Company (Issuing Office) Schema Evolution in its own committed txn
+                    # with per-table/per-index savepoints inside ensure_company_isolation_schema.
+                    async with t_engine.begin() as iso_conn:
+                        await iso_conn.execute(text("SELECT pg_advisory_xact_lock(84729105);"))
                         from app.tenant_db.migrations.company_isolation_migration import ensure_company_isolation_schema
-                        await ensure_company_isolation_schema(t_conn)
+                        await ensure_company_isolation_schema(iso_conn)
 
                     # Safe lineage-based historical data backfill + Tally Chart of Accounts sync per office
                     try:
@@ -996,9 +996,9 @@ async def lifespan(app: FastAPI):
                             await ensure_unified_creditor_vendors(t_session)
                             await t_session.commit()
                     except Exception as s_err:
-                        print(f"Notice: Multi-company migration & COA seeding on {t_db}: {s_err}")
+                        logger.exception("Notice: Multi-company migration & COA seeding on %s: %s", t_db, s_err)
                 except Exception as t_err:
-                    print(f"Notice: Tenant {t_db} setup: {t_err}")
+                    logger.exception("Notice: Tenant %s setup: %s", t_db, t_err)
 
     except Exception as e:
         print(f"Startup initialization notice: {e}")

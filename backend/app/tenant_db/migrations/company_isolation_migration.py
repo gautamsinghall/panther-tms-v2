@@ -112,17 +112,33 @@ NEW_OFFICE_SCOPED_TABLES = [
     "accounts_ledger_entries",
     "accounts_bill_allocations",
     "einvoicing_records",
+    "fleet_trip_expenses",
+    "fleet_trip_advances",
+    "fleet_fastag_expenses",
     "fleet_vehicle_documents",
     "fleet_vehicle_health",
     "fleet_tyres",
     "fleet_repair_services",
+    "settings_series_masters",
     "settings_admin_settings",
     "profile_email_settings",
     "staff_email_recipients",
     "ai_operation_idempotency",
+    "company_bank_accounts",
     "accounts_bank_statement_imports",
     "accounts_bank_statement_lines",
     "accounts_master_aliases",
+    "general_billing_clients",
+    "general_consignees",
+    "general_consigners",
+    "general_locations",
+    "general_vendors",
+    "transport_jobs",
+    "transport_lrs",
+    "transport_hire_challans",
+    "transport_arrival_reports",
+    "transport_loading_slips",
+    "accounts_vouchers",
 ]
 
 # Global unique single columns that must become composite `(issuing_office_id, col)`
@@ -168,12 +184,17 @@ async def ensure_company_isolation_schema(conn) -> None:
     dialect = conn.dialect.name
     for tbl in NEW_OFFICE_SCOPED_TABLES:
         if dialect == "postgresql":
-            await conn.execute(
-                text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS issuing_office_id INTEGER REFERENCES profile_branches(id);")
-            )
-            await conn.execute(
-                text(f"CREATE INDEX IF NOT EXISTS ix_{tbl}_issuing_office_id ON {tbl} (issuing_office_id);")
-            )
+            try:
+                # Savepoint isolates per-table DDL so one edge case never aborts all tables.
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS issuing_office_id INTEGER REFERENCES profile_branches(id);")
+                    )
+                    await conn.execute(
+                        text(f"CREATE INDEX IF NOT EXISTS ix_{tbl}_issuing_office_id ON {tbl} (issuing_office_id);")
+                    )
+            except Exception as tbl_err:
+                logger.warning("Failed ensuring issuing_office_id on %s: %s", tbl, tbl_err)
         else:
             # SQLite check
             cols_res = await conn.execute(text(f"PRAGMA table_info({tbl})"))
@@ -185,50 +206,55 @@ async def ensure_company_isolation_schema(conn) -> None:
     if dialect == "postgresql":
         # Dynamically drop legacy single-column unique constraints/indexes so branches can act as independent companies
         for tbl, col, uq_name in PER_OFFICE_UNIQUE_SPECS:
-            if col == "issuing_office_id":
-                await conn.execute(
-                    text(f"CREATE UNIQUE INDEX IF NOT EXISTS {uq_name} ON {tbl} (issuing_office_id);")
-                )
-                continue
-            # Find single-column unique constraints on (col)
-            con_res = await conn.execute(
-                text("""
-                    SELECT c.conname
-                    FROM pg_constraint c
-                    JOIN pg_class t ON c.conrelid = t.oid
-                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
-                    WHERE t.relname = :tbl
-                      AND c.contype = 'u'
-                      AND array_length(c.conkey, 1) = 1
-                      AND a.attname = :col
-                """),
-                {"tbl": tbl, "col": col},
-            )
-            for (conname,) in con_res.fetchall():
-                await conn.execute(text(f'ALTER TABLE {tbl} DROP CONSTRAINT IF EXISTS "{conname}";'))
+            try:
+                # Savepoint prevents a duplicate-row index failure from rolling back column additions.
+                async with conn.begin_nested():
+                    if col == "issuing_office_id":
+                        await conn.execute(
+                            text(f"CREATE UNIQUE INDEX IF NOT EXISTS {uq_name} ON {tbl} (issuing_office_id);")
+                        )
+                        continue
+                    # Find single-column unique constraints on (col)
+                    con_res = await conn.execute(
+                        text("""
+                            SELECT c.conname
+                            FROM pg_constraint c
+                            JOIN pg_class t ON c.conrelid = t.oid
+                            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
+                            WHERE t.relname = :tbl
+                              AND c.contype = 'u'
+                              AND array_length(c.conkey, 1) = 1
+                              AND a.attname = :col
+                        """),
+                        {"tbl": tbl, "col": col},
+                    )
+                    for (conname,) in con_res.fetchall():
+                        await conn.execute(text(f'ALTER TABLE {tbl} DROP CONSTRAINT IF EXISTS "{conname}";'))
 
-            # Find standalone single-column unique indexes on (col)
-            idx_res = await conn.execute(
-                text("""
-                    SELECT i.relname
-                    FROM pg_index ix
-                    JOIN pg_class t ON ix.indrelid = t.oid
-                    JOIN pg_class i ON ix.indexrelid = i.oid
-                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
-                    WHERE t.relname = :tbl
-                      AND ix.indisunique = true
-                      AND ix.indisprimary = false
-                      AND array_length(ix.indkey::int[], 1) = 1
-                      AND a.attname = :col
-                """),
-                {"tbl": tbl, "col": col},
-            )
-            for (idxname,) in idx_res.fetchall():
-                await conn.execute(text(f'DROP INDEX IF EXISTS "{idxname}";'))
+                    # Find standalone single-column unique indexes on (col)
+                    idx_res = await conn.execute(
+                        text("""
+                            SELECT i.relname
+                            FROM pg_index ix
+                            JOIN pg_class t ON ix.indrelid = t.oid
+                            JOIN pg_class i ON ix.indexrelid = i.oid
+                            JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+                            WHERE t.relname = :tbl
+                              AND ix.indisunique = true
+                              AND ix.indisprimary = false
+                              AND array_length(ix.indkey::int[], 1) = 1
+                              AND a.attname = :col
+                        """),
+                        {"tbl": tbl, "col": col},
+                    )
+                    for (idxname,) in idx_res.fetchall():
+                        await conn.execute(text(f'DROP INDEX IF EXISTS "{idxname}";'))
 
-            await conn.execute(
-                text(f"CREATE UNIQUE INDEX IF NOT EXISTS {uq_name} ON {tbl} (issuing_office_id, {col});")
-            )
+                    await conn.execute(
+                        text(f"CREATE UNIQUE INDEX IF NOT EXISTS {uq_name} ON {tbl} (issuing_office_id, {col});")
+                    )
+            except Exception as uq_err:
+                logger.warning("Failed updating unique index %s on %s(%s): %s", uq_name, tbl, col, uq_err)
 
 
 async def ensure_office_settings_and_coa(

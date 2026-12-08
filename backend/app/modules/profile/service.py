@@ -267,18 +267,46 @@ async def get_company_setting(db: AsyncSession, office_id: Optional[int] = None)
         setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
     except Exception as exc:
         err_msg = str(exc).lower()
-        if "wheelseye" in err_msg or "column" in err_msg or "does not exist" in err_msg:
-            logger.warning(f"company_settings table missing columns ({exc}), auto-migrating...")
+        if (
+            "wheelseye" in err_msg
+            or "column" in err_msg
+            or "does not exist" in err_msg
+            or "current transaction is aborted" in err_msg
+        ):
+            logger.warning(f"company_settings table query failed ({exc}), rolling back & auto-migrating...")
             await db.rollback()
+            bind = db.get_bind() if hasattr(db, "get_bind") else None
+            is_pg = bool(bind and bind.dialect.name == "postgresql")
+            if_not_exists = "IF NOT EXISTS " if is_pg else ""
             for col_def in [
+                "issuing_office_id INTEGER REFERENCES profile_branches(id)",
+                "issuing_office VARCHAR(255)",
+                "default_issuing_office_id INTEGER",
+                "ewb_username VARCHAR(100)",
+                "ewb_password VARCHAR(255)",
+                "ewb_gstin VARCHAR(20)",
+                "is_ewb_active BOOLEAN DEFAULT TRUE",
+                "is_gst_active BOOLEAN DEFAULT TRUE",
+                "is_pan_active BOOLEAN DEFAULT TRUE",
+                "is_rc_active BOOLEAN DEFAULT TRUE",
+                "is_dl_active BOOLEAN DEFAULT TRUE",
+                "gsp_client_id_override VARCHAR(255)",
+                "gsp_client_secret_override VARCHAR(255)",
+                "gsp_base_url_override VARCHAR(255)",
+                "rc_api_key_override VARCHAR(255)",
+                "dl_api_key_override VARCHAR(255)",
+                "rc_api_url_override VARCHAR(255)",
+                "dl_api_url_override VARCHAR(255)",
+                "ft_base_url VARCHAR(255) DEFAULT 'https://api.freighttiger.com/api/tether'",
+                "ft_auth_token TEXT",
+                "is_ft_active BOOLEAN DEFAULT TRUE",
                 "wheelseye_api_token VARCHAR(255)",
                 "wheelseye_base_url VARCHAR(255) DEFAULT 'https://api.wheelseye.com'",
                 "is_wheelseye_active BOOLEAN DEFAULT TRUE",
-                "is_gst_active BOOLEAN DEFAULT TRUE",
-                "is_pan_active BOOLEAN DEFAULT TRUE",
+                "fastag_cooldown_minutes INTEGER DEFAULT 10",
             ]:
                 try:
-                    await db.execute(text(f"ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS {col_def};"))
+                    await db.execute(text(f"ALTER TABLE company_settings ADD COLUMN {if_not_exists}{col_def};"))
                     await db.commit()
                 except Exception as col_err:
                     await db.rollback()
@@ -1333,6 +1361,7 @@ async def get_gst_counter_info(
             transactions=tx_items,
         )
     except Exception as exc:
+        await db.rollback()
         logger.warning(f"Error fetching GST counter info: {exc}")
         return TaxApiCounterResponse(
             total_lookups=0,
@@ -1418,6 +1447,7 @@ async def get_pan_counter_info(
             transactions=tx_items,
         )
     except Exception as exc:
+        await db.rollback()
         logger.warning(f"Error fetching PAN counter info: {exc}")
         return TaxApiCounterResponse(
             total_lookups=0,
@@ -1651,6 +1681,7 @@ async def get_rc_counter_info(
             transactions=tx_items,
         )
     except Exception as exc:
+        await db.rollback()
         logger.warning(f"Error fetching RC counter info: {exc}")
         return TaxApiCounterResponse(
             total_lookups=0,
@@ -1736,6 +1767,7 @@ async def get_dl_counter_info(
             transactions=tx_items,
         )
     except Exception as exc:
+        await db.rollback()
         logger.warning(f"Error fetching DL counter info: {exc}")
         return TaxApiCounterResponse(
             total_lookups=0,
@@ -1848,6 +1880,8 @@ async def get_fastag_wallet_info(
                 tx_res = await t_session.execute(tx_stmt)
                 tx_objs = tx_res.scalars().all()
     except Exception as tx_err:
+        if tenant_db:
+            await tenant_db.rollback()
         logger.warning(f"Error fetching fastag transactions from tenant DB: {tx_err}")
         tx_objs = []
 
@@ -1965,6 +1999,8 @@ async def get_sim_wallet_info(
                 cnt_res = await t_session.execute(cnt_stmt)
                 active_trips_count = cnt_res.scalar() or 0
     except Exception as tx_err:
+        if tenant_db:
+            await tenant_db.rollback()
         logger.warning(f"Error fetching sim transactions from tenant DB: {tx_err}")
         tx_objs = []
 

@@ -255,6 +255,7 @@ async def get_business_overview(
             recent_operations=recent_ops,
         )
     except Exception as exc:
+        await session.rollback()
         logger.error("Error computing business overview metrics: %s", exc, exc_info=True)
         return BusinessOverviewData(
             total_movements=0,
@@ -713,182 +714,206 @@ async def get_real_notifications(
 
     # 1. Expiring / Expired Vehicle Documents (Alerts)
     threshold = today + timedelta(days=30)
-    doc_stmt = (
-        select(models.VehicleDocument)
-        .where(models.VehicleDocument.valid_till <= threshold)
-        .order_by(models.VehicleDocument.valid_till.asc())
-        .limit(4)
-    )
-    if office_id is not None:
-        doc_stmt = doc_stmt.where(models.VehicleDocument.issuing_office_id == office_id)
-    doc_res = await session.execute(doc_stmt)
-    for doc in doc_res.scalars().all():
-        days_left = (doc.valid_till - today).days if doc.valid_till else 0
-        doc_name = doc.doc_type.replace("_", " ").title() if doc.doc_type else "Document"
-        if days_left < 0:
-            title = f"{doc_name} Expired"
-            msg = f"Vehicle {doc.vehicle_number} {doc_name} expired on {doc.valid_till}."
-            time_str = f"{abs(days_left)}d overdue"
-        else:
-            title = f"{doc_name} Expiring"
-            msg = f"Vehicle {doc.vehicle_number} {doc_name} expires in {days_left} days ({doc.valid_till})."
-            time_str = f"{days_left}d left"
-        notifications.append(
-            NotificationItemSchema(
-                id=f"doc-{doc.id}",
-                title=title,
-                message=msg,
-                timeAgo=time_str,
-                type="alert",
-                unread=True,
-                href="/fleet/documents",
-            )
+    try:
+        doc_stmt = (
+            select(models.VehicleDocument)
+            .where(models.VehicleDocument.valid_till <= threshold)
+            .order_by(models.VehicleDocument.valid_till.asc())
+            .limit(4)
         )
-
-    # 2. FASTag Active Toll Crossings (Dispatch)
-    fastag_stmt = (
-        select(models.FastagTripRecord)
-        .where(
-            models.FastagTripRecord.status == "ACTIVE",
-            models.FastagTripRecord.last_toll_name.isnot(None),
-        )
-        .order_by(desc(models.FastagTripRecord.last_toll_time))
-        .limit(3)
-    )
-    if office_id is not None:
-        fastag_stmt = fastag_stmt.where(models.FastagTripRecord.issuing_office_id == office_id)
-    ft_res = await session.execute(fastag_stmt)
-    for ft in ft_res.scalars().all():
-        notifications.append(
-            NotificationItemSchema(
-                id=f"fastag-{ft.id}",
-                title="Vehicle Movement Alert",
-                message=f"Truck {ft.vehicle_number} passed Toll Plaza: {ft.last_toll_name}.",
-                timeAgo=format_time_ago(ft.last_toll_time),
-                type="dispatch",
-                unread=True,
-                href="/tracking/fastag",
-            )
-        )
-
-    # 3. Active / Recent Consignments (Dispatch / Movement)
-    lr_stmt = (
-        select(models.LR)
-        .options(
-            selectinload(models.LR.destination_location),
-        )
-    )
-    if office_id is not None:
-        if include_unassigned:
-            lr_stmt = lr_stmt.where(or_(models.LR.issuing_office_id == office_id, models.LR.issuing_office_id == None))
-        else:
-            lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
-    lr_stmt = lr_stmt.order_by(desc(models.LR.created_at)).limit(4)
-    lr_res = await session.execute(lr_stmt)
-    for lr in lr_res.scalars().all():
-        dest = lr.destination_location.city_name if lr.destination_location else "Destination"
-        veh = f" ({lr.vehicle_number})" if lr.vehicle_number else ""
-        if lr.status in ("IN_TRANSIT", "BOOKED", "LOADED"):
+        if office_id is not None:
+            doc_stmt = doc_stmt.where(models.VehicleDocument.issuing_office_id == office_id)
+        doc_res = await session.execute(doc_stmt)
+        for doc in doc_res.scalars().all():
+            days_left = (doc.valid_till - today).days if doc.valid_till else 0
+            doc_name = doc.doc_type.replace("_", " ").title() if doc.doc_type else "Document"
+            if days_left < 0:
+                title = f"{doc_name} Expired"
+                msg = f"Vehicle {doc.vehicle_number} {doc_name} expired on {doc.valid_till}."
+                time_str = f"{abs(days_left)}d overdue"
+            else:
+                title = f"{doc_name} Expiring"
+                msg = f"Vehicle {doc.vehicle_number} {doc_name} expires in {days_left} days ({doc.valid_till})."
+                time_str = f"{days_left}d left"
             notifications.append(
                 NotificationItemSchema(
-                    id=f"lr-{lr.id}",
-                    title=f"Consignment {lr.status.replace('_', ' ').title()}",
-                    message=f"LR #{lr.lr_number}{veh} en route to {dest}.",
-                    timeAgo=format_time_ago(lr.created_at),
-                    type="dispatch",
+                    id=f"doc-{doc.id}",
+                    title=title,
+                    message=msg,
+                    timeAgo=time_str,
+                    type="alert",
                     unread=True,
-                    href="/transport/lr-booking",
+                    href="/fleet/documents",
                 )
             )
-        elif lr.status == "DELIVERED":
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications document query failed: %s", exc)
+
+    # 2. FASTag Active Toll Crossings (Dispatch)
+    try:
+        fastag_stmt = (
+            select(models.FastagTripRecord)
+            .where(
+                models.FastagTripRecord.status == "ACTIVE",
+                models.FastagTripRecord.last_toll_name.isnot(None),
+            )
+            .order_by(desc(models.FastagTripRecord.last_toll_time))
+            .limit(3)
+        )
+        if office_id is not None:
+            fastag_stmt = fastag_stmt.where(models.FastagTripRecord.issuing_office_id == office_id)
+        ft_res = await session.execute(fastag_stmt)
+        for ft in ft_res.scalars().all():
             notifications.append(
                 NotificationItemSchema(
-                    id=f"lr-{lr.id}",
-                    title="Consignment Delivered",
-                    message=f"LR #{lr.lr_number}{veh} delivered. Awaiting POD verification.",
-                    timeAgo=format_time_ago(lr.created_at),
-                    type="success",
-                    unread=False,
+                    id=f"fastag-{ft.id}",
+                    title="Vehicle Movement Alert",
+                    message=f"Truck {ft.vehicle_number} passed Toll Plaza: {ft.last_toll_name}.",
+                    timeAgo=format_time_ago(ft.last_toll_time),
+                    type="dispatch",
+                    unread=True,
+                    href="/tracking/fastag",
+                )
+            )
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications fastag query failed: %s", exc)
+
+    # 3. Active / Recent Consignments (Dispatch / Movement)
+    try:
+        lr_stmt = (
+            select(models.LR)
+            .options(
+                selectinload(models.LR.destination_location),
+            )
+        )
+        if office_id is not None:
+            if include_unassigned:
+                lr_stmt = lr_stmt.where(or_(models.LR.issuing_office_id == office_id, models.LR.issuing_office_id == None))
+            else:
+                lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
+        lr_stmt = lr_stmt.order_by(desc(models.LR.created_at)).limit(4)
+        lr_res = await session.execute(lr_stmt)
+        for lr in lr_res.scalars().all():
+            dest = lr.destination_location.city_name if lr.destination_location else "Destination"
+            veh = f" ({lr.vehicle_number})" if lr.vehicle_number else ""
+            if lr.status in ("IN_TRANSIT", "BOOKED", "LOADED"):
+                notifications.append(
+                    NotificationItemSchema(
+                        id=f"lr-{lr.id}",
+                        title=f"Consignment {lr.status.replace('_', ' ').title()}",
+                        message=f"LR #{lr.lr_number}{veh} en route to {dest}.",
+                        timeAgo=format_time_ago(lr.created_at),
+                        type="dispatch",
+                        unread=True,
+                        href="/transport/lr-booking",
+                    )
+                )
+            elif lr.status == "DELIVERED":
+                notifications.append(
+                    NotificationItemSchema(
+                        id=f"lr-{lr.id}",
+                        title="Consignment Delivered",
+                        message=f"LR #{lr.lr_number}{veh} delivered. Awaiting POD verification.",
+                        timeAgo=format_time_ago(lr.created_at),
+                        type="success",
+                        unread=False,
+                        href="/transport/pod-records",
+                    )
+                )
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications LR query failed: %s", exc)
+
+    # 4. Pending POD Verification (Alert)
+    try:
+        pod_stmt = (
+            select(models.PODRecord)
+            .options(selectinload(models.PODRecord.lr))
+            .where(models.PODRecord.verification_status == "PENDING")
+            .order_by(desc(models.PODRecord.created_at))
+            .limit(3)
+        )
+        if office_id is not None:
+            pod_stmt = pod_stmt.where(models.PODRecord.issuing_office_id == office_id)
+        pod_res = await session.execute(pod_stmt)
+        for pod in pod_res.scalars().all():
+            lr_num = pod.lr.lr_number if pod.lr else "LR"
+            notifications.append(
+                NotificationItemSchema(
+                    id=f"pod-{pod.id}",
+                    title="POD Verification Pending",
+                    message=f"Proof of Delivery for {lr_num} submitted by {pod.receiver_name}. Awaiting approval.",
+                    timeAgo=format_time_ago(pod.created_at),
+                    type="alert",
+                    unread=True,
                     href="/transport/pod-records",
                 )
             )
-
-    # 4. Pending POD Verification (Alert)
-    pod_stmt = (
-        select(models.PODRecord)
-        .options(selectinload(models.PODRecord.lr))
-        .where(models.PODRecord.verification_status == "PENDING")
-        .order_by(desc(models.PODRecord.created_at))
-        .limit(3)
-    )
-    if office_id is not None:
-        pod_stmt = pod_stmt.where(models.PODRecord.issuing_office_id == office_id)
-    pod_res = await session.execute(pod_stmt)
-    for pod in pod_res.scalars().all():
-        lr_num = pod.lr.lr_number if pod.lr else "LR"
-        notifications.append(
-            NotificationItemSchema(
-                id=f"pod-{pod.id}",
-                title="POD Verification Pending",
-                message=f"Proof of Delivery for {lr_num} submitted by {pod.receiver_name}. Awaiting approval.",
-                timeAgo=format_time_ago(pod.created_at),
-                type="alert",
-                unread=True,
-                href="/transport/pod-records",
-            )
-        )
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications POD query failed: %s", exc)
 
     # 5. E-Way Bills Expiring within 48h (Alert)
-    ewb_stmt = (
-        select(models.EWayBill)
-        .where(
-            models.EWayBill.status == "ACTIVE",
-            models.EWayBill.valid_until.isnot(None),
-            models.EWayBill.valid_until <= now + timedelta(hours=48),
-        )
-        .order_by(models.EWayBill.valid_until.asc())
-        .limit(3)
-    )
-    if office_id is not None:
-        ewb_stmt = ewb_stmt.where(models.EWayBill.issuing_office_id == office_id)
-    ewb_res = await session.execute(ewb_stmt)
-    for ewb in ewb_res.scalars().all():
-        diff_h = int((ewb.valid_until - now).total_seconds() / 3600)
-        time_msg = f"expires in {diff_h} hours" if diff_h > 0 else "has expired"
-        notifications.append(
-            NotificationItemSchema(
-                id=f"ewb-{ewb.id}",
-                title="E-Way Bill Expiring Soon" if diff_h > 0 else "E-Way Bill Expired",
-                message=f"EWB #{ewb.eway_bill_number} for Vehicle {ewb.vehicle_number or 'Fleet'} {time_msg}.",
-                timeAgo=f"{diff_h}h left" if diff_h > 0 else "expired",
-                type="alert",
-                unread=True,
-                href="/transport/eway-bill",
+    try:
+        ewb_stmt = (
+            select(models.EWayBill)
+            .where(
+                models.EWayBill.status == "ACTIVE",
+                models.EWayBill.valid_until.isnot(None),
+                models.EWayBill.valid_until <= now + timedelta(hours=48),
             )
+            .order_by(models.EWayBill.valid_until.asc())
+            .limit(3)
         )
+        if office_id is not None:
+            ewb_stmt = ewb_stmt.where(models.EWayBill.issuing_office_id == office_id)
+        ewb_res = await session.execute(ewb_stmt)
+        for ewb in ewb_res.scalars().all():
+            diff_h = int((ewb.valid_until - now).total_seconds() / 3600)
+            time_msg = f"expires in {diff_h} hours" if diff_h > 0 else "has expired"
+            notifications.append(
+                NotificationItemSchema(
+                    id=f"ewb-{ewb.id}",
+                    title="E-Way Bill Expiring Soon" if diff_h > 0 else "E-Way Bill Expired",
+                    message=f"EWB #{ewb.eway_bill_number} for Vehicle {ewb.vehicle_number or 'Fleet'} {time_msg}.",
+                    timeAgo=f"{diff_h}h left" if diff_h > 0 else "expired",
+                    type="alert",
+                    unread=True,
+                    href="/transport/eway-bill",
+                )
+            )
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications EWB query failed: %s", exc)
 
     # 6. Recent Payment & Freight Invoices (Payment)
-    v_stmt = select(models.Voucher).where(models.Voucher.is_void == False)
-    if office_id is not None:
-        if include_unassigned:
-            v_stmt = v_stmt.where(or_(models.Voucher.issuing_office_id == office_id, models.Voucher.issuing_office_id == None))
-        else:
-            v_stmt = v_stmt.where(models.Voucher.issuing_office_id == office_id)
-    v_stmt = v_stmt.order_by(desc(models.Voucher.created_at)).limit(3)
-    v_res = await session.execute(v_stmt)
-    for v in v_res.scalars().all():
-        v_title = v.voucher_type.replace("_", " ").title()
-        notifications.append(
-            NotificationItemSchema(
-                id=f"voucher-{v.id}",
-                title=f"{v_title} Posted",
-                message=f"{v_title} #{v.voucher_number} posted (₹{float(v.total_amount or 0):,.2f}).",
-                timeAgo=format_time_ago(v.created_at),
-                type="payment",
-                unread=False,
-                href="/accounts/transport-invoice" if "INVOICE" in v.voucher_type else "/accounts/payment-voucher",
+    try:
+        v_stmt = select(models.Voucher).where(models.Voucher.is_void == False)
+        if office_id is not None:
+            if include_unassigned:
+                v_stmt = v_stmt.where(or_(models.Voucher.issuing_office_id == office_id, models.Voucher.issuing_office_id == None))
+            else:
+                v_stmt = v_stmt.where(models.Voucher.issuing_office_id == office_id)
+        v_stmt = v_stmt.order_by(desc(models.Voucher.created_at)).limit(3)
+        v_res = await session.execute(v_stmt)
+        for v in v_res.scalars().all():
+            v_title = v.voucher_type.replace("_", " ").title()
+            notifications.append(
+                NotificationItemSchema(
+                    id=f"voucher-{v.id}",
+                    title=f"{v_title} Posted",
+                    message=f"{v_title} #{v.voucher_number} posted (₹{float(v.total_amount or 0):,.2f}).",
+                    timeAgo=format_time_ago(v.created_at),
+                    type="payment",
+                    unread=False,
+                    href="/accounts/transport-invoice" if "INVOICE" in v.voucher_type else "/accounts/payment-voucher",
+                )
             )
-        )
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("Notifications voucher query failed: %s", exc)
 
     return notifications
 
