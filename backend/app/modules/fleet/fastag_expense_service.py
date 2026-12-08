@@ -559,38 +559,13 @@ def _fastag_expense_load_options():
         raiseload("*"),
         selectinload(models.FastagExpense.lines).options(
             raiseload("*"),
-            selectinload(models.FastagExpenseLine.account).options(
-                raiseload("*"), load_only(models.Account.id, models.Account.name, models.Account.code)
-            ),
+            selectinload(models.FastagExpenseLine.account).options(raiseload("*")),
         ),
-        selectinload(models.FastagExpense.hire_challan).options(
-            raiseload("*"),
-            load_only(
-                models.HireChallan.id,
-                models.HireChallan.challan_number,
-                models.HireChallan.from_location,
-                models.HireChallan.to_location,
-            ),
-        ),
-        selectinload(models.FastagExpense.lr).options(
-            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
-        ),
-        selectinload(models.FastagExpense.trip_expense).options(
-            raiseload("*"),
-            load_only(
-                models.TripExpense.id,
-                models.TripExpense.expense_number,
-                models.TripExpense.expense_date,
-                models.TripExpense.amount,
-                models.TripExpense.is_void,
-            ),
-        ),
-        selectinload(models.FastagExpense.issuing_office).options(
-            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
-        ),
-        selectinload(models.FastagExpense.voucher).options(
-            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
-        ),
+        selectinload(models.FastagExpense.hire_challan).options(raiseload("*")),
+        selectinload(models.FastagExpense.lr).options(raiseload("*")),
+        selectinload(models.FastagExpense.trip_expense).options(raiseload("*")),
+        selectinload(models.FastagExpense.issuing_office).options(raiseload("*")),
+        selectinload(models.FastagExpense.voucher).options(raiseload("*")),
     )
 
 

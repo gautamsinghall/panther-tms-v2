@@ -80,16 +80,6 @@ async def get_current_user(
                 raiseload("*"),
                 selectinload(UserOfficeAssignment.office).options(
                     raiseload("*"),
-                    load_only(
-                        Branch.id,
-                        Branch.code,
-                        Branch.name,
-                        Branch.city,
-                        Branch.state,
-                        Branch.gstin,
-                        Branch.is_head_office,
-                        Branch.is_active,
-                    ),
                 ),
                 selectinload(UserOfficeAssignment.role).options(
                     raiseload("*"),
@@ -172,19 +162,7 @@ async def get_current_office(
     if all_branches is None:
         branches_res = await db.execute(
             select(Branch)
-            .options(
-                raiseload("*"),
-                load_only(
-                    Branch.id,
-                    Branch.code,
-                    Branch.name,
-                    Branch.city,
-                    Branch.state,
-                    Branch.gstin,
-                    Branch.is_head_office,
-                    Branch.is_active,
-                ),
-            )
+            .options(raiseload("*"))
             .where(Branch.is_active == True)
             .order_by(Branch.is_head_office.desc(), Branch.id.asc())
         )
@@ -201,7 +179,17 @@ async def get_current_office(
                         "name": b.name,
                         "city": b.city,
                         "state": b.state,
+                        "address": b.address,
+                        "pincode": b.pincode,
+                        "phone": b.phone,
+                        "email": b.email,
                         "gstin": b.gstin,
+                        "pan": b.pan,
+                        "bank_name": b.bank_name,
+                        "bank_account_no": b.bank_account_no,
+                        "bank_ifsc": b.bank_ifsc,
+                        "bank_branch": b.bank_branch,
+                        "document_notes": b.document_notes,
                         "is_head_office": bool(b.is_head_office),
                         "is_active": bool(b.is_active),
                     }

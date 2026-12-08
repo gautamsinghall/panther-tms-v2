@@ -1255,37 +1255,17 @@ def _trip_advance_load_options():
         raiseload("*"),
         selectinload(models.TripAdvance.lines).options(
             raiseload("*"),
-            selectinload(models.TripAdvanceLine.account).options(
-                raiseload("*"), load_only(models.Account.id, models.Account.name, models.Account.code)
-            ),
+            selectinload(models.TripAdvanceLine.account).options(raiseload("*")),
         ),
-        selectinload(models.TripAdvance.lr).options(
-            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
-        ),
-        selectinload(models.TripAdvance.hire_challan).options(
-            raiseload("*"), load_only(models.HireChallan.id, models.HireChallan.challan_number)
-        ),
-        selectinload(models.TripAdvance.vendor).options(
-            raiseload("*"), load_only(models.Vendor.id, models.Vendor.name)
-        ),
-        selectinload(models.TripAdvance.driver).options(
-            raiseload("*"), load_only(models.Driver.id, models.Driver.name)
-        ),
-        selectinload(models.TripAdvance.issuing_office).options(
-            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
-        ),
-        selectinload(models.TripAdvance.debit_account).options(
-            raiseload("*"), load_only(models.Account.id, models.Account.name)
-        ),
-        selectinload(models.TripAdvance.driver_account).options(
-            raiseload("*"), load_only(models.Account.id, models.Account.name)
-        ),
-        selectinload(models.TripAdvance.employee).options(
-            raiseload("*"), load_only(models.EmployeeMaster.id, models.EmployeeMaster.name)
-        ),
-        selectinload(models.TripAdvance.voucher).options(
-            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
-        ),
+        selectinload(models.TripAdvance.lr).options(raiseload("*")),
+        selectinload(models.TripAdvance.hire_challan).options(raiseload("*")),
+        selectinload(models.TripAdvance.vendor).options(raiseload("*")),
+        selectinload(models.TripAdvance.driver).options(raiseload("*")),
+        selectinload(models.TripAdvance.issuing_office).options(raiseload("*")),
+        selectinload(models.TripAdvance.debit_account).options(raiseload("*")),
+        selectinload(models.TripAdvance.driver_account).options(raiseload("*")),
+        selectinload(models.TripAdvance.employee).options(raiseload("*")),
+        selectinload(models.TripAdvance.voucher).options(raiseload("*")),
     )
 
 
@@ -1957,37 +1937,15 @@ def _trip_expense_load_options():
         raiseload("*"),
         selectinload(models.TripExpense.lines).options(
             raiseload("*"),
-            selectinload(models.TripExpenseLine.lr).options(
-                raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
-            ),
+            selectinload(models.TripExpenseLine.lr).options(raiseload("*")),
         ),
-        selectinload(models.TripExpense.lr).options(
-            raiseload("*"), load_only(models.LR.id, models.LR.lr_number)
-        ),
-        selectinload(models.TripExpense.hire_challan).options(
-            raiseload("*"),
-            load_only(
-                models.HireChallan.id,
-                models.HireChallan.challan_number,
-                models.HireChallan.from_location,
-                models.HireChallan.to_location,
-            ),
-        ),
-        selectinload(models.TripExpense.vendor).options(
-            raiseload("*"), load_only(models.Vendor.id, models.Vendor.name)
-        ),
-        selectinload(models.TripExpense.driver).options(
-            raiseload("*"), load_only(models.Driver.id, models.Driver.name)
-        ),
-        selectinload(models.TripExpense.issuing_office).options(
-            raiseload("*"), load_only(models.Branch.id, models.Branch.name)
-        ),
-        selectinload(models.TripExpense.driver_account).options(
-            raiseload("*"), load_only(models.Account.id, models.Account.name)
-        ),
-        selectinload(models.TripExpense.voucher).options(
-            raiseload("*"), load_only(models.Voucher.id, models.Voucher.voucher_number)
-        ),
+        selectinload(models.TripExpense.lr).options(raiseload("*")),
+        selectinload(models.TripExpense.hire_challan).options(raiseload("*")),
+        selectinload(models.TripExpense.vendor).options(raiseload("*")),
+        selectinload(models.TripExpense.driver).options(raiseload("*")),
+        selectinload(models.TripExpense.issuing_office).options(raiseload("*")),
+        selectinload(models.TripExpense.driver_account).options(raiseload("*")),
+        selectinload(models.TripExpense.voucher).options(raiseload("*")),
     )
 
 

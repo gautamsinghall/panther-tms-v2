@@ -454,35 +454,31 @@ async def get_vouchers(
         raiseload("*"),
         selectinload(Voucher.items).options(
             raiseload("*"),
-            selectinload(VoucherItem.charge_head).options(raiseload("*"), load_only(ChargeHead.id, ChargeHead.name)),
-            selectinload(VoucherItem.tax_category).options(raiseload("*"), load_only(TaxCategory.id, TaxCategory.name)),
+            selectinload(VoucherItem.charge_head).options(raiseload("*")),
+            selectinload(VoucherItem.tax_category).options(raiseload("*")),
         ),
         selectinload(Voucher.ledger_entries).options(
             raiseload("*"),
-            selectinload(LedgerEntry.account).options(raiseload("*"), load_only(Account.id, Account.name)),
+            selectinload(LedgerEntry.account).options(raiseload("*")),
         ),
         selectinload(Voucher.bill_allocations).options(
             raiseload("*"),
-            selectinload(BillAllocation.voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
-            selectinload(BillAllocation.invoice).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+            selectinload(BillAllocation.voucher).options(raiseload("*")),
+            selectinload(BillAllocation.invoice).options(raiseload("*")),
         ),
         selectinload(Voucher.allocations_made).options(
             raiseload("*"),
-            selectinload(BillAllocation.voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
-            selectinload(BillAllocation.invoice).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
+            selectinload(BillAllocation.voucher).options(raiseload("*")),
+            selectinload(BillAllocation.invoice).options(raiseload("*")),
         ),
-        selectinload(Voucher.against_voucher).options(raiseload("*"), load_only(Voucher.id, Voucher.voucher_number)),
-        selectinload(Voucher.lr).options(raiseload("*"), load_only(LR.id, LR.lr_number)),
-        selectinload(Voucher.hire_challan).options(raiseload("*"), load_only(HireChallan.id, HireChallan.challan_number)),
-        selectinload(Voucher.einvoice).options(
-            raiseload("*"), load_only(EInvoiceRecord.id, EInvoiceRecord.voucher_id, EInvoiceRecord.irn, EInvoiceRecord.status)
-        ),
-        selectinload(Voucher.issuing_office).options(raiseload("*"), load_only(Branch.id, Branch.name)),
-        selectinload(Voucher.billing_client).options(
-            raiseload("*"), load_only(BillingClient.id, BillingClient.name, BillingClient.gstin)
-        ),
-        selectinload(Voucher.vendor).options(raiseload("*"), load_only(Vendor.id, Vendor.name, Vendor.gstin)),
-        selectinload(Voucher.driver).options(raiseload("*"), load_only(Driver.id, Driver.name)),
+        selectinload(Voucher.against_voucher).options(raiseload("*")),
+        selectinload(Voucher.lr).options(raiseload("*")),
+        selectinload(Voucher.hire_challan).options(raiseload("*")),
+        selectinload(Voucher.einvoice).options(raiseload("*")),
+        selectinload(Voucher.issuing_office).options(raiseload("*")),
+        selectinload(Voucher.billing_client).options(raiseload("*")),
+        selectinload(Voucher.vendor).options(raiseload("*")),
+        selectinload(Voucher.driver).options(raiseload("*")),
     ).order_by(Voucher.id.desc())
 
     if voucher_type:

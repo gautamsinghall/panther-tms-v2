@@ -197,15 +197,9 @@ async def get_accounts(
         select(Account)
         .options(
             raiseload("*"),
-            selectinload(Account.group).options(
-                raiseload("*"), load_only(GroupInPrimary.id, GroupInPrimary.name, GroupInPrimary.code)
-            ),
-            selectinload(Account.subgroup).options(
-                raiseload("*"), load_only(SubgroupInGroup.id, SubgroupInGroup.name)
-            ),
-            selectinload(Account.company_bank_account).options(
-                raiseload("*"), load_only(CompanyBankAccount.id, CompanyBankAccount.account_id, CompanyBankAccount.is_active)
-            ),
+            selectinload(Account.group).options(raiseload("*")),
+            selectinload(Account.subgroup).options(raiseload("*")),
+            selectinload(Account.company_bank_account).options(raiseload("*")),
         )
         .where(
             Account.is_active == True,

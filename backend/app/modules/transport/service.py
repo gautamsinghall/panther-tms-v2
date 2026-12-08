@@ -466,27 +466,19 @@ async def get_all_jobs(
     offset: int = 0,
     search: Optional[str] = None,
 ) -> List[Job]:
-    from app.tenant_db.models import Consigner, Consignee, Location, BillingClient, Branch as BranchModel
     stmt = (
         select(Job)
         .options(
             raiseload("*"),
-            selectinload(Job.consigner).options(raiseload("*"), load_only(Consigner.id, Consigner.name)),
-            selectinload(Job.consignee).options(raiseload("*"), load_only(Consignee.id, Consignee.name)),
-            selectinload(Job.origin_location).options(
-                raiseload("*"), load_only(Location.id, Location.city_name, Location.state, Location.pincode, Location.address)
-            ),
-            selectinload(Job.destination_location).options(
-                raiseload("*"), load_only(Location.id, Location.city_name, Location.state, Location.pincode, Location.address)
-            ),
-            selectinload(Job.billing_client).options(raiseload("*"), load_only(BillingClient.id, BillingClient.name)),
-            selectinload(Job.issuing_office).options(raiseload("*"), load_only(BranchModel.id, BranchModel.name)),
+            selectinload(Job.consigner).options(raiseload("*")),
+            selectinload(Job.consignee).options(raiseload("*")),
+            selectinload(Job.origin_location).options(raiseload("*")),
+            selectinload(Job.destination_location).options(raiseload("*")),
+            selectinload(Job.billing_client).options(raiseload("*")),
+            selectinload(Job.issuing_office).options(raiseload("*")),
             selectinload(Job.lrs).options(
                 raiseload("*"),
-                load_only(LR.id, LR.job_id, LR.lr_number, LR.is_billed),
-                selectinload(LR.hire_challan).options(
-                    raiseload("*"), load_only(HireChallan.id, HireChallan.lr_id, HireChallan.challan_number)
-                ),
+                selectinload(LR.hire_challan).options(raiseload("*")),
             ),
         )
         .order_by(desc(Job.created_at))
@@ -611,46 +603,20 @@ async def get_all_lrs(
     offset: int = 0,
     search: Optional[str] = None,
 ) -> List[LR]:
-    from app.tenant_db.models import (
-        Consigner, Consignee, Location, BillingClient, Branch as BranchModel,
-        MethodOfPacking, LoadType,
-    )
     stmt = (
         select(LR)
         .options(
             raiseload("*"),
-            selectinload(LR.job).options(raiseload("*"), load_only(Job.id, Job.job_number)),
-            selectinload(LR.consigner).options(
-                raiseload("*"),
-                load_only(Consigner.id, Consigner.name, Consigner.address, Consigner.city, Consigner.state, Consigner.pincode),
-            ),
-            selectinload(LR.consignee).options(
-                raiseload("*"),
-                load_only(Consignee.id, Consignee.name, Consignee.address, Consignee.city, Consignee.state, Consignee.pincode),
-            ),
-            selectinload(LR.origin_location).options(
-                raiseload("*"),
-                load_only(Location.id, Location.address, Location.city_name, Location.state, Location.pincode),
-            ),
-            selectinload(LR.destination_location).options(
-                raiseload("*"),
-                load_only(Location.id, Location.address, Location.city_name, Location.state, Location.pincode),
-            ),
-            selectinload(LR.issuing_office).options(
-                raiseload("*"), load_only(BranchModel.id, BranchModel.name, BranchModel.code)
-            ),
-            selectinload(LR.billing_customer).options(
-                raiseload("*"), load_only(BillingClient.id, BillingClient.name, BillingClient.email)
-            ),
-            selectinload(LR.packing_method).options(
-                raiseload("*"), load_only(MethodOfPacking.id, MethodOfPacking.name)
-            ),
-            selectinload(LR.load_type_rel).options(
-                raiseload("*"), load_only(LoadType.id, LoadType.name)
-            ),
-            selectinload(LR.hire_challan).options(
-                raiseload("*"), load_only(HireChallan.id, HireChallan.lr_id, HireChallan.challan_number)
-            ),
+            selectinload(LR.job).options(raiseload("*")),
+            selectinload(LR.consigner).options(raiseload("*")),
+            selectinload(LR.consignee).options(raiseload("*")),
+            selectinload(LR.origin_location).options(raiseload("*")),
+            selectinload(LR.destination_location).options(raiseload("*")),
+            selectinload(LR.issuing_office).options(raiseload("*")),
+            selectinload(LR.billing_customer).options(raiseload("*")),
+            selectinload(LR.packing_method).options(raiseload("*")),
+            selectinload(LR.load_type_rel).options(raiseload("*")),
+            selectinload(LR.hire_challan).options(raiseload("*")),
         )
         .order_by(desc(LR.created_at))
     )
@@ -1092,17 +1058,14 @@ async def get_all_hire_challans(
     limit: Optional[int] = None,
     offset: int = 0,
 ) -> List[HireChallan]:
-    from app.tenant_db.models import Branch as BranchModel
     stmt = (
         select(HireChallan)
         .options(
             raiseload("*"),
-            selectinload(HireChallan.vendor).options(raiseload("*"), load_only(Vendor.id, Vendor.name)),
-            selectinload(HireChallan.owner).options(raiseload("*"), load_only(VehicleOwner.id, VehicleOwner.name)),
-            selectinload(HireChallan.lr).options(raiseload("*"), load_only(LR.id, LR.lr_number)),
-            selectinload(HireChallan.issuing_office).options(
-                raiseload("*"), load_only(BranchModel.id, BranchModel.name, BranchModel.code)
-            ),
+            selectinload(HireChallan.vendor).options(raiseload("*")),
+            selectinload(HireChallan.owner).options(raiseload("*")),
+            selectinload(HireChallan.lr).options(raiseload("*")),
+            selectinload(HireChallan.issuing_office).options(raiseload("*")),
         )
         .order_by(desc(HireChallan.created_at))
     )

@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.cache import bump_tenant_cache_version, cache_get, cache_set, get_tenant_cache_version
 from app.modules.accounts.service import get_vouchers
 from app.modules.fleet.trip_service import list_trip_expenses
-from app.modules.transport.service import get_all_hire_challans, get_all_lrs
+from app.modules.transport.router import _build_hire_challan_response, _build_job_response, _build_lr_response
+from app.modules.transport.service import get_all_hire_challans, get_all_jobs, get_all_lrs
 from app.tenant_db.base import TenantBase
 import app.tenant_db.models as models
 
@@ -35,16 +36,43 @@ async def test_trip_expenses_no_n_plus_1_and_no_selectin_cascade():
         branch = models.Branch(id=1, code="HQ", name="Head Office", is_head_office=True, is_active=True)
         vendor = models.Vendor(id=1, name="Vendor One", issuing_office_id=1, is_active=True)
         driver = models.Driver(id=1, name="Driver One", phone="9999999999", issuing_office_id=1, is_active=True)
-        session.add_all([branch, vendor, driver])
+        consigner = models.Consigner(id=1, name="Consigner One", code="CNG-1", issuing_office_id=1, is_active=True)
+        consignee = models.Consignee(id=1, name="Consignee One", code="CNE-1", issuing_office_id=1, is_active=True)
+        loc = models.Location(id=1, state="Delhi", city_name="New Delhi", issuing_office_id=1, is_active=True)
+        client = models.BillingClient(id=1, name="Client One", issuing_office_id=1, is_active=True)
+        session.add_all([branch, vendor, driver, consigner, consignee, loc, client])
         await session.flush()
 
         for i in range(1, 11):
+            job = models.Job(
+                id=i,
+                job_number=f"JOB-2026-{i:04d}",
+                job_date=date(2026, 4, i),
+                consigner_id=consigner.id,
+                consignee_id=consignee.id,
+                origin_location_id=loc.id,
+                destination_location_id=loc.id,
+                billing_client_id=client.id,
+                issuing_office_id=1,
+            )
+            session.add(job)
+            await session.flush()
+
             lr = models.LR(
                 id=i,
+                job_id=job.id,
                 lr_number=f"LR-2026-{i:04d}",
                 lr_date=date(2026, 4, i),
+                consigner_id=consigner.id,
+                consignee_id=consignee.id,
+                origin_location_id=loc.id,
+                destination_location_id=loc.id,
+                billing_customer_id=client.id,
                 vehicle_source="COMPANY",
                 vehicle_number=f"MH01AB{1000 + i}",
+                driver_name="Driver One",
+                driver_phone="9999999999",
+                total_freight_amount=Decimal("10000.00"),
                 issuing_office_id=1,
             )
             session.add(lr)
@@ -130,11 +158,25 @@ async def test_trip_expenses_no_n_plus_1_and_no_selectin_cascade():
         assert "transport_fastag_trips" not in joined
         assert "transport_pod_records" not in joined
 
-    # Verify LR and HireChallan lists also avoid cascading sub-tables
+    # Verify Job, LR, and HireChallan lists + serializers emit zero deferred queries or cascades
     async with sm() as session:
+        queries.clear()
+        jobs = await get_all_jobs(session, office_id=1, limit=5)
+        assert len(jobs) == 5
+        serialize_q_before = len(queries)
+        job_resps = [_build_job_response(j) for j in jobs]
+        assert len(queries) == serialize_q_before
+        assert job_resps[0].consigner_code == "CNG-1"
+        assert job_resps[0].consignee_code == "CNE-1"
+        assert job_resps[0].vehicle_number is not None
+
         queries.clear()
         lrs = await get_all_lrs(session, office_id=1, limit=5)
         assert len(lrs) == 5
+        serialize_lr_before = len(queries)
+        lr_resps = [_build_lr_response(l) for l in lrs]
+        assert len(queries) == serialize_lr_before
+        assert lr_resps[0].consigner_name == "Consigner One"
         joined_lr = "\n".join(queries)
         assert "transport_sim_trips" not in joined_lr
         assert "transport_fastag_trips" not in joined_lr
@@ -142,6 +184,10 @@ async def test_trip_expenses_no_n_plus_1_and_no_selectin_cascade():
         queries.clear()
         hcs = await get_all_hire_challans(session, office_id=1, limit=5)
         assert len(hcs) == 5
+        serialize_hc_before = len(queries)
+        hc_resps = [_build_hire_challan_response(c) for c in hcs]
+        assert len(queries) == serialize_hc_before
+        assert hc_resps[0].lr_number is not None
         assert len(queries) <= 5
 
     await engine.dispose()
