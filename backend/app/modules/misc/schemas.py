@@ -122,6 +122,8 @@ class AccountResponse(AccountBase):
     employee_id: Optional[int] = None
     billing_client_id: Optional[int] = None
     company_vehicle_id: Optional[int] = None
+    fastag_vehicle_id: Optional[int] = None
+    ledger_type: Optional[str] = None
     group_name: Optional[str] = None
     subgroup_name: Optional[str] = None
     created_at: datetime

@@ -534,9 +534,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/misc/schemas.py": {
-    "mtime": 1796821469.2809336,
-    "seen": 1796821686.3253171,
-    "ast_hash": "b8986bd06d6ee31a394d6d90086cae65",
+    "mtime": 1796823606.9065351,
+    "seen": 1796823625.974571,
+    "ast_hash": "23769b99a6d1c90c0bbed398e74dae43",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/service.py": {
@@ -1284,9 +1284,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/journal-voucher/page.tsx": {
-    "mtime": 1795877977.7205777,
-    "seen": 1795881383.4472325,
-    "ast_hash": "bb6f9f14fd73f836c6f1e15c1daa8135",
+    "mtime": 1796823606.9875612,
+    "seen": 1796823625.974725,
+    "ast_hash": "9a9e5bf6de1e3c75597ced58dfda0eda",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/master-ledger/page.tsx": {

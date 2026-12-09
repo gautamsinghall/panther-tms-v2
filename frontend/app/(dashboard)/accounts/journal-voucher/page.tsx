@@ -111,6 +111,10 @@ interface AccountItem {
   code: string;
   group_name?: string;
   subgroup_name?: string;
+  driver_id?: number | null;
+  employee_id?: number | null;
+  fastag_vehicle_id?: number | null;
+  ledger_type?: string | null;
   opening_balance?: string | number;
   opening_balance_type?: string;
   is_active: boolean;
@@ -319,6 +323,9 @@ export default function JournalVouchersPage() {
   const [vouchers, setVouchers] = useState<VoucherRecord[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [fastagLedgers, setFastagLedgers] = useState<any[]>([]);
   const [adjustmentTypes, setAdjustmentTypes] = useState<AdjustmentTypeMeta[]>(DEFAULT_ADJUSTMENT_TYPES);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -371,15 +378,21 @@ export default function JournalVouchersPage() {
   const fetchData = async () => {
     try {
       setIsLoading(true);
-      const [vchRes, brRes, accRes, typesRes] = await Promise.all([
+      const [vchRes, brRes, accRes, typesRes, bankRes, empRes, fastagRes] = await Promise.all([
         apiClient<VoucherRecord[]>("/api/v1/accounts/journal-vouchers").catch(() => []),
         apiClient<Branch[]>("/api/v1/profile/branches").catch(() => []),
         apiClient<AccountItem[]>("/api/v1/misc/accounts").catch(() => []),
         apiClient<AdjustmentTypeMeta[]>("/api/v1/accounts/journal-vouchers/adjustment-types").catch(() => DEFAULT_ADJUSTMENT_TYPES),
+        apiClient<any[]>("/api/v1/accounts/bank-accounts").catch(() => []),
+        apiClient<any[]>("/api/v1/misc/employees").catch(() => []),
+        apiClient<any[]>("/api/v1/accounts/fastag-ledgers").catch(() => []),
       ]);
       setVouchers(vchRes || []);
       setBranches(brRes || []);
       setAccounts(accRes || []);
+      setBankAccounts(Array.isArray(bankRes) ? bankRes : []);
+      setEmployees(Array.isArray(empRes) ? empRes : []);
+      setFastagLedgers(Array.isArray(fastagRes) ? fastagRes : []);
       if (typesRes && typesRes.length > 0) {
         setAdjustmentTypes(typesRes);
       }
@@ -417,6 +430,82 @@ export default function JournalVouchersPage() {
   const isBalanced = useMemo(() => {
     return totalDebit > 0 && Math.abs(totalDebit - totalCredit) < 0.001;
   }, [totalDebit, totalCredit]);
+
+  // DR side: Driver ledgers & FASTag ledgers only
+  const drAccountOptions = useMemo(() => {
+    const fastagIds = new Set(fastagLedgers.map((f) => String(f.id)));
+    const list: AccountItem[] = accounts.filter((a) => {
+      const code = (a.code || "").toUpperCase();
+      const subName = (a.subgroup_name || "").toLowerCase();
+      const nameLower = (a.name || "").toLowerCase();
+      return (
+        Boolean(a.driver_id) ||
+        code.startsWith("DRV_") ||
+        code.startsWith("DRV-") ||
+        nameLower.startsWith("driver - ") ||
+        fastagIds.has(String(a.id)) ||
+        Boolean(a.fastag_vehicle_id) ||
+        a.ledger_type === "VEHICLE_FASTAG" ||
+        code.startsWith("FTAG_") ||
+        subName.includes("fastag")
+      );
+    });
+    const seen = new Set(list.map((a) => String(a.id)));
+    for (const f of fastagLedgers) {
+      if (f?.id && !seen.has(String(f.id))) {
+        list.push({
+          id: Number(f.id),
+          name: f.name,
+          code: f.code || "",
+          group_name: f.group_name || "Current Assets",
+          subgroup_name: f.subgroup_name || "Vehicle FASTag Wallets",
+          is_active: f.is_active !== false,
+        });
+        seen.add(String(f.id));
+      }
+    }
+    return list;
+  }, [accounts, fastagLedgers]);
+
+  // CR side: Bank account ledgers & Staff imprest ledgers only
+  const { crAccountOptions, bankLedgerIds } = useMemo(() => {
+    const bankIds = new Set(
+      bankAccounts
+        .filter((b) => b.is_active !== false && b.account_id)
+        .map((b) => String(b.account_id))
+    );
+    const empImprestIds = new Set(
+      employees
+        .filter((e) => e.imprest_account_id)
+        .map((e) => String(e.imprest_account_id))
+    );
+    const list: AccountItem[] = accounts.filter((a) => {
+      const idStr = String(a.id);
+      const code = (a.code || "").toUpperCase();
+      const subName = (a.subgroup_name || "").toLowerCase();
+      return (
+        bankIds.has(idStr) ||
+        empImprestIds.has(idStr) ||
+        Boolean(a.employee_id) ||
+        code.startsWith("EMP_IMP_") ||
+        subName.includes("imprest")
+      );
+    });
+    const seen = new Set(list.map((a) => String(a.id)));
+    for (const b of bankAccounts) {
+      if (b.is_active !== false && b.account_id && !seen.has(String(b.account_id))) {
+        list.push({
+          id: Number(b.account_id),
+          name: `${b.bank_name} (${String(b.account_number || "").slice(-4)})`,
+          code: "BANK",
+          group_name: "Bank Accounts",
+          is_active: true,
+        });
+        seen.add(String(b.account_id));
+      }
+    }
+    return { crAccountOptions: list, bankLedgerIds: bankIds };
+  }, [accounts, bankAccounts, employees]);
 
   // ---------------------------------------------------------------------------
   // Guided Mode Helper: Auto-populate Recommended Accounts
@@ -620,7 +709,9 @@ export default function JournalVouchersPage() {
       cost_center: formCostCenter.trim() || null,
       attachment_url: formAttachmentUrl.trim() || null,
       is_draft: asDraft,
-      allow_cash_bank: formAllowCashBank,
+      allow_cash_bank:
+        formAllowCashBank ||
+        formLines.some((l) => l.account_id !== "" && bankLedgerIds.has(String(l.account_id))),
       gst_tax_type: formGstTaxType || null,
       tds_section: formTdsSection || null,
       entries: formLines.map((l) => ({
@@ -1318,7 +1409,18 @@ export default function JournalVouchersPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#22232E]">
                   {formLines.map((line, idx) => {
-                    const selectedAcc = accounts.find((a) => a.id === Number(line.account_id));
+                    const selectedAcc =
+                      accounts.find((a) => a.id === Number(line.account_id)) ||
+                      drAccountOptions.find((a) => a.id === Number(line.account_id)) ||
+                      crAccountOptions.find((a) => a.id === Number(line.account_id));
+                    const drAmt = parseFloat(line.debit_amount) || 0;
+                    const crAmt = parseFloat(line.credit_amount) || 0;
+                    const isDrLine = drAmt > 0 ? true : crAmt > 0 ? false : idx === 0;
+                    const baseOptions = isDrLine ? drAccountOptions : crAccountOptions;
+                    const rowOptions =
+                      selectedAcc && !baseOptions.some((a) => a.id === selectedAcc.id)
+                        ? [selectedAcc, ...baseOptions]
+                        : baseOptions;
                     return (
                       <tr key={idx} className="hover:bg-gray-50/50 dark:hover:bg-gray-900/30">
                         {/* Row # */}
@@ -1334,8 +1436,12 @@ export default function JournalVouchersPage() {
                             onChange={(e) => handleLineChange(idx, "account_id", e.target.value)}
                             className="w-full text-xs border border-slate-200 dark:border-[#2B2E42] rounded-lg p-2 bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
                           >
-                            <option value="">Select Ledger Account</option>
-                            {accounts.map((acc) => (
+                            <option value="">
+                              {isDrLine
+                                ? "Select Driver / FASTag Ledger (Dr)"
+                                : "Select Bank / Staff Imprest Ledger (Cr)"}
+                            </option>
+                            {rowOptions.map((acc) => (
                               <option key={acc.id} value={acc.id}>
                                 {acc.name} ({acc.code}) • {acc.group_name || "Ledger"}
                               </option>
