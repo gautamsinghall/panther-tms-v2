@@ -1,6 +1,9 @@
+"use client";
+
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 
 export interface FormActionItem {
   label: string;
@@ -9,6 +12,7 @@ export interface FormActionItem {
   onClick?: () => void;
   isLoading?: boolean;
   disabled?: boolean;
+  allowInViewOnly?: boolean;
 }
 
 export interface FormActionBarProps {
@@ -34,6 +38,7 @@ export function FormActionBar({
   className,
   actions,
 }: FormActionBarProps) {
+  const isViewOnly = useIsAllOfficesViewOnly();
   if (actions && actions.length > 0) {
     return (
       <div
@@ -44,18 +49,25 @@ export function FormActionBar({
       >
         <div className="min-w-0 flex-1">{summary}</div>
         <div className="flex flex-wrap shrink-0 items-center justify-end gap-2.5 sm:gap-3">
-          {actions.map((act, i) => (
-            <Button
-              key={i}
-              type={(act.type as "button" | "submit" | "reset") || "button"}
-              variant={(act.variant as any) || "outline"}
-              onClick={act.onClick}
-              isLoading={act.isLoading}
-              disabled={act.disabled || act.isLoading}
-            >
-              {act.label}
-            </Button>
-          ))}
+          {actions.map((act, i) => {
+            const viewOnlyLocked =
+              isViewOnly &&
+              !act.allowInViewOnly &&
+              (act.type === "submit" || act.variant === "danger" || act.variant === "destructive" || isMutatingActionNode(act.label));
+            return (
+              <Button
+                key={i}
+                type={(act.type as "button" | "submit" | "reset") || "button"}
+                variant={(act.variant as any) || "outline"}
+                onClick={act.onClick}
+                isLoading={act.isLoading}
+                allowInViewOnly={act.allowInViewOnly}
+                disabled={act.disabled || act.isLoading || viewOnlyLocked}
+              >
+                {act.label}
+              </Button>
+            );
+          })}
         </div>
       </div>
     );

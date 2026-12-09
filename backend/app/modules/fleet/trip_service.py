@@ -30,8 +30,6 @@ from app.modules.fleet.schemas import (
 
 logger = logging.getLogger(__name__)
 
-_VERIFIED_FLEET_DBS: set[str] = set()
-
 CATEGORY_ACCOUNT_CODE_MAP = {
     "DIESEL": "ACC_FUEL_EXP",
     "TOLL": "ACC_TOLL_EXP",
@@ -43,100 +41,6 @@ CATEGORY_ACCOUNT_CODE_MAP = {
     "MISC": "ACC_TRUCK_HIRE_EXP",
     "SETTLEMENT": "ACC_TRUCK_HIRE_EXP",
 }
-
-
-async def ensure_fleet_trip_schema(session: AsyncSession) -> None:
-    """
-    Idempotent schema healing for enhanced Trip Expense and Trip Advance tables.
-    Supports both PostgreSQL and SQLite test databases.
-    """
-    bind = session.get_bind()
-    db_name = getattr(getattr(bind, "url", None), "database", None) or "default"
-    if db_name in _VERIFIED_FLEET_DBS:
-        return
-
-    try:
-        conn = await session.connection()
-        from app.tenant_db.base import TenantBase
-
-        await conn.run_sync(TenantBase.metadata.create_all)
-
-        if bind.dialect.name == "postgresql":
-            from app.tenant_db.migrations.trip_expense_advance_migration import POSTGRES_DDL_STATEMENTS
-
-            for stmt in POSTGRES_DDL_STATEMENTS:
-                try:
-                    # Isolate each DDL in a savepoint so a benign failure never poisons the Postgres transaction
-                    async with session.begin_nested():
-                        await session.execute(text(stmt))
-                except Exception as ddl_exc:
-                    logger.warning(f"ensure_fleet_trip_schema DDL notice ({stmt[:60]}): {ddl_exc}")
-        elif bind.dialect.name == "sqlite":
-            te_cols = {
-                r[1]
-                for r in (await session.execute(text("PRAGMA table_info(fleet_trip_expenses);"))).fetchall()
-            }
-            te_additions = {
-                "issuing_office_id": "INTEGER",
-                "series_id": "INTEGER",
-                "hire_challan_id": "INTEGER",
-                "vendor_id": "INTEGER",
-                "driver_account_id": "INTEGER",
-                "credit_account_id": "INTEGER",
-                "from_date": "DATE",
-                "to_date": "DATE",
-                "opening_km": "INTEGER",
-                "closing_km": "INTEGER",
-                "total_km": "INTEGER",
-                "advance_total": "NUMERIC(12, 2) NOT NULL DEFAULT 0",
-                "driver_expense_total": "NUMERIC(12, 2) NOT NULL DEFAULT 0",
-                "fastag_amount": "NUMERIC(12, 2) NOT NULL DEFAULT 0",
-                "net_settlement_amount": "NUMERIC(12, 2) NOT NULL DEFAULT 0",
-                "driver_outstanding_balance": "NUMERIC(12, 2) NOT NULL DEFAULT 0",
-                "is_settlement": "BOOLEAN NOT NULL DEFAULT 0",
-                "settlement_allocations": "JSON",
-                "voucher_id": "INTEGER",
-                "is_void": "BOOLEAN NOT NULL DEFAULT 0",
-                "created_by_user_id": "INTEGER",
-            }
-            for col, col_def in te_additions.items():
-                if col not in te_cols:
-                    await session.execute(text(f"ALTER TABLE fleet_trip_expenses ADD COLUMN {col} {col_def};"))
-
-            ta_cols = {
-                r[1]
-                for r in (await session.execute(text("PRAGMA table_info(fleet_trip_advances);"))).fetchall()
-            }
-            ta_additions = {
-                "issuing_office_id": "INTEGER",
-                "series_id": "INTEGER",
-                "hire_challan_id": "INTEGER",
-                "vendor_id": "INTEGER",
-                "driver_account_id": "INTEGER",
-                "debit_account_id": "INTEGER",
-                "employee_id": "INTEGER",
-                "company_bank_account_id": "INTEGER",
-                "payment_type": "VARCHAR(50) NOT NULL DEFAULT 'TRIP_ADVANCE'",
-                "transaction_type": "VARCHAR(50) NOT NULL DEFAULT 'BANK_PAYMENT'",
-                "instrument_type": "VARCHAR(30)",
-                "instrument_number": "VARCHAR(100)",
-                "trip_expense_id": "INTEGER",
-                "voucher_id": "INTEGER",
-                "is_void": "BOOLEAN NOT NULL DEFAULT 0",
-                "created_by_user_id": "INTEGER",
-            }
-            for col, col_def in ta_additions.items():
-                if col not in ta_cols:
-                    await session.execute(text(f"ALTER TABLE fleet_trip_advances ADD COLUMN {col} {col_def};"))
-
-        await session.commit()
-        _VERIFIED_FLEET_DBS.add(db_name)
-    except Exception as exc:
-        logger.warning(f"ensure_fleet_trip_schema notice: {exc}")
-        try:
-            await session.rollback()
-        except Exception:
-            pass
 
 
 async def _allocate_trip_number(
@@ -392,9 +296,10 @@ async def _sync_voucher_ledger(
     if not voucher:
         # Ensure unique voucher_number in accounts_vouchers
         v_num = voucher_number
-        dup = (
-            await session.execute(select(models.Voucher.id).where(models.Voucher.voucher_number == v_num))
-        ).scalar_one_or_none()
+        dup_stmt = select(models.Voucher.id).where(models.Voucher.voucher_number == v_num)
+        if issuing_office_id is not None:
+            dup_stmt = dup_stmt.where(models.Voucher.issuing_office_id == issuing_office_id)
+        dup = (await session.execute(dup_stmt)).scalar_one_or_none()
         if dup:
             v_num = f"{v_num}-{uuid.uuid4().hex[:4].upper()}"
 
@@ -468,6 +373,7 @@ async def _sync_voucher_ledger(
                 credit_amount=cr,
                 narration=line_narr,
                 is_reversal=False,
+                issuing_office_id=voucher.issuing_office_id,
             )
         )
     await session.flush()
@@ -503,6 +409,7 @@ async def _void_linked_voucher(session: AsyncSession, voucher_id: Optional[int],
                 credit_amount=orig.debit_amount,
                 narration=f"VOID REVERSAL: {reason} | {orig.narration or ''}".strip(),
                 is_reversal=True,
+                issuing_office_id=orig.issuing_office_id or voucher.issuing_office_id,
             )
         )
     await session.flush()
@@ -816,7 +723,6 @@ async def _get_driver_ledger_balance_fast(
 
 
 async def get_trip_context_by_lr(session: AsyncSession, lr_id: int) -> TripContextByLRResponse:
-    await ensure_fleet_trip_schema(session)
     lr = (
         await session.execute(
             select(models.LR)
@@ -900,7 +806,6 @@ async def get_trip_context_by_hc(
     exclude_expense_id: Optional[int] = None,
     lite: bool = False,
 ) -> TripContextByHCResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.HireChallan)
         .options(
@@ -1288,7 +1193,6 @@ async def create_trip_advance(
     office_id: Optional[int] = None,
     user_id: Optional[int] = None,
 ) -> TripAdvanceResponse:
-    await ensure_fleet_trip_schema(session)
     target_office_id = data.issuing_office_id or office_id
 
     # Auto-enrich from HC / LR if linked & sanitize optional FKs
@@ -1454,7 +1358,6 @@ def _trip_advance_load_options():
 
 
 async def get_trip_advance(session: AsyncSession, advance_id: int) -> TripAdvanceResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripAdvance)
         .options(*_trip_advance_load_options())
@@ -1482,7 +1385,6 @@ async def list_trip_advances(
     limit: Optional[int] = None,
     offset: int = 0,
 ) -> List[TripAdvanceResponse]:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripAdvance)
         .options(*_trip_advance_load_options())
@@ -1524,7 +1426,6 @@ async def update_trip_advance(
     advance_id: int,
     data: TripAdvanceUpdate,
 ) -> TripAdvanceResponse:
-    await ensure_fleet_trip_schema(session)
     adv = await session.get(models.TripAdvance, advance_id)
     if not adv:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip advance #{advance_id} not found.")
@@ -1641,7 +1542,6 @@ async def update_trip_advance(
 
 
 async def void_trip_advance(session: AsyncSession, advance_id: int, reason: str = "Voided by user") -> TripAdvanceResponse:
-    await ensure_fleet_trip_schema(session)
     adv = await session.get(models.TripAdvance, advance_id)
     if not adv:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip advance #{advance_id} not found.")
@@ -1663,7 +1563,6 @@ async def void_trip_advance(session: AsyncSession, advance_id: int, reason: str 
 
 
 async def settle_trip_advance(session: AsyncSession, advance_id: int, data: TripAdvanceSettle) -> TripAdvanceResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = select(models.TripAdvance).where(models.TripAdvance.id == advance_id)
     adv = (await session.execute(stmt)).scalar_one_or_none()
     if not adv:
@@ -1952,7 +1851,6 @@ async def create_trip_expense(
     office_id: Optional[int] = None,
     user_id: Optional[int] = None,
 ) -> TripExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     target_office_id = data.issuing_office_id or office_id
 
     hc = await session.get(models.HireChallan, data.hire_challan_id) if data.hire_challan_id else None
@@ -2135,7 +2033,6 @@ def _trip_expense_load_options():
 
 
 async def get_trip_expense(session: AsyncSession, expense_id: int) -> TripExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripExpense)
         .options(*_trip_expense_load_options())
@@ -2166,7 +2063,6 @@ async def list_trip_expenses(
     limit: Optional[int] = None,
     offset: int = 0,
 ) -> List[TripExpenseResponse]:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripExpense)
         .options(*_trip_expense_load_options())
@@ -2297,7 +2193,6 @@ async def update_trip_expense(
     expense_id: int,
     data: TripExpenseUpdate,
 ) -> TripExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.TripExpense)
         .options(selectinload(models.TripExpense.lines))
@@ -2418,7 +2313,6 @@ async def update_trip_expense(
 
 
 async def void_trip_expense(session: AsyncSession, expense_id: int, reason: str = "Voided by user") -> TripExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     exp = await session.get(models.TripExpense, expense_id)
     if not exp:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip expense #{expense_id} not found.")
@@ -2435,7 +2329,6 @@ async def void_trip_expense(session: AsyncSession, expense_id: int, reason: str 
 
 
 async def delete_trip_expense(session: AsyncSession, expense_id: int) -> None:
-    await ensure_fleet_trip_schema(session)
     exp = await session.get(models.TripExpense, expense_id)
     if not exp:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Trip expense #{expense_id} not found.")

@@ -22,7 +22,6 @@ from app.modules.fleet.trip_service import (
     _has_chart_of_accounts,
     _sync_voucher_ledger,
     _void_linked_voucher,
-    ensure_fleet_trip_schema,
 )
 
 
@@ -242,7 +241,6 @@ async def list_eligible_hcs_for_fastag(
     Returns Hire Challans for active Company Vehicles that do not already have
     an active (non-void) FASTag Expense booked (or belong to `exclude_id` in edit mode).
     """
-    await ensure_fleet_trip_schema(session)
 
     cv_q = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
     if office_id is not None:
@@ -278,12 +276,7 @@ async def list_eligible_hcs_for_fastag(
         .order_by(desc(models.HireChallan.id))
     )
     if office_id:
-        if include_unassigned:
-            hc_stmt = hc_stmt.where(
-                or_(models.HireChallan.issuing_office_id == office_id, models.HireChallan.issuing_office_id.is_(None))
-            )
-        else:
-            hc_stmt = hc_stmt.where(models.HireChallan.issuing_office_id == office_id)
+        hc_stmt = hc_stmt.where(models.HireChallan.issuing_office_id == office_id)
 
     hcs = list((await session.execute(hc_stmt)).scalars().all())
     if not hcs:
@@ -369,7 +362,6 @@ async def list_eligible_hcs_for_fastag(
 
 
 async def get_fastag_hc_context(session: AsyncSession, hc_id: int) -> FastagEligibleHCResponse:
-    await ensure_fleet_trip_schema(session)
     hc = (
         await session.execute(
             select(models.HireChallan)
@@ -432,7 +424,6 @@ async def create_fastag_expense(
     office_id: Optional[int] = None,
     user_id: Optional[int] = None,
 ) -> FastagExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     target_office_id = await _existing_fk(session, models.Branch, data.issuing_office_id or office_id)
     eff_series_id = await _existing_fk(session, models.SeriesMaster, data.series_id)
 
@@ -575,7 +566,6 @@ def _fastag_expense_load_options():
 
 
 async def get_fastag_expense(session: AsyncSession, fastag_expense_id: int) -> FastagExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.FastagExpense)
         .options(*_fastag_expense_load_options())
@@ -601,7 +591,6 @@ async def list_fastag_expenses(
     limit: Optional[int] = None,
     offset: int = 0,
 ) -> List[FastagExpenseResponse]:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.FastagExpense)
         .options(*_fastag_expense_load_options())
@@ -665,7 +654,6 @@ async def update_fastag_expense(
     fastag_expense_id: int,
     data: FastagExpenseUpdate,
 ) -> FastagExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.FastagExpense)
         .options(selectinload(models.FastagExpense.lines))
@@ -791,7 +779,6 @@ async def void_fastag_expense(
     fastag_expense_id: int,
     reason: str = "Voided by user",
 ) -> FastagExpenseResponse:
-    await ensure_fleet_trip_schema(session)
     fe = await session.get(models.FastagExpense, fastag_expense_id)
     if not fe:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"FASTag Expense #{fastag_expense_id} not found.")
@@ -807,7 +794,6 @@ async def void_fastag_expense(
 
 
 async def delete_fastag_expense(session: AsyncSession, fastag_expense_id: int) -> None:
-    await ensure_fleet_trip_schema(session)
     fe = await session.get(models.FastagExpense, fastag_expense_id)
     if not fe:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"FASTag Expense #{fastag_expense_id} not found.")

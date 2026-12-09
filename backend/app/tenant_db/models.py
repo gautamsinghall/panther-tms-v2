@@ -3,8 +3,7 @@ import enum
 from typing import Optional
 from datetime import datetime, timezone, date
 from sqlalchemy import Boolean, Column, DateTime, Date, ForeignKey, Integer, BigInteger, Numeric, String, Text, JSON, UniqueConstraint
-from sqlalchemy import event
-from sqlalchemy.orm import relationship, Session
+from sqlalchemy.orm import relationship
 from app.tenant_db.base import TenantBase
 
 class User(TenantBase):
@@ -2627,53 +2626,4 @@ class MasterAlias(TenantBase):
     created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
-
-@event.listens_for(Session, "before_flush")
-def _propagate_child_issuing_office_id(session: Session, flush_context, instances) -> None:
-    """Propagates issuing_office_id from parent Voucher/LR/Import/Trip to child rows before DB flush."""
-    vouchers_by_id = {}
-    lrs_by_id = {}
-    imports_by_id = {}
-    ft_trips_by_id = {}
-
-    for inst in list(session.identity_map.values()) + list(session.new):
-        oid = getattr(inst, "issuing_office_id", None)
-        if oid is None or getattr(inst, "id", None) is None:
-            continue
-        if isinstance(inst, Voucher):
-            vouchers_by_id[inst.id] = oid
-        elif isinstance(inst, LR):
-            lrs_by_id[inst.id] = oid
-        elif isinstance(inst, BankStatementImport):
-            imports_by_id[inst.id] = oid
-        elif isinstance(inst, FastagTripRecord):
-            ft_trips_by_id[inst.id] = oid
-
-    for obj in session.new:
-        if getattr(obj, "issuing_office_id", None) is not None:
-            continue
-        if isinstance(obj, (LedgerEntry, BillAllocation, EInvoiceRecord)):
-            parent_v = getattr(obj, "voucher", None)
-            if parent_v is not None and getattr(parent_v, "issuing_office_id", None) is not None:
-                obj.issuing_office_id = parent_v.issuing_office_id
-            elif getattr(obj, "voucher_id", None) in vouchers_by_id:
-                obj.issuing_office_id = vouchers_by_id[obj.voucher_id]
-        elif isinstance(obj, (EWayBill, PODRecord, TrackingPing)):
-            parent_lr = getattr(obj, "lr", None)
-            if parent_lr is not None and getattr(parent_lr, "issuing_office_id", None) is not None:
-                obj.issuing_office_id = parent_lr.issuing_office_id
-            elif getattr(obj, "lr_id", None) in lrs_by_id:
-                obj.issuing_office_id = lrs_by_id[obj.lr_id]
-        elif isinstance(obj, BankStatementLine):
-            parent_imp = getattr(obj, "import_session", None)
-            if parent_imp is not None and getattr(parent_imp, "issuing_office_id", None) is not None:
-                obj.issuing_office_id = parent_imp.issuing_office_id
-            elif getattr(obj, "import_id", None) in imports_by_id:
-                obj.issuing_office_id = imports_by_id[obj.import_id]
-        elif isinstance(obj, TollLog):
-            parent_ft = getattr(obj, "fastag_trip", None)
-            if parent_ft is not None and getattr(parent_ft, "issuing_office_id", None) is not None:
-                obj.issuing_office_id = parent_ft.issuing_office_id
-            elif getattr(obj, "fastag_trip_id", None) in ft_trips_by_id:
-                obj.issuing_office_id = ft_trips_by_id[obj.fastag_trip_id]
 

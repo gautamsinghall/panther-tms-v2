@@ -2395,3 +2395,12 @@ body {
     touch-action: manipulation;
   }
 }
+
+/* All Issuing Offices — View-Only Mode disables & greys out raw form submit triggers */
+[data-view-only="true"] button[type="submit"],
+[data-view-only="true"] input[type="submit"] {
+  opacity: 0.45 !important;
+  filter: grayscale(1) !important;
+  cursor: not-allowed !important;
+  pointer-events: none !important;
+}

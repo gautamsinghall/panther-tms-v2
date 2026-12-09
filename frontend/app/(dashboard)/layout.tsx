@@ -2,18 +2,19 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { getStoredAuth, getActiveOffice, OfficeSummary } from "@/lib/auth";
+import { getStoredAuth, getActiveOffice, OfficeSummary, useIsAllOfficesViewOnly } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { WorkspaceTabBar } from "@/components/layout/workspace-tab-bar";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 import { MasterTabsContainer } from "@/components/masters/master-forms";
 import { cn } from "@/lib/utils";
-import { FileEdit, ArrowRight } from "lucide-react";
+import { FileEdit, ArrowRight, Eye } from "lucide-react";
 import { PantherAIProvider, PantherAILauncher, PantherAIPanel } from "@/components/ai";
 
 function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const isViewOnly = useIsAllOfficesViewOnly();
   const { activeTab, isFormOpen, formTabInfo, setActiveTab, closeFormTab, masterTabs } = useWorkspaceTabs();
   const [officeKey, setOfficeKey] = useState<string>(() => {
     const off = getActiveOffice();
@@ -68,7 +69,10 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
   }, [isFormOpen, closeFormTab]);
 
   return (
-    <div className="flex-1 relative overflow-hidden flex flex-col min-w-0">
+    <div
+      data-view-only={isViewOnly ? "true" : undefined}
+      className="flex-1 relative overflow-hidden flex flex-col min-w-0"
+    >
       {/* Main List Canvas (Guaranteed visible when not viewing an active form or master tab) */}
       <main
         key={officeKey}
@@ -79,6 +83,22 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
         )}
       >
         <div className="max-w-[1440px] mx-auto space-y-4 sm:space-y-6">
+          {/* All Issuing Offices — Global View-Only Mode Banner */}
+          {isViewOnly && (
+            <div
+              role="status"
+              className="bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-2xl px-4 py-2.5 flex items-center gap-3 shadow-2xs"
+            >
+              <div className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/50 border border-amber-200 dark:border-amber-700/60 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+                <Eye className="w-3.5 h-3.5" />
+              </div>
+              <p className="text-xs text-amber-900 dark:text-amber-200">
+                <strong className="font-semibold">All Issuing Offices — View-Only Mode:</strong>{" "}
+                Creating, editing, and deleting records are disabled. Select a specific issuing office from the top bar to make changes.
+              </p>
+            </div>
+          )}
+
           {/* Draft Notification Banner when viewing list while keeping an active form open in background */}
           {isFormOpen && activeTab === "list" && (
             <div className="bg-gradient-to-r from-indigo-50 via-white to-indigo-50/70 dark:from-[#171928] dark:via-[#141622] dark:to-[#171928] border border-indigo-200/90 dark:border-[#2E3150] rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs mb-4 sm:mb-6 animate-in slide-in-from-top-2 duration-200">

@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { Loader2, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,6 +35,8 @@ export interface PrimaryActionButtonProps {
   "aria-label"?: string;
   /** title attribute */
   title?: string;
+  /** Override View-Only Mode lock if explicitly non-mutating */
+  allowInViewOnly?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,12 +127,21 @@ export const PrimaryActionButton = React.forwardRef<
     "data-testid": dataTestId,
     "aria-label": ariaLabel,
     title,
+    allowInViewOnly = false,
   },
   ref
 ) {
+  const isViewOnly = useIsAllOfficesViewOnly();
+  const textBlocked = isMutatingActionNode(children) || !/(export|download|print|refresh|filter)/i.test(String(children ?? ""));
+  const viewOnlyBlocked = isViewOnly && !allowInViewOnly && textBlocked;
+
   const resolvedIcon = resolveIcon(icon, size, isLoading);
-  const combinedClass = cn(BASE, SIZE_STYLES[size], className);
-  const isDisabled = disabled || isLoading;
+  const viewOnlyClass = viewOnlyBlocked ? "opacity-45 grayscale cursor-not-allowed pointer-events-none" : "";
+  const combinedClass = cn(BASE, SIZE_STYLES[size], viewOnlyClass, className);
+  const isDisabled = disabled || isLoading || viewOnlyBlocked;
+  const resolvedTitle = viewOnlyBlocked
+    ? "View-Only Mode: Select a specific issuing office to create or edit records"
+    : title;
 
   // Link variant — renders a Next.js Link for client-side navigation
   if (href && !isDisabled) {
@@ -140,7 +152,7 @@ export const PrimaryActionButton = React.forwardRef<
         className={combinedClass}
         data-testid={dataTestId}
         aria-label={ariaLabel}
-        title={title}
+        title={resolvedTitle}
       >
         {resolvedIcon}
         {size !== "icon" && <span>{children}</span>}
@@ -158,7 +170,7 @@ export const PrimaryActionButton = React.forwardRef<
       className={combinedClass}
       data-testid={dataTestId}
       aria-label={ariaLabel}
-      title={title}
+      title={resolvedTitle}
     >
       {resolvedIcon}
       {size !== "icon" && <span>{children}</span>}

@@ -2984,6 +2984,19 @@ async def chat_with_copilot(
                 )
 
             # Write Authorization Checks (Requirement 3: Check permission BEFORE every action)
+            if effective_office is None and (
+                (is_job_req and not is_job_inq and not is_job_canc)
+                or (is_hc_req and not is_hc_inq and not is_hc_canc)
+            ):
+                return ChatResponse(
+                    content="All Issuing Offices is currently in View-Only Mode. Please select a specific issuing office from the top bar before creating or modifying records.",
+                    navigation_suggestions=[],
+                    citations=[],
+                    cards=[],
+                    provider_configured=is_provider_configured(),
+                    detected_language=detected_lang,
+                )
+
             if is_job_req and not is_job_inq and not is_job_canc:
                 if not is_user_permitted(current_user, tenant, "transport", "jobs", "create", current_office=effective_office):
                     await log_blocked_rbac_attempt(

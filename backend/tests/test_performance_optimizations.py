@@ -136,7 +136,7 @@ async def test_trip_expenses_no_n_plus_1_and_no_selectin_cascade():
             )
         await session.commit()
 
-    # Warm up ensure_fleet_trip_schema cache for :memory:
+    # Warm up query path for :memory:
     async with sm() as session:
         await list_trip_expenses(session, office_id=1)
 
@@ -287,7 +287,7 @@ async def test_trip_context_lite_and_driver_account_provisioning():
         assert drv_accs[0].issuing_office_id == 1
         assert "Ramesh Kumar" in drv_accs[0].name
 
-    # Warm up ensure_fleet_trip_schema
+    # Warm up query path
     async with sm() as session:
         await get_trip_context_by_lr(session, 1)
 

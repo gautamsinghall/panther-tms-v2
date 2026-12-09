@@ -39,20 +39,6 @@ from app.modules.accounts import schemas
 VEHICLE_FASTAG_LEDGER_TYPE = "VEHICLE_FASTAG_LEDGER"
 
 
-async def ensure_fastag_ledger_schema(session: AsyncSession) -> None:
-    """Idempotently add FASTag ledger columns on misc_accounts for PostgreSQL tenant schemas."""
-    bind = session.get_bind()
-    if bind is None or bind.dialect.name != "postgresql":
-        return
-    for ddl in (
-        "ALTER TABLE misc_accounts ADD COLUMN IF NOT EXISTS fastag_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
-        "ALTER TABLE misc_accounts ADD COLUMN IF NOT EXISTS ledger_type VARCHAR(80);",
-        "CREATE INDEX IF NOT EXISTS ix_misc_accounts_fastag_vehicle_id ON misc_accounts (fastag_vehicle_id);",
-        "CREATE INDEX IF NOT EXISTS ix_misc_accounts_ledger_type ON misc_accounts (ledger_type);",
-    ):
-        await session.execute(text(ddl))
-
-
 async def ensure_fastag_ledger_hierarchy(
     session: AsyncSession,
     office_id: Optional[int] = None,
@@ -297,11 +283,6 @@ async def get_or_create_party_account(
             account = (
                 await session.execute(stmt.where(Account.issuing_office_id == eff_office_id))
             ).scalars().first()
-            if not account:
-                # Heal legacy driver account created without issuing_office_id
-                account = (
-                    await session.execute(stmt.where(Account.issuing_office_id.is_(None)))
-                ).scalars().first()
         else:
             account = (await session.execute(stmt)).scalars().first()
 
@@ -566,7 +547,6 @@ async def get_or_create_party_account(
             await session.flush()
 
     elif party_type == "VEHICLE_FASTAG":
-        await ensure_fastag_ledger_schema(session)
         if eff_office_id is None:
             veh_obj = await session.get(CompanyVehicle, party_id)
             if veh_obj:
@@ -1245,10 +1225,7 @@ async def list_billing_client_ledgers(
     )
 
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(BillingClient.issuing_office_id == office_id, BillingClient.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(BillingClient.issuing_office_id == office_id)
+        stmt = stmt.where(BillingClient.issuing_office_id == office_id)
 
     if search:
         s_term = f"%{search.strip()}%"
@@ -1280,10 +1257,7 @@ async def list_billing_client_ledgers(
         .where(Voucher.is_void == False)
     )
     if office_id:
-        if include_unassigned:
-            v_stmt = v_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
 
     v_res = await session.execute(v_stmt)
     v_rows = v_res.all()
@@ -1463,10 +1437,7 @@ async def get_billing_client_ledger_detail(
         )
     )
     if office_id:
-        if include_unassigned:
-            v_stmt = v_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
 
     v_res = await session.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
@@ -1806,10 +1777,7 @@ async def list_vendor_ledgers(
     )
 
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Vendor.issuing_office_id == office_id, Vendor.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Vendor.issuing_office_id == office_id)
+        stmt = stmt.where(Vendor.issuing_office_id == office_id)
 
     if search:
         s_term = f"%{search.strip()}%"
@@ -1845,10 +1813,7 @@ async def list_vendor_ledgers(
         .where(Voucher.is_void == False)
     )
     if office_id:
-        if include_unassigned:
-            le_stmt = le_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_stmt = le_stmt.group_by(LedgerEntry.account_id)
     le_res = await session.execute(le_stmt)
     ledger_map = {
@@ -1867,10 +1832,7 @@ async def list_vendor_ledgers(
         .where(Voucher.is_void == False)
     )
     if office_id:
-        if include_unassigned:
-            v_stmt = v_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
 
     v_res = await session.execute(v_stmt)
     vouchers = list(v_res.scalars().all())
@@ -1882,10 +1844,7 @@ async def list_vendor_ledgers(
         .where(HireChallan.status != "DRAFT")
     )
     if office_id:
-        if include_unassigned:
-            hc_stmt = hc_stmt.where(or_(HireChallan.issuing_office_id == office_id, HireChallan.issuing_office_id.is_(None)))
-        else:
-            hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+        hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
 
     hc_res = await session.execute(hc_stmt)
     hire_challans = list(hc_res.scalars().all())
@@ -2049,10 +2008,7 @@ async def get_vendor_ledger_detail(
         )
     )
     if office_id:
-        if include_unassigned:
-            v_stmt = v_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
 
     v_res = await session.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
@@ -2070,10 +2026,7 @@ async def get_vendor_ledger_detail(
         )
     )
     if office_id:
-        if include_unassigned:
-            hc_stmt = hc_stmt.where(or_(HireChallan.issuing_office_id == office_id, HireChallan.issuing_office_id.is_(None)))
-        else:
-            hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+        hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
 
     hc_res = await session.execute(hc_stmt)
     hire_challans = list(hc_res.scalars().all())
@@ -4058,7 +4011,6 @@ async def list_vehicle_fastag_ledgers(
     List all Vehicle FASTag Ledgers (both auto-created per Company Vehicle as 'Fastag {vehicle_number}'
     and manually created FASTag ledgers), with live balances and 3-tier Misc hierarchy.
     """
-    await ensure_fastag_ledger_schema(session)
     await _ensure_all_company_vehicle_fastag_ledgers(session, office_id=office_id)
 
     stmt = (
@@ -4134,7 +4086,6 @@ async def create_manual_fastag_ledger(
     office_id: Optional[int] = None,
 ) -> schemas.VehicleFastagLedgerListItem:
     """Create a manual Vehicle FASTag Ledger using Misc hierarchy and minimum default fields."""
-    await ensure_fastag_ledger_schema(session)
     clean_name = data.name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="Ledger name is required.")
@@ -4239,7 +4190,6 @@ async def update_manual_fastag_ledger(
     office_id: Optional[int] = None,
 ) -> schemas.VehicleFastagLedgerListItem:
     """Update an existing Vehicle FASTag Ledger (name, code, misc hierarchy, opening balance, status)."""
-    await ensure_fastag_ledger_schema(session)
     acc = await session.get(Account, account_id)
     if not acc or (
         getattr(acc, "ledger_type", None) != VEHICLE_FASTAG_LEDGER_TYPE

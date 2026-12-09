@@ -296,145 +296,6 @@ async def get_fallback_account_id(
 # ------------------------------------------------------------------------------
 # Core Voucher Queries
 # ------------------------------------------------------------------------------
-async def ensure_tally_schema(session: AsyncSession, office_id: Optional[int] = None) -> None:
-    """
-    Idempotent schema healing for Transport Invoice and Tally Prime bookkeeping.
-    Ensures missing columns on accounts_vouchers, transport_lrs, and accounts_bill_allocations
-    are safely created without data loss.
-    """
-    from sqlalchemy import text
-    try:
-        await session.rollback()
-    except Exception:
-        pass
-
-    ddl_statements = [
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS due_date DATE;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS credit_period_days INTEGER DEFAULT 30;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(12, 2) DEFAULT 0.00;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS balance_amount NUMERIC(12, 2) DEFAULT 0.00;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS payment_status VARCHAR(50) DEFAULT 'UNPAID';",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS gst_treatment VARCHAR(50) DEFAULT 'FCM';",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS place_of_supply VARCHAR(100);",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS party_gstin VARCHAR(15);",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS cost_center VARCHAR(100);",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS note_category VARCHAR(50);",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS reason_code VARCHAR(50);",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS tax_breakup JSONB DEFAULT '{}'::jsonb;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS against_voucher_id INTEGER;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS attachment_url TEXT;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS itc_eligibility VARCHAR(50) DEFAULT 'ELIGIBLE';",
-        "UPDATE accounts_vouchers SET itc_eligibility = 'ELIGIBLE' WHERE itc_eligibility IS NULL;",
-        "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS bank_statement_line_id INTEGER;",
-        "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_bank_statement_line_id ON accounts_vouchers (bank_statement_line_id);",
-        "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS is_billed BOOLEAN DEFAULT FALSE;",
-        """
-        CREATE TABLE IF NOT EXISTS accounts_bill_allocations (
-            id SERIAL PRIMARY KEY,
-            voucher_id INTEGER NOT NULL REFERENCES accounts_vouchers(id) ON DELETE CASCADE,
-            invoice_id INTEGER NOT NULL REFERENCES accounts_vouchers(id) ON DELETE CASCADE,
-            allocated_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-            tds_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-            discount_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-            total_settled NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-            adjustment_type VARCHAR(50) NOT NULL DEFAULT 'AGAINST_REF',
-            notes TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """,
-        "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_payment_status ON accounts_vouchers (payment_status);",
-        "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_due_date ON accounts_vouchers (due_date);",
-        "CREATE INDEX IF NOT EXISTS ix_transport_lrs_is_billed ON transport_lrs (is_billed);",
-        "CREATE INDEX IF NOT EXISTS ix_accounts_bill_allocations_voucher_id ON accounts_bill_allocations (voucher_id);",
-        "CREATE INDEX IF NOT EXISTS ix_accounts_bill_allocations_invoice_id ON accounts_bill_allocations (invoice_id);",
-        "UPDATE accounts_vouchers SET balance_amount = net_amount WHERE balance_amount IS NULL OR (balance_amount = 0.00 AND (paid_amount = 0.00 OR paid_amount IS NULL));",
-        "UPDATE accounts_vouchers SET payment_status = 'UNPAID' WHERE payment_status IS NULL;",
-        "UPDATE accounts_vouchers SET gst_treatment = 'FCM' WHERE gst_treatment IS NULL;",
-        "ALTER TABLE accounts_voucher_items ADD COLUMN IF NOT EXISTS hsn_sac VARCHAR(20);",
-        "ALTER TABLE accounts_voucher_items ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12, 2) DEFAULT 0.00;",
-        """
-        CREATE TABLE IF NOT EXISTS bank_statement_imports (
-            id SERIAL PRIMARY KEY,
-            company_bank_account_id INTEGER NOT NULL REFERENCES company_bank_accounts(id),
-            file_name VARCHAR(255) NOT NULL,
-            file_hash VARCHAR(64) NOT NULL,
-            uploaded_by_user_id INTEGER REFERENCES users(id),
-            total_rows INTEGER NOT NULL DEFAULT 0,
-            money_out_count INTEGER NOT NULL DEFAULT 0,
-            money_in_count INTEGER NOT NULL DEFAULT 0,
-            matched_count INTEGER NOT NULL DEFAULT 0,
-            ready_count INTEGER NOT NULL DEFAULT 0,
-            needs_decision_count INTEGER NOT NULL DEFAULT 0,
-            skipped_count INTEGER NOT NULL DEFAULT 0,
-            posted_count INTEGER NOT NULL DEFAULT 0,
-            opening_balance NUMERIC(14, 2),
-            closing_balance NUMERIC(14, 2),
-            status VARCHAR(50) NOT NULL DEFAULT 'IN_REVIEW',
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS bank_statement_lines (
-            id SERIAL PRIMARY KEY,
-            import_id INTEGER NOT NULL REFERENCES bank_statement_imports(id) ON DELETE CASCADE,
-            line_number INTEGER NOT NULL,
-            transaction_id VARCHAR(100),
-            value_date DATE NOT NULL,
-            txn_posted_date DATE,
-            cheque_number VARCHAR(100),
-            description TEXT NOT NULL,
-            cr_dr VARCHAR(10) NOT NULL,
-            amount NUMERIC(14, 2) NOT NULL,
-            available_balance NUMERIC(14, 2),
-            status VARCHAR(50) NOT NULL DEFAULT 'NEEDS_DECISION',
-            rule_applied VARCHAR(100),
-            matched_party_type VARCHAR(50),
-            matched_party_id INTEGER,
-            matched_party_name VARCHAR(255),
-            confidence_score NUMERIC(5, 2) DEFAULT 0.00,
-            question_prompt TEXT,
-            question_options JSONB DEFAULT '[]'::jsonb,
-            suggested_ledger_id INTEGER REFERENCES misc_accounts(id),
-            suggested_voucher_type VARCHAR(50),
-            contra_transfer_bank_account_id INTEGER REFERENCES company_bank_accounts(id),
-            bill_allocations JSONB DEFAULT '[]'::jsonb,
-            matched_voucher_id INTEGER REFERENCES accounts_vouchers(id),
-            created_voucher_id INTEGER REFERENCES accounts_vouchers(id),
-            skip_reason TEXT,
-            ignored_permanently BOOLEAN NOT NULL DEFAULT FALSE,
-            ignore_reason TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS master_aliases (
-            id SERIAL PRIMARY KEY,
-            alias_text VARCHAR(255) NOT NULL,
-            master_type VARCHAR(50) NOT NULL,
-            master_id INTEGER NOT NULL,
-            master_name VARCHAR(255) NOT NULL,
-            upi_id VARCHAR(100),
-            created_by_user_id INTEGER REFERENCES users(id),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """,
-        "CREATE INDEX IF NOT EXISTS ix_bank_statement_imports_account ON bank_statement_imports(company_bank_account_id);",
-        "CREATE INDEX IF NOT EXISTS ix_bank_statement_lines_import ON bank_statement_lines(import_id);",
-        "CREATE INDEX IF NOT EXISTS ix_bank_statement_lines_status ON bank_statement_lines(status);",
-        "CREATE INDEX IF NOT EXISTS ix_master_aliases_text ON master_aliases(alias_text);",
-    ]
-
-    for stmt in ddl_statements:
-        try:
-            await session.execute(text(stmt))
-            await session.commit()
-        except Exception:
-            try:
-                await session.rollback()
-            except Exception:
-                pass
 
 
 def _expand_voucher_type_filter(voucher_type: str) -> List[str]:
@@ -506,29 +367,14 @@ async def get_vouchers(
     if lr_id:
         stmt = stmt.where(Voucher.lr_id == lr_id)
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Voucher.issuing_office_id == office_id)
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     if limit is not None:
         stmt = stmt.limit(limit)
     if offset:
         stmt = stmt.offset(offset)
 
-    try:
-        res = await session.execute(stmt)
-        return list(res.scalars().all())
-    except Exception as e:
-        err_msg = str(e).lower()
-        if any(k in err_msg for k in ("does not exist", "due_date", "accounts_vouchers", "column", "programmingerror", "undefinedcolumn")):
-            try:
-                logger.warning(f"Schema mismatch detected in get_vouchers, auto-healing schema: {e}")
-            except Exception:
-                pass
-            await ensure_tally_schema(session)
-            res = await session.execute(stmt)
-            return list(res.scalars().all())
-        raise
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
 
 async def get_voucher_by_id(session: AsyncSession, voucher_id: int) -> Voucher:
     stmt = select(Voucher).options(
@@ -549,21 +395,8 @@ async def get_voucher_by_id(session: AsyncSession, voucher_id: int) -> Voucher:
         selectinload(Voucher.driver),
     ).where(Voucher.id == voucher_id).execution_options(populate_existing=True)
 
-    try:
-        res = await session.execute(stmt)
-        voucher = res.scalar_one_or_none()
-    except Exception as e:
-        err_msg = str(e).lower()
-        if any(k in err_msg for k in ("does not exist", "due_date", "accounts_vouchers", "column", "programmingerror", "undefinedcolumn")):
-            try:
-                logger.warning(f"Schema mismatch detected in get_voucher_by_id, auto-healing schema: {e}")
-            except Exception:
-                pass
-            await ensure_tally_schema(session)
-            res = await session.execute(stmt)
-            voucher = res.scalar_one_or_none()
-        else:
-            raise
+    res = await session.execute(stmt)
+    voucher = res.scalar_one_or_none()
 
     if not voucher:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voucher not found")
@@ -606,6 +439,7 @@ async def _post_transport_invoice_ledger_entries(
         # Recipient pays GST to Govt. GTA does not charge output GST.
         session.add(LedgerEntry(
             voucher_id=voucher_id,
+            issuing_office_id=office_id,
             account_id=debtor_id,
             entry_date=voucher_date,
             debit_amount=tot_amt,
@@ -614,6 +448,7 @@ async def _post_transport_invoice_ledger_entries(
         ))
         session.add(LedgerEntry(
             voucher_id=voucher_id,
+            issuing_office_id=office_id,
             account_id=rev_id,
             entry_date=voucher_date,
             debit_amount=Decimal("0.00"),
@@ -625,6 +460,7 @@ async def _post_transport_invoice_ledger_entries(
     # Forward Charge Mechanism (FCM)
     session.add(LedgerEntry(
         voucher_id=voucher_id,
+        issuing_office_id=office_id,
         account_id=debtor_id,
         entry_date=voucher_date,
         debit_amount=net_amt,
@@ -633,6 +469,7 @@ async def _post_transport_invoice_ledger_entries(
     ))
     session.add(LedgerEntry(
         voucher_id=voucher_id,
+        issuing_office_id=office_id,
         account_id=rev_id,
         entry_date=voucher_date,
         debit_amount=Decimal("0.00"),
@@ -643,6 +480,7 @@ async def _post_transport_invoice_ledger_entries(
         cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
+            issuing_office_id=office_id,
             account_id=cgst_id,
             entry_date=voucher_date,
             debit_amount=Decimal("0.00"),
@@ -653,6 +491,7 @@ async def _post_transport_invoice_ledger_entries(
         sgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
+            issuing_office_id=office_id,
             account_id=sgst_id,
             entry_date=voucher_date,
             debit_amount=Decimal("0.00"),
@@ -663,6 +502,7 @@ async def _post_transport_invoice_ledger_entries(
         igst_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
+            issuing_office_id=office_id,
             account_id=igst_id,
             entry_date=voucher_date,
             debit_amount=Decimal("0.00"),
@@ -808,6 +648,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -816,6 +657,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -825,6 +667,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         if tax_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=gst_out_id,
                 entry_date=data.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -840,6 +683,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_id,
             entry_date=data.voucher_date,
             debit_amount=tot_amt,
@@ -849,6 +693,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         if tax_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=gst_in_id,
                 entry_date=data.voucher_date,
                 debit_amount=tax_amt,
@@ -857,6 +702,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -873,6 +719,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=bank_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -881,6 +728,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -895,6 +743,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -903,6 +752,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=bank_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -916,6 +766,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=dest_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -924,6 +775,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=src_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -938,6 +790,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_id,
             entry_date=data.voucher_date,
             debit_amount=tot_amt,
@@ -947,6 +800,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         if tax_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=gst_out_id,
                 entry_date=data.voucher_date,
                 debit_amount=tax_amt,
@@ -955,6 +809,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -969,6 +824,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -977,6 +833,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -986,6 +843,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         if tax_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=gst_in_id,
                 entry_date=data.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -998,6 +856,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         acc2_id = credit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office_id)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=acc1_id,
             entry_date=data.voucher_date,
             debit_amount=net_amt,
@@ -1006,6 +865,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=acc2_id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -1669,6 +1529,7 @@ async def create_general_invoice(
     # Account 1: Debit Debtor A/c (Full Net Receivable)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=debtor_acc_id,
         entry_date=v_date,
         debit_amount=net_invoice_amount,
@@ -1680,6 +1541,7 @@ async def create_general_invoice(
     income_acc_id = data.income_account_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE", office_id=target_office)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=income_acc_id,
         entry_date=v_date,
         debit_amount=Decimal("0.00"),
@@ -1694,6 +1556,7 @@ async def create_general_invoice(
             sgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -1702,6 +1565,7 @@ async def create_general_invoice(
             ))
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -1712,6 +1576,7 @@ async def create_general_invoice(
             igst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -1796,6 +1661,7 @@ async def create_receipt_against_invoice(
     # 1. Debit Bank/Cash (Net received)
     session.add(LedgerEntry(
         voucher_id=receipt.id,
+        issuing_office_id=receipt.issuing_office_id,
         account_id=bank_id,
         entry_date=receipt.voucher_date,
         debit_amount=data.amount,
@@ -1815,6 +1681,7 @@ async def create_receipt_against_invoice(
 
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=tds,
@@ -1827,6 +1694,7 @@ async def create_receipt_against_invoice(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=disc,
@@ -1837,6 +1705,7 @@ async def create_receipt_against_invoice(
     # 4. Credit Debtor Account (Total settled amount)
     session.add(LedgerEntry(
         voucher_id=receipt.id,
+        issuing_office_id=receipt.issuing_office_id,
         account_id=debtor_id,
         entry_date=receipt.voucher_date,
         debit_amount=Decimal("0.00"),
@@ -1847,6 +1716,7 @@ async def create_receipt_against_invoice(
     # Record Bill Allocation
     allocation = BillAllocation(
         voucher_id=receipt.id,
+        issuing_office_id=receipt.issuing_office_id,
         invoice_id=invoice.id,
         allocated_amount=data.amount,
         tds_amount=tds,
@@ -2232,6 +2102,7 @@ async def create_receipt_voucher(
         inv = b["invoice"]
         ba = BillAllocation(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             invoice_id=inv.id,
             allocated_amount=b["allocated_amount"],
             tds_amount=b["tds_amount"],
@@ -2247,6 +2118,7 @@ async def create_receipt_voucher(
     mode_desc = f"via {data.payment_mode}" + (f" (Ref/Cheque #{ref_num})" if ref_num else "")
     session.add(LedgerEntry(
         voucher_id=receipt.id,
+        issuing_office_id=receipt.issuing_office_id,
         account_id=bank_id,
         entry_date=receipt.voucher_date,
         debit_amount=net_cash,
@@ -2266,6 +2138,7 @@ async def create_receipt_voucher(
 
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=tds_total,
@@ -2278,6 +2151,7 @@ async def create_receipt_voucher(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=disc_total,
@@ -2290,6 +2164,7 @@ async def create_receipt_voucher(
         if sum_alloc_total > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
+                issuing_office_id=receipt.issuing_office_id,
                 account_id=debtor_id,
                 entry_date=receipt.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -2300,6 +2175,7 @@ async def create_receipt_voucher(
             adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=office_id)
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
+                issuing_office_id=receipt.issuing_office_id,
                 account_id=adv_acc_id,
                 entry_date=receipt.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -2310,6 +2186,7 @@ async def create_receipt_voucher(
         adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=adv_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -2319,6 +2196,7 @@ async def create_receipt_voucher(
     elif receipt_type == "ON_ACCOUNT":
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=debtor_id,
             entry_date=receipt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -2546,6 +2424,7 @@ async def update_receipt_voucher(
         inv = b["invoice"]
         ba = BillAllocation(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             invoice_id=inv.id,
             allocated_amount=b["allocated_amount"],
             tds_amount=b["tds_amount"],
@@ -2560,6 +2439,7 @@ async def update_receipt_voucher(
     mode_desc = f"via {data.payment_mode}" + (f" (Ref/Cheque #{ref_num})" if ref_num else "")
     session.add(LedgerEntry(
         voucher_id=receipt.id,
+        issuing_office_id=receipt.issuing_office_id,
         account_id=bank_id,
         entry_date=receipt.voucher_date,
         debit_amount=net_cash,
@@ -2578,6 +2458,7 @@ async def update_receipt_voucher(
 
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=tds_total,
@@ -2589,6 +2470,7 @@ async def update_receipt_voucher(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=rc_office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=disc_total,
@@ -2600,6 +2482,7 @@ async def update_receipt_voucher(
         if sum_alloc_total > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
+                issuing_office_id=receipt.issuing_office_id,
                 account_id=debtor_id,
                 entry_date=receipt.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -2610,6 +2493,7 @@ async def update_receipt_voucher(
             adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=rc_office_id)
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
+                issuing_office_id=receipt.issuing_office_id,
                 account_id=adv_acc_id,
                 entry_date=receipt.voucher_date,
                 debit_amount=Decimal("0.00"),
@@ -2620,6 +2504,7 @@ async def update_receipt_voucher(
         adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=rc_office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=adv_acc_id,
             entry_date=receipt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -2629,6 +2514,7 @@ async def update_receipt_voucher(
     elif receipt_type == "ON_ACCOUNT":
         session.add(LedgerEntry(
             voucher_id=receipt.id,
+            issuing_office_id=receipt.issuing_office_id,
             account_id=debtor_id,
             entry_date=receipt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -3118,6 +3004,7 @@ async def create_purchase_bill(
     )
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=exp_account_id,
         entry_date=v_date,
         debit_amount=exp_debit_amount,
@@ -3131,6 +3018,7 @@ async def create_purchase_bill(
             igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_in_id,
                 entry_date=v_date,
                 debit_amount=tot_igst,
@@ -3142,6 +3030,7 @@ async def create_purchase_bill(
             sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_in_id,
                 entry_date=v_date,
                 debit_amount=tot_cgst,
@@ -3150,6 +3039,7 @@ async def create_purchase_bill(
             ))
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_in_id,
                 entry_date=v_date,
                 debit_amount=tot_sgst,
@@ -3162,6 +3052,7 @@ async def create_purchase_bill(
         rcm_liab_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "TAX", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rcm_liab_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -3180,6 +3071,7 @@ async def create_purchase_bill(
         )
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -3195,6 +3087,7 @@ async def create_purchase_bill(
     )
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=creditor_id,
         entry_date=v_date,
         debit_amount=Decimal("0.00"),
@@ -3392,6 +3285,7 @@ async def update_purchase_bill(
     exp_acc_id = data.expense_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=target_off)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=exp_acc_id,
         entry_date=v_date,
         debit_amount=total_taxable,
@@ -3404,6 +3298,7 @@ async def update_purchase_bill(
         if itc_elig == "BLOCKED":
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=exp_acc_id,
                 entry_date=v_date,
                 debit_amount=total_tax,
@@ -3415,6 +3310,7 @@ async def update_purchase_bill(
                 igst_id = await get_fallback_account_id(session, "ACC_INPUT_IGST", "ASSET", office_id=target_off)
                 session.add(LedgerEntry(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     account_id=igst_id,
                     entry_date=v_date,
                     debit_amount=tax_breakup["igst"],
@@ -3426,6 +3322,7 @@ async def update_purchase_bill(
                 sgst_id = await get_fallback_account_id(session, "ACC_INPUT_SGST", "ASSET", office_id=target_off)
                 session.add(LedgerEntry(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     account_id=cgst_id,
                     entry_date=v_date,
                     debit_amount=tax_breakup["cgst"],
@@ -3434,6 +3331,7 @@ async def update_purchase_bill(
                 ))
                 session.add(LedgerEntry(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     account_id=sgst_id,
                     entry_date=v_date,
                     debit_amount=tax_breakup["sgst"],
@@ -3445,6 +3343,7 @@ async def update_purchase_bill(
         rcm_acc_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "LIABILITY", office_id=target_off)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rcm_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -3456,6 +3355,7 @@ async def update_purchase_bill(
         tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE", "LIABILITY", office_id=target_off)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -3468,6 +3368,7 @@ async def update_purchase_bill(
 
     session.add(LedgerEntry(
         voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
         account_id=creditor_id,
         entry_date=v_date,
         debit_amount=Decimal("0.00"),
@@ -3551,6 +3452,7 @@ async def create_payment_against_purchase(
     # 1. DEBIT: Creditor Account (Total Settled decreases liability)
     session.add(LedgerEntry(
         voucher_id=pmt.id,
+        issuing_office_id=pmt.issuing_office_id,
         account_id=creditor_id,
         entry_date=pmt.voucher_date,
         debit_amount=total_settled,
@@ -3561,6 +3463,7 @@ async def create_payment_against_purchase(
     # 2. CREDIT: Bank/Cash (Net paid out)
     session.add(LedgerEntry(
         voucher_id=pmt.id,
+        issuing_office_id=pmt.issuing_office_id,
         account_id=bank_id,
         entry_date=pmt.voucher_date,
         debit_amount=Decimal("0.00"),
@@ -3583,6 +3486,7 @@ async def create_payment_against_purchase(
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -3595,6 +3499,7 @@ async def create_payment_against_purchase(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "INCOME", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -3610,6 +3515,7 @@ async def create_payment_against_purchase(
     # 6. Record Bill Allocation
     session.add(BillAllocation(
         voucher_id=pmt.id,
+        issuing_office_id=pmt.issuing_office_id,
         invoice_id=purchase.id,
         allocated_amount=pmt_amt,
         tds_amount=tds,
@@ -4079,6 +3985,7 @@ async def create_payment_voucher(
         inv = b["invoice"]
         ba = BillAllocation(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             invoice_id=inv.id,
             allocated_amount=b["allocated_amount"],
             tds_amount=b["tds_amount"],
@@ -4094,6 +4001,7 @@ async def create_payment_voucher(
     mode_desc = f"via {data.payment_mode}" + (f" (Ref/Cheque #{ref_num})" if ref_num else "")
     session.add(LedgerEntry(
         voucher_id=pmt.id,
+        issuing_office_id=pmt.issuing_office_id,
         account_id=bank_id,
         entry_date=pmt.voucher_date,
         debit_amount=Decimal("0.00"),
@@ -4116,6 +4024,7 @@ async def create_payment_voucher(
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -4128,6 +4037,7 @@ async def create_payment_voucher(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -4140,6 +4050,7 @@ async def create_payment_voucher(
         if sum_alloc_total > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
+                issuing_office_id=pmt.issuing_office_id,
                 account_id=creditor_id,
                 entry_date=pmt.voucher_date,
                 debit_amount=sum_alloc_total,
@@ -4150,6 +4061,7 @@ async def create_payment_voucher(
             adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=office_id)
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
+                issuing_office_id=pmt.issuing_office_id,
                 account_id=adv_acc_id,
                 entry_date=pmt.voucher_date,
                 debit_amount=unapplied_advance,
@@ -4159,6 +4071,7 @@ async def create_payment_voucher(
     elif p_type == "HIRE_CHALLAN":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=creditor_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4178,6 +4091,7 @@ async def create_payment_voucher(
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4187,6 +4101,7 @@ async def create_payment_voucher(
     elif p_type in ["DRIVER_EXPENSE", "DIRECT_EXPENSE"]:
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4197,6 +4112,7 @@ async def create_payment_voucher(
         adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=adv_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4206,6 +4122,7 @@ async def create_payment_voucher(
     elif p_type == "STATUTORY_PAYMENT":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4509,6 +4426,7 @@ async def update_payment_voucher(
         inv = b["invoice"]
         ba = BillAllocation(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             invoice_id=inv.id,
             allocated_amount=b["allocated_amount"],
             tds_amount=b["tds_amount"],
@@ -4523,6 +4441,7 @@ async def update_payment_voucher(
     mode_desc = f"via {data.payment_mode}" + (f" (Ref/Cheque #{ref_num})" if ref_num else "")
     session.add(LedgerEntry(
         voucher_id=pmt.id,
+        issuing_office_id=pmt.issuing_office_id,
         account_id=bank_id,
         entry_date=pmt.voucher_date,
         debit_amount=Decimal("0.00"),
@@ -4544,6 +4463,7 @@ async def update_payment_voucher(
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=tds_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -4555,6 +4475,7 @@ async def update_payment_voucher(
         disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT", office_id=pmt_office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=disc_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -4566,6 +4487,7 @@ async def update_payment_voucher(
         if sum_alloc_total > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
+                issuing_office_id=pmt.issuing_office_id,
                 account_id=creditor_id,
                 entry_date=pmt.voucher_date,
                 debit_amount=sum_alloc_total,
@@ -4576,6 +4498,7 @@ async def update_payment_voucher(
             adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=pmt_office_id)
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
+                issuing_office_id=pmt.issuing_office_id,
                 account_id=adv_acc_id,
                 entry_date=pmt.voucher_date,
                 debit_amount=unapplied_advance,
@@ -4585,6 +4508,7 @@ async def update_payment_voucher(
     elif p_type == "HIRE_CHALLAN":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=creditor_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4604,6 +4528,7 @@ async def update_payment_voucher(
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4613,6 +4538,7 @@ async def update_payment_voucher(
     elif p_type in ["DRIVER_EXPENSE", "DIRECT_EXPENSE"]:
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4623,6 +4549,7 @@ async def update_payment_voucher(
         adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=pmt_office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=adv_acc_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4632,6 +4559,7 @@ async def update_payment_voucher(
     elif p_type == "STATUTORY_PAYMENT":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
             account_id=debit_target_id,
             entry_date=pmt.voucher_date,
             debit_amount=gross_disbursement_val,
@@ -4947,6 +4875,7 @@ async def create_contra_voucher(
     session.add(
         LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=dest_acc.id,
             entry_date=data.voucher_date,
             debit_amount=data.amount,
@@ -4960,6 +4889,7 @@ async def create_contra_voucher(
         session.add(
             LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=bank_charges_acc_id,
                 entry_date=data.voucher_date,
                 debit_amount=bank_charges,
@@ -4972,6 +4902,7 @@ async def create_contra_voucher(
     session.add(
         LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=source_acc.id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -5142,6 +5073,7 @@ async def update_contra_voucher(
     session.add(
         LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=dest_acc.id,
             entry_date=data.voucher_date,
             debit_amount=data.amount,
@@ -5154,6 +5086,7 @@ async def update_contra_voucher(
         session.add(
             LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=bank_charges_acc_id,
                 entry_date=data.voucher_date,
                 debit_amount=bank_charges,
@@ -5165,6 +5098,7 @@ async def update_contra_voucher(
     session.add(
         LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=source_acc.id,
             entry_date=data.voucher_date,
             debit_amount=Decimal("0.00"),
@@ -5394,6 +5328,7 @@ async def create_credit_debit_note(
         # DEBIT: Sales / Revenue Reduction
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_acc_id,
             entry_date=v_date,
             debit_amount=taxable_amt,
@@ -5404,6 +5339,7 @@ async def create_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_out_id,
                 entry_date=v_date,
                 debit_amount=cgst_amt,
@@ -5413,6 +5349,7 @@ async def create_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_out_id,
                 entry_date=v_date,
                 debit_amount=sgst_amt,
@@ -5422,6 +5359,7 @@ async def create_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_out_id,
                 entry_date=v_date,
                 debit_amount=igst_amt,
@@ -5431,6 +5369,7 @@ async def create_credit_debit_note(
         # CREDIT: Sundry Debtors (Customer Ledger)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5450,6 +5389,7 @@ async def create_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=applied,
                     tds_amount=Decimal("0.00"),
@@ -5464,6 +5404,7 @@ async def create_credit_debit_note(
         # DEBIT: Sundry Debtors (Customer Ledger)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_acc_id,
             entry_date=v_date,
             debit_amount=net_amt,
@@ -5473,6 +5414,7 @@ async def create_credit_debit_note(
         # CREDIT: Revenue / Detention / Extra Income
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5483,6 +5425,7 @@ async def create_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5492,6 +5435,7 @@ async def create_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5501,6 +5445,7 @@ async def create_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5516,6 +5461,7 @@ async def create_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -5530,6 +5476,7 @@ async def create_credit_debit_note(
         # DEBIT: Sundry Creditors (Vendor Ledger)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_acc_id,
             entry_date=v_date,
             debit_amount=net_amt,
@@ -5539,6 +5486,7 @@ async def create_credit_debit_note(
         # CREDIT: Purchase / Truck Hire Expense Reduction
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5549,6 +5497,7 @@ async def create_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5558,6 +5507,7 @@ async def create_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5567,6 +5517,7 @@ async def create_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5586,6 +5537,7 @@ async def create_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=applied,
                     tds_amount=Decimal("0.00"),
@@ -5600,6 +5552,7 @@ async def create_credit_debit_note(
         # DEBIT: Expense Account (Supplier additional charge)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_acc_id,
             entry_date=v_date,
             debit_amount=taxable_amt,
@@ -5610,6 +5563,7 @@ async def create_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_in_id,
                 entry_date=v_date,
                 debit_amount=cgst_amt,
@@ -5619,6 +5573,7 @@ async def create_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_in_id,
                 entry_date=v_date,
                 debit_amount=sgst_amt,
@@ -5628,6 +5583,7 @@ async def create_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_in_id,
                 entry_date=v_date,
                 debit_amount=igst_amt,
@@ -5637,6 +5593,7 @@ async def create_credit_debit_note(
         # CREDIT: Sundry Creditors (Vendor Ledger)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5650,6 +5607,7 @@ async def create_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -5860,6 +5818,7 @@ async def update_credit_debit_note(
     if data.note_category == "SALES_CREDIT_NOTE":
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_acc_id,
             entry_date=v_date,
             debit_amount=taxable_amt,
@@ -5869,6 +5828,7 @@ async def update_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_out_id,
                 entry_date=v_date,
                 debit_amount=cgst_amt,
@@ -5878,6 +5838,7 @@ async def update_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_out_id,
                 entry_date=v_date,
                 debit_amount=sgst_amt,
@@ -5887,6 +5848,7 @@ async def update_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_out_id,
                 entry_date=v_date,
                 debit_amount=igst_amt,
@@ -5895,6 +5857,7 @@ async def update_credit_debit_note(
             ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5912,6 +5875,7 @@ async def update_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -5925,6 +5889,7 @@ async def update_credit_debit_note(
     elif data.note_category == "SALES_DEBIT_NOTE":
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=debtor_acc_id,
             entry_date=v_date,
             debit_amount=net_amt,
@@ -5933,6 +5898,7 @@ async def update_credit_debit_note(
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=rev_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -5942,6 +5908,7 @@ async def update_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5951,6 +5918,7 @@ async def update_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5960,6 +5928,7 @@ async def update_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_out_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -5974,6 +5943,7 @@ async def update_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -5987,6 +5957,7 @@ async def update_credit_debit_note(
     elif data.note_category == "PURCHASE_DEBIT_NOTE":
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_acc_id,
             entry_date=v_date,
             debit_amount=net_amt,
@@ -5995,6 +5966,7 @@ async def update_credit_debit_note(
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -6004,6 +5976,7 @@ async def update_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -6013,6 +5986,7 @@ async def update_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -6022,6 +5996,7 @@ async def update_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_in_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
@@ -6039,6 +6014,7 @@ async def update_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -6052,6 +6028,7 @@ async def update_credit_debit_note(
     elif data.note_category == "PURCHASE_CREDIT_NOTE":
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=exp_acc_id,
             entry_date=v_date,
             debit_amount=taxable_amt,
@@ -6061,6 +6038,7 @@ async def update_credit_debit_note(
         if is_gst and cgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=cgst_in_id,
                 entry_date=v_date,
                 debit_amount=cgst_amt,
@@ -6070,6 +6048,7 @@ async def update_credit_debit_note(
         if is_gst and sgst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=sgst_in_id,
                 entry_date=v_date,
                 debit_amount=sgst_amt,
@@ -6079,6 +6058,7 @@ async def update_credit_debit_note(
         if is_gst and igst_amt > Decimal("0.00"):
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=igst_in_id,
                 entry_date=v_date,
                 debit_amount=igst_amt,
@@ -6087,6 +6067,7 @@ async def update_credit_debit_note(
             ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=creditor_acc_id,
             entry_date=v_date,
             debit_amount=Decimal("0.00"),
@@ -6099,6 +6080,7 @@ async def update_credit_debit_note(
             session.add(
                 BillAllocation(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     invoice_id=target_invoice.id,
                     allocated_amount=net_amt,
                     tds_amount=Decimal("0.00"),
@@ -6301,6 +6283,7 @@ async def void_voucher(
             continue
         reversal = LedgerEntry(
             voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
             account_id=original.account_id,
             entry_date=date.today(),
             debit_amount=original.credit_amount,
@@ -7497,6 +7480,7 @@ async def create_journal_voucher(
             session.add(
                 LedgerEntry(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     account_id=e.account_id,
                     entry_date=data.voucher_date,
                     debit_amount=dr,
@@ -7637,6 +7621,7 @@ async def update_journal_voucher(
             session.add(
                 LedgerEntry(
                     voucher_id=voucher.id,
+                    issuing_office_id=voucher.issuing_office_id,
                     account_id=e.account_id,
                     entry_date=data.voucher_date,
                     debit_amount=dr,
@@ -7681,6 +7666,7 @@ async def post_draft_journal_voucher(
         session.add(
             LedgerEntry(
                 voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
                 account_id=e["account_id"],
                 entry_date=voucher.voucher_date,
                 debit_amount=Decimal(str(e.get("debit_amount", 0))),

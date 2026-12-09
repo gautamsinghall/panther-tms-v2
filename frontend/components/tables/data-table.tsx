@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { DataState, DataStateKind } from "@/components/ui/data-state";
+import { useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 import { ColumnDef, RowAction, SortDirection, TableDensity } from "@/types/table";
 
 export interface BulkActionDef<T> {
@@ -28,6 +29,7 @@ export interface BulkActionDef<T> {
   icon?: React.ReactNode;
   variant?: "primary" | "secondary" | "danger";
   onClick?: (selectedRows: T[]) => void;
+  allowInViewOnly?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -104,6 +106,7 @@ export function DataTable<T extends Record<string, any>>({
   enableColumnSlider = true,
   tableId,
 }: DataTableProps<T>) {
+  const isViewOnly = useIsAllOfficesViewOnly();
   const activeSearchCol = searchColumn || searchField;
   const [searchTerm, setSearchTerm] = useState("");
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -432,18 +435,26 @@ export function DataTable<T extends Record<string, any>>({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {bulkActions.map((action) => (
-              <Button
-                key={action.key}
-                variant={action.variant || "secondary"}
-                size="sm"
-                onClick={() => action.onClick && action.onClick(selectedRowsList)}
-                className="h-8 text-xs font-semibold rounded-xl"
-              >
-                {action.icon}
-                <span>{action.label}</span>
-              </Button>
-            ))}
+            {bulkActions.map((action) => {
+              const bulkLocked =
+                isViewOnly &&
+                !action.allowInViewOnly &&
+                (action.variant === "danger" || isMutatingActionNode(action.label));
+              return (
+                <Button
+                  key={action.key}
+                  variant={action.variant || "secondary"}
+                  size="sm"
+                  allowInViewOnly={action.allowInViewOnly}
+                  disabled={bulkLocked}
+                  onClick={() => !bulkLocked && action.onClick && action.onClick(selectedRowsList)}
+                  className={cn("h-8 text-xs font-semibold rounded-xl", bulkLocked && "opacity-45 grayscale cursor-not-allowed")}
+                >
+                  {action.icon}
+                  <span>{action.label}</span>
+                </Button>
+              );
+            })}
 
             <Button
               variant="secondary"
@@ -856,9 +867,13 @@ export function DataTable<T extends Record<string, any>>({
                               {actions
                                 .filter((a) => (a.hidden ? !a.hidden(row) : true))
                                 .map((a, aIdx) => {
-                                  const isDisabled = a.disabled ? a.disabled(row) : false;
                                   const actionLabel = typeof a.label === "function" ? a.label(row) : a.label;
                                   const actionIcon = typeof a.icon === "function" ? (a.icon as any)(row) : a.icon;
+                                  const viewOnlyLocked =
+                                    isViewOnly &&
+                                    !a.allowInViewOnly &&
+                                    (a.variant === "danger" || Boolean((a as any).danger) || isMutatingActionNode(actionLabel));
+                                  const isDisabled = (a.disabled ? a.disabled(row) : false) || viewOnlyLocked;
                                   return (
                                     <button
                                       key={aIdx}
@@ -868,13 +883,13 @@ export function DataTable<T extends Record<string, any>>({
                                         e.stopPropagation();
                                         if (!isDisabled) a.onClick(row);
                                       }}
-                                      title={actionLabel}
+                                      title={viewOnlyLocked ? "View-Only Mode: Select an issuing office to edit or delete" : actionLabel}
                                       aria-label={actionLabel}
                                       className={cn(
-                                        "p-1.5 rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center",
+                                        "p-1.5 rounded-lg transition-colors inline-flex items-center justify-center",
                                         isDisabled
-                                          ? "opacity-30 cursor-not-allowed text-slate-300"
-                                          : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                                          ? "opacity-35 grayscale cursor-not-allowed text-slate-400 pointer-events-none"
+                                          : "cursor-pointer text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                                       )}
                                     >
                                       {actionIcon}
@@ -900,10 +915,14 @@ export function DataTable<T extends Record<string, any>>({
                                 .map((a) => {
                                   const actionLabel = typeof a.label === "function" ? a.label(row) : a.label;
                                   const actionIcon = typeof a.icon === "function" ? (a.icon as any)(row) : a.icon;
+                                  const viewOnlyLocked =
+                                    isViewOnly &&
+                                    !a.allowInViewOnly &&
+                                    (a.variant === "danger" || Boolean((a as any).danger) || isMutatingActionNode(actionLabel));
                                   return {
                                     label: actionLabel,
                                     icon: actionIcon,
-                                    disabled: a.disabled ? a.disabled(row) : false,
+                                    disabled: (a.disabled ? a.disabled(row) : false) || viewOnlyLocked,
                                     variant: a.variant === "danger" || (a as any).danger ? "danger" : "default",
                                     onClick: () => a.onClick(row),
                                   };

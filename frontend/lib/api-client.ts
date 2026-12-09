@@ -1,4 +1,4 @@
-import { getStoredAuth, setStoredAuth, clearStoredAuth, getApiBaseUrl } from "./auth";
+import { getStoredAuth, setStoredAuth, clearStoredAuth, getApiBaseUrl, isAllOfficesSelected } from "./auth";
 
 export { getApiBaseUrl };
 
@@ -119,6 +119,36 @@ export async function apiClient<T = any>(
 
   const reqMethod = (options.method || "GET").toUpperCase();
   const cacheKey = `${tenantId || "anon"}::${officeId ?? "all"}::${url}`;
+
+  // ALL ISSUING OFFICES VIEW-ONLY MODE GUARD
+  const normalizedOfficeHdr = String(headers["X-Office-ID"] ?? "").trim().toLowerCase();
+  const isAllOffices =
+    normalizedOfficeHdr === "0" ||
+    normalizedOfficeHdr === "all" ||
+    normalizedOfficeHdr === "consolidated" ||
+    (options.officeId === undefined && isAllOfficesSelected());
+  const isMutatingMethod =
+    reqMethod === "POST" || reqMethod === "PUT" || reqMethod === "PATCH" || reqMethod === "DELETE";
+  const isViewOnlyExempt =
+    endpoint.startsWith("/api/v1/auth") ||
+    endpoint.startsWith("/api/v1/control") ||
+    endpoint.replace(/\/+$/, "") === "/api/v1/ai/chat";
+
+  if (isMutatingMethod && isAllOffices && !isViewOnlyExempt) {
+    const msg =
+      "All Issuing Offices is in View-Only Mode. Please select a specific issuing office to create, edit, or delete records.";
+    if (typeof window !== "undefined") {
+      try {
+        const { toast } = await import("@/lib/toast");
+        toast.warning(msg);
+      } catch {
+        // fallback
+      }
+    }
+    const error = new Error(msg) as Error & { status: number };
+    error.status = 403;
+    throw error;
+  }
 
   // HARD RULE 0 — NO DELETION OF LRs IN PANTHER TMS
   if (reqMethod === "DELETE" && (endpoint.includes("/transport/lrs") || endpoint.match(/\/lrs(\/|$)/))) {

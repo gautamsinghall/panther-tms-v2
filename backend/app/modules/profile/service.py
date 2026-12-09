@@ -151,9 +151,54 @@ async def create_branch(db: AsyncSession, data: BranchCreate) -> Branch:
     except Exception as e:
         logger.warning(f"Could not auto-initialize series for branch {branch.code}: {e}")
 
+async def _ensure_office_settings_and_coa(db: AsyncSession, branch: Branch) -> None:
+    """Seeds independent CompanySetting, EmailSetting, and Tally COA for a newly created Branch."""
+    from app.tenant_db.models import PrimaryGroup
+    from app.modules.misc.tally_chart_of_accounts import seed_tally_chart_of_accounts_for_office
+
+    office_id = branch.id
+    cs_res = await db.execute(select(CompanySetting).where(CompanySetting.issuing_office_id == office_id).limit(1))
+    if cs_res.scalar_one_or_none() is None:
+        tpl_cs = (await db.execute(select(CompanySetting).limit(1))).scalar_one_or_none()
+        db.add(CompanySetting(
+            issuing_office_id=office_id,
+            company_name=branch.name or (tpl_cs.company_name if tpl_cs else "Panther Logistics"),
+            gstin=branch.gstin or (tpl_cs.gstin if tpl_cs else None),
+            pan=branch.pan or (tpl_cs.pan if tpl_cs else None),
+            address=branch.address or (tpl_cs.address if tpl_cs else None),
+            city=branch.city or (tpl_cs.city if tpl_cs else None),
+            state=branch.state or (tpl_cs.state if tpl_cs else None),
+            pincode=branch.pincode or (tpl_cs.pincode if tpl_cs else None),
+            phone=branch.phone or (tpl_cs.phone if tpl_cs else None),
+            email=branch.email or (tpl_cs.email if tpl_cs else None),
+            bank_name=branch.bank_name or (tpl_cs.bank_name if tpl_cs else None),
+            bank_account_no=branch.bank_account_no or (tpl_cs.bank_account_no if tpl_cs else None),
+            bank_ifsc=branch.bank_ifsc or (tpl_cs.bank_ifsc if tpl_cs else None),
+            bank_branch=branch.bank_branch or (tpl_cs.bank_branch if tpl_cs else None),
+            issuing_office=branch.name,
+            default_issuing_office_id=office_id,
+            fastag_cooldown_minutes=tpl_cs.fastag_cooldown_minutes if tpl_cs else 10,
+            ft_base_url=tpl_cs.ft_base_url if tpl_cs else "https://api.freighttiger.com/api/tether",
+            wheelseye_base_url=tpl_cs.wheelseye_base_url if tpl_cs else "https://api.wheelseye.com",
+        ))
+        await db.flush()
+
+    es_res = await db.execute(select(EmailSetting).where(EmailSetting.issuing_office_id == office_id).limit(1))
+    if es_res.scalar_one_or_none() is None:
+        db.add(EmailSetting(
+            issuing_office_id=office_id,
+            sender_name=branch.name or "PantherTMS Dispatch",
+            sender_email=branch.email or "notifications@panthertms.com",
+        ))
+        await db.flush()
+
+    pg_res = await db.execute(select(PrimaryGroup.id).where(PrimaryGroup.issuing_office_id == office_id).limit(1))
+    if pg_res.scalar_one_or_none() is None:
+        await seed_tally_chart_of_accounts_for_office(db, office_id=office_id)
+
+
     try:
-        from app.tenant_db.migrations.company_isolation_migration import ensure_office_settings_and_coa
-        await ensure_office_settings_and_coa(db, branch)
+        await _ensure_office_settings_and_coa(db, branch)
     except Exception as e:
         logger.warning(f"Could not auto-seed isolated settings/COA for branch {branch.code}: {e}")
 
@@ -260,63 +305,10 @@ async def delete_branch(db: AsyncSession, branch_id: int) -> None:
 # --- Company Settings ---
 
 async def get_company_setting(db: AsyncSession, office_id: Optional[int] = None) -> CompanySetting:
-    try:
-        stmt = select(CompanySetting)
-        if office_id is not None:
-            stmt = stmt.where(CompanySetting.issuing_office_id == office_id)
-        setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if (
-            "wheelseye" in err_msg
-            or "column" in err_msg
-            or "does not exist" in err_msg
-            or "current transaction is aborted" in err_msg
-        ):
-            logger.warning(f"company_settings table query failed ({exc}), rolling back & auto-migrating...")
-            await db.rollback()
-            bind = db.get_bind() if hasattr(db, "get_bind") else None
-            is_pg = bool(bind and bind.dialect.name == "postgresql")
-            if_not_exists = "IF NOT EXISTS " if is_pg else ""
-            for col_def in [
-                "issuing_office_id INTEGER REFERENCES profile_branches(id)",
-                "issuing_office VARCHAR(255)",
-                "default_issuing_office_id INTEGER",
-                "ewb_username VARCHAR(100)",
-                "ewb_password VARCHAR(255)",
-                "ewb_gstin VARCHAR(20)",
-                "is_ewb_active BOOLEAN DEFAULT TRUE",
-                "is_gst_active BOOLEAN DEFAULT TRUE",
-                "is_pan_active BOOLEAN DEFAULT TRUE",
-                "is_rc_active BOOLEAN DEFAULT TRUE",
-                "is_dl_active BOOLEAN DEFAULT TRUE",
-                "gsp_client_id_override VARCHAR(255)",
-                "gsp_client_secret_override VARCHAR(255)",
-                "gsp_base_url_override VARCHAR(255)",
-                "rc_api_key_override VARCHAR(255)",
-                "dl_api_key_override VARCHAR(255)",
-                "rc_api_url_override VARCHAR(255)",
-                "dl_api_url_override VARCHAR(255)",
-                "ft_base_url VARCHAR(255) DEFAULT 'https://api.freighttiger.com/api/tether'",
-                "ft_auth_token TEXT",
-                "is_ft_active BOOLEAN DEFAULT TRUE",
-                "wheelseye_api_token VARCHAR(255)",
-                "wheelseye_base_url VARCHAR(255) DEFAULT 'https://api.wheelseye.com'",
-                "is_wheelseye_active BOOLEAN DEFAULT TRUE",
-                "fastag_cooldown_minutes INTEGER DEFAULT 10",
-            ]:
-                try:
-                    await db.execute(text(f"ALTER TABLE company_settings ADD COLUMN {if_not_exists}{col_def};"))
-                    await db.commit()
-                except Exception as col_err:
-                    await db.rollback()
-                    logger.debug(f"Auto-migration note for {col_def}: {col_err}")
-            stmt = select(CompanySetting)
-            if office_id is not None:
-                stmt = stmt.where(CompanySetting.issuing_office_id == office_id)
-            setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-        else:
-            raise
+    stmt = select(CompanySetting)
+    if office_id is not None:
+        stmt = stmt.where(CompanySetting.issuing_office_id == office_id)
+    setting = (await db.execute(stmt.limit(1))).scalar_one_or_none()
 
     if not setting:
         br = await db.get(Branch, office_id) if office_id is not None else None

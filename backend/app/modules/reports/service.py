@@ -77,10 +77,7 @@ async def get_daybook(
     if account_id:
         stmt = stmt.where(LedgerEntry.account_id == account_id)
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Voucher.issuing_office_id == office_id)
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
 
     stmt = stmt.order_by(LedgerEntry.entry_date.asc(), Voucher.id.asc(), LedgerEntry.id.asc())
     res = await session.execute(stmt)
@@ -184,11 +181,10 @@ async def get_account_ledger(
             detail=f"Account with id {account_id} not found",
         )
     if office_id is not None and account.issuing_office_id != office_id:
-        if not (include_unassigned and account.issuing_office_id is None):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account belongs to another issuing office",
-            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account belongs to another issuing office",
+        )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
     initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
@@ -211,10 +207,7 @@ async def get_account_ledger(
             )
         )
         if office_id:
-            if include_unassigned:
-                prior_stmt = prior_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-            else:
-                prior_stmt = prior_stmt.where(Voucher.issuing_office_id == office_id)
+            prior_stmt = prior_stmt.where(Voucher.issuing_office_id == office_id)
         prior_res = await session.execute(prior_stmt)
         p_dr, p_cr = prior_res.one()
         prior_dr = Decimal(str(p_dr or "0.00"))
@@ -245,10 +238,7 @@ async def get_account_ledger(
     if to_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date <= to_date)
     if office_id:
-        if include_unassigned:
-            tx_stmt = tx_stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            tx_stmt = tx_stmt.where(Voucher.issuing_office_id == office_id)
+        tx_stmt = tx_stmt.where(Voucher.issuing_office_id == office_id)
 
     tx_stmt = tx_stmt.order_by(LedgerEntry.entry_date.asc(), Voucher.id.asc(), LedgerEntry.id.asc())
     tx_res = await session.execute(tx_stmt)
@@ -807,10 +797,7 @@ async def get_sales_register(
     if to_date:
         stmt = stmt.where(Voucher.voucher_date <= to_date)
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Voucher.issuing_office_id == office_id)
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
 
     stmt = stmt.order_by(Voucher.voucher_date.asc(), Voucher.id.asc())
     res = await session.execute(stmt)
@@ -928,10 +915,7 @@ async def get_purchase_register(
     if to_date:
         stmt = stmt.where(Voucher.voucher_date <= to_date)
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Voucher.issuing_office_id == office_id)
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
 
     stmt = stmt.order_by(Voucher.voucher_date.asc(), Voucher.id.asc())
     res = await session.execute(stmt)
@@ -1107,11 +1091,10 @@ async def get_bank_reconciliation(
             detail="No operating bank account found for reconciliation",
         )
     if office_id is not None and bank_account.issuing_office_id != office_id:
-        if not (include_unassigned and bank_account.issuing_office_id is None):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Bank account belongs to another issuing office",
-            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bank account belongs to another issuing office",
+        )
 
     # 2. Get Ledger Transactions on this Bank Account
     le_stmt = (

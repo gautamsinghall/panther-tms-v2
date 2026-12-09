@@ -1360,25 +1360,6 @@ async def verify_chart_of_accounts_hierarchy(
     return await master_ledger_service.verify_and_heal_chart_of_accounts(session, office_id=office_id)
 
 
-@router.post("/sync-tally-schema")
-@router.get("/sync-tally-schema")
-async def sync_tally_schema_endpoint(
-    current_office: Optional[Branch] = Depends(get_current_office),
-    session: AsyncSession = Depends(get_tenant_db),
-    current_user: User = Depends(require_accounts_permission("view")),
-):
-    """
-    On-demand schema synchronization endpoint to ensure Transport Invoice
-    and Tally Prime bookkeeping columns and tables exist across tenant databases.
-    """
-    office_id = resolve_office_scope(current_office, current_user)
-    await service.ensure_tally_schema(session, office_id=office_id)
-    return {
-        "status": "success",
-        "message": "Transport invoice and Tally Prime bookkeeping schema synchronized successfully.",
-    }
-
-
 # ==============================================================================
 # Company Bank Accounts Endpoints
 # ==============================================================================

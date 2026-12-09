@@ -52,13 +52,7 @@ async def get_lr_booking_register(
 
     if office_id:
 
-        if include_unassigned:
-
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-
-        else:
-
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
 
 
 
@@ -241,10 +235,7 @@ async def get_lr_client_wise(
     )
 
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
 
     if from_date:
         stmt = stmt.where(LR.lr_date >= from_date)
@@ -428,13 +419,7 @@ async def get_hire_challan_register(
 
     if office_id:
 
-        if include_unassigned:
-
-            stmt = stmt.where(or_(HireChallan.issuing_office_id == office_id, HireChallan.issuing_office_id.is_(None)))
-
-        else:
-
-            stmt = stmt.where(HireChallan.issuing_office_id == office_id)
+        stmt = stmt.where(HireChallan.issuing_office_id == office_id)
 
 
 
@@ -568,13 +553,7 @@ async def get_pending_hire_challans(
 
     if office_id:
 
-        if include_unassigned:
-
-            stmt = stmt.where(or_(HireChallan.issuing_office_id == office_id, HireChallan.issuing_office_id.is_(None)))
-
-        else:
-
-            stmt = stmt.where(HireChallan.issuing_office_id == office_id)
+        stmt = stmt.where(HireChallan.issuing_office_id == office_id)
 
     stmt = stmt.order_by(desc(HireChallan.created_at))
 
@@ -658,10 +637,7 @@ async def get_unbilled_lrs(
         )
 
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
 
     stmt = stmt.order_by(desc(LR.created_at))
     result = await db.execute(stmt)
@@ -701,21 +677,7 @@ async def get_arrival_report_register(
 
     if office_id:
 
-        ar_office_match = or_(
-
-            ArrivalReport.issuing_office_id == office_id,
-
-            and_(ArrivalReport.issuing_office_id.is_(None), LR.issuing_office_id == office_id),
-
-        )
-
-        if include_unassigned:
-
-            stmt = stmt.where(or_(ar_office_match, and_(ArrivalReport.issuing_office_id.is_(None), LR.issuing_office_id.is_(None))))
-
-        else:
-
-            stmt = stmt.where(ar_office_match)
+        stmt = stmt.where(or_(ArrivalReport.issuing_office_id == office_id, LR.issuing_office_id == office_id))
 
     result = await db.execute(stmt)
 
@@ -844,10 +806,7 @@ async def get_invoice_register(
         )
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Voucher.issuing_office_id == office_id, Voucher.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Voucher.issuing_office_id == office_id)
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
     stmt = stmt.order_by(desc(Voucher.voucher_date), desc(Voucher.id))
     result = await db.execute(stmt)
     vouchers = result.scalars().all()

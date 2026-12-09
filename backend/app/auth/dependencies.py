@@ -208,6 +208,13 @@ async def get_current_office(
     is_admin = (user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
     if is_admin:
         if is_all_requested:
+            request.state.is_all_offices = True
+            if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                path = request.url.path.rstrip("/")
+                if path != "/api/v1/ai/chat":
+                    raise ForbiddenException(
+                        "All Issuing Offices is in View-Only Mode. Please select a specific issuing office to create, edit, or delete records."
+                    )
             request.state.office = None
             request.state.office_id = None
             return None

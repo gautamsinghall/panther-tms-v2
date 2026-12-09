@@ -1,7 +1,10 @@
+"use client";
+
 import React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
+import { useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "outline" | "ghost" | "danger" | "destructive";
@@ -9,6 +12,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   isLoading?: boolean;
   href?: string;
   icon?: React.ReactNode | React.ComponentType<{ className?: string }>;
+  allowInViewOnly?: boolean;
 }
 
 /**
@@ -29,7 +33,9 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       disabled,
       href,
       icon,
+      allowInViewOnly = false,
       children,
+      title,
       ...props
     },
     ref
@@ -93,8 +99,22 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       icon: "h-9 w-9 rounded-xl p-0 gap-0",
     };
 
-    const isDisabled = disabled || isLoading;
+    const isViewOnly = useIsAllOfficesViewOnly();
+    const viewOnlyBlocked =
+      isViewOnly &&
+      !allowInViewOnly &&
+      (props.type === "submit" ||
+        variant === "danger" ||
+        variant === "destructive" ||
+        isMutatingActionNode(children) ||
+        isMutatingActionNode(props["aria-label"] || title));
+
+    const isDisabled = disabled || isLoading || viewOnlyBlocked;
+    const resolvedTitle = viewOnlyBlocked
+      ? "View-Only Mode: Select a specific issuing office to make changes"
+      : title;
     const resolvedSize = sizeStyles[size] || sizeStyles.md;
+    const viewOnlyClass = viewOnlyBlocked ? "opacity-45 grayscale cursor-not-allowed pointer-events-none" : "";
 
     let resolvedIconNode: React.ReactNode = null;
     if (isLoading) {
@@ -113,6 +133,7 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
         <Link
           href={href}
           ref={ref as React.Ref<HTMLAnchorElement>}
+          title={resolvedTitle}
           className={cn(baseStyles, variantStyles[variant] || variantStyles.primary, resolvedSize, className)}
           {...(props as any)}
         >
@@ -126,7 +147,8 @@ export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, Bu
       <button
         ref={ref as React.Ref<HTMLButtonElement>}
         disabled={isDisabled}
-        className={cn(baseStyles, variantStyles[variant] || variantStyles.primary, resolvedSize, className)}
+        title={resolvedTitle}
+        className={cn(baseStyles, variantStyles[variant] || variantStyles.primary, resolvedSize, viewOnlyClass, className)}
         {...props}
       >
         {resolvedIconNode}

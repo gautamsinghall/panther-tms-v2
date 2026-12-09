@@ -499,10 +499,7 @@ async def get_all_jobs(
         .order_by(desc(Job.created_at))
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(Job.issuing_office_id == office_id, Job.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Job.issuing_office_id == office_id)
+        stmt = stmt.where(Job.issuing_office_id == office_id)
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -636,10 +633,7 @@ async def get_all_lrs(
         .order_by(desc(LR.created_at))
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -686,10 +680,7 @@ async def search_lrs(
         .limit(limit)
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().unique().all())
 
@@ -1089,10 +1080,7 @@ async def get_all_hire_challans(
         .order_by(desc(HireChallan.created_at))
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(HireChallan.issuing_office_id == office_id, HireChallan.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(HireChallan.issuing_office_id == office_id)
+        stmt = stmt.where(HireChallan.issuing_office_id == office_id)
     if vendor_id:
         stmt = stmt.where(HireChallan.vendor_id == vendor_id)
     if limit is not None:
@@ -1321,10 +1309,7 @@ async def get_arrival_lr_options(
         .order_by(desc(LR.lr_date), desc(LR.id))
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
 
     res = await db.execute(stmt)
     lrs = list(res.scalars().all())
@@ -1447,10 +1432,7 @@ async def get_all_arrival_reports(
     )
     if office_id:
         stmt = stmt.outerjoin(ArrivalReport.lr)
-        if include_unassigned:
-            stmt = stmt.where(or_(ArrivalReport.issuing_office_id == office_id, LR.issuing_office_id == office_id, ArrivalReport.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(or_(ArrivalReport.issuing_office_id == office_id, LR.issuing_office_id == office_id))
+        stmt = stmt.where(or_(ArrivalReport.issuing_office_id == office_id, LR.issuing_office_id == office_id))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -1610,6 +1592,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             debit_amount=tot_ded,
             credit_amount=Decimal("0.00"),
             narration=f"Debit Note {dn_voucher.voucher_number} - AR deductions on LR #{lr_num}",
+            issuing_office_id=dn_voucher.issuing_office_id,
         ))
         # Credit: Truck Hire Expense / Recovery (reduces freight expense)
         db.add(LedgerEntry(
@@ -1619,6 +1602,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             debit_amount=Decimal("0.00"),
             credit_amount=tot_ded,
             narration=f"Transit shortage/damage recovery from vendor {vendor.name} via {dn_voucher.voucher_number}",
+            issuing_office_id=dn_voucher.issuing_office_id,
         ))
     else:
         if ar.debit_note_voucher_id:
@@ -1686,6 +1670,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             debit_amount=tot_pay,
             credit_amount=Decimal("0.00"),
             narration=f"Additional vehicle charges (Detention/Labour/Border) via {cn_voucher.voucher_number}",
+            issuing_office_id=cn_voucher.issuing_office_id,
         ))
         # Credit: Vendor Account (increases payable to vendor)
         db.add(LedgerEntry(
@@ -1695,6 +1680,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             debit_amount=Decimal("0.00"),
             credit_amount=tot_pay,
             narration=f"Credit Note {cn_voucher.voucher_number} - AR additional payables for vendor {vendor.name} on LR #{lr_num}",
+            issuing_office_id=cn_voucher.issuing_office_id,
         ))
     else:
         if ar.credit_note_voucher_id:
@@ -1975,10 +1961,7 @@ async def get_all_pod_records(
     stmt = select(PODRecord).options(selectinload(PODRecord.lr)).order_by(desc(PODRecord.created_at))
     if office_id:
         stmt = stmt.join(PODRecord.lr)
-        if include_unassigned:
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+        stmt = stmt.where(LR.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -2060,10 +2043,7 @@ async def get_all_loading_slips(
         .order_by(desc(LoadingSlip.created_at))
     )
     if office_id:
-        if include_unassigned:
-            stmt = stmt.where(or_(LoadingSlip.issuing_office_id == office_id, LoadingSlip.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(LoadingSlip.issuing_office_id == office_id)
+        stmt = stmt.where(LoadingSlip.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().unique().all())
 
@@ -2190,16 +2170,7 @@ async def get_all_eway_bills(
 ) -> List[EWayBill]:
     stmt = select(EWayBill).order_by(desc(EWayBill.created_at))
     if office_id is not None:
-        if include_unassigned:
-            stmt = stmt.outerjoin(LR, EWayBill.lr_id == LR.id).where(
-                or_(
-                    EWayBill.issuing_office_id == office_id,
-                    LR.issuing_office_id == office_id,
-                    EWayBill.issuing_office_id.is_(None),
-                )
-            )
-        else:
-            stmt = stmt.where(EWayBill.issuing_office_id == office_id)
+        stmt = stmt.where(EWayBill.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

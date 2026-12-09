@@ -70,7 +70,6 @@ async def _generate_job_card_number(session: AsyncSession, office_id: Optional[i
 # 1 & 2. Trip Expense & Trip Advance Services (delegated to trip_service)
 # ==============================================================================
 from app.modules.fleet.trip_service import (
-    ensure_fleet_trip_schema,
     get_trip_context_by_lr,
     get_trip_context_by_hc,
     create_trip_expense,
@@ -545,7 +544,6 @@ async def get_truck_pnl(
             vouchers_map.setdefault(v.lr_id, []).append(v)
 
     # 4. Trip Expenses for these vehicles / LRs (excluding void/rejected)
-    await ensure_fleet_trip_schema(session)
     exp_stmt = (
         select(models.TripExpense)
         .options(selectinload(models.TripExpense.lines))

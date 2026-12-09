@@ -20,20 +20,27 @@ from app.control.schemas import (
 )
 from app.integrations.razorpay.client import razorpay_client
 from app.tenant_db.base import TenantBase
-from app.tenant_db.models import User, Role, CompanySetting, Branch, UserOfficeAssignment, Location
+from app.tenant_db.models import User, Role, CompanySetting, EmailSetting, Branch, UserOfficeAssignment, Location
 from app.core.database import get_tenant_session_maker
 
 logger = logging.getLogger("panther.control.service")
 
 DEFAULT_LOCATIONS_FILE = Path(__file__).resolve().parents[1] / "data" / "default_locations.csv"
 
-async def seed_default_locations(session: AsyncSession, *, acquire_lock: bool = True) -> None:
+async def seed_default_locations(
+    session: AsyncSession, *, acquire_lock: bool = True, office_id: Optional[int] = None
+) -> None:
     if acquire_lock:
-        await session.execute(text("SELECT pg_advisory_xact_lock(91827365)"))
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await session.execute(text("SELECT pg_advisory_xact_lock(91827365)"))
     if await _default_locations_seeded(session):
-        await session.execute(text("DROP TABLE IF EXISTS postal_locations"))
-        await session.commit()
         return
+    if office_id is None:
+        hq_id = (await session.execute(
+            select(Branch.id).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1)
+        )).scalar_one_or_none()
+        office_id = hq_id
     existing = await session.execute(select(Location.id).limit(1))
     merge_existing = existing.scalar_one_or_none() is not None
     batch = []
@@ -47,6 +54,7 @@ async def seed_default_locations(session: AsyncSession, *, acquire_lock: bool = 
                 "is_pickup_point": True,
                 "is_drop_point": True,
                 "is_active": True,
+                "issuing_office_id": office_id,
             }
             batch.append(location)
             if len(batch) == 1000:
@@ -60,7 +68,6 @@ async def seed_default_locations(session: AsyncSession, *, acquire_lock: bool = 
                 await _insert_missing_default_locations(session, batch)
             else:
                 await session.execute(insert(Location), batch)
-    await session.execute(text("DROP TABLE IF EXISTS postal_locations"))
     await session.commit()
     logger.info("Seeded default locations into tenant general_locations")
 
@@ -108,7 +115,6 @@ async def normalize_tenant_locations(session: AsyncSession) -> None:
         await seed_default_locations(session, acquire_lock=False)
         return
     await session.execute(text("UPDATE general_locations SET state = initcap(state) WHERE state <> 'NA' AND state = upper(state)"))
-    await session.execute(text("DROP TABLE IF EXISTS postal_locations"))
     await session.commit()
 
 DEFAULT_PLANS = [
@@ -372,10 +378,7 @@ async def initialize_tenant_schema_and_admin(
     async with engine.begin() as conn:
         await conn.run_sync(TenantBase.metadata.create_all)
 
-    async with get_tenant_session_maker(db_name)() as session:
-        await seed_default_locations(session)
-
-    # 2. Seed initial Company Admin and Company Settings
+    # 2. Seed initial Company Admin, HQ Branch, Settings, Series, COA, and Locations
     session_maker = get_tenant_session_maker(db_name)
     async with session_maker() as session:
         # Check if company admin role exists
@@ -411,36 +414,76 @@ async def initialize_tenant_schema_and_admin(
         else:
             admin_user = existing_user
 
-        # Per tenant configuration: No issuing office is created by default.
-        # The admin will set up their own issuing offices under Company Settings > Branches.
+        # Always create a default Head Office branch so zero rows ever have NULL issuing_office_id
+        hq_branch = (
+            await session.execute(select(Branch).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1))
+        ).scalar_one_or_none()
+        if not hq_branch:
+            hq_branch = Branch(
+                code="HQ",
+                name=f"{company_name} (HQ)",
+                city="Headquarters",
+                state="Delhi",
+                email=admin_email,
+                is_head_office=True,
+                is_active=True,
+            )
+            session.add(hq_branch)
+            await session.flush()
 
-        # Company setting
-        comp_stmt = select(CompanySetting).limit(1)
-        comp_res = await session.execute(comp_stmt)
+        has_uoa = (
+            await session.execute(
+                select(UserOfficeAssignment.id).where(
+                    UserOfficeAssignment.user_id == admin_user.id,
+                    UserOfficeAssignment.office_id == hq_branch.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not has_uoa:
+            session.add(UserOfficeAssignment(
+                user_id=admin_user.id,
+                office_id=hq_branch.id,
+                is_default=True,
+            ))
+
+        # Company & Email settings scoped to HQ branch
+        comp_res = await session.execute(
+            select(CompanySetting).where(CompanySetting.issuing_office_id == hq_branch.id).limit(1)
+        )
         if not comp_res.scalar_one_or_none():
-            comp_setting = CompanySetting(
+            session.add(CompanySetting(
+                issuing_office_id=hq_branch.id,
                 company_name=company_name,
                 email=admin_email,
-                default_issuing_office_id=None,
-                issuing_office=None,
-            )
-            session.add(comp_setting)
+                default_issuing_office_id=hq_branch.id,
+                issuing_office=hq_branch.name,
+            ))
 
-        # Standard series will be initialized once the admin registers their issuing office.
+        email_res = await session.execute(
+            select(EmailSetting).where(EmailSetting.issuing_office_id == hq_branch.id).limit(1)
+        )
+        if not email_res.scalar_one_or_none():
+            session.add(EmailSetting(
+                issuing_office_id=hq_branch.id,
+                sender_name=hq_branch.name,
+                sender_email=admin_email,
+            ))
+
         try:
             from app.modules.settings.series_service import initialize_all_standard_series
-            await initialize_all_standard_series(session, exclude_manual=True)
+            await initialize_all_standard_series(session, office_id=hq_branch.id, exclude_manual=True)
         except Exception as e:
             logger.warning(f"Could not initialize default series for {db_name}: {e}")
 
-        # Seed standard Indian Accounting & Tally Prime Chart of Accounts
+        # Seed standard Indian Accounting & Tally Prime Chart of Accounts for HQ branch
         try:
             from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-            await seed_indian_accounting_chart_of_accounts(session)
+            await seed_indian_accounting_chart_of_accounts(session, office_id=hq_branch.id, auto_commit=False)
         except Exception as e:
             logger.warning(f"Could not initialize default chart of accounts for {db_name}: {e}")
 
         await session.commit()
+        await seed_default_locations(session, office_id=hq_branch.id)
     await engine.dispose()
 
 

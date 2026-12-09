@@ -1,3 +1,5 @@
+import React, { useEffect, useState } from "react";
+
 export interface StoredUser {
   id: number;
   email: string;
@@ -127,6 +129,51 @@ export function clearStoredAuth(): void {
 export function getActiveOffice(): OfficeSummary | null {
   const auth = getStoredAuth();
   return auth?.activeOffice || null;
+}
+
+export function isAllOfficesSelected(office?: OfficeSummary | null): boolean {
+  const target = office !== undefined ? office : getActiveOffice();
+  if (!target) return false;
+  return target.id === 0 || String(target.code || "").toUpperCase() === "ALL";
+}
+
+function extractReactNodeText(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractReactNodeText).join(" ");
+  if (React.isValidElement(node)) {
+    return extractReactNodeText((node.props as { children?: React.ReactNode })?.children);
+  }
+  return "";
+}
+
+const READONLY_EXACT_RE = /^(view|view\s+details|view\s+ledger|view\s+history|preview|print|download|export|export\s+selected|export\s+csv|export\s+excel|export\s+pdf|filter|search|refresh|reload|reset|close|back|cancel|discard\s+draft|clear\s+search|clear\s+filter|clear|select|previous|next|retry)$/i;
+const MUTATING_LABEL_RE = /\b(create|new|add|edit|update|save|delete|remove|void|post|approve|reject|confirm|submit|sync|upload|import|settle|pay|receive|verify|activate|deactivate|reconcile|issue|dispatch|record|mark\s+as|auto-?match|ignore|allocate|generate\s+(?:irn|e-?invoice|e-?way|challan|lr|voucher|invoice|bill)|cancel\s+(?:lr|invoice|irn|challan|job|slip|voucher|payment|receipt|order|note))\b/i;
+
+export function isMutatingActionNode(node?: React.ReactNode): boolean {
+  const txt = extractReactNodeText(node).replace(/\s+/g, " ").trim();
+  if (!txt) return false;
+  if (READONLY_EXACT_RE.test(txt)) return false;
+  return MUTATING_LABEL_RE.test(txt);
+}
+
+export function useIsAllOfficesViewOnly(): boolean {
+  const [isViewOnly, setIsViewOnly] = useState<boolean>(false);
+
+  useEffect(() => {
+    const sync = () => setIsViewOnly(isAllOfficesSelected());
+    sync();
+    window.addEventListener("panther_office_changed", sync);
+    window.addEventListener("panther_branches_updated", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("panther_office_changed", sync);
+      window.removeEventListener("panther_branches_updated", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  return isViewOnly;
 }
 
 export function getAssignedOffices(): OfficeSummary[] {

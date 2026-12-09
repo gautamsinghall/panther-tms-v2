@@ -593,58 +593,6 @@ def compute_series_display_data(s: SeriesMaster, real_usage: Optional[Dict[str, 
     }
 
 
-_VERIFIED_SERIES_DBS = set()
-
-
-async def ensure_series_table_schema(db: AsyncSession) -> None:
-    """
-    Safely ensures the Series tables and new columns exist in tenant database.
-    Works transparently with Postgres and SQLite without leaving aborted transactions.
-    Caches verified databases to eliminate redundant DDL on subsequent requests.
-    """
-    bind = db.get_bind()
-    db_name = getattr(getattr(bind, "url", None), "database", None) or "default"
-    if db_name in _VERIFIED_SERIES_DBS:
-        return
-
-    try:
-        conn = await db.connection()
-        from app.tenant_db.base import TenantBase
-        await conn.run_sync(TenantBase.metadata.create_all)
-
-        if bind.dialect.name == "postgresql":
-            await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN IF NOT EXISTS series_mode VARCHAR(20) DEFAULT 'AUTOMATIC';"))
-            await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN IF NOT EXISTS series_name VARCHAR(100);"))
-            await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN IF NOT EXISTS is_default BOOLEAN DEFAULT FALSE;"))
-        elif bind.dialect.name == "sqlite":
-            res = await db.execute(text("PRAGMA table_info(settings_series_masters);"))
-            cols = [r[1] for r in res.fetchall()]
-            if "series_mode" not in cols:
-                await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN series_mode VARCHAR(20) DEFAULT 'AUTOMATIC';"))
-            if "series_name" not in cols:
-                await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN series_name VARCHAR(100);"))
-            if "is_default" not in cols:
-                await db.execute(text("ALTER TABLE settings_series_masters ADD COLUMN is_default BOOLEAN DEFAULT 0;"))
-        # Clean up any unconfigured auto-seeded manual series with no range and 0 usage
-        try:
-            await db.execute(text("""
-                DELETE FROM settings_series_masters 
-                WHERE series_mode = 'MANUAL' 
-                  AND end_number IS NULL 
-                  AND (current_number IS NULL OR current_number = 0);
-            """))
-        except Exception:
-            pass
-        await db.commit()
-        _VERIFIED_SERIES_DBS.add(db_name)
-    except Exception as e:
-        logger.warning(f"ensure_series_table_schema notice: {e}")
-        try:
-            await db.rollback()
-        except Exception:
-            pass
-
-
 async def get_all_used_numbers_for_doc(
     db: AsyncSession, document_type: str, issuing_office_id: Optional[int] = None
 ) -> Set[str]:
@@ -778,7 +726,6 @@ async def get_manual_series_ranges(
     Computes available (unused) voucher numbers for each range, filtering out already used vouchers.
     """
     issuing_office_id = issuing_office_id or office_id
-    await ensure_series_table_schema(db)
     raw_doc = document_type.upper().strip()
     norm_type = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
     is_mandatory_manual = norm_type in MANDATORY_MANUAL_DOC_TYPES
@@ -869,7 +816,6 @@ async def set_default_series(db: AsyncSession, series_id: int) -> dict:
     """
     Sets the specified series as the active/default series for its document type.
     """
-    await ensure_series_table_schema(db)
     target = (await db.execute(select(SeriesMaster).where(SeriesMaster.id == series_id))).scalar_one_or_none()
     if not target:
         raise AppException(status_code=404, error_code="SERIES_NOT_FOUND", message="Series master not found.")

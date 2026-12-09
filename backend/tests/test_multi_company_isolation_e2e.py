@@ -55,12 +55,10 @@ from app.tenant_db.models import (
     TollLog,
     AdminSetting,
     EmailSetting,
+    CompanySetting,
     AIOperationIdempotency,
 )
-from app.tenant_db.migrations.company_isolation_migration import (
-    ensure_company_isolation_schema,
-    backfill_historical_company_isolation,
-)
+from app.control.service import initialize_tenant_schema_and_admin
 
 
 def _make_tenant() -> Tenant:
@@ -362,75 +360,93 @@ async def _load_user(db: AsyncSession, user_id: int) -> User:
 
 
 @pytest.mark.asyncio
-async def test_historical_migration_and_before_flush_propagation():
-    """Verifies FK-lineage backfill preserves parent company ownership cleanly & hooks auto-stamp children."""
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(TenantBase.metadata.create_all)
+async def test_clean_hq_provisioning_and_no_null_rows(multi_company_env, tmp_path, monkeypatch):
+    """
+    Verifies fresh build provisioning creates HQ branch first and stamps non-null
+    issuing_office_id across Settings, COA, Series, and Locations, and verifies
+    'All Issuing Offices' View-Only Mode blocks mutations (POST/PUT/PATCH/DELETE)
+    while allowing GET reads and read-only AI chat.
+    """
+    _, session_maker, tenant = multi_company_env
+    sqlite_url = f"sqlite+aiosqlite:///{(tmp_path / 'clean_tenant.db').as_posix()}"
+    fresh_engine = create_async_engine(sqlite_url, echo=False)
+    fresh_sm = async_sessionmaker(fresh_engine, class_=AsyncSession, expire_on_commit=False)
 
-    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    from app.core.config import settings
+    monkeypatch.setattr(type(settings), "get_tenant_db_async_url", lambda _self, _db: sqlite_url)
+    monkeypatch.setattr("app.control.service.get_tenant_session_maker", lambda _db: fresh_sm)
 
-    async with engine.begin() as conn:
-        await ensure_company_isolation_schema(conn)
+    await initialize_tenant_schema_and_admin(
+        db_name="panther_tenant_cleanlog",
+        company_name="Clean Build Logistics",
+        admin_email="clean@panthertms.com",
+        admin_password="Password123!",
+        admin_full_name="Clean Admin",
+    )
 
-    async with session_maker() as db:
+    async with fresh_sm() as fdb:
+        hq = (await fdb.execute(select(Branch).where(Branch.is_head_office == True))).scalar_one()
+        assert hq.id is not None
 
-        delhi = Branch(id=1, code="DEL", name="Delhi HO", is_head_office=True, is_active=True)
-        mumbai = Branch(id=2, code="MUM", name="Mumbai", is_head_office=False, is_active=True)
-        db.add_all([delhi, mumbai])
+        for model in (CompanySetting, EmailSetting, SeriesMaster, PrimaryGroup, GroupInPrimary, Account, Location):
+            rows = (await fdb.execute(select(model))).scalars().all()
+            assert len(rows) > 0, f"Expected seeded rows for {model.__name__}"
+            assert all(r.issuing_office_id == hq.id for r in rows), f"Found NULL/wrong office in {model.__name__}"
 
-        # Seed parent LR & Voucher for Mumbai (2) + Delhi (1), with UNASSIGNED child rows (issuing_office_id=None)
-        pg_del = PrimaryGroup(id=1, name="Assets", code="AST", nature="DEBIT", issuing_office_id=1)
-        grp_del = GroupInPrimary(id=1, primary_group_id=1, name="Cash Group", code="CG", issuing_office_id=1)
-        acc_leg = Account(id=1, name="Cash Leg", code="C-LEG", group_id=1, opening_balance=Decimal("0"), opening_balance_type="DR", issuing_office_id=1, is_active=True)
-        lr_mum = LR(id=10, lr_number="MUM-LR-99", issuing_office_id=2)
-        pod_mum = PODRecord(id=10, lr_id=10, pod_number="POD-MUM-99", receiver_name="Test Receiver", issuing_office_id=None)
+    await fresh_engine.dispose()
 
-        v_mum = Voucher(id=20, voucher_number="MUM-INV-99", voucher_type="TRANSPORT_INVOICE", voucher_date=date.today(), issuing_office_id=2, total_amount=Decimal("100"), net_amount=Decimal("100"))
-        le_mum = LedgerEntry(id=20, voucher_id=20, account_id=1, entry_date=date.today(), debit_amount=Decimal("100"), credit_amount=Decimal("0"), issuing_office_id=None)
-        ba_mum = BillAllocation(id=20, voucher_id=20, invoice_id=20, allocated_amount=Decimal("100"), total_settled=Decimal("100"), issuing_office_id=None)
+    # Now verify All Issuing Offices (X-Office-ID: all / 0) enforces View-Only Mode for Admin
+    async def override_get_db():
+        async with session_maker() as s:
+            yield s
 
-        # Unassigned standalone Master records -> should backfill cleanly to Head Office (1)
-        orphan_client = BillingClient(id=30, name="Legacy Client", code="LEG1", issuing_office_id=None, is_active=True)
-        admin_set = AdminSetting(id=1, setting_key="tax_mode", setting_value="GST", issuing_office_id=None)
-        email_set = EmailSetting(id=1, smtp_host="smtp.example.com", smtp_port=587, sender_email="noreply@example.com", issuing_office_id=None)
-        db.add_all([pg_del, grp_del, acc_leg, lr_mum, pod_mum, v_mum, le_mum, ba_mum, orphan_client, admin_set, email_set])
-        await db.commit()
+    async def override_get_admin():
+        async with session_maker() as s:
+            return await _load_user(s, 1)  # Enterprise Admin
 
-        stats = await backfill_historical_company_isolation(db)
-        assert stats["hq_id"] == 1
+    app.dependency_overrides[get_tenant_db] = override_get_db
+    app.dependency_overrides[get_ai_tenant_db] = override_get_db
+    app.dependency_overrides[get_current_tenant] = lambda: tenant
+    app.dependency_overrides[get_current_user] = override_get_admin
 
-        await db.refresh(pod_mum)
-        await db.refresh(le_mum)
-        await db.refresh(ba_mum)
-        await db.refresh(orphan_client)
-        await db.refresh(admin_set)
-        await db.refresh(email_set)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for hdr_val in ("all", "0"):
+                # Read-only GETs succeed across all offices
+                r_get = await client.get("/api/v1/transport/lrs", headers={"X-Office-ID": hdr_val})
+                assert r_get.status_code == 200
+                assert len(r_get.json()) == 2
 
-        # Children of Mumbai LR & Voucher inherited Mumbai (2), NOT Delhi (1)!
-        assert pod_mum.issuing_office_id == 2
-        assert le_mum.issuing_office_id == 2
-        assert ba_mum.issuing_office_id == 2
-        # Standalone legacy rows safely migrated to HQ (1)
-        assert orphan_client.issuing_office_id == 1
-        assert admin_set.issuing_office_id == 1
-        assert email_set.issuing_office_id == 1
+                # Mutating requests (POST / PUT / DELETE) MUST be blocked with 403 View-Only Mode
+                r_post = await client.post(
+                    "/api/v1/general/billing-clients",
+                    headers={"X-Office-ID": hdr_val},
+                    json={"name": "Blocked In All", "code": "BLK1"},
+                )
+                assert r_post.status_code == 403
+                assert "view-only" in r_post.json()["message"].lower()
 
-        # Verify SQLAlchemy before_flush hook auto-propagates issuing_office_id on newly created child rows
-        v_del = Voucher(
-            voucher_number="DEL-JV-1",
-            voucher_type="JOURNAL_VOUCHER",
-            voucher_date=date.today(),
-            issuing_office_id=1,
-            total_amount=Decimal("500"),
-            net_amount=Decimal("500"),
-        )
-        le_del = LedgerEntry(voucher=v_del, account_id=1, entry_date=date.today(), debit_amount=Decimal("500"), credit_amount=Decimal("0"))
-        db.add_all([v_del, le_del])
-        await db.flush()
-        assert le_del.issuing_office_id == 1
+                r_put = await client.put(
+                    "/api/v1/general/billing-clients/1",
+                    headers={"X-Office-ID": hdr_val},
+                    json={"name": "Updated"},
+                )
+                assert r_put.status_code == 403
 
-    await engine.dispose()
+                r_del = await client.delete(
+                    "/api/v1/general/billing-clients/1",
+                    headers={"X-Office-ID": hdr_val},
+                )
+                assert r_del.status_code == 403
+
+                r_confirm = await client.post(
+                    "/api/v1/ai/lr-draft/confirm",
+                    headers={"X-Office-ID": hdr_val},
+                    json={"draft_id": "test"},
+                )
+                assert r_confirm.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ import { ChevronRight, Home } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PrimaryActionButton } from "@/components/ui/primary-action-button";
 import { cn } from "@/lib/utils";
-import { getStoredAuth } from "@/lib/auth";
+import { getStoredAuth, useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 
 export interface BreadcrumbItem {
   label: string;
@@ -21,6 +21,7 @@ export interface PageHeaderAction {
   href?: string;
   variant?: "primary" | "secondary" | "outline" | "ghost" | "danger" | "destructive";
   disabled?: boolean;
+  allowInViewOnly?: boolean;
 }
 
 function renderActionIcon(icon?: React.ReactNode | React.ComponentType<{ className?: string }>) {
@@ -175,6 +176,7 @@ export function PageHeader({
   className,
 }: PageHeaderProps) {
   const pathname = usePathname();
+  const isViewOnly = useIsAllOfficesViewOnly();
 
   // Compute standard, consistent route-driven breadcrumbs if omitted or incomplete
   const resolvedBreadcrumbs = useMemo<BreadcrumbItem[]>(() => {
@@ -299,32 +301,45 @@ export function PageHeader({
         {/* Action Buttons */}
         {(primaryAction || secondaryActions.length > 0 || actions) && (
           <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
-            {secondaryActions.map((action, idx) => (
-              <Button
-                key={idx}
-                variant={action.variant || "secondary"}
-                size="md"
-                disabled={action.disabled}
-                onClick={action.onClick}
-                className="shadow-2xs text-xs font-semibold h-9 px-3.5 rounded-xl hover:border-slate-300"
-              >
-                {action.href ? (
-                  <Link href={action.href} className="inline-flex items-center gap-2">
-                    {renderActionIcon(action.icon)}
-                    <span>{cleanActionLabel(action.label)}</span>
-                  </Link>
-                ) : (
-                  <>
-                    {renderActionIcon(action.icon)}
-                    <span>{cleanActionLabel(action.label)}</span>
-                  </>
-                )}
-              </Button>
-            ))}
+            {secondaryActions.map((action, idx) => {
+              const secLocked =
+                isViewOnly &&
+                !action.allowInViewOnly &&
+                (action.variant === "danger" || action.variant === "destructive" || isMutatingActionNode(action.label));
+              const isSecDisabled = Boolean(action.disabled || secLocked);
+              return (
+                <Button
+                  key={idx}
+                  variant={action.variant || "secondary"}
+                  size="md"
+                  allowInViewOnly={action.allowInViewOnly}
+                  disabled={isSecDisabled}
+                  onClick={isSecDisabled ? undefined : action.onClick}
+                  title={secLocked ? "View-Only Mode: Select a specific issuing office to make changes" : undefined}
+                  className={cn(
+                    "shadow-2xs text-xs font-semibold h-9 px-3.5 rounded-xl hover:border-slate-300",
+                    secLocked && "opacity-45 grayscale cursor-not-allowed pointer-events-none"
+                  )}
+                >
+                  {action.href && !isSecDisabled ? (
+                    <Link href={action.href} className="inline-flex items-center gap-2">
+                      {renderActionIcon(action.icon)}
+                      <span>{cleanActionLabel(action.label)}</span>
+                    </Link>
+                  ) : (
+                    <>
+                      {renderActionIcon(action.icon)}
+                      <span>{cleanActionLabel(action.label)}</span>
+                    </>
+                  )}
+                </Button>
+              );
+            })}
 
             {primaryAction && (
               <PrimaryActionButton
                 size="default"
+                allowInViewOnly={primaryAction.allowInViewOnly}
                 disabled={primaryAction.disabled}
                 onClick={primaryAction.onClick as ((e: React.MouseEvent<HTMLButtonElement>) => void) | undefined}
                 href={primaryAction.href}

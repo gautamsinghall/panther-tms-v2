@@ -191,7 +191,7 @@ async def delete_subgroup(session: AsyncSession, item_id: int) -> bool:
 # Account Service
 # ------------------------------------------------------------------------------
 async def _ensure_driver_accounts(session: AsyncSession, office_id: Optional[int] = None) -> None:
-    """Provision missing driver ledger accounts and heal NULL issuing_office_id on existing ones."""
+    """Provision missing driver ledger accounts in the active issuing office."""
     from sqlalchemy import exists
     from app.tenant_db.models import Driver
 
@@ -199,24 +199,7 @@ async def _ensure_driver_accounts(session: AsyncSession, office_id: Optional[int
     if not has_coa:
         return
 
-    unscoped_accs = (
-        await session.execute(
-            select(Account)
-            .options(raiseload("*"))
-            .where(Account.driver_id.isnot(None), Account.issuing_office_id.is_(None))
-        )
-    ).scalars().all()
     dirty = False
-    if unscoped_accs:
-        drv_ids = [a.driver_id for a in unscoped_accs if a.driver_id]
-        drv_office_map = dict(
-            (await session.execute(select(Driver.id, Driver.issuing_office_id).where(Driver.id.in_(drv_ids)))).all()
-        )
-        for acc in unscoped_accs:
-            drv_off = drv_office_map.get(acc.driver_id)
-            if drv_off is not None:
-                acc.issuing_office_id = drv_off
-                dirty = True
 
     missing_q = select(Driver.id, Driver.name, Driver.issuing_office_id).where(
         or_(Driver.is_active == True, Driver.is_active.is_(None)),
@@ -325,89 +308,6 @@ async def delete_account(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Employee Master Service
 # ------------------------------------------------------------------------------
-async def ensure_employee_schema(session: AsyncSession) -> None:
-    """
-    Idempotent schema healing for misc_employees table.
-    Ensures missing columns on misc_employees are safely created without data loss.
-    """
-    from sqlalchemy import text
-    try:
-        await session.rollback()
-    except Exception:
-        pass
-
-    ddl_statements = [
-        """
-        CREATE TABLE IF NOT EXISTS misc_employees (
-            id SERIAL PRIMARY KEY,
-            name VARCHAR(150) NOT NULL,
-            employee_code VARCHAR(50),
-            department VARCHAR(100),
-            phone VARCHAR(50),
-            email VARCHAR(255),
-            pan VARCHAR(10),
-            aadhaar_number VARCHAR(20),
-            address TEXT,
-            city VARCHAR(100),
-            state VARCHAR(100),
-            pincode VARCHAR(20),
-            emergency_contact_name VARCHAR(100),
-            emergency_contact_phone VARCHAR(50),
-            blood_group VARCHAR(10),
-            bank_account_number VARCHAR(50),
-            bank_name VARCHAR(100),
-            ifsc_code VARCHAR(20),
-            date_of_joining DATE,
-            salary NUMERIC(12, 2) DEFAULT 0.00,
-            is_imprest_active BOOLEAN DEFAULT FALSE,
-            imprest_limit NUMERIC(12, 2) DEFAULT 0.00,
-            imprest_account_id INTEGER,
-            is_active BOOLEAN DEFAULT TRUE,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """,
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS employee_code VARCHAR(50);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS department VARCHAR(100);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS phone VARCHAR(50);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS email VARCHAR(255);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS pan VARCHAR(10);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS aadhaar_number VARCHAR(20);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS address TEXT;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS city VARCHAR(100);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS state VARCHAR(100);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS pincode VARCHAR(20);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(100);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS emergency_contact_phone VARCHAR(50);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS blood_group VARCHAR(10);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS bank_account_number VARCHAR(50);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS ifsc_code VARCHAR(20);",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS date_of_joining DATE;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS salary NUMERIC(12, 2) DEFAULT 0.00;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS is_imprest_active BOOLEAN DEFAULT FALSE;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS imprest_limit NUMERIC(12, 2) DEFAULT 0.00;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS imprest_account_id INTEGER;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();",
-        "ALTER TABLE misc_employees ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();",
-        "ALTER TABLE misc_accounts ADD COLUMN IF NOT EXISTS employee_id INTEGER;",
-        "CREATE INDEX IF NOT EXISTS ix_misc_employees_employee_code ON misc_employees (employee_code);",
-        "CREATE INDEX IF NOT EXISTS ix_misc_employees_is_imprest_active ON misc_employees (is_imprest_active);",
-        "CREATE INDEX IF NOT EXISTS ix_misc_accounts_employee_id ON misc_accounts (employee_id);",
-    ]
-
-    for stmt in ddl_statements:
-        try:
-            await session.execute(text(stmt))
-            await session.commit()
-        except Exception:
-            try:
-                await session.rollback()
-            except Exception:
-                pass
-
-
 async def get_employees(
     session: AsyncSession, office_id: Optional[int] = None
 ) -> List[EmployeeMaster]:
@@ -420,13 +320,8 @@ async def get_employees(
     )
     if office_id is not None:
         stmt = stmt.where(EmployeeMaster.issuing_office_id == office_id)
-    try:
-        res = await session.execute(stmt)
-        items = list(res.scalars().all())
-    except Exception:
-        await ensure_employee_schema(session)
-        res = await session.execute(stmt)
-        items = list(res.scalars().all())
+    res = await session.execute(stmt)
+    items = list(res.scalars().all())
 
     # Calculate live imprest balances for employees with an active imprest account
     account_ids = [e.imprest_account_id for e in items if e.imprest_account_id]
@@ -480,13 +375,8 @@ async def get_employee_by_id(session: AsyncSession, item_id: int) -> EmployeeMas
         )
         .where(EmployeeMaster.id == item_id)
     )
-    try:
-        res = await session.execute(stmt)
-        item = res.scalar_one_or_none()
-    except Exception:
-        await ensure_employee_schema(session)
-        res = await session.execute(stmt)
-        item = res.scalar_one_or_none()
+    res = await session.execute(stmt)
+    item = res.scalar_one_or_none()
 
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
@@ -524,17 +414,12 @@ async def get_employee_by_id(session: AsyncSession, item_id: int) -> EmployeeMas
 async def create_employee(
     session: AsyncSession, data: EmployeeMasterCreate, office_id: Optional[int] = None
 ) -> EmployeeMaster:
-    await ensure_employee_schema(session)
     emp_data = data.model_dump()
     if office_id is not None:
         emp_data["issuing_office_id"] = office_id
     if not emp_data.get("employee_code"):
         stmt = select(func.max(EmployeeMaster.id))
-        try:
-            max_id = (await session.execute(stmt)).scalar() or 0
-        except Exception:
-            await ensure_employee_schema(session)
-            max_id = (await session.execute(stmt)).scalar() or 0
+        max_id = (await session.execute(stmt)).scalar() or 0
         emp_code = f"EMP-{(max_id + 1):04d}"
         chk_stmt = select(EmployeeMaster.id).where(EmployeeMaster.employee_code == emp_code)
         if office_id is not None:
@@ -550,23 +435,13 @@ async def create_employee(
         stmt = select(EmployeeMaster).where(EmployeeMaster.employee_code == emp_data["employee_code"])
         if office_id is not None:
             stmt = stmt.where(EmployeeMaster.issuing_office_id == office_id)
-        try:
-            existing = (await session.execute(stmt)).scalar_one_or_none()
-        except Exception:
-            await ensure_employee_schema(session)
-            existing = (await session.execute(stmt)).scalar_one_or_none()
+        existing = (await session.execute(stmt)).scalar_one_or_none()
         if existing:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Employee code '{emp_data['employee_code']}' already exists")
 
     item = EmployeeMaster(**emp_data)
     session.add(item)
-    try:
-        await session.commit()
-    except Exception:
-        await session.rollback()
-        await ensure_employee_schema(session)
-        session.add(item)
-        await session.commit()
+    await session.commit()
 
     return await get_employee_by_id(session, item.id)
 
@@ -587,12 +462,7 @@ async def update_employee(session: AsyncSession, item_id: int, data: EmployeeMas
     for field, value in update_data.items():
         setattr(item, field, value)
 
-    try:
-        await session.commit()
-    except Exception:
-        await session.rollback()
-        await ensure_employee_schema(session)
-        await session.commit()
+    await session.commit()
 
     return await get_employee_by_id(session, item.id)
 

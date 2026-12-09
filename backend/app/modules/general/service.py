@@ -33,10 +33,7 @@ async def _get_all(
 ) -> List[T]:
     stmt = select(model).order_by(model.id.desc())
     if office_id and hasattr(model, "issuing_office_id"):
-        if include_unassigned:
-            stmt = stmt.where(or_(model.issuing_office_id == office_id, model.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(model.issuing_office_id == office_id)
+        stmt = stmt.where(model.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -60,81 +57,33 @@ async def _soft_delete(db: AsyncSession, model: Type[T], entity_id: int) -> T:
     return entity
 
 # --- Billing Client Service ---
-async def _ensure_billing_client_columns(db: AsyncSession):
-    try:
-        await db.execute(text("ALTER TABLE general_billing_clients ADD COLUMN IF NOT EXISTS incorporation_date DATE;"))
-        await db.execute(text("ALTER TABLE general_billing_clients ADD COLUMN IF NOT EXISTS billing_state VARCHAR(100);"))
-        await db.execute(text("ALTER TABLE general_billing_clients ADD COLUMN IF NOT EXISTS group_company_id INTEGER REFERENCES general_group_companies(id) ON DELETE SET NULL;"))
-        await db.commit()
-    except Exception:
-        await db.rollback()
-
 async def list_billing_clients(
     db: AsyncSession,
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[BillingClient]:
-    try:
-        return await _get_all(db, BillingClient, office_id=office_id, include_unassigned=include_unassigned)
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "incorporation_date" in err_msg or "billing_state" in err_msg or "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await _ensure_billing_client_columns(db)
-            return await _get_all(db, BillingClient, office_id=office_id, include_unassigned=include_unassigned)
-        raise
+    return await _get_all(db, BillingClient, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_billing_client(db: AsyncSession, cid: int) -> BillingClient:
-    try:
-        return await _get_by_id(db, BillingClient, cid)
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "incorporation_date" in err_msg or "billing_state" in err_msg or "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await _ensure_billing_client_columns(db)
-            return await _get_by_id(db, BillingClient, cid)
-        raise
+    return await _get_by_id(db, BillingClient, cid)
 
 async def create_billing_client(db: AsyncSession, data, office_id: Optional[int] = None) -> BillingClient:
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
-    try:
-        entity = BillingClient(**data_dict)
-        db.add(entity)
-        await db.commit()
-        await db.refresh(entity)
-        return entity
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "incorporation_date" in err_msg or "billing_state" in err_msg or "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_billing_client_columns(db)
-            entity = BillingClient(**data_dict)
-            db.add(entity)
-            await db.commit()
-            await db.refresh(entity)
-            return entity
-        raise
+    entity = BillingClient(**data_dict)
+    db.add(entity)
+    await db.commit()
+    await db.refresh(entity)
+    return entity
 
 async def update_billing_client(db: AsyncSession, cid: int, data) -> BillingClient:
-    try:
-        entity = await _get_by_id(db, BillingClient, cid)
-        for k, v in data.model_dump(exclude_unset=True).items():
-            setattr(entity, k, v)
-        await db.commit()
-        await db.refresh(entity)
-        return entity
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "incorporation_date" in err_msg or "billing_state" in err_msg or "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_billing_client_columns(db)
-            entity = await _get_by_id(db, BillingClient, cid)
-            for k, v in data.model_dump(exclude_unset=True).items():
-                setattr(entity, k, v)
-            await db.commit()
-            await db.refresh(entity)
-            return entity
-        raise
+    entity = await _get_by_id(db, BillingClient, cid)
+    for k, v in data.model_dump(exclude_unset=True).items():
+        setattr(entity, k, v)
+    await db.commit()
+    await db.refresh(entity)
+    return entity
 
 async def delete_billing_client(db: AsyncSession, cid: int) -> BillingClient:
     return await _soft_delete(db, BillingClient, cid)
@@ -147,10 +96,7 @@ async def list_consignees(
 ) -> List[Consignee]:
     stmt = select(Consignee).options(selectinload(Consignee.location)).order_by(Consignee.id.desc())
     if office_id and hasattr(Consignee, "issuing_office_id"):
-        if include_unassigned:
-            stmt = stmt.where(or_(Consignee.issuing_office_id == office_id, Consignee.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Consignee.issuing_office_id == office_id)
+        stmt = stmt.where(Consignee.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -212,10 +158,7 @@ async def list_consigners(
 ) -> List[Consigner]:
     stmt = select(Consigner).options(selectinload(Consigner.location)).order_by(Consigner.id.desc())
     if office_id and hasattr(Consigner, "issuing_office_id"):
-        if include_unassigned:
-            stmt = stmt.where(or_(Consigner.issuing_office_id == office_id, Consigner.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(Consigner.issuing_office_id == office_id)
+        stmt = stmt.where(Consigner.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -295,9 +238,7 @@ async def list_locations_page(
     active: Optional[bool] = None,
 ) -> tuple[List[Location], int]:
     filters = []
-    if office_id and include_unassigned:
-        filters.append(or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None)))
-    elif office_id:
+    if office_id:
         filters.append(Location.issuing_office_id == office_id)
     if active is not None:
         filters.append(Location.is_active == active)
@@ -403,10 +344,7 @@ async def list_group_companies(
 ) -> List[GroupCompany]:
     stmt = select(GroupCompany).order_by(GroupCompany.id.desc())
     if office_id is not None:
-        if include_unassigned:
-            stmt = stmt.where(or_(GroupCompany.issuing_office_id == office_id, GroupCompany.issuing_office_id.is_(None)))
-        else:
-            stmt = stmt.where(GroupCompany.issuing_office_id == office_id)
+        stmt = stmt.where(GroupCompany.issuing_office_id == office_id)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -795,184 +733,98 @@ async def delete_load_type(db: AsyncSession, lid: int) -> LoadType:
     return await _soft_delete(db, LoadType, lid)
 
 # --- Vendor Service ---
-async def _ensure_vendor_columns(db: AsyncSession):
-    try:
-        columns = [
-            "country VARCHAR(100) DEFAULT 'India'",
-            "incorporation_date DATE",
-            "phone VARCHAR(50)",
-            "email VARCHAR(255)",
-            "pan VARCHAR(10)",
-            "pan_state VARCHAR(100)",
-            "tan_no VARCHAR(20)",
-            "gstin VARCHAR(15)",
-            "billing_state VARCHAR(100)",
-            "gst_exempt VARCHAR(50) DEFAULT 'No'",
-            "tds_declaration VARCHAR(100)",
-            "address_type VARCHAR(100)",
-            "address TEXT",
-            "state VARCHAR(100)",
-            "city VARCHAR(100)",
-            "pincode VARCHAR(20)",
-            "secondary_address_type VARCHAR(100)",
-            "secondary_address TEXT",
-            "secondary_country VARCHAR(100) DEFAULT 'India'",
-            "secondary_state VARCHAR(100)",
-            "secondary_city VARCHAR(100)",
-            "secondary_pincode VARCHAR(20)",
-            "fax VARCHAR(50)",
-            "website VARCHAR(255)",
-            "industry VARCHAR(100)",
-            "legal_status VARCHAR(100)",
-            "group_company VARCHAR(150)",
-            "account_status VARCHAR(50) DEFAULT 'Active'",
-            "is_active BOOLEAN DEFAULT TRUE",
-            "issuing_office_id INTEGER",
-            "created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP",
-            "updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP",
-        ]
-        for col in columns:
-            await db.execute(text(f"ALTER TABLE general_vendors ADD COLUMN IF NOT EXISTS {col};"))
-        await db.commit()
-    except Exception:
-        await db.rollback()
-
 async def list_vendors(
     db: AsyncSession,
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[Vendor]:
-    try:
-        from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
-        await ensure_unified_creditor_vendors(db, office_id=office_id)
-        return await _get_all(db, Vendor, office_id=office_id, include_unassigned=include_unassigned)
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_vendor_columns(db)
-            return await _get_all(db, Vendor, office_id=office_id, include_unassigned=include_unassigned)
-        raise
+    from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
+    await ensure_unified_creditor_vendors(db, office_id=office_id)
+    return await _get_all(db, Vendor, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_vendor(db: AsyncSession, vid: int) -> Vendor:
-    try:
-        return await _get_by_id(db, Vendor, vid)
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_vendor_columns(db)
-            return await _get_by_id(db, Vendor, vid)
-        raise
+    return await _get_by_id(db, Vendor, vid)
 
 async def create_vendor(db: AsyncSession, data, office_id: Optional[int] = None) -> Vendor:
     data_dict = data.model_dump() if hasattr(data, "model_dump") else dict(data)
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
-    try:
-        entity = Vendor(**data_dict)
-        db.add(entity)
-        await db.commit()
-        await db.refresh(entity)
-        return entity
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_vendor_columns(db)
-            entity = Vendor(**data_dict)
-            db.add(entity)
-            await db.commit()
-            await db.refresh(entity)
-            return entity
-        raise
+    entity = Vendor(**data_dict)
+    db.add(entity)
+    await db.commit()
+    await db.refresh(entity)
+    return entity
 
 async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
-    try:
-        entity = await _get_by_id(db, Vendor, vid)
-        data_dict = data.model_dump(exclude_unset=True) if hasattr(data, "model_dump") else dict(data)
+    entity = await _get_by_id(db, Vendor, vid)
+    data_dict = data.model_dump(exclude_unset=True) if hasattr(data, "model_dump") else dict(data)
 
-        # Synchronize is_active and account_status seamlessly
-        if data_dict.get("is_active") is False and "account_status" not in data_dict:
-            data_dict["account_status"] = "Inactive"
-        elif data_dict.get("is_active") is True and "account_status" not in data_dict:
-            if entity.account_status == "Inactive":
-                data_dict["account_status"] = "Active"
-        elif data_dict.get("account_status") == "Inactive" and "is_active" not in data_dict:
-            data_dict["is_active"] = False
-        elif data_dict.get("account_status") == "Active" and "is_active" not in data_dict:
-            data_dict["is_active"] = True
+    # Synchronize is_active and account_status seamlessly
+    if data_dict.get("is_active") is False and "account_status" not in data_dict:
+        data_dict["account_status"] = "Inactive"
+    elif data_dict.get("is_active") is True and "account_status" not in data_dict:
+        if entity.account_status == "Inactive":
+            data_dict["account_status"] = "Active"
+    elif data_dict.get("account_status") == "Inactive" and "is_active" not in data_dict:
+        data_dict["is_active"] = False
+    elif data_dict.get("account_status") == "Active" and "is_active" not in data_dict:
+        data_dict["is_active"] = True
 
-        for k, v in data_dict.items():
-            if hasattr(entity, k):
-                setattr(entity, k, v)
+    for k, v in data_dict.items():
+        if hasattr(entity, k):
+            setattr(entity, k, v)
 
-        entity.updated_at = datetime.now(timezone.utc)
+    entity.updated_at = datetime.now(timezone.utc)
 
-        # If name or is_active changed, sync the associated creditor Account & VehicleOwner
-        acc_stmt = select(Account).where(Account.vendor_id == entity.id)
-        if getattr(entity, "issuing_office_id", None) is not None:
-            acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
-        acc_res = await db.execute(acc_stmt)
-        acc = acc_res.scalar_one_or_none()
-        if acc:
-            if "name" in data_dict and data_dict["name"]:
-                acc.name = entity.name
-                if acc.vehicle_owner_id:
-                    from app.tenant_db.models import VehicleOwner
-                    vo = await db.get(VehicleOwner, acc.vehicle_owner_id)
-                    if vo and (
-                        getattr(entity, "issuing_office_id", None) is None
-                        or vo.issuing_office_id == entity.issuing_office_id
-                    ):
-                        vo.name = entity.name
-            if "is_active" in data_dict:
-                acc.is_active = entity.is_active
-
+    # If name or is_active changed, sync the associated creditor Account & VehicleOwner
+    acc_stmt = select(Account).where(Account.vendor_id == entity.id)
+    if getattr(entity, "issuing_office_id", None) is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
+    acc_res = await db.execute(acc_stmt)
+    acc = acc_res.scalar_one_or_none()
+    if acc:
         if "name" in data_dict and data_dict["name"]:
-            from app.tenant_db.models import VehicleOwner
-            if entity.pan:
-                vo_stmt = select(VehicleOwner).where(VehicleOwner.pan == entity.pan)
-                if getattr(entity, "issuing_office_id", None) is not None:
-                    vo_stmt = vo_stmt.where(VehicleOwner.issuing_office_id == entity.issuing_office_id)
-                vo_res = await db.execute(vo_stmt)
-                for vo_match in vo_res.scalars().all():
-                    vo_match.name = entity.name
+            acc.name = entity.name
+            if acc.vehicle_owner_id:
+                from app.tenant_db.models import VehicleOwner
+                vo = await db.get(VehicleOwner, acc.vehicle_owner_id)
+                if vo and (
+                    getattr(entity, "issuing_office_id", None) is None
+                    or vo.issuing_office_id == entity.issuing_office_id
+                ):
+                    vo.name = entity.name
+        if "is_active" in data_dict:
+            acc.is_active = entity.is_active
 
-        await db.commit()
-        await db.refresh(entity)
-        return entity
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_vendor_columns(db)
-            return await update_vendor(db, vid, data)
-        raise
+    if "name" in data_dict and data_dict["name"]:
+        from app.tenant_db.models import VehicleOwner
+        if entity.pan:
+            vo_stmt = select(VehicleOwner).where(VehicleOwner.pan == entity.pan)
+            if getattr(entity, "issuing_office_id", None) is not None:
+                vo_stmt = vo_stmt.where(VehicleOwner.issuing_office_id == entity.issuing_office_id)
+            vo_res = await db.execute(vo_stmt)
+            for vo_match in vo_res.scalars().all():
+                vo_match.name = entity.name
+
+    await db.commit()
+    await db.refresh(entity)
+    return entity
 
 async def delete_vendor(db: AsyncSession, vid: int) -> Vendor:
-    try:
-        entity = await _get_by_id(db, Vendor, vid)
-        entity.is_active = False
-        entity.account_status = "Inactive"
-        entity.updated_at = datetime.now(timezone.utc)
+    entity = await _get_by_id(db, Vendor, vid)
+    entity.is_active = False
+    entity.account_status = "Inactive"
+    entity.updated_at = datetime.now(timezone.utc)
 
-        # Sync associated creditor Account
-        acc_stmt = select(Account).where(Account.vendor_id == entity.id)
-        if getattr(entity, "issuing_office_id", None) is not None:
-            acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
-        acc_res = await db.execute(acc_stmt)
-        acc = acc_res.scalar_one_or_none()
-        if acc:
-            acc.is_active = False
+    # Sync associated creditor Account
+    acc_stmt = select(Account).where(Account.vendor_id == entity.id)
+    if getattr(entity, "issuing_office_id", None) is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
+    acc_res = await db.execute(acc_stmt)
+    acc = acc_res.scalar_one_or_none()
+    if acc:
+        acc.is_active = False
 
-        await db.commit()
-        await db.refresh(entity)
-        return entity
-    except Exception as exc:
-        err_msg = str(exc).lower()
-        if "does not exist" in err_msg or "undefinedcolumn" in err_msg:
-            await db.rollback()
-            await _ensure_vendor_columns(db)
-            return await delete_vendor(db, vid)
-        raise
+    await db.commit()
+    await db.refresh(entity)
+    return entity

@@ -25,6 +25,7 @@ export interface RowAction<T> {
   danger?: boolean; // alias for variant="danger"
   disabled?: (row: T) => boolean;
   hidden?: (row: T) => boolean;
+  allowInViewOnly?: boolean;
 }
 
 export type TableDensity = "comfortable" | "compact";

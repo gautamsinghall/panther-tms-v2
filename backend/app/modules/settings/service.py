@@ -287,7 +287,6 @@ from app.modules.settings.schemas import (
 )
 
 async def get_all_series_categories(db: AsyncSession) -> List[SeriesCategory]:
-    await ensure_series_table_schema(db)
     stmt = select(SeriesCategory).order_by(SeriesCategory.name)
     result = await db.execute(stmt)
     cats = list(result.scalars().all())
@@ -355,7 +354,6 @@ async def delete_series_category(db: AsyncSession, cat_id: int) -> None:
 # --- Series Masters ---
 from app.modules.settings.series_service import (
     compute_series_display_data,
-    ensure_series_table_schema,
     MANDATORY_MANUAL_DOC_TYPES,
     DOC_TYPE_ALIASES,
     initialize_all_standard_series,
@@ -365,7 +363,6 @@ from app.modules.settings.series_service import (
 )
 
 async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = None) -> List[dict]:
-    await ensure_series_table_schema(db)
     from app.modules.settings.series_service import _auto_provision_automatic_series
     from app.tenant_db.models import Branch
 
@@ -443,7 +440,6 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
     return out
 
 async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> dict:
-    await ensure_series_table_schema(db)
     raw_doc = data.document_type.upper().strip()
     norm_doc = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
     is_mandatory = norm_doc in MANDATORY_MANUAL_DOC_TYPES
@@ -528,7 +524,6 @@ async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> di
     }
 
 async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMasterUpdate) -> dict:
-    await ensure_series_table_schema(db)
     series = (await db.execute(
         select(SeriesMaster)
         .options(
@@ -790,34 +785,10 @@ async def get_activity_filters_service(
 # Email Settings & Staff Notification Recipients Service
 # ==========================================================================
 
-async def _ensure_email_tables_exist(db: AsyncSession) -> None:
-    """Auto-migrates columns and tables for email settings and staff notification recipients."""
-    try:
-        await db.execute(text("ALTER TABLE profile_email_settings ADD COLUMN IF NOT EXISTS use_ssl BOOLEAN DEFAULT FALSE;"))
-        await db.execute(text("""
-            CREATE TABLE IF NOT EXISTS staff_email_recipients (
-                id SERIAL PRIMARY KEY,
-                name VARCHAR(150) NOT NULL,
-                email VARCHAR(255) NOT NULL,
-                department VARCHAR(100),
-                designation VARCHAR(100),
-                notification_types VARCHAR(500) NOT NULL DEFAULT 'lr_booking,invoicing,pod_delivery',
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-        """))
-        await db.execute(text("CREATE INDEX IF NOT EXISTS ix_staff_email_recipients_email ON staff_email_recipients(email);"))
-        await db.commit()
-    except Exception as exc:
-        await db.rollback()
-
-
 async def get_email_setting(
     db: AsyncSession, office_id: Optional[int] = None
 ) -> EmailSetting:
     """Retrieves tenant outbound email gateway settings, creating defaults if missing."""
-    await _ensure_email_tables_exist(db)
     stmt = select(EmailSetting)
     if office_id is not None:
         stmt = stmt.where(EmailSetting.issuing_office_id == office_id)
@@ -924,7 +895,6 @@ async def list_staff_recipients(
     db: AsyncSession, office_id: Optional[int] = None
 ) -> List[dict]:
     """Retrieves all staff email recipients."""
-    await _ensure_email_tables_exist(db)
     stmt = select(StaffEmailRecipient).order_by(StaffEmailRecipient.department.asc(), StaffEmailRecipient.name.asc())
     if office_id is not None:
         stmt = stmt.where(StaffEmailRecipient.issuing_office_id == office_id)
@@ -936,7 +906,6 @@ async def create_staff_recipient(
     db: AsyncSession, data: StaffRecipientCreate, office_id: Optional[int] = None
 ) -> dict:
     """Creates a new staff email recipient for alert routing."""
-    await _ensure_email_tables_exist(db)
     clean_email = str(data.email).strip().lower()
 
     # Check duplicate
@@ -969,7 +938,6 @@ async def create_staff_recipient(
 
 async def update_staff_recipient(db: AsyncSession, recipient_id: int, data: StaffRecipientUpdate) -> dict:
     """Updates an existing staff recipient profile or subscription topics."""
-    await _ensure_email_tables_exist(db)
     stmt = select(StaffEmailRecipient).where(StaffEmailRecipient.id == recipient_id)
     recipient = (await db.execute(stmt)).scalar_one_or_none()
     if not recipient:
@@ -1006,7 +974,6 @@ async def update_staff_recipient(db: AsyncSession, recipient_id: int, data: Staf
 
 async def delete_staff_recipient(db: AsyncSession, recipient_id: int) -> None:
     """Deletes a staff email recipient."""
-    await _ensure_email_tables_exist(db)
     stmt = select(StaffEmailRecipient).where(StaffEmailRecipient.id == recipient_id)
     recipient = (await db.execute(stmt)).scalar_one_or_none()
     if not recipient:
