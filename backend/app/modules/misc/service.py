@@ -190,9 +190,63 @@ async def delete_subgroup(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Account Service
 # ------------------------------------------------------------------------------
+async def _ensure_driver_accounts(session: AsyncSession, office_id: Optional[int] = None) -> None:
+    """Provision missing driver ledger accounts and heal NULL issuing_office_id on existing ones."""
+    from sqlalchemy import exists
+    from app.tenant_db.models import Driver
+
+    has_coa = (await session.execute(select(Account.id).limit(1))).scalar_one_or_none()
+    if not has_coa:
+        return
+
+    unscoped_accs = (
+        await session.execute(
+            select(Account)
+            .options(raiseload("*"))
+            .where(Account.driver_id.isnot(None), Account.issuing_office_id.is_(None))
+        )
+    ).scalars().all()
+    dirty = False
+    if unscoped_accs:
+        drv_ids = [a.driver_id for a in unscoped_accs if a.driver_id]
+        drv_office_map = dict(
+            (await session.execute(select(Driver.id, Driver.issuing_office_id).where(Driver.id.in_(drv_ids)))).all()
+        )
+        for acc in unscoped_accs:
+            drv_off = drv_office_map.get(acc.driver_id)
+            if drv_off is not None:
+                acc.issuing_office_id = drv_off
+                dirty = True
+
+    missing_q = select(Driver.id, Driver.name, Driver.issuing_office_id).where(
+        or_(Driver.is_active == True, Driver.is_active.is_(None)),
+        ~exists(select(1).where(Account.driver_id == Driver.id)),
+    )
+    if office_id is not None:
+        missing_q = missing_q.where(Driver.issuing_office_id == office_id)
+    missing_drivers = (await session.execute(missing_q)).all()
+    if missing_drivers:
+        from app.modules.accounts.master_ledger_service import get_or_create_party_account
+
+        for drv_id, drv_name, drv_office_id in missing_drivers:
+            await get_or_create_party_account(
+                session,
+                "DRIVER",
+                drv_id,
+                drv_name,
+                f"DRV_{drv_id:04d}",
+                office_id=drv_office_id if drv_office_id is not None else office_id,
+            )
+        dirty = True
+
+    if dirty:
+        await session.commit()
+
+
 async def get_accounts(
     session: AsyncSession, office_id: Optional[int] = None
 ) -> List[Account]:
+    await _ensure_driver_accounts(session, office_id=office_id)
     stmt = (
         select(Account)
         .options(

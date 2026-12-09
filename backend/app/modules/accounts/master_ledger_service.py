@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, desc, text
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload, selectinload
 from fastapi import HTTPException, status
 
 from app.tenant_db.models import (
@@ -202,7 +202,7 @@ async def get_or_create_party_account(
             vend_obj = await session.get(Vendor, party_id)
             if vend_obj:
                 eff_office_id = vend_obj.issuing_office_id
-        stmt = select(Account).where(
+        stmt = select(Account).options(raiseload("*")).where(
             or_(
                 Account.vendor_id == party_id,
                 Account.code == f"VEND_{party_id}",
@@ -263,31 +263,65 @@ async def get_or_create_party_account(
                 await session.flush()
 
     elif party_type == "DRIVER":
-        stmt = select(Account).where(
-            or_(
-                Account.driver_id == party_id,
-                Account.code == f"DRV_{party_id}",
-                Account.name == party_name,
-                Account.name == f"Driver - {party_name}",
+        if eff_office_id is None:
+            drv_obj = await session.get(Driver, party_id)
+            if drv_obj:
+                eff_office_id = drv_obj.issuing_office_id
+
+        stmt = (
+            select(Account)
+            .options(raiseload("*"))
+            .where(
+                or_(
+                    Account.driver_id == party_id,
+                    Account.code == f"DRV_{party_id}",
+                    Account.code == f"DRV_{party_id:04d}",
+                    Account.code == f"DRV-{party_id:04d}",
+                    Account.name == party_name,
+                    Account.name == f"Driver - {party_name}",
+                )
             )
         )
-        res = await session.execute(stmt)
-        account = res.scalar_one_or_none()
+        if eff_office_id is not None:
+            account = (
+                await session.execute(stmt.where(Account.issuing_office_id == eff_office_id))
+            ).scalars().first()
+            if not account:
+                # Heal legacy driver account created without issuing_office_id
+                account = (
+                    await session.execute(stmt.where(Account.issuing_office_id.is_(None)))
+                ).scalars().first()
+        else:
+            account = (await session.execute(stmt)).scalars().first()
 
         # Driver Trip Advances belong under LOANS_ADV_ASSET (Loans & Advances Asset)
         grp_stmt = select(GroupInPrimary).where(GroupInPrimary.code == "LOANS_ADV_ASSET")
+        if eff_office_id is not None:
+            grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
         grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "LOANS_ADV_ASSET"))).scalars().first()
         if not grp:
             grp_stmt = select(GroupInPrimary).where(
                 or_(GroupInPrimary.name.ilike("%Loans & Advances%"), GroupInPrimary.code == "CA")
             )
+            if eff_office_id is not None:
+                grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == eff_office_id)
             grp = (await session.execute(grp_stmt)).scalars().first()
+        if not grp:
+            grp = (
+                await session.execute(
+                    select(GroupInPrimary).where(
+                        or_(GroupInPrimary.name.ilike("%Loans & Advances%"), GroupInPrimary.code == "CA")
+                    )
+                )
+            ).scalars().first()
         group_id = grp.id if grp else 1
 
         # Find Driver Trip Advances subgroup
         subgrp_stmt = select(SubgroupInGroup).where(
             SubgroupInGroup.group_id == group_id,
-            or_(SubgroupInGroup.code == "ADV_DRIVER_TRIP", SubgroupInGroup.name.ilike("%Driver%"))
+            or_(SubgroupInGroup.code == "ADV_DRIVER_TRIP", SubgroupInGroup.name.ilike("%Driver%")),
         )
         subgrp = (await session.execute(subgrp_stmt)).scalars().first()
         if not subgrp:
@@ -310,6 +344,11 @@ async def get_or_create_party_account(
             await session.flush()
         else:
             updated = False
+            if eff_office_id is not None and account.issuing_office_id != eff_office_id and (
+                account.issuing_office_id is None or account.driver_id == party_id
+            ):
+                account.issuing_office_id = eff_office_id
+                updated = True
             if not account.driver_id:
                 account.driver_id = party_id
                 updated = True

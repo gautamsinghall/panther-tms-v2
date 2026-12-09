@@ -116,6 +116,12 @@ class AccountUpdate(BaseModel):
 
 class AccountResponse(AccountBase):
     id: int
+    issuing_office_id: Optional[int] = None
+    driver_id: Optional[int] = None
+    vendor_id: Optional[int] = None
+    employee_id: Optional[int] = None
+    billing_client_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
     group_name: Optional[str] = None
     subgroup_name: Optional[str] = None
     created_at: datetime

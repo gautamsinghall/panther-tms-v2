@@ -247,6 +247,18 @@ async def create_driver(db: AsyncSession, data: DriverCreate, office_id: Optiona
 
     driver = Driver(**driver_dict)
     db.add(driver)
+    await db.flush()
+    from app.tenant_db.models import GroupInPrimary
+    if (await db.execute(select(GroupInPrimary.id).limit(1))).scalar_one_or_none() is not None:
+        from app.modules.accounts.master_ledger_service import get_or_create_party_account
+        await get_or_create_party_account(
+            db,
+            "DRIVER",
+            driver.id,
+            driver.name,
+            f"DRV_{driver.id:04d}",
+            office_id=driver.issuing_office_id,
+        )
     await db.commit()
     await db.refresh(driver)
     return driver

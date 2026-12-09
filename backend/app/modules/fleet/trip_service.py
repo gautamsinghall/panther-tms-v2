@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func, or_, select, text
+from sqlalchemy import case, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, raiseload, selectinload
 
@@ -219,6 +219,7 @@ async def _resolve_driver_info(
     driver_id: Optional[int],
     driver_name: Optional[str],
     driver_account_id: Optional[int],
+    office_id: Optional[int] = None,
 ) -> Tuple[Optional[int], Optional[str], Optional[int]]:
     resolved_id = driver_id
     resolved_name = driver_name.strip() if driver_name else None
@@ -228,11 +229,17 @@ async def _resolve_driver_info(
         drv = await session.get(models.Driver, resolved_id)
         if drv:
             resolved_name = resolved_name or drv.name
+            if office_id is None:
+                office_id = drv.issuing_office_id
         else:
             resolved_id = None
 
     if resolved_acc_id:
-        acc = await session.get(models.Account, resolved_acc_id)
+        acc = (
+            await session.execute(
+                select(models.Account).options(raiseload("*")).where(models.Account.id == resolved_acc_id)
+            )
+        ).scalar_one_or_none()
         if not acc:
             # Discard stale or rolled-back account ID so we cleanly resolve/create a persisted Account row.
             resolved_acc_id = None
@@ -241,6 +248,8 @@ async def _resolve_driver_info(
             drv = await session.get(models.Driver, resolved_id)
             if drv:
                 resolved_name = resolved_name or drv.name
+                if office_id is None:
+                    office_id = drv.issuing_office_id
 
     if not resolved_id and resolved_name:
         drv = (
@@ -249,12 +258,14 @@ async def _resolve_driver_info(
         if drv:
             resolved_id = drv.id
             resolved_name = drv.name
+            if office_id is None:
+                office_id = drv.issuing_office_id
 
     if not resolved_acc_id and resolved_id and resolved_name and await _has_chart_of_accounts(session):
         from app.modules.accounts.master_ledger_service import get_or_create_party_account
 
         drv_acc = await get_or_create_party_account(
-            session, "DRIVER", resolved_id, resolved_name, f"DRV_{resolved_id:04d}"
+            session, "DRIVER", resolved_id, resolved_name, f"DRV_{resolved_id:04d}", office_id=office_id
         )
         resolved_acc_id = drv_acc.id
 
@@ -696,15 +707,122 @@ async def serialize_trip_expense(
 # Context Lookup Services (LR -> HC -> Advances / FASTag / Driver / Odometer)
 # ==============================================================================
 
+async def _get_driver_ledger_balance_fast(
+    session: AsyncSession,
+    driver_id: int,
+    driver_name: Optional[str],
+    driver_account: Optional[models.Account],
+) -> Tuple[Decimal, str]:
+    """Compute driver ledger closing balance via SQL aggregates instead of loading all transaction rows."""
+    opening = Decimal(str(driver_account.opening_balance or "0.00")) if driver_account else Decimal("0.00")
+    running = opening if (not driver_account or driver_account.opening_balance_type == "DR") else -opening
+
+    adv_filter = (
+        or_(models.TripAdvance.driver_id == driver_id, models.TripAdvance.driver_name.ilike(driver_name))
+        if driver_name
+        else (models.TripAdvance.driver_id == driver_id)
+    )
+    adv_row = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(models.TripAdvance.advance_amount), Decimal("0.00")),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (models.TripAdvance.trip_expense_id.is_(None), models.TripAdvance.settled_amount),
+                            else_=Decimal("0.00"),
+                        )
+                    ),
+                    Decimal("0.00"),
+                ),
+            ).where(models.TripAdvance.is_void == False, adv_filter)
+        )
+    ).one()
+    total_dr = Decimal(str(adv_row[0] or "0.00"))
+    total_cr = Decimal(str(adv_row[1] or "0.00"))
+
+    exp_filter = (
+        or_(models.TripExpense.driver_id == driver_id, models.TripExpense.driver_name.ilike(driver_name))
+        if driver_name
+        else (models.TripExpense.driver_id == driver_id)
+    )
+    exp_amt_expr = case(
+        (
+            (models.TripExpense.is_settlement == True) & (models.TripExpense.driver_expense_total > Decimal("0.00")),
+            models.TripExpense.driver_expense_total,
+        ),
+        else_=models.TripExpense.amount,
+    )
+    exp_sum = (
+        await session.execute(
+            select(func.coalesce(func.sum(exp_amt_expr), Decimal("0.00"))).where(
+                models.TripExpense.is_void == False,
+                models.TripExpense.status != "REJECTED",
+                exp_filter,
+            )
+        )
+    ).scalar()
+    total_cr += Decimal(str(exp_sum or "0.00"))
+
+    v_conds = [models.Voucher.driver_id == driver_id]
+    if driver_account is not None:
+        v_conds.append(models.Voucher.account_id == driver_account.id)
+    if driver_name:
+        v_conds.append(models.Voucher.party_name.ilike(driver_name))
+    v_rows = (
+        await session.execute(
+            select(
+                models.Voucher.voucher_type,
+                func.coalesce(func.sum(models.Voucher.net_amount), Decimal("0.00")),
+            )
+            .where(
+                models.Voucher.is_void == False,
+                models.Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
+                or_(*v_conds),
+            )
+            .group_by(models.Voucher.voucher_type)
+        )
+    ).all()
+    payment_types = {"PAYMENT_VOUCHER", "PAYMENT_ATH", "ATH_PAYMENT"}
+    for v_type, v_sum in v_rows:
+        amt = Decimal(str(v_sum or "0.00"))
+        if v_type in payment_types:
+            total_dr += amt
+        else:
+            total_cr += amt
+
+    running += total_dr - total_cr
+    if running >= Decimal("0.00"):
+        return running, "DR"
+    return abs(running), "CR"
+
+
 async def get_trip_context_by_lr(session: AsyncSession, lr_id: int) -> TripContextByLRResponse:
     await ensure_fleet_trip_schema(session)
-    lr = await session.get(models.LR, lr_id)
+    lr = (
+        await session.execute(
+            select(models.LR)
+            .options(
+                raiseload("*"),
+                load_only(models.LR.id, models.LR.lr_number, models.LR.vehicle_number, models.LR.driver_name),
+            )
+            .where(models.LR.id == lr_id)
+        )
+    ).scalar_one_or_none()
     if not lr:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"LR #{lr_id} not found.")
 
     hc_stmt = (
         select(models.HireChallan)
-        .options(selectinload(models.HireChallan.vendor), selectinload(models.HireChallan.driver))
+        .options(
+            raiseload("*"),
+            selectinload(models.HireChallan.vendor).options(
+                raiseload("*"), load_only(models.Vendor.id, models.Vendor.name)
+            ),
+            selectinload(models.HireChallan.driver).options(
+                raiseload("*"), load_only(models.Driver.id, models.Driver.name)
+            ),
+        )
         .where(
             or_(
                 models.HireChallan.lr_id == lr_id,
@@ -713,7 +831,8 @@ async def get_trip_context_by_lr(session: AsyncSession, lr_id: int) -> TripConte
             if lr.vehicle_number
             else models.HireChallan.lr_id == lr_id
         )
-        .order_by(models.HireChallan.id.desc())
+        .order_by((models.HireChallan.lr_id == lr_id).desc(), models.HireChallan.id.desc())
+        .limit(25)
     )
     hcs = (await session.execute(hc_stmt)).scalars().all()
     # Filter to direct LR match or loading/unloading JSON LR match, else vehicle match
@@ -760,19 +879,24 @@ async def get_trip_context_by_hc(
     session: AsyncSession,
     hc_id: int,
     exclude_expense_id: Optional[int] = None,
+    lite: bool = False,
 ) -> TripContextByHCResponse:
     await ensure_fleet_trip_schema(session)
     stmt = (
         select(models.HireChallan)
         .options(
-            selectinload(models.HireChallan.lr).selectinload(models.LR.origin_location),
-            selectinload(models.HireChallan.lr).selectinload(models.LR.destination_location),
-            selectinload(models.HireChallan.vendor),
-            selectinload(models.HireChallan.driver),
+            raiseload("*"),
+            selectinload(models.HireChallan.lr).options(
+                raiseload("*"),
+                selectinload(models.LR.origin_location).options(raiseload("*")),
+                selectinload(models.LR.destination_location).options(raiseload("*")),
+            ),
+            selectinload(models.HireChallan.vendor).options(raiseload("*")),
+            selectinload(models.HireChallan.driver).options(raiseload("*")),
         )
         .where(models.HireChallan.id == hc_id)
     )
-    hc = (await session.execute(stmt)).scalar_one_or_none()
+    hc = (await session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
     if not hc:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Hire Challan #{hc_id} not found.")
 
@@ -803,7 +927,11 @@ async def get_trip_context_by_hc(
         extra_lrs = (
             await session.execute(
                 select(models.LR)
-                .options(selectinload(models.LR.origin_location), selectinload(models.LR.destination_location))
+                .options(
+                    raiseload("*"),
+                    selectinload(models.LR.origin_location).options(raiseload("*")),
+                    selectinload(models.LR.destination_location).options(raiseload("*")),
+                )
                 .where(or_(*conds))
             )
         ).scalars().all()
@@ -814,7 +942,11 @@ async def get_trip_context_by_hc(
         veh_lrs = (
             await session.execute(
                 select(models.LR)
-                .options(selectinload(models.LR.origin_location), selectinload(models.LR.destination_location))
+                .options(
+                    raiseload("*"),
+                    selectinload(models.LR.origin_location).options(raiseload("*")),
+                    selectinload(models.LR.destination_location).options(raiseload("*")),
+                )
                 .where(models.LR.vehicle_number == hc.vehicle_number)
                 .order_by(models.LR.lr_date.desc(), models.LR.id.desc())
                 .limit(10)
@@ -838,26 +970,47 @@ async def get_trip_context_by_hc(
 
     # Resolve Vendor & Driver accounts
     vendor_account_id = None
+    vendor_account_name = None
+    vendor_account_code = None
     has_coa = await _has_chart_of_accounts(session)
     if hc.vendor_id and hc.vendor and has_coa:
         from app.modules.accounts.master_ledger_service import get_or_create_party_account
 
-        v_acc = await get_or_create_party_account(session, "VENDOR", hc.vendor_id, hc.vendor.name, hc.vendor.pan)
+        v_acc = await get_or_create_party_account(
+            session, "VENDOR", hc.vendor_id, hc.vendor.name, hc.vendor.pan, office_id=hc.issuing_office_id
+        )
         vendor_account_id = v_acc.id
+        vendor_account_name = v_acc.name
+        vendor_account_code = v_acc.code
 
     driver_id, driver_name, driver_account_id = await _resolve_driver_info(
-        session, hc.driver_id, hc.driver_name or (hc.lr.driver_name if hc.lr else None), None
+        session,
+        hc.driver_id,
+        hc.driver_name or (hc.lr.driver_name if hc.lr else None),
+        None,
+        office_id=hc.issuing_office_id,
     )
+
+    driver_account_name = None
+    driver_account_code = None
+    driver_acc_obj: Optional[models.Account] = None
+    if driver_account_id:
+        driver_acc_obj = (
+            await session.execute(
+                select(models.Account).options(raiseload("*")).where(models.Account.id == driver_account_id)
+            )
+        ).scalar_one_or_none()
+        if driver_acc_obj:
+            driver_account_name = driver_acc_obj.name
+            driver_account_code = driver_acc_obj.code
 
     driver_bal = Decimal("0.00")
     driver_bal_type = "NIL"
     if driver_id and has_coa:
         try:
-            from app.modules.accounts.master_ledger_service import get_driver_ledger_detail
-
-            d_ledger = await get_driver_ledger_detail(session, driver_id)
-            driver_bal = Decimal(str(d_ledger.closing_balance or "0.00"))
-            driver_bal_type = d_ledger.closing_balance_type or "NIL"
+            driver_bal, driver_bal_type = await _get_driver_ledger_balance_fast(
+                session, driver_id, driver_name, driver_acc_obj
+            )
         except Exception as exc:
             logger.debug(f"Could not compute driver ledger balance: {exc}")
 
@@ -870,6 +1023,7 @@ async def get_trip_context_by_hc(
     advances = (
         await session.execute(
             select(models.TripAdvance)
+            .options(raiseload("*"))
             .where(or_(*adv_conds), models.TripAdvance.is_void == False)
             .order_by(models.TripAdvance.advance_date.asc(), models.TripAdvance.id.asc())
         )
@@ -892,80 +1046,93 @@ async def get_trip_context_by_hc(
     total_adv = sum((i.advance_amount for i in adv_items), Decimal("0.00"))
     total_open_adv = sum((i.balance_due for i in adv_items), Decimal("0.00"))
 
-    # FASTag trips for this vehicle / LR
-    ft_conds = [models.FastagTripRecord.vehicle_number == hc.vehicle_number]
-    if hc.lr_id:
-        ft_conds.append(models.FastagTripRecord.lr_id == hc.lr_id)
-    ft_rows = (
-        await session.execute(
-            select(models.FastagTripRecord)
-            .where(or_(*ft_conds))
-            .order_by(models.FastagTripRecord.start_date.desc())
-            .limit(10)
-        )
-    ).scalars().all()
-
-    # Sum any standalone FASTag toll expenses already recorded for this LR/HC
-    ft_exp_conds = []
-    if hc.lr_id:
-        ft_exp_conds.append(models.TripExpense.lr_id == hc.lr_id)
-    if hc.id:
-        ft_exp_conds.append(models.TripExpense.hire_challan_id == hc.id)
+    ft_rows: List[models.FastagTripRecord] = []
     recorded_fastag = Decimal("0.00")
-    if ft_exp_conds:
-        ft_exp_q = select(func.coalesce(func.sum(models.TripExpense.amount), Decimal("0.00"))).where(
-            or_(*ft_exp_conds),
-            models.TripExpense.payment_mode == "FASTAG",
-            models.TripExpense.is_void == False,
-            models.TripExpense.status != "REJECTED",
-        )
-        if exclude_expense_id:
-            ft_exp_q = ft_exp_q.where(models.TripExpense.id != exclude_expense_id)
-        recorded_fastag = Decimal(str((await session.execute(ft_exp_q)).scalar() or "0.00"))
-
-    # Also include dedicated FASTag Expense vouchers booked for this Hire Challan
-    fe_sum = Decimal(
-        str(
-            (
-                await session.execute(
-                    select(func.coalesce(func.sum(models.FastagExpense.amount), Decimal("0.00"))).where(
-                        models.FastagExpense.hire_challan_id == hc.id,
-                        models.FastagExpense.is_void == False,
-                    )
-                )
-            ).scalar()
-            or "0.00"
-        )
-    )
-    recorded_fastag += fe_sum
-
-    # Last Odometer KM
     last_odo = None
-    vh = (
-        await session.execute(
-            select(models.VehicleHealthRecord).where(models.VehicleHealthRecord.vehicle_number == hc.vehicle_number)
-        )
-    ).scalar_one_or_none()
-    if vh and vh.odometer_km:
-        last_odo = vh.odometer_km
-    else:
-        cv = (
+    existing_set = None
+
+    if not lite:
+        # FASTag trips for this vehicle / LR
+        ft_conds = [models.FastagTripRecord.vehicle_number == hc.vehicle_number]
+        if hc.lr_id:
+            ft_conds.append(models.FastagTripRecord.lr_id == hc.lr_id)
+        ft_rows = (
             await session.execute(
-                select(models.CompanyVehicle).where(models.CompanyVehicle.vehicle_number == hc.vehicle_number)
+                select(models.FastagTripRecord)
+                .options(raiseload("*"))
+                .where(or_(*ft_conds))
+                .order_by(models.FastagTripRecord.start_date.desc())
+                .limit(10)
+            )
+        ).scalars().all()
+
+        # Sum any standalone FASTag toll expenses already recorded for this LR/HC
+        ft_exp_conds = []
+        if hc.lr_id:
+            ft_exp_conds.append(models.TripExpense.lr_id == hc.lr_id)
+        if hc.id:
+            ft_exp_conds.append(models.TripExpense.hire_challan_id == hc.id)
+        if ft_exp_conds:
+            ft_exp_q = select(func.coalesce(func.sum(models.TripExpense.amount), Decimal("0.00"))).where(
+                or_(*ft_exp_conds),
+                models.TripExpense.payment_mode == "FASTAG",
+                models.TripExpense.is_void == False,
+                models.TripExpense.status != "REJECTED",
+            )
+            if exclude_expense_id:
+                ft_exp_q = ft_exp_q.where(models.TripExpense.id != exclude_expense_id)
+            recorded_fastag = Decimal(str((await session.execute(ft_exp_q)).scalar() or "0.00"))
+
+        # Also include dedicated FASTag Expense vouchers booked for this Hire Challan
+        fe_sum = Decimal(
+            str(
+                (
+                    await session.execute(
+                        select(func.coalesce(func.sum(models.FastagExpense.amount), Decimal("0.00"))).where(
+                            models.FastagExpense.hire_challan_id == hc.id,
+                            models.FastagExpense.is_void == False,
+                        )
+                    )
+                ).scalar()
+                or "0.00"
+            )
+        )
+        recorded_fastag += fe_sum
+
+        # Last Odometer KM
+        vh = (
+            await session.execute(
+                select(models.VehicleHealthRecord.odometer_km)
+                .where(models.VehicleHealthRecord.vehicle_number == hc.vehicle_number)
+                .limit(1)
             )
         ).scalar_one_or_none()
-        if cv and cv.current_odometer_km:
-            last_odo = cv.current_odometer_km
+        if vh:
+            last_odo = vh
+        else:
+            cv_odo = (
+                await session.execute(
+                    select(models.CompanyVehicle.current_odometer_km)
+                    .where(models.CompanyVehicle.vehicle_number == hc.vehicle_number)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if cv_odo:
+                last_odo = cv_odo
 
-    # Check if an active settlement TripExpense already exists for this HC
-    existing_set_q = select(models.TripExpense).where(
-        models.TripExpense.hire_challan_id == hc.id,
-        models.TripExpense.is_settlement == True,
-        models.TripExpense.is_void == False,
-    )
-    if exclude_expense_id:
-        existing_set_q = existing_set_q.where(models.TripExpense.id != exclude_expense_id)
-    existing_set = (await session.execute(existing_set_q.limit(1))).scalar_one_or_none()
+        # Check if an active settlement TripExpense already exists for this HC
+        existing_set_q = (
+            select(models.TripExpense)
+            .options(raiseload("*"), load_only(models.TripExpense.id, models.TripExpense.expense_number))
+            .where(
+                models.TripExpense.hire_challan_id == hc.id,
+                models.TripExpense.is_settlement == True,
+                models.TripExpense.is_void == False,
+            )
+        )
+        if exclude_expense_id:
+            existing_set_q = existing_set_q.where(models.TripExpense.id != exclude_expense_id)
+        existing_set = (await session.execute(existing_set_q.limit(1))).scalar_one_or_none()
 
     resp = TripContextByHCResponse(
         hc_id=hc.id,
@@ -978,9 +1145,13 @@ async def get_trip_context_by_hc(
         vendor_id=hc.vendor_id,
         vendor_name=hc.vendor.name if hc.vendor else None,
         vendor_account_id=vendor_account_id,
+        vendor_account_name=vendor_account_name,
+        vendor_account_code=vendor_account_code,
         driver_id=driver_id,
         driver_name=driver_name,
         driver_account_id=driver_account_id,
+        driver_account_name=driver_account_name,
+        driver_account_code=driver_account_code,
         driver_ledger_balance=driver_bal,
         driver_ledger_balance_type=driver_bal_type,
         last_odometer_km=last_odo,
@@ -1112,7 +1283,8 @@ async def create_trip_advance(
     # Auto-enrich from HC / LR if linked & sanitize optional FKs
     hc = await session.get(models.HireChallan, data.hire_challan_id) if data.hire_challan_id else None
     eff_hc_id = hc.id if hc else None
-    lr = await session.get(models.LR, data.lr_id) if data.lr_id else (hc.lr if hc and hc.lr else None)
+    lr_lookup_id = data.lr_id or (hc.lr_id if hc else None)
+    lr = await session.get(models.LR, lr_lookup_id) if lr_lookup_id else None
     eff_lr_id = lr.id if lr else None
     eff_vendor_id = await _existing_fk(session, models.Vendor, data.vendor_id or (hc.vendor_id if hc else None))
     eff_series_id = await _existing_fk(session, models.SeriesMaster, data.series_id)

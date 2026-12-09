@@ -1,5 +1,5 @@
-import asyncio
 from sqlalchemy import text
+import asyncio
 from app.core.database import control_engine
 
 async def update_demo_plan():

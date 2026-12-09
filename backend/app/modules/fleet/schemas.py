@@ -337,9 +337,13 @@ class TripContextByHCResponse(BaseModel):
     vendor_id: Optional[int] = None
     vendor_name: Optional[str] = None
     vendor_account_id: Optional[int] = None
+    vendor_account_name: Optional[str] = None
+    vendor_account_code: Optional[str] = None
     driver_id: Optional[int] = None
     driver_name: Optional[str] = None
     driver_account_id: Optional[int] = None
+    driver_account_name: Optional[str] = None
+    driver_account_code: Optional[str] = None
     driver_ledger_balance: Decimal = Decimal("0.00")
     driver_ledger_balance_type: str = "NIL"
     last_odometer_km: Optional[int] = None

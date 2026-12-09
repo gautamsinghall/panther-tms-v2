@@ -163,9 +163,13 @@ export interface TripContextByHC {
   vendor_id?: number | null;
   vendor_name?: string | null;
   vendor_account_id?: number | null;
+  vendor_account_name?: string | null;
+  vendor_account_code?: string | null;
   driver_id?: number | null;
   driver_name?: string | null;
   driver_account_id?: number | null;
+  driver_account_name?: string | null;
+  driver_account_code?: string | null;
   driver_ledger_balance: number | string;
   driver_ledger_balance_type: string;
   last_odometer_km?: number | null;

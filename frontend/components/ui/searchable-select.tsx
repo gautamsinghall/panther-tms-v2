@@ -114,26 +114,44 @@ export function SearchableSelect({
 
   // Find currently selected option (exact match or case-insensitive fallback)
   const availableOptions = remoteOptions ?? options;
-  const selectedOption =
-    [...availableOptions, ...options, ...(lastSelectedOption ? [lastSelectedOption] : [])].find((opt) => String(opt.value) === String(value)) ||
-    (value !== undefined && value !== null && value !== ""
-      ? [...availableOptions, ...options, ...(lastSelectedOption ? [lastSelectedOption] : [])].find((opt) => String(opt.value).toLowerCase() === String(value).toLowerCase().trim())
-      : undefined) ||
-    (allowCustom && value !== undefined && value !== null && String(value).trim() !== ""
-      ? { label: String(value), value: String(value), subLabel: "Custom Entry" }
-      : undefined);
+  const findSelected = (val: string | number | null | undefined) => {
+    if (val === undefined || val === null || val === "") {
+      return (
+        availableOptions.find((opt) => String(opt.value) === "") ||
+        options.find((opt) => String(opt.value) === "")
+      );
+    }
+    const valStr = String(val);
+    const valLower = valStr.toLowerCase().trim();
+    const pool = [availableOptions, options, lastSelectedOption ? [lastSelectedOption] : []];
+    for (const list of pool) {
+      const exact = list.find((opt) => String(opt.value) === valStr);
+      if (exact) return exact;
+    }
+    for (const list of pool) {
+      const ci = list.find((opt) => String(opt.value).toLowerCase() === valLower);
+      if (ci) return ci;
+    }
+    if (allowCustom && valStr.trim() !== "") {
+      return { label: valStr, value: valStr, subLabel: "Custom Entry" };
+    }
+    return undefined;
+  };
+  const selectedOption = findSelected(value);
 
   // Filter options based on user text input (matches label, value, subLabel, and keywords)
-  const filteredOptions = availableOptions.filter((opt) => {
+  const filteredOptions = (() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
-    return (
-      opt.label.toLowerCase().includes(query) ||
-      String(opt.value).toLowerCase().includes(query) ||
-      (opt.subLabel && opt.subLabel.toLowerCase().includes(query)) ||
-      (opt.keywords && opt.keywords.some((k) => k.toLowerCase().includes(query)))
+    if (!query) return availableOptions;
+    return availableOptions.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(query) ||
+        String(opt.value).toLowerCase().includes(query) ||
+        (opt.subLabel && opt.subLabel.toLowerCase().includes(query)) ||
+        (opt.keywords && opt.keywords.some((k) => k.toLowerCase().includes(query)))
     );
-  });
+  })();
+  const visibleOptions = filteredOptions.length > 100 ? filteredOptions.slice(0, 100) : filteredOptions;
 
   useEffect(() => {
     const query = searchQuery.trim();
@@ -312,9 +330,9 @@ export function SearchableSelect({
           <div className="px-3 py-3 text-center">
             <p className="text-xs text-slate-500 font-medium">Searching locations...</p>
           </div>
-        ) : filteredOptions.length > 0 ? (
+        ) : visibleOptions.length > 0 ? (
           <>
-            {filteredOptions.map((opt) => {
+            {visibleOptions.map((opt) => {
               const isSelected = String(opt.value) === String(value);
               return (
                 <button
@@ -351,6 +369,11 @@ export function SearchableSelect({
                 </button>
               );
             })}
+            {filteredOptions.length > visibleOptions.length && (
+              <div className="px-2.5 py-1.5 text-[10px] text-slate-400 text-center border-t border-slate-100 dark:border-[#22232E] mt-1">
+                Showing {visibleOptions.length} of {filteredOptions.length} — type to filter
+              </div>
+            )}
           </>
         ) : (
           <div className="px-3 py-3 text-center">

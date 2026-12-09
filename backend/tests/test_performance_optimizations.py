@@ -6,7 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.cache import bump_tenant_cache_version, cache_get, cache_set, get_tenant_cache_version
 from app.modules.accounts.service import get_vouchers
-from app.modules.fleet.trip_service import list_trip_expenses
+from app.modules.fleet.trip_service import get_trip_context_by_hc, get_trip_context_by_lr, list_trip_expenses
+from app.modules.misc.schemas import AccountResponse
+from app.modules.misc.service import get_accounts
 from app.modules.transport.router import _build_hire_challan_response, _build_job_response, _build_lr_response
 from app.modules.transport.service import get_all_hire_challans, get_all_jobs, get_all_lrs
 from app.tenant_db.base import TenantBase
@@ -227,5 +229,89 @@ async def test_comma_separated_voucher_types_and_cache_versioning():
     await bump_tenant_cache_version(scope)
     v2 = await get_tenant_cache_version(scope)
     assert v2 == v1 + 1
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_trip_context_lite_and_driver_account_provisioning():
+    """
+    Verify get_accounts provisions/heals office-scoped driver ledger accounts with driver_id
+    and get_trip_context_by_lr / get_trip_context_by_hc(lite=True) avoid selectin cascades.
+    """
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    queries: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _track(conn, cursor, stmt, params, ctx, executemany):
+        if stmt.lstrip().upper().startswith("SELECT"):
+            queries.append(stmt.splitlines()[0][:120])
+
+    sm = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    async with sm() as session:
+        branch = models.Branch(id=1, code="HQ", name="Head Office", is_head_office=True, is_active=True)
+        pg = models.PrimaryGroup(id=1, name="Assets", code="ASSETS", nature="ASSET", issuing_office_id=1)
+        grp = models.GroupInPrimary(id=1, primary_group_id=1, name="Loans & Advances", code="LOANS_ADV_ASSET", issuing_office_id=1)
+        sub = models.SubgroupInGroup(id=1, group_id=1, name="Driver Trip Advances", code="ADV_DRIVER_TRIP", issuing_office_id=1)
+        base_acc = models.Account(id=1, name="Cash", code="ACC_CASH", group_id=1, subgroup_id=1, issuing_office_id=1)
+        driver = models.Driver(id=10, name="Ramesh Kumar", phone="9999999999", issuing_office_id=1, is_active=True)
+        consigner = models.Consigner(id=1, name="CNG", code="CNG-1", issuing_office_id=1, is_active=True)
+        consignee = models.Consignee(id=1, name="CNE", code="CNE-1", issuing_office_id=1, is_active=True)
+        loc = models.Location(id=1, state="Delhi", city_name="New Delhi", issuing_office_id=1, is_active=True)
+        job = models.Job(
+            id=1, job_number="JOB-1", job_date=date(2026, 4, 1),
+            consigner_id=1, consignee_id=1, origin_location_id=1, destination_location_id=1, issuing_office_id=1,
+        )
+        lr = models.LR(
+            id=1, job_id=1, lr_number="LR-1", lr_date=date(2026, 4, 1),
+            consigner_id=1, consignee_id=1, origin_location_id=1, destination_location_id=1,
+            vehicle_source="OWNED", vehicle_number="MH01AB1001", driver_name="Ramesh Kumar", issuing_office_id=1,
+        )
+        hc = models.HireChallan(
+            id=1, challan_number="HC-1", challan_date=date(2026, 4, 1),
+            lr_id=1, driver_id=10, driver_name="Ramesh Kumar", vehicle_number="MH01AB1001", issuing_office_id=1,
+        )
+        session.add_all([branch, pg, grp, sub, base_acc, driver, consigner, consignee, loc, job, lr, hc])
+        await session.commit()
+
+    # 1. get_accounts should auto-provision driver's ledger account scoped to office 1 & serialize driver_id
+    async with sm() as session:
+        accs = await get_accounts(session, office_id=1)
+        drv_accs = [AccountResponse.model_validate(a) for a in accs if a.driver_id == 10]
+        assert len(drv_accs) == 1
+        assert drv_accs[0].driver_id == 10
+        assert drv_accs[0].issuing_office_id == 1
+        assert "Ramesh Kumar" in drv_accs[0].name
+
+    # Warm up ensure_fleet_trip_schema
+    async with sm() as session:
+        await get_trip_context_by_lr(session, 1)
+
+    # 2. Verify get_trip_context_by_lr and get_trip_context_by_hc(lite=True) have minimal queries & no cascades
+    async with sm() as session:
+        queries.clear()
+        lr_ctx = await get_trip_context_by_lr(session, 1)
+        assert len(lr_ctx.hire_challans) == 1
+        assert lr_ctx.hire_challans[0].id == 1
+        assert len(queries) <= 4
+        joined_lr = "\n".join(queries)
+        assert "transport_sim_trips" not in joined_lr
+        assert "transport_fastag_trips" not in joined_lr
+
+        queries.clear()
+        hc_ctx = await get_trip_context_by_hc(session, 1, lite=True)
+        assert hc_ctx.driver_id == 10
+        assert hc_ctx.driver_account_id is not None
+        assert hc_ctx.driver_account_name is not None
+        assert hc_ctx.driver_ledger_balance == Decimal("0.00")
+        joined_hc = "\n".join(queries)
+        assert "transport_sim_trips" not in joined_hc
+        assert "transport_fastag_trips" not in joined_hc
+        assert "fleet_fastag_expenses" not in joined_hc
+        assert "transport_pod_records" not in joined_hc
 
     await engine.dispose()

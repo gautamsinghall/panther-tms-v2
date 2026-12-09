@@ -83,9 +83,9 @@ async def get_trip_context_by_lr(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    lr = await db.get(LR, lr_id)
-    if lr:
-        ensure_record_office_access(lr.issuing_office_id, current_office, current_user)
+    lr_row = (await db.execute(select(LR.id, LR.issuing_office_id).where(LR.id == lr_id))).first()
+    if lr_row:
+        ensure_record_office_access(lr_row.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_context_by_lr(session=db, lr_id=lr_id)
 
 
@@ -97,17 +97,19 @@ async def get_trip_context_by_lr(
 async def get_trip_context_by_hc(
     hc_id: int,
     exclude_expense_id: Optional[int] = Query(None),
+    lite: bool = Query(False),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    hc = await db.get(HireChallan, hc_id)
-    if hc:
-        ensure_record_office_access(hc.issuing_office_id, current_office, current_user)
+    hc_row = (await db.execute(select(HireChallan.id, HireChallan.issuing_office_id).where(HireChallan.id == hc_id))).first()
+    if hc_row:
+        ensure_record_office_access(hc_row.issuing_office_id, current_office, current_user)
     return await fleet_service.get_trip_context_by_hc(
         session=db,
         hc_id=hc_id,
         exclude_expense_id=exclude_expense_id,
+        lite=lite,
     )
 
 

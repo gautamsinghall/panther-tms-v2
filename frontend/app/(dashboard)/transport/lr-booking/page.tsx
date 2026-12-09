@@ -817,7 +817,7 @@ export default function LRBookingPage() {
   ], [marketVehicles, companyVehicleOptions]);
 
   const driverOptions = useMemo(() => [
-    { label: "Unregistered Driver (Free-Text / Unverified)", value: "" },
+    { label: "Select Driver...", value: "" },
     ...drivers.map((d: any) => ({
       label: d.license_number
         ? `${d.name} · DL: ${d.license_number} (${d.phone})`
@@ -994,10 +994,28 @@ export default function LRBookingPage() {
       payment_type: freshData.payment_type || "To Be Billed",
       show_amounts_in_print: Boolean(freshData.show_amounts_in_print),
       eta: freshData.eta || "",
-      driver_id: (freshData as any).driver_id ? String((freshData as any).driver_id) : "",
+      driver_id: (() => {
+        if ((freshData as any).driver_id) return String((freshData as any).driver_id);
+        if (freshData.driver_name) {
+          const dMatch = drivers.find(
+            (d: any) => String(d.name || "").trim().toLowerCase() === String(freshData.driver_name).trim().toLowerCase()
+          );
+          if (dMatch) return String(dMatch.id);
+        }
+        return "";
+      })(),
       driver_name: freshData.driver_name || "",
       driver_phone: freshData.driver_phone || "",
-      driver_license: (freshData as any).driver_license || "",
+      driver_license: (() => {
+        if ((freshData as any).driver_license) return (freshData as any).driver_license;
+        if (freshData.driver_name) {
+          const dMatch = drivers.find(
+            (d: any) => String(d.name || "").trim().toLowerCase() === String(freshData.driver_name).trim().toLowerCase()
+          );
+          if (dMatch?.license_number) return dMatch.license_number;
+        }
+        return "";
+      })(),
       invoice_items: initialItems,
       particulars: freshData.particulars || "",
       remarks: freshData.remarks || "",
@@ -1302,7 +1320,11 @@ export default function LRBookingPage() {
         vehicle_source: vehicleSource,
         vehicle_number: values.vehicle_number ? String(values.vehicle_number).trim().toUpperCase() : null,
         vehicle_type: values.vehicle_type ? String(values.vehicle_type).trim() : null,
-        driver_name: values.driver_name ? String(values.driver_name).trim() : null,
+        driver_name: values.driver_name
+          ? String(values.driver_name).trim()
+          : (values.driver_id
+              ? drivers.find((d: any) => String(d.id) === String(values.driver_id))?.name || null
+              : null),
         driver_phone: values.driver_phone ? String(values.driver_phone).trim() : null,
         invoice_items: itemsToSave,
         eway_bill_number: ewbNos.length > 0 ? ewbNos.join(", ") : (values.eway_bill_number && String(values.eway_bill_number).trim() ? String(values.eway_bill_number).trim() : null),
@@ -1722,11 +1744,9 @@ export default function LRBookingPage() {
               formSetFieldValueRef.current?.("driver_id", drvId);
               const drvMatch = drivers.find((d: any) => String(d.id) === drvId);
               if (drvMatch) {
-                formSetFieldValueRef.current?.("driver_name", drvMatch.name);
-                formSetFieldValueRef.current?.("driver_phone", drvMatch.phone);
-                if (drvMatch.license_number) {
-                  formSetFieldValueRef.current?.("driver_license", drvMatch.license_number);
-                }
+                formSetFieldValueRef.current?.("driver_name", drvMatch.name || "");
+                formSetFieldValueRef.current?.("driver_phone", drvMatch.phone || "");
+                formSetFieldValueRef.current?.("driver_license", drvMatch.license_number || "");
               }
             }
             checkOverload(String(newVehNum || ""), currentFormValuesRef.current?.actual_weight_mt, currentFormValuesRef.current?.chargeable_weight_mt);
@@ -1747,27 +1767,22 @@ export default function LRBookingPage() {
           label: "Assigned Driver (Driver Master)",
           type: "select",
           options: driverOptions,
-          placeholder: "Select verified driver or choose Unregistered",
-          helperText: "Select verified driver with DL on file, or leave as Unregistered to enter free-text driver details.",
+          placeholder: "Select driver...",
+          helperText: "Select driver from Driver Master to auto-fill mobile number and licence details.",
           onChange: (driverId) => {
             if (driverId) {
               const match = drivers.find((d: any) => String(d.id) === String(driverId));
               if (match) {
-                formSetFieldValueRef.current?.("driver_name", match.name);
-                formSetFieldValueRef.current?.("driver_phone", match.phone);
-                if (match.license_number) {
-                  formSetFieldValueRef.current?.("driver_license", match.license_number);
-                }
+                formSetFieldValueRef.current?.("driver_name", match.name || "");
+                formSetFieldValueRef.current?.("driver_phone", match.phone || "");
+                formSetFieldValueRef.current?.("driver_license", match.license_number || "");
               }
+            } else {
+              formSetFieldValueRef.current?.("driver_name", "");
+              formSetFieldValueRef.current?.("driver_phone", "");
+              formSetFieldValueRef.current?.("driver_license", "");
             }
           },
-        },
-        {
-          name: "driver_name",
-          label: "Driver Name (Free-Text / Unverified)",
-          type: "text",
-          placeholder: "e.g. Ramesh Singh",
-          helperText: "Operational driver operating the vehicle. Free-text unverified if not linked to Driver Master.",
         },
         {
           name: "driver_phone",

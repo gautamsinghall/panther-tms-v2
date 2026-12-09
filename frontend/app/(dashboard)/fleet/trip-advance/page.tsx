@@ -107,6 +107,8 @@ export default function TripAdvancePage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [nextSeriesNumber, setNextSeriesNumber] = useState<string>("");
   const [linkedHcContext, setLinkedHcContext] = useState<TripContextByHC | null>(null);
+  const [isLoadingContext, setIsLoadingContext] = useState(false);
+  const contextRequestRef = useRef(0);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -266,7 +268,7 @@ export default function TripAdvancePage() {
     setEditingItem(adv);
     setLinkedHcContext(null);
     if (adv.hire_challan_id) {
-      apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${adv.hire_challan_id}`)
+      apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${adv.hire_challan_id}?lite=true`)
         .then((ctx) => setLinkedHcContext(ctx))
         .catch(() => {});
     }
@@ -323,45 +325,124 @@ export default function TripAdvancePage() {
     setIsFormOpen(true);
   };
 
-  // Cascade handlers (LR -> HC -> Vendor/Vehicle/Driver/Accounts)
-  const handleSelectLR = async (lrIdStr: string) => {
-    setFormData((prev) => ({ ...prev, lr_id: lrIdStr }));
-    if (!lrIdStr) return;
-    try {
-      const ctx = await apiClient<TripContextByLR>(`/api/v1/fleet/trip-context/by-lr/${lrIdStr}`);
-      const firstHc = ctx.hire_challans?.[0];
-      if (firstHc) {
-        await handleSelectHC(String(firstHc.id), lrIdStr);
-      } else {
-        setFormData((prev) => ({
-          ...prev,
-          lr_id: lrIdStr,
-          vehicle_number: ctx.vehicle_number || prev.vehicle_number,
-          driver_name: ctx.driver_name || prev.driver_name,
-        }));
-      }
-    } catch {
-      // Fallback to local LR
-      const lr = lrs.find((l) => String(l.id) === lrIdStr);
-      if (lr) {
-        setFormData((prev) => ({
-          ...prev,
-          lr_id: lrIdStr,
-          vehicle_number: lr.vehicle_number || prev.vehicle_number,
-          driver_name: lr.driver_name || prev.driver_name,
-        }));
-      }
-    }
-  };
+  const findDriverAccount = useCallback(
+    (driverIdStr?: string, driverName?: string) => {
+      if (!driverIdStr && !driverName) return undefined;
+      const padded4 = driverIdStr ? driverIdStr.padStart(4, "0") : "";
+      const normName = (driverName || "").trim().toLowerCase();
+      return accounts.find(
+        (a) =>
+          (driverIdStr && String(a.driver_id || "") === driverIdStr) ||
+          (driverIdStr && (a.code === `DRV_${driverIdStr}` || a.code === `DRV_${padded4}` || a.code === `DRV-${padded4}`)) ||
+          (normName && (a.name.toLowerCase() === `driver - ${normName}` || a.name.toLowerCase() === normName))
+      );
+    },
+    [accounts]
+  );
 
-  const handleSelectHC = async (hcIdStr: string, preserveLrId?: string) => {
-    setFormData((prev) => ({ ...prev, hire_challan_id: hcIdStr }));
+  const ensureContextLookups = useCallback((ctx: TripContextByHC) => {
+    setHcs((prev) => {
+      if (prev.some((h) => Number(h.id) === Number(ctx.hc_id))) return prev;
+      return [
+        {
+          id: ctx.hc_id,
+          challan_number: ctx.challan_number,
+          challan_date: ctx.challan_date,
+          vehicle_number: ctx.vehicle_number,
+          vendor_id: ctx.vendor_id,
+          vendor_name: ctx.vendor_name,
+          driver_id: ctx.driver_id,
+          driver_name: ctx.driver_name,
+          lr_id: ctx.lrs?.[0]?.id ?? null,
+        },
+        ...prev,
+      ];
+    });
+    const additions: any[] = [];
+    if (ctx.driver_account_id && ctx.driver_account_name) {
+      additions.push({
+        id: ctx.driver_account_id,
+        name: ctx.driver_account_name,
+        code: ctx.driver_account_code || (ctx.driver_id ? `DRV_${String(ctx.driver_id).padStart(4, "0")}` : ""),
+        driver_id: ctx.driver_id,
+      });
+    }
+    if (ctx.vendor_account_id && ctx.vendor_account_name) {
+      additions.push({
+        id: ctx.vendor_account_id,
+        name: ctx.vendor_account_name,
+        code: ctx.vendor_account_code || (ctx.vendor_id ? `VEND_${String(ctx.vendor_id).padStart(4, "0")}` : ""),
+        vendor_id: ctx.vendor_id,
+      });
+    }
+    if (additions.length > 0) {
+      setAccounts((prev) => {
+        const existingIds = new Set(prev.map((a) => Number(a.id)));
+        const missing = additions.filter((a) => !existingIds.has(Number(a.id)));
+        return missing.length > 0 ? [...prev, ...missing] : prev;
+      });
+    }
+  }, []);
+
+  // Cascade handlers: LR only resolves HC; HC is always fetched to autofill trip, party, driver & DR ledger
+  const handleSelectHC = async (hcIdStr: string, preserveLrId?: string, activeReqId?: number) => {
+    const reqId = activeReqId ?? ++contextRequestRef.current;
     if (!hcIdStr) {
       setLinkedHcContext(null);
+      setIsLoadingContext(false);
+      setFormData((prev) => ({
+        ...prev,
+        hire_challan_id: "",
+        ...(preserveLrId !== undefined ? { lr_id: preserveLrId } : {}),
+      }));
       return;
     }
+
+    // Immediate optimistic fill from already-loaded HC row while backend context loads
+    const localHc = hcs.find((h) => String(h.id) === hcIdStr);
+    if (localHc) {
+      const localDrvId = localHc.driver_id ? String(localHc.driver_id) : "";
+      const localDrvName = localHc.driver_name || "";
+      const localDrvAcc = findDriverAccount(localDrvId, localDrvName);
+      const localDrvAccId = localDrvAcc ? String(localDrvAcc.id) : "";
+      const localLrId = preserveLrId || (localHc.lr_id ? String(localHc.lr_id) : "");
+      setFormData((prev) => ({
+        ...prev,
+        hire_challan_id: hcIdStr,
+        lr_id: localLrId || prev.lr_id,
+        vendor_id: localHc.vendor_id ? String(localHc.vendor_id) : "",
+        vehicle_number: localHc.vehicle_number || prev.vehicle_number,
+        driver_id: localDrvId,
+        driver_name: localDrvName,
+        driver_account_id: localDrvAccId,
+        debit_account_id: localDrvAccId || prev.debit_account_id,
+      }));
+      if (localDrvAccId || localHc.challan_number) {
+        setLines((prev) =>
+          prev.map((row, idx) =>
+            idx === 0
+              ? {
+                  ...row,
+                  account_id: localDrvAccId || row.account_id,
+                  ref_no: localHc.challan_number || row.ref_no,
+                }
+              : row
+          )
+        );
+      }
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        hire_challan_id: hcIdStr,
+        ...(preserveLrId ? { lr_id: preserveLrId } : {}),
+      }));
+    }
+
+    setIsLoadingContext(true);
     try {
-      const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${hcIdStr}`);
+      const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${hcIdStr}?lite=true`);
+      if (reqId !== contextRequestRef.current) return;
+      ensureContextLookups(ctx);
       setLinkedHcContext(ctx);
       const suggestedDrAcc = ctx.driver_account_id
         ? String(ctx.driver_account_id)
@@ -375,20 +456,84 @@ export default function TripAdvancePage() {
         lr_id: firstLr || prev.lr_id,
         vendor_id: ctx.vendor_id ? String(ctx.vendor_id) : "",
         vehicle_number: ctx.vehicle_number || prev.vehicle_number,
-        driver_id: ctx.driver_id ? String(ctx.driver_id) : prev.driver_id,
-        driver_name: ctx.driver_name || prev.driver_name,
-        driver_account_id: ctx.driver_account_id ? String(ctx.driver_account_id) : prev.driver_account_id,
-        debit_account_id: suggestedDrAcc || prev.debit_account_id,
+        driver_id: ctx.driver_id ? String(ctx.driver_id) : "",
+        driver_name: ctx.driver_name || "",
+        driver_account_id: ctx.driver_account_id ? String(ctx.driver_account_id) : "",
+        debit_account_id: suggestedDrAcc,
       }));
-      if (suggestedDrAcc) {
-        setLines((prev) =>
-          prev.map((row, idx) =>
-            idx === 0 ? { ...row, account_id: suggestedDrAcc, ref_no: ctx.challan_number } : row
-          )
-        );
-      }
+      setLines((prev) =>
+        prev.map((row, idx) =>
+          idx === 0
+            ? {
+                ...row,
+                account_id: suggestedDrAcc || "",
+                ref_no: ctx.challan_number || row.ref_no,
+              }
+            : row
+        )
+      );
     } catch (err: any) {
+      if (reqId !== contextRequestRef.current) return;
       toast.error(err.message || "Failed to load Hire Challan context.");
+    } finally {
+      if (reqId === contextRequestRef.current) {
+        setIsLoadingContext(false);
+      }
+    }
+  };
+
+  const handleSelectLR = async (lrIdStr: string) => {
+    const reqId = ++contextRequestRef.current;
+    if (!lrIdStr) {
+      setFormData((prev) => ({ ...prev, lr_id: "" }));
+      return;
+    }
+
+    setFormData((prev) => ({ ...prev, lr_id: lrIdStr }));
+
+    // Resolve HC from already-loaded LR/HC lists first to skip the /by-lr network hop; then fetch HC for details
+    const selectedLr = lrs.find((l) => String(l.id) === lrIdStr);
+    let matchedHcId = selectedLr?.challan_id ? String(selectedLr.challan_id) : "";
+    if (!matchedHcId) {
+      const localHc = hcs.find((h) => {
+        if (h.lr_id && String(h.lr_id) === lrIdStr) return true;
+        const items = [...(h.loading_expenses || []), ...(h.unloading_expenses || [])];
+        return items.some(
+          (it: any) =>
+            it &&
+            typeof it === "object" &&
+            (String(it.lr_id || "") === lrIdStr ||
+              (selectedLr?.lr_number && String(it.lr_no || "").trim() === selectedLr.lr_number))
+        );
+      });
+      if (localHc) matchedHcId = String(localHc.id);
+    }
+
+    if (matchedHcId) {
+      await handleSelectHC(matchedHcId, lrIdStr, reqId);
+      return;
+    }
+
+    setIsLoadingContext(true);
+    try {
+      const ctx = await apiClient<TripContextByLR>(`/api/v1/fleet/trip-context/by-lr/${lrIdStr}`);
+      if (reqId !== contextRequestRef.current) return;
+      const firstHc = ctx.hire_challans?.[0];
+      if (firstHc) {
+        setHcs((prev) => {
+          if (prev.some((h) => Number(h.id) === Number(firstHc.id))) return prev;
+          return [{ ...firstHc, lr_id: Number(lrIdStr) }, ...prev];
+        });
+        await handleSelectHC(String(firstHc.id), lrIdStr, reqId);
+      } else {
+        setLinkedHcContext(null);
+        setFormData((prev) => ({ ...prev, lr_id: lrIdStr, hire_challan_id: "" }));
+        toast.info("No Hire Challan linked to this LR. Please select HC or enter details manually.");
+        setIsLoadingContext(false);
+      }
+    } catch {
+      if (reqId !== contextRequestRef.current) return;
+      setIsLoadingContext(false);
     }
   };
 
@@ -447,6 +592,83 @@ export default function TripAdvancePage() {
       });
     });
   };
+
+  const lrOptions = useMemo(
+    () => [
+      { value: "", label: "— None —" },
+      ...lrs.map((l) => ({
+        value: String(l.id),
+        label: `${l.lr_number}${l.vehicle_number ? ` · ${l.vehicle_number}` : ""}`,
+      })),
+    ],
+    [lrs]
+  );
+
+  const hcOptions = useMemo(
+    () => [
+      { value: "", label: "— None —" },
+      ...hcs.map((h) => ({
+        value: String(h.id),
+        label: `${h.challan_number} · ${h.vehicle_number}`,
+      })),
+    ],
+    [hcs]
+  );
+
+  const vehicleOptions = useMemo(
+    () =>
+      Array.from(new Set(vehicles.map((v) => v.vehicle_number))).map((vn) => ({
+        value: vn,
+        label: vn,
+      })),
+    [vehicles]
+  );
+
+  const vendorOptions = useMemo(
+    () => [
+      { value: "", label: "— None —" },
+      ...vendors.map((v) => ({ value: String(v.id), label: v.name })),
+    ],
+    [vendors]
+  );
+
+  const driverOptions = useMemo(
+    () => [
+      { value: "", label: "— Select Driver —" },
+      ...drivers.map((d) => ({ value: String(d.id), label: d.name })),
+    ],
+    [drivers]
+  );
+
+  const accountOptions = useMemo(
+    () =>
+      accounts.map((a) => ({
+        value: String(a.id),
+        label: `${a.name}${a.code ? ` [${a.code}]` : ""}`,
+      })),
+    [accounts]
+  );
+
+  const bankAccountOptions = useMemo(
+    () =>
+      bankAccounts.map((b) => ({
+        value: String(b.id),
+        label: `${b.bank_name} (${b.account_number.slice(-4)})`,
+      })),
+    [bankAccounts]
+  );
+
+  const employeeOptions = useMemo(
+    () =>
+      employees.map((emp) => ({
+        value: String(emp.id),
+        label: `${emp.name}${emp.employee_code ? ` (${emp.employee_code})` : ""}`,
+        subLabel: emp.is_imprest_active
+          ? `Bal: ${formatCurrency(emp.current_imprest_balance || 0)}`
+          : "No Imprest",
+      })),
+    [employees]
+  );
 
   // Dr/Cr totals calculation
   const { drTotal, crTotal, balanceDiff, isBalanced } = useMemo(() => {
@@ -1145,10 +1367,7 @@ export default function TripAdvancePage() {
                       setFormData((prev) => ({ ...prev, company_bank_account_id: bId }));
                       if (crAcc) setLines((prev) => prev.map((r, i) => (i === 1 ? { ...r, account_id: crAcc } : r)));
                     }}
-                    options={bankAccounts.map((b) => ({
-                      value: String(b.id),
-                      label: `${b.bank_name} (${b.account_number.slice(-4)})`,
-                    }))}
+                    options={bankAccountOptions}
                     placeholder="Select bank..."
                   />
                 </div>
@@ -1183,13 +1402,7 @@ export default function TripAdvancePage() {
                       setFormData((prev) => ({ ...prev, employee_id: eId }));
                       if (crAcc) setLines((prev) => prev.map((r, i) => (i === 1 ? { ...r, account_id: crAcc } : r)));
                     }}
-                    options={employees.map((emp) => ({
-                      value: String(emp.id),
-                      label: `${emp.name}${emp.employee_code ? ` (${emp.employee_code})` : ""}`,
-                      subLabel: emp.is_imprest_active
-                        ? `Bal: ${formatCurrency(emp.current_imprest_balance || 0)}`
-                        : "No Imprest",
-                    }))}
+                    options={employeeOptions}
                     placeholder="Select staff..."
                   />
                 </div>
@@ -1257,47 +1470,41 @@ export default function TripAdvancePage() {
                     Trip, Vehicle &amp; Party Linkage
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Selecting an LR or Hire Challan automatically populates vehicle, vendor, driver, and debit ledger.
+                    Selecting an LR resolves the Hire Challan, then Hire Challan populates vehicle, vendor, driver, and debit ledger.
                   </p>
                 </div>
               </div>
+              {isLoadingContext && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Fetching HC details...
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  LR No. (Optional Cascade)
+                  LR No. (Auto-fills HC)
                 </label>
                 <SearchableSelect
                   portal
                   value={formData.lr_id}
                   onChange={(val) => handleSelectLR(String(val))}
-                  options={[
-                    { value: "", label: "— None —" },
-                    ...lrs.map((l) => ({
-                      value: String(l.id),
-                      label: `${l.lr_number}${l.vehicle_number ? ` · ${l.vehicle_number}` : ""}`,
-                    })),
-                  ]}
+                  options={lrOptions}
                   placeholder="Select LR..."
                 />
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  HC No. (Auto-fills Party &amp; Truck)
+                  HC No. (Auto-fills Party, Driver &amp; Truck)
                 </label>
                 <SearchableSelect
                   portal
                   value={formData.hire_challan_id}
                   onChange={(val) => handleSelectHC(String(val))}
-                  options={[
-                    { value: "", label: "— None —" },
-                    ...hcs.map((h) => ({
-                      value: String(h.id),
-                      label: `${h.challan_number} · ${h.vehicle_number}`,
-                    })),
-                  ]}
+                  options={hcOptions}
                   placeholder="Select Hire Challan..."
                 />
               </div>
@@ -1311,10 +1518,7 @@ export default function TripAdvancePage() {
                   allowCustom
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
-                  options={Array.from(new Set(vehicles.map((v) => v.vehicle_number))).map((vn) => ({
-                    value: vn,
-                    label: vn,
-                  }))}
+                  options={vehicleOptions}
                   placeholder="Select or type vehicle..."
                 />
               </div>
@@ -1327,10 +1531,7 @@ export default function TripAdvancePage() {
                   portal
                   value={formData.vendor_id}
                   onChange={(val) => setFormData({ ...formData, vendor_id: String(val) })}
-                  options={[
-                    { value: "", label: "— None —" },
-                    ...vendors.map((v) => ({ value: String(v.id), label: v.name })),
-                  ]}
+                  options={vendorOptions}
                   placeholder="Select vendor..."
                 />
               </div>
@@ -1345,22 +1546,19 @@ export default function TripAdvancePage() {
                   onChange={(val) => {
                     const dId = String(val);
                     const drv = drivers.find((d) => String(d.id) === dId);
-                    const drvAcc = accounts.find((a) => String(a.driver_id) === dId);
+                    const drvAcc = findDriverAccount(dId, drv?.name);
                     setFormData((prev) => ({
                       ...prev,
                       driver_id: dId,
                       driver_name: drv?.name || "",
-                      driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
+                      driver_account_id: drvAcc ? String(drvAcc.id) : "",
                       debit_account_id: drvAcc ? String(drvAcc.id) : prev.debit_account_id,
                     }));
                     if (drvAcc) {
                       setLines((prev) => prev.map((r, i) => (i === 0 ? { ...r, account_id: String(drvAcc.id) } : r)));
                     }
                   }}
-                  options={[
-                    { value: "", label: "— Select Driver —" },
-                    ...drivers.map((d) => ({ value: String(d.id), label: d.name })),
-                  ]}
+                  options={driverOptions}
                   placeholder="Select driver..."
                 />
               </div>
@@ -1373,10 +1571,7 @@ export default function TripAdvancePage() {
                   portal
                   value={formData.debit_account_id}
                   onChange={(val) => handleDebitAccountChange(String(val))}
-                  options={accounts.map((a) => ({
-                    value: String(a.id),
-                    label: `${a.name}${a.code ? ` [${a.code}]` : ""}`,
-                  }))}
+                  options={accountOptions}
                   placeholder="Select debit ledger..."
                 />
               </div>
@@ -1512,10 +1707,7 @@ export default function TripAdvancePage() {
                             handleLineChange(idx, { account_id: accId });
                             if (idx === 0) handleDebitAccountChange(accId);
                           }}
-                          options={accounts.map((a) => ({
-                            value: String(a.id),
-                            label: `${a.name}${a.code ? ` [${a.code}]` : ""}`,
-                          }))}
+                          options={accountOptions}
                           placeholder={idx === 0 ? "Debit Account (Receiver)..." : "Credit Account (Bank / Cash / Imprest)..."}
                         />
                       </td>
