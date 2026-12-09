@@ -1672,7 +1672,9 @@ async def list_vehicle_fastag_ledgers_endpoint(
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view")),
 ):
-    target_office_id = resolve_office_scope(current_office, current_user, requested_office_id=office_id)
+    target_office_id = resolve_office_scope(current_office, current_user)
+    if target_office_id is None and office_id is not None:
+        target_office_id = office_id
     return await master_ledger_service.list_vehicle_fastag_ledgers(
         session,
         office_id=target_office_id,

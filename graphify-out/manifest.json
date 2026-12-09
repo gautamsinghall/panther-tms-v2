@@ -276,9 +276,9 @@
     "semantic_hash": "11b2684f21bab46177977cc6730932b9"
   },
   "backend/app/modules/accounts/router.py": {
-    "mtime": 1796820432.9820595,
-    "seen": 1796821686.3252666,
-    "ast_hash": "9445f7797cc22efd168cd553b7592de2",
+    "mtime": 1796822683.2502272,
+    "seen": 1796822716.3050044,
+    "ast_hash": "a512728b3d83757f430757bf0a839303",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/schemas.py": {
@@ -1446,9 +1446,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-advance/page.tsx": {
-    "mtime": 1796821573.188373,
-    "seen": 1796821686.3256366,
-    "ast_hash": "44dcf9a76e3f2f0c49cb7dbc2637aa72",
+    "mtime": 1796822765.9591084,
+    "seen": 1796822783.4711328,
+    "ast_hash": "2b2606d1a1ff758b1be27b7ffc26edb5",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense-register/page.tsx": {

@@ -649,6 +649,50 @@ export default function TripAdvancePage() {
     [accounts]
   );
 
+  const crAccountOptions = useMemo(() => {
+    const bankAccIds = new Set(
+      bankAccounts
+        .filter((b) => b.is_active !== false && b.account_id)
+        .map((b) => String(b.account_id))
+    );
+    const empImprestAccIds = new Set(
+      employees
+        .filter((e) => e.imprest_account_id)
+        .map((e) => String(e.imprest_account_id))
+    );
+
+    const matched = accounts.filter((a) => {
+      const idStr = String(a.id);
+      const code = (a.code || "").toUpperCase();
+      const subName = (a.subgroup_name || "").toLowerCase();
+      return (
+        bankAccIds.has(idStr) ||
+        empImprestAccIds.has(idStr) ||
+        Boolean(a.employee_id) ||
+        code.startsWith("EMP_IMP_") ||
+        subName.includes("imprest")
+      );
+    });
+
+    const opts = matched.map((a) => ({
+      value: String(a.id),
+      label: `${a.name}${a.code ? ` [${a.code}]` : ""}`,
+    }));
+
+    // Ensure any active CompanyBankAccount linked account_id is present even if accounts list omitted it
+    const existingVals = new Set(opts.map((o) => o.value));
+    for (const b of bankAccounts) {
+      if (b.is_active !== false && b.account_id && !existingVals.has(String(b.account_id))) {
+        opts.push({
+          value: String(b.account_id),
+          label: `${b.bank_name} (${String(b.account_number || "").slice(-4)})`,
+        });
+        existingVals.add(String(b.account_id));
+      }
+    }
+    return opts;
+  }, [accounts, bankAccounts, employees]);
+
   const bankAccountOptions = useMemo(
     () =>
       bankAccounts.map((b) => ({
@@ -1707,8 +1751,17 @@ export default function TripAdvancePage() {
                             handleLineChange(idx, { account_id: accId });
                             if (idx === 0) handleDebitAccountChange(accId);
                           }}
-                          options={accountOptions}
-                          placeholder={idx === 0 ? "Debit Account (Receiver)..." : "Credit Account (Bank / Cash / Imprest)..."}
+                          options={
+                            row.dr_cr === "DR"
+                              ? accountOptions
+                              : row.account_id && !crAccountOptions.some((o) => o.value === String(row.account_id))
+                              ? [
+                                  ...accountOptions.filter((o) => o.value === String(row.account_id)),
+                                  ...crAccountOptions,
+                                ]
+                              : crAccountOptions
+                          }
+                          placeholder={idx === 0 ? "Debit Account (Receiver)..." : "Credit Account (Bank / Staff Imprest)..."}
                         />
                       </td>
                       <td className="p-2">
