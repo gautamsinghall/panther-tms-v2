@@ -107,6 +107,35 @@ async def generate_report_export_job(
                             writer.writerow([pg.primary_group_name, g.group_name, a.account_code, a.account_name, a.debit_balance, a.credit_balance])
                             row_count += 1
 
+            elif report_name == "balance-sheet":
+                res = await rep_service.get_balance_sheet(session, as_of_date=to_d, office_id=office_id)
+                writer.writerow(["Section", "Group", "Account Code", "Account Name", "Amount"])
+                for section_label, groups in [
+                    ("Equity & Reserves", res.equity_groups),
+                    ("Liabilities", res.liability_groups),
+                    ("Assets", res.asset_groups),
+                ]:
+                    for g in groups:
+                        for a in g.accounts:
+                            writer.writerow([section_label, g.group_name, a.account_code, a.account_name, a.amount])
+                            row_count += 1
+                writer.writerow(["Equity & Reserves", "Profit & Loss A/c", "", "Net Profit / (Loss) for Period", res.net_profit_transferred])
+                row_count += 1
+
+            elif report_name == "profit-loss":
+                res = await rep_service.get_profit_and_loss(session, from_date=from_d, to_date=to_d, office_id=office_id)
+                writer.writerow(["Section", "Group", "Account Code", "Account Name", "Amount"])
+                for section_label, groups in [
+                    ("Direct Income", res.direct_income),
+                    ("Indirect Income", res.indirect_income),
+                    ("Direct Expenses", res.direct_expenses),
+                    ("Indirect Expenses", res.indirect_expenses),
+                ]:
+                    for g in groups:
+                        for a in g.accounts:
+                            writer.writerow([section_label, g.group_name, a.account_code, a.account_name, a.amount])
+                            row_count += 1
+
             elif report_name == "sales-register":
                 res = await rep_service.get_sales_register(
                     session, from_date=from_d, to_date=to_d, office_id=office_id, include_unassigned=False

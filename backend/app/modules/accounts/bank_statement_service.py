@@ -648,6 +648,7 @@ async def find_bill_allocations_for_party(
     party_id: int,
     amount: Decimal,
     narration_norm: str,
+    office_id: Optional[int] = None,
 ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """
     Finds open bills for party and evaluates allocation order:
@@ -665,7 +666,10 @@ async def find_bill_allocations_for_party(
         Voucher.is_void == False,
         Voucher.payment_status != "PAID",
         Voucher.balance_amount > 0,
-    ).order_by(Voucher.voucher_date.asc())
+    )
+    if office_id is not None:
+        q = q.where(Voucher.issuing_office_id == office_id)
+    q = q.order_by(Voucher.voucher_date.asc())
 
     res = await session.execute(q)
     open_bills = res.scalars().all()
@@ -847,6 +851,7 @@ async def import_and_queue_bank_statement(
 
     # 6. Create BankStatementImport header
     imp = BankStatementImport(
+        issuing_office_id=ba_office_id,
         company_bank_account_id=bank_account.id,
         file_name=file_name,
         file_hash=file_hash,
@@ -902,6 +907,7 @@ async def import_and_queue_bank_statement(
             needs_dec_count += 1
 
         db_line = BankStatementLine(
+            issuing_office_id=ba_office_id,
             import_id=imp.id,
             row_number=r.row_number,
             transaction_id=r.transaction_id,
@@ -956,11 +962,20 @@ async def answer_line_question(
     """
     Answers an interactive question for a Needs Decision line and saves alias.
     """
-    q = select(BankStatementLine).where(BankStatementLine.id == line_id)
+    q = (
+        select(BankStatementLine)
+        .options(selectinload(BankStatementLine.import_session).selectinload(BankStatementImport.bank_account))
+        .where(BankStatementLine.id == line_id)
+    )
     res = await session.execute(q)
     line = res.scalar_one_or_none()
     if not line:
         raise HTTPException(status_code=404, detail="Bank statement line not found.")
+    line_office_id = getattr(line, "issuing_office_id", None) or (
+        line.import_session.issuing_office_id if line.import_session else None
+    ) or (
+        line.import_session.bank_account.issuing_office_id if (line.import_session and line.import_session.bank_account) else None
+    )
 
     if data.party_type == "SKIP":
         line.status = "SKIPPED"
@@ -981,7 +996,7 @@ async def answer_line_question(
             line.status = "READY"
         elif data.party_type == "VENDOR":
             allocations, bill_status = await find_bill_allocations_for_party(
-                session, "VENDOR", data.party_id, line.amount, normalize_text(line.description)
+                session, "VENDOR", data.party_id, line.amount, normalize_text(line.description), office_id=line_office_id
             )
             line.bill_allocations_data = allocations
             line.suggested_payment_type = "AGAINST_REF" if allocations else "ADVANCE"
@@ -989,7 +1004,7 @@ async def answer_line_question(
             line.status = bill_status
         elif data.party_type == "CLIENT":
             allocations, bill_status = await find_bill_allocations_for_party(
-                session, "CLIENT", data.party_id, line.amount, normalize_text(line.description)
+                session, "CLIENT", data.party_id, line.amount, normalize_text(line.description), office_id=line_office_id
             )
             line.bill_allocations_data = allocations
             line.suggested_payment_type = "AGAINST_REF" if allocations else "ADVANCE"
@@ -1011,9 +1026,12 @@ async def answer_line_question(
                 MasterAlias.party_id == data.party_id,
                 MasterAlias.alias_text == main_keyword,
             )
+            if line_office_id is not None:
+                al_exist_q = al_exist_q.where(MasterAlias.issuing_office_id == line_office_id)
             al_exists = (await session.execute(al_exist_q)).scalar_one_or_none()
             if not al_exists:
                 new_alias = MasterAlias(
+                    issuing_office_id=line_office_id,
                     party_type=data.party_type,
                     party_id=data.party_id,
                     alias_text=main_keyword,
@@ -1044,7 +1062,7 @@ async def confirm_and_post_line(
     Locked bank account is enforced.
     """
     q = select(BankStatementLine).options(
-        selectinload(BankStatementLine.import_session)
+        selectinload(BankStatementLine.import_session).selectinload(BankStatementImport.bank_account)
     ).where(BankStatementLine.id == line_id)
     res = await session.execute(q)
     line = res.scalar_one_or_none()
@@ -1056,6 +1074,9 @@ async def confirm_and_post_line(
 
     import_session = line.import_session
     bank_account_id = import_session.company_bank_account_id
+    eff_office_id = getattr(line, "issuing_office_id", None) or getattr(import_session, "issuing_office_id", None) or (
+        import_session.bank_account.issuing_office_id if getattr(import_session, "bank_account", None) else None
+    )
 
     # Determine posting parameters
     voucher_date = (confirm_data.voucher_date if confirm_data and confirm_data.voucher_date else line.value_date)
@@ -1087,7 +1108,9 @@ async def confirm_and_post_line(
             reference_number=line.transaction_id,
             narration=narration,
         )
-        created_voucher = await accounts_service.create_contra_voucher(session, contra_payload, user_id=user_id)
+        created_voucher = await accounts_service.create_contra_voucher(
+            session, contra_payload, user_id=user_id, office_id=eff_office_id
+        )
 
     elif line.cr_dr == "DR" or line.suggested_voucher_type == "PAYMENT_VOUCHER":
         # Create Payment Voucher
@@ -1129,7 +1152,9 @@ async def confirm_and_post_line(
             allocations=p_allocs,
             narration=narration,
         )
-        created_voucher = await accounts_service.create_payment_voucher(session, pv_payload, user_id=user_id)
+        created_voucher = await accounts_service.create_payment_voucher(
+            session, pv_payload, user_id=user_id, office_id=eff_office_id
+        )
 
     else:
         # Create Receipt Voucher (Money IN)
@@ -1162,7 +1187,9 @@ async def confirm_and_post_line(
             allocations=r_allocs,
             narration=narration,
         )
-        created_voucher = await accounts_service.create_receipt_voucher(session, rv_payload, user_id=user_id)
+        created_voucher = await accounts_service.create_receipt_voucher(
+            session, rv_payload, user_id=user_id, office_id=eff_office_id
+        )
 
     # Link created voucher to statement line
     line.status = "POSTED"
@@ -1249,14 +1276,24 @@ async def map_party_and_reprocess(
     """
     Maps a skipped/unresolved line to a party, creates MasterAlias, and re-evaluates.
     """
-    q = select(BankStatementLine).where(BankStatementLine.id == line_id)
+    q = (
+        select(BankStatementLine)
+        .options(selectinload(BankStatementLine.import_session).selectinload(BankStatementImport.bank_account))
+        .where(BankStatementLine.id == line_id)
+    )
     line = (await session.execute(q)).scalar_one_or_none()
     if not line:
         raise HTTPException(status_code=404, detail="Line not found.")
+    line_office_id = getattr(line, "issuing_office_id", None) or (
+        line.import_session.issuing_office_id if line.import_session else None
+    ) or (
+        line.import_session.bank_account.issuing_office_id if (line.import_session and line.import_session.bank_account) else None
+    )
 
     # Save alias
     alias_text = data.alias_text or normalize_text(line.description)[:50]
     new_alias = MasterAlias(
+        issuing_office_id=line_office_id,
         party_type=data.party_type,
         party_id=data.party_id,
         alias_text=alias_text,
@@ -1278,7 +1315,7 @@ async def map_party_and_reprocess(
         line.status = "READY"
     elif data.party_type in ("VENDOR", "CLIENT"):
         allocs, st = await find_bill_allocations_for_party(
-            session, data.party_type, data.party_id, line.amount, normalize_text(line.description)
+            session, data.party_type, data.party_id, line.amount, normalize_text(line.description), office_id=line_office_id
         )
         line.bill_allocations_data = allocs
         line.suggested_payment_type = "AGAINST_REF" if allocs else "ADVANCE"

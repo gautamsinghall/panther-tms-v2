@@ -136,7 +136,7 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
       />
 
       {/* Master Tabs Canvas (Rendered when activeTab matches any master tab) */}
-      <MasterTabsContainer />
+      <MasterTabsContainer key={`masters-${officeKey}`} />
     </div>
   );
 }

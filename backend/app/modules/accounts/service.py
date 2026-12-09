@@ -75,13 +75,19 @@ VOUCHER_PREFIXES = {
     VoucherType.JOURNAL_VOUCHER.value: "JV",
 }
 
-async def generate_voucher_number(session: AsyncSession, voucher_type: str) -> str:
+async def generate_voucher_number(
+    session: AsyncSession,
+    voucher_type: str,
+    issuing_office_id: Optional[int] = None,
+) -> str:
     prefix = VOUCHER_PREFIXES.get(voucher_type, "VCH")
     year = datetime.now().year
     stmt = select(func.count(Voucher.id)).where(
         Voucher.voucher_type == voucher_type,
         Voucher.voucher_number.like(f"{prefix}-{year}-%")
     )
+    if issuing_office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == issuing_office_id)
     res = await session.execute(stmt)
     count = res.scalar() or 0
     return f"{prefix}-{year}-{(count + 1):04d}"
@@ -104,6 +110,8 @@ async def get_default_or_active_bank_account(
         ba = res.scalars().first()
         if ba:
             return ba
+        # Strictly do not fall back to another office's bank account when office_id is scoped
+        return None
 
     stmt_all = (
         select(CompanyBankAccount)
@@ -137,16 +145,23 @@ async def get_default_or_active_bank_account_id(
     return None
 
 
-async def _ensure_test_bank_account(session: AsyncSession, code: str) -> Account:
+async def _ensure_test_bank_account(
+    session: AsyncSession,
+    code: str,
+    office_id: Optional[int] = None,
+) -> Account:
     """Helper to dynamically generate linked test bank accounts during isolated test suite execution."""
     stmt = select(Account).where(Account.code == code)
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
     acc = (await session.execute(stmt)).scalar_one_or_none()
     if acc:
         return acc
 
-    grp = (await session.execute(
-        select(GroupInPrimary).where(GroupInPrimary.code == "BANK")
-    )).scalars().first()
+    grp_stmt = select(GroupInPrimary).where(GroupInPrimary.code == "BANK")
+    if office_id is not None:
+        grp_stmt = grp_stmt.where(GroupInPrimary.issuing_office_id == office_id)
+    grp = (await session.execute(grp_stmt)).scalars().first()
     group_id = grp.id if grp else 1
 
     bank_names = {
@@ -158,6 +173,7 @@ async def _ensure_test_bank_account(session: AsyncSession, code: str) -> Account
     b_name, ifsc, acc_no = bank_names.get(code, (code, "BKID0000001", "9999999999"))
 
     acc = Account(
+        issuing_office_id=office_id,
         name=f"{b_name} Operating Account",
         code=code,
         group_id=group_id,
@@ -177,7 +193,7 @@ async def _ensure_test_bank_account(session: AsyncSession, code: str) -> Account
         account_holder_name="Panther Logistics",
         ledger_name=acc.name,
         account_id=acc.id,
-        issuing_office_id=1,
+        issuing_office_id=office_id or 1,
         is_default=(code == "ACC_HDFC_BANK"),
         is_active=True,
     )
@@ -227,7 +243,7 @@ async def get_account_by_code(
         elif cba and cba.account_id:
             return await session.get(Account, cba.account_id)
 
-        return await _ensure_test_bank_account(session, code)
+        return await _ensure_test_bank_account(session, code, office_id=office_id)
 
     return None
 
@@ -280,7 +296,7 @@ async def get_fallback_account_id(
 # ------------------------------------------------------------------------------
 # Core Voucher Queries
 # ------------------------------------------------------------------------------
-async def ensure_tally_schema(session: AsyncSession) -> None:
+async def ensure_tally_schema(session: AsyncSession, office_id: Optional[int] = None) -> None:
     """
     Idempotent schema healing for Transport Invoice and Tally Prime bookkeeping.
     Ensures missing columns on accounts_vouchers, transport_lrs, and accounts_bill_allocations
@@ -567,9 +583,10 @@ async def _post_transport_invoice_ledger_entries(
     is_rcm: bool,
     tax_breakup: Optional[dict] = None,
     place_of_supply: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> None:
     """Post balanced double-entry ledger entries for a transport invoice."""
-    rev_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
+    rev_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=office_id)
     tb = tax_breakup or {}
     cgst_amt = Decimal(str(tb.get("cgst_amount", 0)))
     sgst_amt = Decimal(str(tb.get("sgst_amount", 0)))
@@ -623,7 +640,7 @@ async def _post_transport_invoice_ledger_entries(
         narration=f"Freight Revenue {voucher_number}",
     ))
     if cgst_amt > Decimal("0.00"):
-        cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
+        cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
             account_id=cgst_id,
@@ -633,7 +650,7 @@ async def _post_transport_invoice_ledger_entries(
             narration=f"CGST Output for {voucher_number}",
         ))
     if sgst_amt > Decimal("0.00"):
-        sgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
+        sgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
             account_id=sgst_id,
@@ -643,7 +660,7 @@ async def _post_transport_invoice_ledger_entries(
             narration=f"SGST Output for {voucher_number}",
         ))
     if igst_amt > Decimal("0.00"):
-        igst_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
+        igst_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=voucher_id,
             account_id=igst_id,
@@ -688,13 +705,13 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
     if not party_acc_id:
         from app.modules.accounts.master_ledger_service import get_or_create_party_account
         if b_client_id:
-            c_acc = await get_or_create_party_account(session, "BILLING_CLIENT", b_client_id, data.party_name or "Billing Client")
+            c_acc = await get_or_create_party_account(session, "BILLING_CLIENT", b_client_id, data.party_name or "Billing Client", office_id=target_office_id)
             party_acc_id = c_acc.id
         elif v_vendor_id:
-            vend_acc = await get_or_create_party_account(session, "VENDOR", v_vendor_id, data.party_name or "Vendor")
+            vend_acc = await get_or_create_party_account(session, "VENDOR", v_vendor_id, data.party_name or "Vendor", office_id=target_office_id)
             party_acc_id = vend_acc.id
         elif d_driver_id:
-            drv_acc = await get_or_create_party_account(session, "DRIVER", d_driver_id, data.party_name or "Driver")
+            drv_acc = await get_or_create_party_account(session, "DRIVER", d_driver_id, data.party_name or "Driver", office_id=target_office_id)
             party_acc_id = drv_acc.id
 
     gst_treatment = getattr(data, "gst_treatment", "FCM") or "FCM"
@@ -759,7 +776,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
     if data.voucher_type == VoucherType.TRANSPORT_INVOICE.value:
         # Transport Sales Invoice
-        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
         await _post_transport_invoice_ledger_entries(
             session=session,
             voucher_id=voucher.id,
@@ -773,6 +790,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             is_rcm=is_rcm,
             tax_breakup=getattr(data, "tax_breakup", {}) or {},
             place_of_supply=getattr(data, "place_of_supply", None),
+            office_id=target_office_id,
         )
 
         # Mark linked LR as invoiced
@@ -784,9 +802,9 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
                 lr_obj.is_billed = True
 
     elif data.voucher_type == VoucherType.GENERAL_INVOICE.value:
-        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
-        rev_id = credit_acc_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE")
-        gst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
+        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
+        rev_id = credit_acc_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE", office_id=target_office_id)
+        gst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -816,9 +834,9 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
     elif data.voucher_type in [VoucherType.NORMAL_PURCHASE.value, VoucherType.GENERAL_PURCHASE.value]:
         # Purchase: Debit Expense, Debit GST Input, Credit Creditor
-        creditor_id = credit_acc_id or party_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
-        exp_id = (data.account_id if data.account_id and data.account_id != party_acc_id else None) or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE")
-        gst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX")
+        creditor_id = credit_acc_id or party_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office_id)
+        exp_id = (data.account_id if data.account_id and data.account_id != party_acc_id else None) or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE", office_id=target_office_id)
+        gst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -850,8 +868,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         # Receipt Voucher:
         # DEBIT: Bank or Cash A/c (Liquidity Asset increases)
         # CREDIT: Debtor / Customer A/c (Trade Receivable decreases)
-        bank_id = data.credit_account_id or (await get_fallback_account_id(session, "ACC_CASH", "CASH") if data.party_type == "CASH" else await get_fallback_account_id(session, "ACC_BANK", "BANK"))
-        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        bank_id = data.credit_account_id or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office_id) if data.party_type == "CASH" else await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id))
+        debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -872,8 +890,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
 
     elif data.voucher_type in [VoucherType.PAYMENT_VOUCHER.value, VoucherType.PAYMENT_ATH.value, VoucherType.PAYMENT_BTH.value]:
         # Payment: Debit Creditor / Expense, Credit Bank/Cash
-        creditor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
-        bank_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK")
+        creditor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office_id)
+        bank_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -893,8 +911,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
 
     elif data.voucher_type == VoucherType.CONTRA_VOUCHER.value:
-        dest_id = debit_acc_id or await get_fallback_account_id(session, "ACC_CASH", "CASH")
-        src_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK")
+        dest_id = debit_acc_id or await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office_id)
+        src_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -914,9 +932,9 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
 
     elif data.voucher_type == VoucherType.CREDIT_NOTE.value:
-        rev_id = debit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
-        debtor_id = credit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
-        gst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
+        rev_id = debit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office_id)
+        debtor_id = credit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
+        gst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -945,9 +963,9 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         ))
 
     elif data.voucher_type == VoucherType.DEBIT_NOTE.value:
-        creditor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
-        exp_id = credit_acc_id or await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
-        gst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX")
+        creditor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office_id)
+        exp_id = credit_acc_id or await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office_id)
+        gst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -976,8 +994,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             ))
 
     else:
-        acc1_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
-        acc2_id = credit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
+        acc1_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
+        acc2_id = credit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office_id)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             account_id=acc1_id,
@@ -1375,9 +1393,13 @@ async def update_transport_invoice(
     party_acc_id = p["party_account_id"]
     if not party_acc_id and p["b_client_id"]:
         from app.modules.accounts.master_ledger_service import get_or_create_party_account
-        c_acc = await get_or_create_party_account(session, "BILLING_CLIENT", p["b_client_id"], p["party_name"] or "Billing Client")
+        c_acc = await get_or_create_party_account(
+            session, "BILLING_CLIENT", p["b_client_id"], p["party_name"] or "Billing Client", office_id=p.get("target_office") or voucher.issuing_office_id or office_id
+        )
         party_acc_id = c_acc.id
-    debtor_id = party_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+    debtor_id = party_acc_id or await get_fallback_account_id(
+        session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=p.get("target_office") or voucher.issuing_office_id or office_id
+    )
 
     net_amt = p["taxable_freight"] if p["is_rcm"] else p["net_amount"]
     tax_amt = Decimal("0.00") if p["is_rcm"] else p["tax_amount"]
@@ -1434,6 +1456,7 @@ async def update_transport_invoice(
         is_rcm=p["is_rcm"],
         tax_breakup=p["tax_breakup"],
         place_of_supply=p["recipient_state"],
+        office_id=p.get("target_office") or voucher.issuing_office_id or office_id,
     )
 
     v_id = voucher.id
@@ -1484,7 +1507,7 @@ async def create_general_invoice(
         recipient_state = data.place_of_supply or b_client.state or supplier_state
         credit_days = data.credit_period_days if data.credit_period_days is not None else (b_client.credit_period_days or 30)
         debtor_account = data.party_account_id or await get_or_create_party_account(
-            session, "BILLING_CLIENT", b_client.id, b_client.name, b_client.code
+            session, "BILLING_CLIENT", b_client.id, b_client.name, b_client.code, office_id=b_client.issuing_office_id or target_office
         )
         debtor_acc_id = debtor_account.id if hasattr(debtor_account, "id") else debtor_account
     else:
@@ -1492,7 +1515,7 @@ async def create_general_invoice(
         party_gstin = data.party_gstin
         recipient_state = data.place_of_supply or supplier_state
         credit_days = data.credit_period_days if data.credit_period_days is not None else 30
-        debtor_acc_id = data.party_account_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_acc_id = data.party_account_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office)
 
     v_date = data.voucher_date or date.today()
     due_date = data.due_date or (v_date + timedelta(days=credit_days))
@@ -1654,7 +1677,7 @@ async def create_general_invoice(
     ))
 
     # Account 2: Credit Sales / Service Revenue
-    income_acc_id = data.income_account_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE")
+    income_acc_id = data.income_account_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE", office_id=target_office)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
         account_id=income_acc_id,
@@ -1667,8 +1690,8 @@ async def create_general_invoice(
     # Account 3 & 4: Credit Output GST Ledgers (if FCM and tax > 0)
     if not is_rcm and not is_exempt and tot_tax > Decimal("0.00"):
         if is_intra_state:
-            cgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
-            sgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
+            cgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=target_office)
+            sgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
                 account_id=cgst_acc_id,
@@ -1686,7 +1709,7 @@ async def create_general_invoice(
                 narration=f"Output SGST for {v_num}",
             ))
         else:
-            igst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
+            igst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
                 account_id=igst_acc_id,
@@ -1744,11 +1767,11 @@ async def create_receipt_against_invoice(
     if data.bank_account_id:
         bank_id = data.bank_account_id
     elif data.payment_mode.upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "BANK")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
-        bank_id = (await get_default_or_active_bank_account_id(session, invoice.issuing_office_id)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH"))
+        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
 
-    debtor_id = invoice.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+    debtor_id = invoice.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office)
 
     receipt = Voucher(
         voucher_number=v_num,
@@ -1784,10 +1807,10 @@ async def create_receipt_against_invoice(
     if tds > Decimal("0.00"):
         sec = getattr(data, "tds_section", "194C") or "194C"
         if sec == "194J":
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET", office_id=target_office)
             tds_narr = f"TDS u/s 194J deducted by {invoice.party_name} for Inv {invoice.voucher_number}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET", office_id=target_office)
             tds_narr = f"TDS u/s 194C deducted by {invoice.party_name} for Inv {invoice.voucher_number}"
 
         session.add(LedgerEntry(
@@ -1801,7 +1824,7 @@ async def create_receipt_against_invoice(
 
     # 3. Debit Discount Allowed
     if disc > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
             account_id=disc_acc_id,
@@ -1964,7 +1987,10 @@ async def get_billing_clients_with_due_bills(
     if vouchers_needing_client_match:
         names = [v.party_name.strip() for v, _ in vouchers_needing_client_match if v.party_name]
         if names:
-            c_res = await session.execute(select(BillingClient).where(BillingClient.name.in_(names)))
+            c_q = select(BillingClient).where(BillingClient.name.in_(names))
+            if office_id is not None:
+                c_q = c_q.where(BillingClient.issuing_office_id == office_id)
+            c_res = await session.execute(c_q)
             c_name_map = {client.name.lower(): client.id for client in c_res.scalars().all()}
             for v, bal in vouchers_needing_client_match:
                 matched_id = c_name_map.get(v.party_name.strip().lower())
@@ -2018,9 +2044,7 @@ async def create_receipt_voucher(
     5. Overpayment handling (excess credited to Customer Advances).
     6. Balanced double-entry ledger entries.
     """
-    await ensure_standard_accounts(session)
-
-    # 1. Resolve Billing Client & Debtor Account
+    await ensure_standard_accounts(session, office_id=office_id)
     client: Optional[BillingClient] = None
     party_name = (data.party_name or "").strip()
     party_gstin = None
@@ -2033,7 +2057,7 @@ async def create_receipt_voucher(
         party_name = client.name
         party_gstin = client.gstin
         debtor_acc = await get_or_create_party_account(
-            session, "BILLING_CLIENT", client.id, client.name, client.code
+            session, "BILLING_CLIENT", client.id, client.name, client.code, office_id=client.issuing_office_id or office_id
         )
         debtor_id = debtor_acc.id
     elif data.party_account_id:
@@ -2043,7 +2067,7 @@ async def create_receipt_voucher(
             party_name = acc_obj.name if acc_obj else "Customer"
     else:
         party_name = party_name or "Cash Customer"
-        debtor_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=office_id)
 
     # 2. Resolve Bank or Cash Ledger Account
     resolved_company_bank_id: Optional[int] = None
@@ -2067,18 +2091,16 @@ async def create_receipt_voucher(
                 if cba_obj:
                     resolved_company_bank_id = cba_obj.id
     elif data.bank_account_code:
-        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK")
+        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK", office_id=office_id)
     elif (data.payment_mode or "").upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=office_id)
     else:
-        default_ba = await get_default_or_active_bank_account(session, office_id) if office_id else None
-        if not default_ba:
-            default_ba = await get_default_or_active_bank_account(session)
+        default_ba = await get_default_or_active_bank_account(session, office_id)
         if default_ba:
             bank_id = default_ba.account_id
             resolved_company_bank_id = default_ba.id
         else:
-            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=office_id)
 
     # 3. Voucher numbering
     v_num = await allocate_or_validate_voucher_number(
@@ -2236,10 +2258,10 @@ async def create_receipt_voucher(
     if tds_total > Decimal("0.00"):
         sec = (data.tds_section or "194C").upper()
         if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET", office_id=office_id)
             tds_narr = f"TDS u/s 194J deducted by {party_name}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET", office_id=office_id)
             tds_narr = f"TDS u/s 194C deducted by {party_name}"
 
         session.add(LedgerEntry(
@@ -2253,7 +2275,7 @@ async def create_receipt_voucher(
 
     # 6c. DEBIT: Discount Allowed (Cash discount / agreed deduction)
     if disc_total > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
             account_id=disc_acc_id,
@@ -2275,7 +2297,7 @@ async def create_receipt_voucher(
                 narration=f"Payment received against {len(allocated_bills)} invoice(s) from {party_name}",
             ))
         if unapplied_advance > Decimal("0.00"):
-            adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY")
+            adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=office_id)
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
                 account_id=adv_acc_id,
@@ -2285,7 +2307,7 @@ async def create_receipt_voucher(
                 narration=f"Unapplied excess payment / advance from {party_name}",
             ))
     elif receipt_type == "ADVANCE":
-        adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY")
+        adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
             account_id=adv_acc_id,
@@ -2358,6 +2380,7 @@ async def update_receipt_voucher(
     client: Optional[BillingClient] = None
     party_name = (data.party_name or "").strip()
 
+    rc_office_id = receipt.issuing_office_id or office_id
     if data.billing_client_id:
         c_res = await session.execute(select(BillingClient).where(BillingClient.id == data.billing_client_id))
         client = c_res.scalar_one_or_none()
@@ -2365,7 +2388,7 @@ async def update_receipt_voucher(
             raise HTTPException(status_code=404, detail=f"Billing Client #{data.billing_client_id} not found")
         party_name = client.name
         debtor_acc = await get_or_create_party_account(
-            session, "BILLING_CLIENT", client.id, client.name, client.code
+            session, "BILLING_CLIENT", client.id, client.name, client.code, office_id=client.issuing_office_id or rc_office_id
         )
         debtor_id = debtor_acc.id
     elif data.party_account_id:
@@ -2375,7 +2398,7 @@ async def update_receipt_voucher(
             party_name = acc_obj.name if acc_obj else "Customer"
     else:
         party_name = party_name or "Cash Customer"
-        debtor_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=rc_office_id)
 
     # 3. Resolve Bank or Cash Ledger Account
     resolved_company_bank_id: Optional[int] = None
@@ -2399,19 +2422,17 @@ async def update_receipt_voucher(
                 if cba_obj:
                     resolved_company_bank_id = cba_obj.id
     elif data.bank_account_code:
-        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK")
+        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK", office_id=rc_office_id)
     elif (data.payment_mode or "").upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=rc_office_id)
     else:
         target_off = office_id or receipt.issuing_office_id
-        default_ba = await get_default_or_active_bank_account(session, target_off) if target_off else None
-        if not default_ba:
-            default_ba = await get_default_or_active_bank_account(session)
+        default_ba = await get_default_or_active_bank_account(session, target_off)
         if default_ba:
             bank_id = default_ba.account_id
             resolved_company_bank_id = default_ba.id
         else:
-            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_off)
 
     net_cash = data.amount
     tds_total = data.tds_amount or Decimal("0.00")
@@ -2549,10 +2570,10 @@ async def update_receipt_voucher(
     if tds_total > Decimal("0.00"):
         sec = (data.tds_section or "194C").upper()
         if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_194J_RECV", "ASSET", office_id=rc_office_id)
             tds_narr = f"TDS u/s 194J deducted by {party_name}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_RECEIVABLE", "ASSET", office_id=rc_office_id)
             tds_narr = f"TDS u/s 194C deducted by {party_name}"
 
         session.add(LedgerEntry(
@@ -2565,7 +2586,7 @@ async def update_receipt_voucher(
         ))
 
     if disc_total > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_ALLOWED", "EXPENSE", office_id=rc_office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
             account_id=disc_acc_id,
@@ -2586,7 +2607,7 @@ async def update_receipt_voucher(
                 narration=f"Settlement of {len(allocated_bills)} invoice(s) for {party_name}",
             ))
         if unapplied_advance > Decimal("0.00"):
-            adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY")
+            adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=rc_office_id)
             session.add(LedgerEntry(
                 voucher_id=receipt.id,
                 account_id=adv_acc_id,
@@ -2596,7 +2617,7 @@ async def update_receipt_voucher(
                 narration=f"Unapplied excess payment / advance from {party_name}",
             ))
     elif receipt_type == "ADVANCE":
-        adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY")
+        adv_acc_id = await get_fallback_account_id(session, "ACC_CUSTOMER_ADVANCES", "LIABILITY", office_id=rc_office_id)
         session.add(LedgerEntry(
             voucher_id=receipt.id,
             account_id=adv_acc_id,
@@ -2629,20 +2650,23 @@ async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, offi
     if not hc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Hire Challan {data.hire_challan_id} not found")
 
+    target_office = office_id or hc.issuing_office_id
     if data.bank_account_id:
         bank_id = data.bank_account_id
     elif data.payment_mode.upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
-        bank_id = (await get_default_or_active_bank_account_id(session, office_id or hc.issuing_office_id)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH"))
-    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
+        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
+    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
 
     owner_name = hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner")
-    target_office = office_id or hc.issuing_office_id
 
     actual_vendor_id = None
     if getattr(hc, "owner", None):
-        v_cand = (await session.execute(select(Vendor).where(Vendor.name.ilike(hc.owner.name)))).scalars().first()
+        v_q = select(Vendor).where(Vendor.name.ilike(hc.owner.name))
+        if target_office is not None:
+            v_q = v_q.where(Vendor.issuing_office_id == target_office)
+        v_cand = (await session.execute(v_q)).scalars().first()
         if not v_cand:
             v_cand = Vendor(
                 name=hc.owner.name,
@@ -2694,20 +2718,23 @@ async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, offi
     if not hc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Hire Challan {data.hire_challan_id} not found")
 
+    target_office = office_id or hc.issuing_office_id
     if data.bank_account_id:
         bank_id = data.bank_account_id
     elif data.payment_mode.upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
-        bank_id = (await get_default_or_active_bank_account_id(session, office_id or hc.issuing_office_id)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH"))
-    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
+        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
+    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
 
     owner_name = hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner")
-    target_office = office_id or hc.issuing_office_id
 
     actual_vendor_id = None
     if getattr(hc, "owner", None):
-        v_cand = (await session.execute(select(Vendor).where(Vendor.name.ilike(hc.owner.name)))).scalars().first()
+        v_q = select(Vendor).where(Vendor.name.ilike(hc.owner.name))
+        if target_office is not None:
+            v_q = v_q.where(Vendor.issuing_office_id == target_office)
+        v_cand = (await session.execute(v_q)).scalars().first()
         if not v_cand:
             v_cand = Vendor(
                 name=hc.owner.name,
@@ -2890,7 +2917,7 @@ async def create_purchase_bill(
         if not target_office and vendor_obj.issuing_office_id:
             target_office = vendor_obj.issuing_office_id
         vend_acc = await get_or_create_party_account(
-            session, "VENDOR", vendor_obj.id, vendor_obj.name, vendor_obj.pan
+            session, "VENDOR", vendor_obj.id, vendor_obj.name, vendor_obj.pan, office_id=target_office or vendor_obj.issuing_office_id
         )
         if data.party_account_id and data.party_account_id != vend_acc.id:
             spec_acc = await session.get(Account, data.party_account_id)
@@ -2902,7 +2929,7 @@ async def create_purchase_bill(
     elif data.party_account_id:
         creditor_id = data.party_account_id
     else:
-        creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+        creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office)
 
     supplier_state = (data.vendor_state or v_state or data.place_of_supply or "").strip().upper()
     place_of_supply = data.place_of_supply or supplier_state or branch_state or "DELHI"
@@ -2927,7 +2954,7 @@ async def create_purchase_bill(
     cat = (data.purchase_category or "SPARES").upper()
     pref_acc_code = category_acc_map.get(cat, "ACC_SPARES_EXP" if (data.purchase_type != "GENERAL_PURCHASE") else "ACC_OFFICE_EXP")
     fallback_grp = "ASSET" if cat == "EQUIPMENT" else "EXPENSE"
-    exp_account_id = data.expense_account_id or (await get_fallback_account_id(session, pref_acc_code, fallback_grp))
+    exp_account_id = data.expense_account_id or (await get_fallback_account_id(session, pref_acc_code, fallback_grp, office_id=target_office))
 
     # 5. Voucher numbering
     v_type = data.purchase_type or ("GENERAL_PURCHASE" if cat in ["OFFICE_ADMIN", "EQUIPMENT", "RENT", "LEGAL_PROFESSIONAL", "SOFTWARE_IT", "PRINTING_STATIONERY", "UTILITIES"] else "NORMAL_PURCHASE")
@@ -3101,7 +3128,7 @@ async def create_purchase_bill(
     # B. DEBIT: Input GST (Only if ITC is eligible and tax > 0)
     if itc_eligible and tot_tax > Decimal("0.00"):
         if is_interstate:
-            igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX")
+            igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
                 account_id=igst_in_id,
@@ -3111,8 +3138,8 @@ async def create_purchase_bill(
                 narration=f"Input IGST on Purchase Bill {data.bill_number or v_num}",
             ))
         else:
-            cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX")
-            sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX")
+            cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX", office_id=target_office)
+            sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
                 account_id=cgst_in_id,
@@ -3132,7 +3159,7 @@ async def create_purchase_bill(
 
     # C. CREDIT: Reverse Charge Mechanism Liability (if RCM)
     if is_rcm and tot_tax > Decimal("0.00"):
-        rcm_liab_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "TAX")
+        rcm_liab_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "TAX", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             account_id=rcm_liab_id,
@@ -3145,7 +3172,7 @@ async def create_purchase_bill(
     # D. CREDIT: TDS Payable Account (if TDS applies)
     if tds_amt > Decimal("0.00"):
         tds_code = "ACC_TDS_PAYABLE_194J" if (data.tds_section == "194J") else "ACC_TDS_PAYABLE_194C"
-        tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX")
+        tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX", office_id=target_office)
         tds_narr = (
             "TDS Payable u/s 194C (20% higher rate for no PAN)"
             if tds_rate == Decimal("20.00")
@@ -3210,6 +3237,7 @@ async def update_purchase_bill(
         )
 
     # 1. Resolve Vendor
+    target_off = office_id or voucher.issuing_office_id
     party_name = (data.party_name or "").strip()
     party_gstin = data.party_gstin
     vendor_state = data.vendor_state
@@ -3222,7 +3250,7 @@ async def update_purchase_bill(
         party_name = vendor.name
         party_gstin = vendor.gstin
         vendor_state = getattr(vendor, "state", None) or vendor_state
-        cred_acc = await get_or_create_party_account(session, "VENDOR", vendor.id, vendor.name, getattr(vendor, "pan", None))
+        cred_acc = await get_or_create_party_account(session, "VENDOR", vendor.id, vendor.name, getattr(vendor, "pan", None), office_id=vendor.issuing_office_id or target_off)
         creditor_id = cred_acc.id
     elif data.party_account_id:
         creditor_id = data.party_account_id
@@ -3231,10 +3259,9 @@ async def update_purchase_bill(
             party_name = acc_o.name if acc_o else "Supplier"
     else:
         party_name = party_name or "General Supplier"
-        creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+        creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_off)
 
     # 2. Company office state
-    target_off = office_id or voucher.issuing_office_id
     office_state = None
     if target_off:
         b_res = await session.execute(select(Branch).where(Branch.id == target_off))
@@ -3362,7 +3389,7 @@ async def update_purchase_bill(
     session.add_all(v_items)
 
     # Post Ledger Entries
-    exp_acc_id = data.expense_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE")
+    exp_acc_id = data.expense_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=target_off)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
         account_id=exp_acc_id,
@@ -3385,7 +3412,7 @@ async def update_purchase_bill(
             ))
         else:
             if is_interstate:
-                igst_id = await get_fallback_account_id(session, "ACC_INPUT_IGST", "ASSET")
+                igst_id = await get_fallback_account_id(session, "ACC_INPUT_IGST", "ASSET", office_id=target_off)
                 session.add(LedgerEntry(
                     voucher_id=voucher.id,
                     account_id=igst_id,
@@ -3395,8 +3422,8 @@ async def update_purchase_bill(
                     narration=f"Input IGST on Purchase {data.bill_number or voucher.voucher_number}",
                 ))
             else:
-                cgst_id = await get_fallback_account_id(session, "ACC_INPUT_CGST", "ASSET")
-                sgst_id = await get_fallback_account_id(session, "ACC_INPUT_SGST", "ASSET")
+                cgst_id = await get_fallback_account_id(session, "ACC_INPUT_CGST", "ASSET", office_id=target_off)
+                sgst_id = await get_fallback_account_id(session, "ACC_INPUT_SGST", "ASSET", office_id=target_off)
                 session.add(LedgerEntry(
                     voucher_id=voucher.id,
                     account_id=cgst_id,
@@ -3415,7 +3442,7 @@ async def update_purchase_bill(
                 ))
 
     if is_rcm and total_tax > Decimal("0.00"):
-        rcm_acc_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "LIABILITY")
+        rcm_acc_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "LIABILITY", office_id=target_off)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             account_id=rcm_acc_id,
@@ -3426,7 +3453,7 @@ async def update_purchase_bill(
         ))
 
     if tds_amt > Decimal("0.00"):
-        tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE", "LIABILITY")
+        tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE", "LIABILITY", office_id=target_off)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             account_id=tds_acc_id,
@@ -3494,11 +3521,11 @@ async def create_payment_against_purchase(
     if data.bank_account_id:
         bank_id = data.bank_account_id
     elif data.payment_mode.upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
-        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH"))
+        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
 
-    creditor_id = purchase.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+    creditor_id = purchase.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office)
 
     pmt = Voucher(
         voucher_number=v_num,
@@ -3545,13 +3572,13 @@ async def create_payment_against_purchase(
     if tds > Decimal("0.00"):
         sec = (data.tds_section or "194C").upper()
         if sec == "194J":
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=target_office)
             tds_narr = f"TDS u/s 194J deducted on Bill {purchase.reference_number or purchase.voucher_number}"
         elif sec == "194Q":
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=target_office)
             tds_narr = f"TDS u/s 194Q deducted on Bill {purchase.reference_number or purchase.voucher_number}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=target_office)
             tds_narr = f"TDS u/s 194C deducted on Bill {purchase.reference_number or purchase.voucher_number}"
 
         session.add(LedgerEntry(
@@ -3565,7 +3592,7 @@ async def create_payment_against_purchase(
 
     # 4. CREDIT: Discount Received on Purchases
     if disc > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "INCOME")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "INCOME", office_id=target_office)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
             account_id=disc_acc_id,
@@ -3709,7 +3736,10 @@ async def get_vendors_with_due_bills(
     if vouchers_needing_vendor_match:
         names = [v.party_name.strip() for v, _ in vouchers_needing_vendor_match if v.party_name]
         if names:
-            v_res = await session.execute(select(Vendor).where(Vendor.name.in_(names)))
+            v_q = select(Vendor).where(Vendor.name.in_(names))
+            if office_id is not None:
+                v_q = v_q.where(Vendor.issuing_office_id == office_id)
+            v_res = await session.execute(v_q)
             v_name_map = {vend.name.lower(): vend.id for vend in v_res.scalars().all()}
             for v, bal in vouchers_needing_vendor_match:
                 matched_id = v_name_map.get(v.party_name.strip().lower())
@@ -3766,7 +3796,7 @@ async def create_payment_voucher(
     8. Overpayment handling (excess debited to Supplier Advances).
     9. Balanced double-entry ledger entries.
     """
-    await ensure_standard_accounts(session)
+    await ensure_standard_accounts(session, office_id=office_id)
 
     # 1. Resolve Bank or Cash Ledger Account
     resolved_company_bank_id: Optional[int] = None
@@ -3790,18 +3820,16 @@ async def create_payment_voucher(
                 if cba_obj:
                     resolved_company_bank_id = cba_obj.id
     elif data.bank_account_code:
-        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK")
+        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK", office_id=office_id)
     elif (data.payment_mode or "").upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=office_id)
     else:
-        default_ba = await get_default_or_active_bank_account(session, office_id) if office_id else None
-        if not default_ba:
-            default_ba = await get_default_or_active_bank_account(session)
+        default_ba = await get_default_or_active_bank_account(session, office_id)
         if default_ba:
             bank_id = default_ba.account_id
             resolved_company_bank_id = default_ba.id
         else:
-            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=office_id)
 
     # 2. Voucher Numbering (with resilient fallback to PAYMENT_VOUCHER series)
     v_type = VoucherType.PAYMENT_VOUCHER.value
@@ -3849,7 +3877,7 @@ async def create_payment_voucher(
                 raise HTTPException(status_code=404, detail=f"Vendor #{vendor_id} not found")
             party_name = vendor.name
             vend_acc = await get_or_create_party_account(
-                session, "VENDOR", vendor.id, vendor.name, vendor.pan
+                session, "VENDOR", vendor.id, vendor.name, vendor.pan, office_id=vendor.issuing_office_id or office_id
             )
             creditor_id = vend_acc.id
         elif data.party_account_id:
@@ -3859,7 +3887,7 @@ async def create_payment_voucher(
                 party_name = acc_obj.name if acc_obj else "Vendor"
         else:
             party_name = party_name or "General Vendor"
-            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=office_id)
 
     elif p_type == "HIRE_CHALLAN":
         party_type = "VEHICLE_OWNER"
@@ -3887,16 +3915,16 @@ async def create_payment_voucher(
             if pb:
                 creditor_id = pb.account_id
             elif hc.vendor_id:
-                vendor_acc = await get_or_create_party_account(session, "VENDOR", hc.vendor_id, owner_name)
+                vendor_acc = await get_or_create_party_account(session, "VENDOR", hc.vendor_id, owner_name, office_id=hc.issuing_office_id or office_id)
                 creditor_id = vendor_acc.id
             elif hc.owner_id:
-                owner_acc = await get_or_create_party_account(session, "VENDOR", hc.owner_id, owner_name)
+                owner_acc = await get_or_create_party_account(session, "VENDOR", hc.owner_id, owner_name, office_id=hc.issuing_office_id or office_id)
                 creditor_id = owner_acc.id
             else:
-                creditor_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
+                creditor_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=office_id)
         else:
             party_name = party_name or "Market Transporter"
-            creditor_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
+            creditor_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=office_id)
 
     elif p_type == "DRIVER_ADVANCE":
         party_type = "DRIVER"
@@ -3908,7 +3936,7 @@ async def create_payment_voucher(
             party_name = drv.name
         else:
             party_name = party_name or "Company Driver"
-        debit_target_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "CA")
+        debit_target_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "CA", office_id=office_id)
 
     elif p_type == "DRIVER_EXPENSE":
         party_type = "DRIVER"
@@ -3918,17 +3946,17 @@ async def create_payment_voucher(
             party_name = drv.name if drv else (party_name or "Driver")
         else:
             party_name = party_name or "Company Driver"
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE", office_id=office_id)
 
     elif p_type == "DIRECT_EXPENSE":
         party_type = "EXPENSE"
         party_name = party_name or "Direct Expense"
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=office_id)
 
     elif p_type == "STATUTORY_PAYMENT":
         party_type = "TAX_AUTHORITY"
         party_name = party_name or "Tax Authority / Government"
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=office_id)
 
     # 4. Bill Allocation Processing (AGAINST_REF)
     allocated_bills: List[Dict[str, Any]] = []
@@ -4077,13 +4105,13 @@ async def create_payment_voucher(
     if tds_total > Decimal("0.00"):
         sec = (data.tds_section or "194C").upper()
         if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=office_id)
             tds_narr = f"TDS u/s 194J retained on payment to {party_name}"
         elif "194Q" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=office_id)
             tds_narr = f"TDS u/s 194Q retained on payment to {party_name}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=office_id)
             tds_narr = f"TDS u/s 194C retained on payment to {party_name}"
 
         session.add(LedgerEntry(
@@ -4097,7 +4125,7 @@ async def create_payment_voucher(
 
     # 6c. CREDIT: Discount Received (Cash discount / rebate given by vendor)
     if disc_total > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
             account_id=disc_acc_id,
@@ -4119,7 +4147,7 @@ async def create_payment_voucher(
                 narration=f"Settlement of {len(allocated_bills)} purchase bill(s) for {party_name}",
             ))
         if unapplied_advance > Decimal("0.00"):
-            adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA")
+            adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=office_id)
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
                 account_id=adv_acc_id,
@@ -4166,7 +4194,7 @@ async def create_payment_voucher(
             narration=f"Expense payment to {party_name}",
         ))
     elif p_type == "ADVANCE":
-        adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA")
+        adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
             account_id=adv_acc_id,
@@ -4246,6 +4274,7 @@ async def update_payment_voucher(
     await session.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == pmt.id))
 
     # 2. Resolve Bank or Cash Ledger Account
+    pmt_office_id = office_id or pmt.issuing_office_id
     resolved_company_bank_id: Optional[int] = None
     if data.bank_account_id:
         cb_res = await session.execute(select(CompanyBankAccount).where(CompanyBankAccount.id == data.bank_account_id))
@@ -4267,19 +4296,16 @@ async def update_payment_voucher(
                 if cba_obj:
                     resolved_company_bank_id = cba_obj.id
     elif data.bank_account_code:
-        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK")
+        bank_id = await get_fallback_account_id(session, data.bank_account_code, "BANK", office_id=pmt_office_id)
     elif (data.payment_mode or "").upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=pmt_office_id)
     else:
-        target_off = office_id or pmt.issuing_office_id
-        default_ba = await get_default_or_active_bank_account(session, target_off) if target_off else None
-        if not default_ba:
-            default_ba = await get_default_or_active_bank_account(session)
+        default_ba = await get_default_or_active_bank_account(session, pmt_office_id)
         if default_ba:
             bank_id = default_ba.account_id
             resolved_company_bank_id = default_ba.id
         else:
-            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH")
+            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=pmt_office_id)
 
     net_cash = data.amount
     tds_total = data.tds_amount or Decimal("0.00")
@@ -4302,7 +4328,7 @@ async def update_payment_voucher(
             if not v_obj:
                 raise HTTPException(status_code=404, detail=f"Vendor #{vendor_id} not found")
             party_name = v_obj.name
-            cred_acc = await get_or_create_party_account(session, "VENDOR", v_obj.id, v_obj.name, getattr(v_obj, "pan", None))
+            cred_acc = await get_or_create_party_account(session, "VENDOR", v_obj.id, v_obj.name, getattr(v_obj, "pan", None), office_id=v_obj.issuing_office_id or pmt_office_id)
             creditor_id = cred_acc.id
         elif data.party_account_id:
             creditor_id = data.party_account_id
@@ -4311,7 +4337,7 @@ async def update_payment_voucher(
                 party_name = acc_o.name if acc_o else "Vendor"
         else:
             party_name = party_name or "General Vendor"
-            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=pmt_office_id)
         debit_target_id = creditor_id
 
     elif p_type == "HIRE_CHALLAN":
@@ -4328,10 +4354,10 @@ async def update_payment_voucher(
 
         party_name = hc_obj.owner.name if hc_obj.owner else f"Truck Owner ({hc_obj.truck_number})"
         if hc_obj.owner_id:
-            vo_acc = await get_or_create_party_account(session, "VEHICLE_OWNER", hc_obj.owner_id, party_name, getattr(hc_obj.owner, "pan_number", None))
+            vo_acc = await get_or_create_party_account(session, "VEHICLE_OWNER", hc_obj.owner_id, party_name, getattr(hc_obj.owner, "pan_number", None), office_id=hc_obj.issuing_office_id or pmt_office_id)
             creditor_id = vo_acc.id
         else:
-            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+            creditor_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=pmt_office_id)
         debit_target_id = creditor_id
 
         # Update Hire Challan balances
@@ -4351,26 +4377,26 @@ async def update_payment_voucher(
             if not d_obj:
                 raise HTTPException(status_code=404, detail=f"Driver #{driver_id} not found")
             party_name = d_obj.name
-            d_acc = await get_or_create_party_account(session, "DRIVER", d_obj.id, d_obj.name, d_obj.license_number)
+            d_acc = await get_or_create_party_account(session, "DRIVER", d_obj.id, d_obj.name, d_obj.license_number, office_id=d_obj.issuing_office_id or pmt_office_id)
             debit_target_id = d_acc.id
         else:
             party_name = party_name or "Fleet Driver"
-            debit_target_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "CA")
+            debit_target_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "CA", office_id=pmt_office_id)
 
     elif p_type == "DRIVER_EXPENSE":
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_VEHICLE_RUNNING_EXP", "EXPENSE")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_VEHICLE_RUNNING_EXP", "EXPENSE", office_id=pmt_office_id)
         party_name = party_name or "Driver Expense"
 
     elif p_type == "DIRECT_EXPENSE":
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=pmt_office_id)
         party_name = party_name or "Direct Operating Expense"
 
     elif p_type == "STATUTORY_PAYMENT":
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_GST_PAYABLE", "LIABILITY")
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_GST_PAYABLE", "LIABILITY", office_id=pmt_office_id)
         party_name = party_name or "Statutory Authority / Tax Dept"
 
     else:
-        debit_target_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+        debit_target_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=pmt_office_id)
         party_name = party_name or "Payee"
 
     # 4. Bill Allocation Processing (AGAINST_REF)
@@ -4507,13 +4533,13 @@ async def update_payment_voucher(
     if tds_total > Decimal("0.00"):
         sec = (data.tds_section or "194C").upper()
         if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=pmt_office_id)
             tds_narr = f"TDS u/s 194J retained on payment to {party_name}"
         elif "194Q" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=pmt_office_id)
             tds_narr = f"TDS u/s 194Q retained on payment to {party_name}"
         else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX")
+            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=pmt_office_id)
             tds_narr = f"TDS u/s 194C retained on payment to {party_name}"
 
         session.add(LedgerEntry(
@@ -4526,7 +4552,7 @@ async def update_payment_voucher(
         ))
 
     if disc_total > Decimal("0.00"):
-        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT")
+        disc_acc_id = await get_fallback_account_id(session, "ACC_DISCOUNT_RECEIVED", "REV_DIRECT", office_id=pmt_office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
             account_id=disc_acc_id,
@@ -4547,7 +4573,7 @@ async def update_payment_voucher(
                 narration=f"Settlement of {len(allocated_bills)} purchase bill(s) for {party_name}",
             ))
         if unapplied_advance > Decimal("0.00"):
-            adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA")
+            adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=pmt_office_id)
             session.add(LedgerEntry(
                 voucher_id=pmt.id,
                 account_id=adv_acc_id,
@@ -4594,7 +4620,7 @@ async def update_payment_voucher(
             narration=f"Expense payment to {party_name}",
         ))
     elif p_type == "ADVANCE":
-        adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA")
+        adv_acc_id = await get_fallback_account_id(session, "ACC_SUPPLIER_ADVANCES", "CA", office_id=pmt_office_id)
         session.add(LedgerEntry(
             voucher_id=pmt.id,
             account_id=adv_acc_id,
@@ -4843,6 +4869,8 @@ async def create_contra_voucher(
             Voucher.reference_number == data.reference_number.strip(),
             Voucher.is_void == False,
         )
+        if office_id is not None:
+            dup_stmt = dup_stmt.where(Voucher.issuing_office_id == office_id)
         dup = (await session.execute(dup_stmt)).scalar_one_or_none()
         if dup:
             raise HTTPException(
@@ -4859,14 +4887,14 @@ async def create_contra_voucher(
             series_id=data.series_id,
         )
     except Exception:
-        v_num = await generate_voucher_number(session, VoucherType.CONTRA_VOUCHER.value)
+        v_num = await generate_voucher_number(session, VoucherType.CONTRA_VOUCHER.value, issuing_office_id=office_id)
 
     # 6. Bank Charges Handling
     bank_charges = data.bank_charges or Decimal("0.00")
     bank_charges_acc_id = None
     if bank_charges > Decimal("0.00"):
         bank_charges_acc_id = data.bank_charges_account_id or (
-            await get_fallback_account_id(session, "ACC_BANK_CHARGES_EXP", "EXP_INDIRECT")
+            await get_fallback_account_id(session, "ACC_BANK_CHARGES_EXP", "EXP_INDIRECT", office_id=office_id)
         )
 
     # 7. Construct Metadata
@@ -5070,7 +5098,7 @@ async def update_contra_voucher(
     bank_charges_acc_id = None
     if bank_charges > Decimal("0.00"):
         bank_charges_acc_id = data.bank_charges_account_id or (
-            await get_fallback_account_id(session, "ACC_BANK_CHARGES_EXP", "EXP_INDIRECT")
+            await get_fallback_account_id(session, "ACC_BANK_CHARGES_EXP", "EXP_INDIRECT", office_id=office_id or contra.issuing_office_id)
         )
 
     contra_meta = {
@@ -5202,7 +5230,7 @@ async def create_credit_debit_note(
         party_name = party_name or client.name
         party_gstin = party_gstin or client.gstin
         place_of_supply = place_of_supply or client.state
-        debtor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office)
     else:
         if not data.vendor_id:
             raise HTTPException(status_code=400, detail="Vendor / Supplier is required for Purchase Debit / Credit Notes.")
@@ -5213,7 +5241,7 @@ async def create_credit_debit_note(
         party_name = party_name or vend.name
         party_gstin = party_gstin or vend.gstin
         place_of_supply = place_of_supply or vend.state
-        creditor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+        creditor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office)
 
     # 3. Check against target invoice if provided
     target_invoice = None
@@ -5353,14 +5381,14 @@ async def create_credit_debit_note(
         )
 
     # 8. Post Balanced Double-Entry Ledger Entries
-    rev_acc_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
-    exp_acc_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
-    cgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
-    sgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
-    igst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
-    cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX")
-    sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX")
-    igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX")
+    rev_acc_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office)
+    exp_acc_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
+    cgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=target_office)
+    sgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=target_office)
+    igst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office)
+    cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX", office_id=target_office)
+    sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX", office_id=target_office)
+    igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office)
 
     if data.note_category == "SALES_CREDIT_NOTE":
         # DEBIT: Sales / Revenue Reduction
@@ -5694,6 +5722,7 @@ async def update_credit_debit_note(
     await session.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id))
 
     # 2. Party Validation & Account Resolution
+    target_office = office_id or voucher.issuing_office_id
     party_name = data.party_name
     party_gstin = data.party_gstin
     place_of_supply = data.place_of_supply
@@ -5708,7 +5737,7 @@ async def update_credit_debit_note(
         party_name = party_name or client.name
         party_gstin = party_gstin or client.gstin
         place_of_supply = place_of_supply or client.state
-        debtor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS")
+        debtor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office or client.issuing_office_id)
     else:
         if not data.vendor_id:
             raise HTTPException(status_code=400, detail="Vendor / Supplier is required for Purchase Debit / Credit Notes.")
@@ -5719,15 +5748,13 @@ async def update_credit_debit_note(
         party_name = party_name or vend.name
         party_gstin = party_gstin or vend.gstin
         place_of_supply = place_of_supply or vend.state
-        creditor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS")
+        creditor_acc_id = await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office or vend.issuing_office_id)
 
     # 3. Target Original Invoice
     target_invoice = None
     if data.against_voucher_id:
         t_res = await session.execute(select(Voucher).where(Voucher.id == data.against_voucher_id))
         target_invoice = t_res.scalar_one_or_none()
-
-    target_office = office_id or voucher.issuing_office_id or 1
 
     # 4. Tax Calculation
     is_gst = bool(data.is_gst_note)
@@ -5820,14 +5847,14 @@ async def update_credit_debit_note(
         )
 
     # Post Double-Entry Ledger Entries
-    rev_acc_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE")
-    exp_acc_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
-    cgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX")
-    sgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX")
-    igst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX")
-    cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX")
-    sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX")
-    igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX")
+    rev_acc_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office)
+    exp_acc_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
+    cgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=target_office)
+    sgst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=target_office)
+    igst_out_id = await get_fallback_account_id(session, "ACC_GST_OUT_IGST", "TAX", office_id=target_office)
+    cgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX", office_id=target_office)
+    sgst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX", office_id=target_office)
+    igst_in_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_office)
 
     v_num = voucher.voucher_number
     if data.note_category == "SALES_CREDIT_NOTE":
@@ -6111,6 +6138,8 @@ async def get_eligible_invoices_for_note(
             )
             .order_by(Voucher.voucher_date.desc(), Voucher.id.desc())
         )
+        if office_id is not None:
+            stmt = stmt.where(Voucher.issuing_office_id == office_id)
         res = await session.execute(stmt)
         vouchers = res.scalars().all()
         for v in vouchers:
@@ -6148,6 +6177,8 @@ async def get_eligible_invoices_for_note(
             )
             .order_by(Voucher.voucher_date.desc(), Voucher.id.desc())
         )
+        if office_id is not None:
+            stmt = stmt.where(Voucher.issuing_office_id == office_id)
         res = await session.execute(stmt)
         vouchers = res.scalars().all()
         for v in vouchers:
@@ -6833,7 +6864,10 @@ async def update_company_bank_account(
         ba.account_type = data.account_type
         is_od = data.account_type in ("Overdraft", "Cash Credit")
         target_group_code = "BANK_OD" if is_od else "BANK"
-        grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == target_group_code))).scalar_one_or_none()
+        grp_q = select(GroupInPrimary).where(GroupInPrimary.code == target_group_code)
+        if ba.issuing_office_id is not None:
+            grp_q = grp_q.where(GroupInPrimary.issuing_office_id == ba.issuing_office_id)
+        grp = (await session.execute(grp_q)).scalar_one_or_none()
         if grp:
             ba.ledger_group = grp.name
             if account:
@@ -7176,12 +7210,14 @@ async def calculate_account_balance(
 async def preview_journal_voucher(
     session: AsyncSession,
     data: schemas.JournalVoucherCreate,
+    office_id: Optional[int] = None,
 ) -> schemas.JournalVoucherPreviewResponse:
     """
     Validates journal entries and produces a dry-run accounting preview showing
     whether the entry is balanced and explaining the accounting effect of each line.
     """
-    await ensure_standard_accounts(session)
+    eff_office_id = getattr(data, "issuing_office_id", None) or office_id
+    await ensure_standard_accounts(session, office_id=eff_office_id)
     errors: List[str] = []
     lines: List[schemas.JournalEntryPreviewLine] = []
 
@@ -7221,6 +7257,9 @@ async def preview_journal_voucher(
         if not acc:
             errors.append(f"Line {idx + 1}: Ledger account with ID {e.account_id} not found.")
             continue
+
+        if eff_office_id is not None and acc.issuing_office_id != eff_office_id:
+            errors.append(f"Line {idx + 1}: Ledger account '{acc.name}' belongs to another issuing office.")
 
         if not acc.is_active:
             errors.append(f"Line {idx + 1}: Ledger account '{acc.name}' is inactive.")
@@ -7315,9 +7354,8 @@ async def create_journal_voucher(
     - Automatically updates Master Ledger and Trial Balance upon posting
     - Preserves audit trails and draft support
     """
-    await ensure_standard_accounts(session)
-
     target_office_id = data.issuing_office_id or office_id
+    await ensure_standard_accounts(session, office_id=target_office_id)
     if not target_office_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -7332,7 +7370,7 @@ async def create_journal_voucher(
         )
 
     # Run preview validation
-    preview = await preview_journal_voucher(session, data)
+    preview = await preview_journal_voucher(session, data, office_id=target_office_id)
     if not data.is_draft and (not preview.is_balanced or preview.validation_errors):
         first_err = preview.validation_errors[0] if preview.validation_errors else "Voucher is unbalanced."
         raise HTTPException(
@@ -7368,7 +7406,7 @@ async def create_journal_voucher(
             manual_number=data.voucher_number,
         )
     except Exception:
-        v_num = await generate_voucher_number(session, VoucherType.JOURNAL_VOUCHER.value)
+        v_num = await generate_voucher_number(session, VoucherType.JOURNAL_VOUCHER.value, issuing_office_id=target_office_id)
 
     # Determine primary party if a party ledger is involved
     primary_party_name = None
@@ -7482,8 +7520,6 @@ async def update_journal_voucher(
     Updates an existing Journal Voucher, replacing its double-entry postings
     and maintaining Indian accounting balanced rules.
     """
-    await ensure_standard_accounts(session)
-
     voucher = await get_voucher_by_id(session, voucher_id)
     if voucher.voucher_type != VoucherType.JOURNAL_VOUCHER.value:
         raise HTTPException(
@@ -7497,6 +7533,7 @@ async def update_journal_voucher(
         )
 
     target_office_id = data.issuing_office_id or voucher.issuing_office_id or office_id
+    await ensure_standard_accounts(session, office_id=target_office_id)
     if not target_office_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -7510,7 +7547,7 @@ async def update_journal_voucher(
             detail="Selected issuing office does not exist or is inactive.",
         )
 
-    preview = await preview_journal_voucher(session, data)
+    preview = await preview_journal_voucher(session, data, office_id=target_office_id)
     if not data.is_draft and (not preview.is_balanced or preview.validation_errors):
         first_err = preview.validation_errors[0] if preview.validation_errors else "Voucher is unbalanced."
         raise HTTPException(

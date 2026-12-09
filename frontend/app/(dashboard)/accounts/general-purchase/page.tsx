@@ -570,7 +570,8 @@ export default function GeneralPurchasePage() {
     setGstTreatment("FCM");
     setItcEligibility("ELIGIBLE");
     setPlaceOfSupply("");
-    setSelectedBranchId("");
+    const active = getActiveOffice();
+    setSelectedBranchId(active?.id && active.id > 0 ? String(active.id) : "");
     setAttachmentUrl("");
     setAttachmentName("");
     setAttachmentSize("");
@@ -672,6 +673,7 @@ export default function GeneralPurchasePage() {
         gst_treatment: gstTreatment,
         itc_eligibility: itcEligibility,
         place_of_supply: placeOfSupply.trim() || undefined,
+        issuing_office_id: selectedBranchId ? parseInt(selectedBranchId) : undefined,
         cost_center: selectedBranchId ? `BRANCH-${selectedBranchId}` : undefined,
         attachment_url: attachmentUrl.trim() || undefined,
         items: lineItems.map((l) => ({

@@ -48,7 +48,7 @@ export default function ProfitLossPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiClient<ProfitLossResponse>("/api/v1/reports/profit-loss");
+      const data = await apiClient<ProfitLossResponse>("/api/v1/reports/profit-loss", { skipCache: true });
       setPnlData(data);
     } catch (err: any) {
       setError(err.message || "Failed to load Profit & Loss statement");
@@ -59,6 +59,9 @@ export default function ProfitLossPage() {
 
   useEffect(() => {
     loadPnL();
+    const handleOfficeChange = () => loadPnL();
+    window.addEventListener("panther_office_changed", handleOfficeChange);
+    return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
   }, []);
 
   async function handleExport() {
@@ -66,7 +69,7 @@ export default function ProfitLossPage() {
     try {
       const job = await apiClient<any>("/api/v1/reports/export", {
         method: "POST",
-        body: JSON.stringify({ report_name: "trial-balance", format: "csv" }),
+        body: JSON.stringify({ report_name: "profit-loss", format: "csv" }),
       });
       if (job.download_url) {
         window.open(job.download_url, "_blank");

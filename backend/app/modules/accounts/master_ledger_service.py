@@ -230,13 +230,19 @@ async def get_or_create_party_account(
             SubgroupInGroup.group_id == group_id,
             or_(SubgroupInGroup.code == "CRED_MARKET_VEHICLES", SubgroupInGroup.name.ilike("%Market Vehicle%"))
         )
+        if eff_office_id is not None:
+            subgrp_stmt = subgrp_stmt.where(SubgroupInGroup.issuing_office_id == eff_office_id)
         subgrp = (await session.execute(subgrp_stmt)).scalars().first()
         if not subgrp:
-            subgrp = (await session.execute(select(SubgroupInGroup).where(SubgroupInGroup.group_id == group_id))).scalars().first()
+            sub_fb = select(SubgroupInGroup).where(SubgroupInGroup.group_id == group_id)
+            if eff_office_id is not None:
+                sub_fb = sub_fb.where(SubgroupInGroup.issuing_office_id == eff_office_id)
+            subgrp = (await session.execute(sub_fb)).scalars().first()
         subgroup_id = subgrp.id if subgrp else None
 
         if not account:
             account = Account(
+                issuing_office_id=eff_office_id,
                 name=party_name,
                 code=party_code or f"VEND_{party_id:04d}",
                 group_id=group_id,
@@ -250,6 +256,11 @@ async def get_or_create_party_account(
             await session.flush()
         else:
             updated = False
+            if eff_office_id is not None and account.issuing_office_id != eff_office_id and (
+                account.issuing_office_id is None or account.vendor_id == party_id
+            ):
+                account.issuing_office_id = eff_office_id
+                updated = True
             if not account.vendor_id:
                 account.vendor_id = party_id
                 updated = True
@@ -429,6 +440,9 @@ async def get_or_create_party_account(
             await session.flush()
         else:
             updated = False
+            if eff_office_id is not None and account.issuing_office_id is None:
+                account.issuing_office_id = eff_office_id
+                updated = True
             if hasattr(account, "company_vehicle_id") and not account.company_vehicle_id:
                 account.company_vehicle_id = party_id
                 updated = True
@@ -527,6 +541,9 @@ async def get_or_create_party_account(
             await session.flush()
         else:
             updated = False
+            if eff_office_id is not None and account.issuing_office_id is None:
+                account.issuing_office_id = eff_office_id
+                updated = True
             if not account.employee_id:
                 account.employee_id = party_id
                 updated = True
@@ -715,13 +732,20 @@ async def get_master_ledger_summary(
     ft_pending = ft_total_accounts - ft_settled
 
     # 8. Live Hierarchy Counts (Ind AS / Tally 3-tier)
-    pg_count = (await session.execute(select(func.count(PrimaryGroup.id)))).scalar() or 0
-    g_count = (await session.execute(select(func.count(GroupInPrimary.id)))).scalar() or 0
-    sg_count = (await session.execute(select(func.count(SubgroupInGroup.id)))).scalar() or 0
+    pg_q = select(func.count(PrimaryGroup.id))
+    g_q = select(func.count(GroupInPrimary.id))
+    sg_q = select(func.count(SubgroupInGroup.id))
+    if office_id is not None:
+        pg_q = pg_q.where(PrimaryGroup.issuing_office_id == office_id)
+        g_q = g_q.where(GroupInPrimary.issuing_office_id == office_id)
+        sg_q = sg_q.where(SubgroupInGroup.issuing_office_id == office_id)
+    pg_count = (await session.execute(pg_q)).scalar() or 0
+    g_count = (await session.execute(g_q)).scalar() or 0
+    sg_count = (await session.execute(sg_q)).scalar() or 0
 
     if pg_count == 0 or g_count == 0 or sg_count == 0:
         from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-        seed_res = await seed_indian_accounting_chart_of_accounts(session)
+        seed_res = await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
         pg_count = seed_res.get("total_primary_groups", pg_count)
         g_count = seed_res.get("total_groups", g_count)
         sg_count = seed_res.get("total_subgroups", sg_count)
@@ -814,9 +838,10 @@ async def list_duties_and_taxes_ledgers(
     bound under Duties & Taxes (TAX) and Current Assets (CA - TDS Receivable).
     Calculates live debits, credits, and current balances across all voucher postings.
     """
-    from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-    # Ensure standard accounts and hierarchy exist for this office
-    await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
+    if office_id is not None or (await session.execute(select(Account.id).limit(1))).scalar_one_or_none() is None:
+        from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
+        # Ensure standard accounts and hierarchy exist for this office
+        await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
 
     stmt = (
         select(Account)
@@ -949,6 +974,7 @@ async def get_generic_account_ledger_detail(
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
     office_id: Optional[int] = None,
+    include_unassigned: bool = False,
 ) -> schemas.DetailedLedgerResponse:
     """
     Universal chronological ledger statement for ANY ledger account in the chart of accounts,
@@ -970,8 +996,9 @@ async def get_generic_account_ledger_detail(
     acc = (await session.execute(stmt)).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account #{account_id} not found")
-    if office_id is not None and acc.issuing_office_id is not None and acc.issuing_office_id != office_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: account belongs to another issuing office.")
+    if office_id is not None and acc.issuing_office_id != office_id:
+        if not (include_unassigned and acc.issuing_office_id is None):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: account belongs to another issuing office.")
 
     grp = acc.group
     subgrp = acc.subgroup
@@ -1171,14 +1198,17 @@ async def get_generic_account_ledger_detail(
 # 7. Verification & Hierarchy Healing
 # ------------------------------------------------------------------------------
 
-async def verify_and_heal_chart_of_accounts(session: AsyncSession) -> schemas.HierarchyVerificationResponse:
+async def verify_and_heal_chart_of_accounts(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> schemas.HierarchyVerificationResponse:
     """
     Explicitly verifies and binds all master ledgers to their Primary Groups,
     Groups in Primary, and Subgroups in Group per Indian Accounting Standards / Tally Prime.
     Auto-seeds all standard Duties & Taxes (GST, TDS, TCS) and core operational ledgers.
     """
     from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-    result = await seed_indian_accounting_chart_of_accounts(session)
+    result = await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
     return schemas.HierarchyVerificationResponse(
         status=result["status"],
         primary_groups_seeded=result["primary_groups_seeded"],
@@ -1279,6 +1309,8 @@ async def list_billing_client_ledgers(
 
     # Fetch all accounts linked to billing clients
     acc_stmt = select(Account).where(Account.billing_client_id.is_not(None))
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     acc_res = await session.execute(acc_stmt)
     acc_map = {acc.billing_client_id: acc for acc in acc_res.scalars().all()}
 
@@ -1405,7 +1437,7 @@ async def get_billing_client_ledger_detail(
 
     # Auto-link or fetch dedicated Account
     account = await get_or_create_party_account(
-        session, "BILLING_CLIENT", client.id, client.name, client.code
+        session, "BILLING_CLIENT", client.id, client.name, client.code, office_id=client.issuing_office_id or office_id
     )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
@@ -1757,13 +1789,13 @@ async def list_vendor_ledgers(
     """
     db_name = getattr(getattr(session.get_bind(), "url", None), "database", None) or "default"
     if db_name == ":memory:":
-        await ensure_unified_creditor_vendors(session)
+        await ensure_unified_creditor_vendors(session, office_id=office_id)
     else:
         from app.core.cache import cache_get, cache_set, get_tenant_cache_version
         ver = await get_tenant_cache_version(db_name)
-        sync_key = f"panther:{db_name}:v{ver}:vendor_sync"
+        sync_key = f"panther:{db_name}:v{ver}:vendor_sync:{office_id or 'all'}"
         if not await cache_get(sync_key):
-            await ensure_unified_creditor_vendors(session)
+            await ensure_unified_creditor_vendors(session, office_id=office_id)
             await cache_set(sync_key, True, ttl_seconds=300)
 
     stmt = (
@@ -1795,6 +1827,8 @@ async def list_vendor_ledgers(
 
     # Map accounts
     acc_stmt = select(Account).where(Account.vendor_id.is_not(None))
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     acc_res = await session.execute(acc_stmt)
     acc_map = {acc.vendor_id: acc for acc in acc_res.scalars().all()}
 
@@ -1995,7 +2029,7 @@ async def get_vendor_ledger_detail(
 
     # Auto-link or fetch dedicated Account
     account = await get_or_create_party_account(
-        session, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}"
+        session, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}", office_id=vendor.issuing_office_id or office_id
     )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
@@ -2359,6 +2393,8 @@ async def list_driver_ledgers(
 
     # Map accounts
     acc_stmt = select(Account).where(Account.driver_id.is_not(None))
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     acc_res = await session.execute(acc_stmt)
     acc_map = {acc.driver_id: acc for acc in acc_res.scalars().all()}
 
@@ -2500,7 +2536,7 @@ async def get_driver_ledger_detail(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Driver belongs to another issuing office.")
 
     account = await get_or_create_party_account(
-        session, "DRIVER", driver.id, driver.name, f"DRV-{driver.id:04d}"
+        session, "DRIVER", driver.id, driver.name, f"DRV-{driver.id:04d}", office_id=driver.issuing_office_id or office_id
     )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
@@ -2798,6 +2834,8 @@ async def list_staff_imprest_ledgers(
             )
         )
     )
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     acc_res = await session.execute(acc_stmt)
     accounts = list(acc_res.scalars().all())
     acc_by_emp_id: Dict[int, Account] = {}
@@ -2823,9 +2861,16 @@ async def list_staff_imprest_ledgers(
                 func.count(LedgerEntry.id).label("tx_count"),
                 func.max(LedgerEntry.entry_date).label("last_date"),
             )
-            .where(LedgerEntry.account_id.in_(acc_ids))
-            .group_by(LedgerEntry.account_id)
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(acc_ids),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
         )
+        if office_id is not None:
+            le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
+        le_stmt = le_stmt.group_by(LedgerEntry.account_id)
         le_res = await session.execute(le_stmt)
         for row in le_res.all():
             ledger_totals[row[0]] = {
@@ -2919,7 +2964,7 @@ async def get_staff_imprest_ledger_detail(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Employee belongs to another issuing office.")
 
     account = await get_or_create_party_account(
-        session, "STAFF_IMPREST", emp.id, emp.name, f"EMP_IMP_{emp.id:04d}"
+        session, "STAFF_IMPREST", emp.id, emp.name, f"EMP_IMP_{emp.id:04d}", office_id=emp.issuing_office_id or office_id
     )
 
     resp = await get_generic_account_ledger_detail(
@@ -3004,11 +3049,12 @@ async def list_company_bank_account_ledgers(
     accounts = res.scalars().all()
 
     # Locate canonical Cash-in-hand ledger account
-    cash_acc = (await session.execute(
-        select(Account).where(
-            or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
-        ).order_by(Account.id.asc()).limit(1)
-    )).scalar_one_or_none()
+    cash_q = select(Account).where(
+        or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
+    )
+    if office_id is not None:
+        cash_q = cash_q.where(Account.issuing_office_id == office_id)
+    cash_acc = (await session.execute(cash_q.order_by(Account.id.asc()).limit(1))).scalar_one_or_none()
 
     items: List[schemas.CompanyBankAccountLedgerListItem] = []
     has_cash_account_row = False
@@ -3034,16 +3080,23 @@ async def list_company_bank_account_ledgers(
     # Batch query ledger entries (1 query instead of N)
     le_batch_data = {}
     if all_target_acc_ids:
-        le_batch_q = select(
-            LedgerEntry.account_id,
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-            func.count(LedgerEntry.id),
-            func.max(LedgerEntry.entry_date),
-        ).where(
-            LedgerEntry.account_id.in_(list(all_target_acc_ids)),
-            LedgerEntry.is_reversal == False,
+        le_batch_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                func.count(LedgerEntry.id),
+                func.max(LedgerEntry.entry_date),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(list(all_target_acc_ids)),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
         )
+        if office_id is not None:
+            le_batch_q = le_batch_q.where(Voucher.issuing_office_id == office_id)
         if from_date:
             le_batch_q = le_batch_q.where(LedgerEntry.entry_date >= from_date)
         if to_date:
@@ -3055,15 +3108,23 @@ async def list_company_bank_account_ledgers(
     # Batch query prior entries if from_date (1 query instead of N)
     prior_batch_data = {}
     if from_date and all_target_acc_ids:
-        prior_batch_q = select(
-            LedgerEntry.account_id,
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-        ).where(
-            LedgerEntry.account_id.in_(list(all_target_acc_ids)),
-            LedgerEntry.is_reversal == False,
-            LedgerEntry.entry_date < from_date,
-        ).group_by(LedgerEntry.account_id)
+        prior_batch_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(list(all_target_acc_ids)),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+                LedgerEntry.entry_date < from_date,
+            )
+        )
+        if office_id is not None:
+            prior_batch_q = prior_batch_q.where(Voucher.issuing_office_id == office_id)
+        prior_batch_q = prior_batch_q.group_by(LedgerEntry.account_id)
         for row in (await session.execute(prior_batch_q)).all():
             prior_batch_data[row[0]] = (row[1], row[2])
 
@@ -3139,15 +3200,22 @@ async def list_company_bank_account_ledgers(
 
     # Ensure Cash-in-hand GL is guaranteed to be included in Bank Accounts tab
     if not has_cash_account_row and cash_acc:
-        le_cash_q = select(
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-            func.count(LedgerEntry.id),
-            func.max(LedgerEntry.entry_date),
-        ).where(
-            LedgerEntry.account_id == cash_acc.id,
-            LedgerEntry.is_reversal == False,
+        le_cash_q = (
+            select(
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                func.count(LedgerEntry.id),
+                func.max(LedgerEntry.entry_date),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id == cash_acc.id,
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
         )
+        if office_id is not None:
+            le_cash_q = le_cash_q.where(Voucher.issuing_office_id == office_id)
         if from_date:
             le_cash_q = le_cash_q.where(LedgerEntry.entry_date >= from_date)
         if to_date:
@@ -3263,11 +3331,13 @@ async def get_company_bank_account_ledger_detail(
         acc_type = ba.account_type
         br_name = ba.branch_name or ""
 
-    cash_acc = (await session.execute(
-        select(Account).where(
-            or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
-        ).order_by(Account.id.asc()).limit(1)
-    )).scalar_one_or_none()
+    ba_office_id = ba.issuing_office_id if ba else account.issuing_office_id
+    cash_q = select(Account).where(
+        or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
+    )
+    if ba_office_id is not None:
+        cash_q = cash_q.where(Account.issuing_office_id == ba_office_id)
+    cash_acc = (await session.execute(cash_q.order_by(Account.id.asc()).limit(1))).scalar_one_or_none()
 
     is_cash_detail = (
         "cash" in (bank_name or "").lower() or
@@ -3283,14 +3353,21 @@ async def get_company_bank_account_ledger_detail(
     init_cr = init_open if init_open_type == "CR" else Decimal("0.00")
 
     if from_date:
-        prior_stmt = select(
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-        ).where(
-            LedgerEntry.account_id.in_(target_acc_ids),
-            LedgerEntry.is_reversal == False,
-            LedgerEntry.entry_date < from_date,
+        prior_stmt = (
+            select(
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(target_acc_ids),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+                LedgerEntry.entry_date < from_date,
+            )
         )
+        if ba_office_id is not None:
+            prior_stmt = prior_stmt.where(Voucher.issuing_office_id == ba_office_id)
         p_dr, p_cr = (await session.execute(prior_stmt)).one()
         eff_dr = init_dr + p_dr
         eff_cr = init_cr + p_cr
@@ -3307,6 +3384,7 @@ async def get_company_bank_account_ledger_detail(
 
     tx_stmt = (
         select(LedgerEntry)
+        .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
         .options(
             selectinload(LedgerEntry.voucher).selectinload(Voucher.issuing_office),
             selectinload(LedgerEntry.voucher).selectinload(Voucher.lr),
@@ -3316,6 +3394,8 @@ async def get_company_bank_account_ledger_detail(
             LedgerEntry.is_reversal == False,
         )
     )
+    if ba_office_id is not None:
+        tx_stmt = tx_stmt.where(Voucher.issuing_office_id == ba_office_id)
     if from_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= from_date)
     if to_date:
@@ -3480,6 +3560,8 @@ async def list_company_vehicle_ledgers(
         )
         .where(Account.company_vehicle_id.is_not(None))
     )
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
     acc_res = await session.execute(acc_stmt)
     acc_map = {acc.company_vehicle_id: acc for acc in acc_res.scalars().all()}
 
@@ -3500,16 +3582,24 @@ async def list_company_vehicle_ledgers(
     all_acc_ids = [acc.id for acc in acc_map.values() if acc and acc.id]
     le_batch_data = {}
     if all_acc_ids:
-        le_q = select(
-            LedgerEntry.account_id,
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-            func.count(LedgerEntry.id),
-            func.max(LedgerEntry.entry_date),
-        ).where(
-            LedgerEntry.account_id.in_(all_acc_ids),
-            LedgerEntry.is_reversal == False,
-        ).group_by(LedgerEntry.account_id)
+        le_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                func.count(LedgerEntry.id),
+                func.max(LedgerEntry.entry_date),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(all_acc_ids),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
+        )
+        if office_id is not None:
+            le_q = le_q.where(Voucher.issuing_office_id == office_id)
+        le_q = le_q.group_by(LedgerEntry.account_id)
         for row in (await session.execute(le_q)).all():
             le_batch_data[row[0]] = (row[1], row[2], row[3], row[4])
 
@@ -3525,7 +3615,10 @@ async def list_company_vehicle_ledgers(
             TripExpense.vehicle_number.in_(veh_numbers),
             TripExpense.status == "APPROVED",
             TripExpense.is_void == False,
-        ).group_by(TripExpense.vehicle_number, TripExpense.expense_category)
+        )
+        if office_id is not None:
+            exp_q = exp_q.where(TripExpense.issuing_office_id == office_id)
+        exp_q = exp_q.group_by(TripExpense.vehicle_number, TripExpense.expense_category)
         for row in (await session.execute(exp_q)).all():
             exp_batch_data[row[0]][row[1]] = row[2]
 
@@ -3537,7 +3630,10 @@ async def list_company_vehicle_ledgers(
             func.count(LR.id),
         ).where(
             LR.vehicle_number.in_(veh_numbers)
-        ).group_by(LR.vehicle_number)
+        )
+        if office_id is not None:
+            lr_q = lr_q.where(LR.issuing_office_id == office_id)
+        lr_q = lr_q.group_by(LR.vehicle_number)
         for row in (await session.execute(lr_q)).all():
             lr_cnt_data[row[0]] = row[1]
 
@@ -3671,15 +3767,23 @@ async def get_company_vehicle_ledger_detail(
     open_dr = open_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
     open_cr = open_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
 
+    veh_office_id = v.issuing_office_id if v.issuing_office_id is not None else office_id
     if from_date:
-        prior_q = select(
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-        ).where(
-            LedgerEntry.account_id == acc.id,
-            LedgerEntry.is_reversal == False,
-            LedgerEntry.entry_date < from_date,
+        prior_q = (
+            select(
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+            )
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id == acc.id,
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+                LedgerEntry.entry_date < from_date,
+            )
         )
+        if veh_office_id is not None:
+            prior_q = prior_q.where(Voucher.issuing_office_id == veh_office_id)
         p_dr, p_cr = (await session.execute(prior_q)).one()
         eff_open = (open_dr + p_dr) - (open_cr + p_cr)
         if eff_open >= Decimal("0.00"):
@@ -3693,13 +3797,17 @@ async def get_company_vehicle_ledger_detail(
 
     le_stmt = (
         select(LedgerEntry)
+        .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
         .options(selectinload(LedgerEntry.voucher))
         .where(
             LedgerEntry.account_id == acc.id,
             LedgerEntry.is_reversal == False,
+            Voucher.is_void == False,
         )
         .order_by(LedgerEntry.entry_date.asc(), LedgerEntry.id.asc())
     )
+    if veh_office_id is not None:
+        le_stmt = le_stmt.where(Voucher.issuing_office_id == veh_office_id)
     if from_date:
         le_stmt = le_stmt.where(LedgerEntry.entry_date >= from_date)
     if to_date:
@@ -3717,6 +3825,8 @@ async def get_company_vehicle_ledger_detail(
         )
         .order_by(TripExpense.expense_date.asc(), TripExpense.id.asc())
     )
+    if veh_office_id is not None:
+        te_stmt = te_stmt.where(TripExpense.issuing_office_id == veh_office_id)
     if from_date:
         te_stmt = te_stmt.where(TripExpense.expense_date >= from_date)
     if to_date:
@@ -4136,7 +4246,7 @@ async def update_manual_fastag_ledger(
         and not getattr(acc, "fastag_vehicle_id", None)
     ):
         raise HTTPException(status_code=404, detail="Vehicle FASTag ledger not found.")
-    if office_id is not None and acc.issuing_office_id is not None and acc.issuing_office_id != office_id:
+    if office_id is not None and acc.issuing_office_id != office_id:
         raise HTTPException(status_code=403, detail="Vehicle FASTag ledger belongs to another issuing office.")
 
     eff_office_id = acc.issuing_office_id or office_id

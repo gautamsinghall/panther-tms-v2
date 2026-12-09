@@ -978,7 +978,7 @@ async def resolve_or_create_consigner(
         return None, []
     query = select(Consigner).where(Consigner.is_active == True)
     if office_id:
-        query = query.where(or_(Consigner.issuing_office_id == office_id, Consigner.issuing_office_id.is_(None)))
+        query = query.where(Consigner.issuing_office_id == office_id)
     query = query.where(Consigner.name.ilike(f"%{clean_name}%")).order_by(Consigner.name.asc()).limit(5)
     result = await db.execute(query)
     matches = list(result.scalars().all())
@@ -1023,7 +1023,7 @@ async def resolve_or_create_consignee(
         return None, []
     query = select(Consignee).where(Consignee.is_active == True)
     if office_id:
-        query = query.where(or_(Consignee.issuing_office_id == office_id, Consignee.issuing_office_id.is_(None)))
+        query = query.where(Consignee.issuing_office_id == office_id)
     query = query.where(Consignee.name.ilike(f"%{clean_name}%")).order_by(Consignee.name.asc()).limit(5)
     result = await db.execute(query)
     matches = list(result.scalars().all())
@@ -1064,7 +1064,7 @@ async def resolve_or_create_location(
     clean_city = strip_field_label(clean_city, "origin").strip()
     query = select(Location).where(Location.is_active == True)
     if office_id:
-        query = query.where(or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None)))
+        query = query.where(Location.issuing_office_id == office_id)
     query = query.where(
         or_(
             Location.city_name.ilike(clean_city),
@@ -1214,11 +1214,13 @@ async def handle_conversational_lr_booking(
             msg = f"You don't have access to create LRs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
         return msg, []
 
-    eff_office_id = current_office.id if current_office else None
+    from app.auth.dependencies import resolve_office_scope
+
+    eff_office_id = resolve_office_scope(current_office, user)
 
     # 2. Check Discard / Cancel intent
     if is_cancel_intent(user_text):
-        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="lr")
+        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="lr", office_id=eff_office_id)
         if lang == "hi_devanagari":
             msg = "आपका सक्रिय एलआर ड्राफ्ट रद्द (cancel) कर दिया गया है। जब भी आप नया कंसाइनमेंट बुक करना चाहें, मुझे बताएं।"
         elif lang == "hinglish":
@@ -1298,7 +1300,9 @@ async def handle_conversational_lr_booking(
         v_num = re.sub(r"[^A-Za-z0-9]", "", entities["vehicle_number"]).upper()
         draft.update_field("vehicle_number", v_num, label=v_num)
         stmt_cv = select(CompanyVehicle).where(CompanyVehicle.vehicle_number == v_num)
-        res_cv = await db.execute(stmt_cv)
+        if eff_office_id is not None:
+            stmt_cv = stmt_cv.where(CompanyVehicle.issuing_office_id == eff_office_id)
+        res_cv = await db.execute(stmt_cv.limit(1))
         cv = res_cv.scalar_one_or_none()
         if cv:
             draft.update_field("vehicle_source", "COMPANY")

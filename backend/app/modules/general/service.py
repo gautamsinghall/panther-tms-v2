@@ -419,6 +419,8 @@ async def _assign_billing_clients(db: AsyncSession, gc: GroupCompany, client_ids
         select(BillingClient)
         .where(BillingClient.group_company_id == gc.id)
     )
+    if gc.issuing_office_id is not None:
+        clear_stmt = clear_stmt.where(BillingClient.issuing_office_id == gc.issuing_office_id)
     existing = list((await db.execute(clear_stmt)).scalars().all())
     for c in existing:
         if c.id not in client_ids:
@@ -484,12 +486,14 @@ async def get_group_company_ledger(
     to_date: Optional[date] = None,
     search: Optional[str] = None,
     tx_type: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> schemas.GroupCompanyLedgerResponse:
     gc = await _get_by_id(db, GroupCompany, gid)
+    eff_office_id = office_id if office_id is not None else gc.issuing_office_id
 
     client_stmt = select(BillingClient).where(BillingClient.group_company_id == gc.id)
-    if gc.issuing_office_id is not None:
-        client_stmt = client_stmt.where(BillingClient.issuing_office_id == gc.issuing_office_id)
+    if eff_office_id is not None:
+        client_stmt = client_stmt.where(BillingClient.issuing_office_id == eff_office_id)
     clients_res = await db.execute(client_stmt)
     clients = list(clients_res.scalars().all())
 
@@ -518,6 +522,8 @@ async def get_group_company_ledger(
         )
 
     acc_stmt = select(Account).where(Account.billing_client_id.in_(client_ids))
+    if eff_office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == eff_office_id)
     acc_res = await db.execute(acc_stmt)
     accounts = list(acc_res.scalars().all())
     acc_id_map = {acc.id: acc.billing_client_id for acc in accounts if acc.billing_client_id}
@@ -545,8 +551,8 @@ async def get_group_company_ledger(
         )
         .where(or_(*voucher_filters))
     )
-    if gc.issuing_office_id is not None:
-        v_stmt = v_stmt.where(Voucher.issuing_office_id == gc.issuing_office_id)
+    if eff_office_id is not None:
+        v_stmt = v_stmt.where(Voucher.issuing_office_id == eff_office_id)
     v_res = await db.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
 
@@ -905,6 +911,8 @@ async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
 
         # If name or is_active changed, sync the associated creditor Account & VehicleOwner
         acc_stmt = select(Account).where(Account.vendor_id == entity.id)
+        if getattr(entity, "issuing_office_id", None) is not None:
+            acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
         acc_res = await db.execute(acc_stmt)
         acc = acc_res.scalar_one_or_none()
         if acc:
@@ -913,7 +921,10 @@ async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
                 if acc.vehicle_owner_id:
                     from app.tenant_db.models import VehicleOwner
                     vo = await db.get(VehicleOwner, acc.vehicle_owner_id)
-                    if vo:
+                    if vo and (
+                        getattr(entity, "issuing_office_id", None) is None
+                        or vo.issuing_office_id == entity.issuing_office_id
+                    ):
                         vo.name = entity.name
             if "is_active" in data_dict:
                 acc.is_active = entity.is_active
@@ -922,6 +933,8 @@ async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
             from app.tenant_db.models import VehicleOwner
             if entity.pan:
                 vo_stmt = select(VehicleOwner).where(VehicleOwner.pan == entity.pan)
+                if getattr(entity, "issuing_office_id", None) is not None:
+                    vo_stmt = vo_stmt.where(VehicleOwner.issuing_office_id == entity.issuing_office_id)
                 vo_res = await db.execute(vo_stmt)
                 for vo_match in vo_res.scalars().all():
                     vo_match.name = entity.name
@@ -946,6 +959,8 @@ async def delete_vendor(db: AsyncSession, vid: int) -> Vendor:
 
         # Sync associated creditor Account
         acc_stmt = select(Account).where(Account.vendor_id == entity.id)
+        if getattr(entity, "issuing_office_id", None) is not None:
+            acc_stmt = acc_stmt.where(Account.issuing_office_id == entity.issuing_office_id)
         acc_res = await db.execute(acc_stmt)
         acc = acc_res.scalar_one_or_none()
         if acc:

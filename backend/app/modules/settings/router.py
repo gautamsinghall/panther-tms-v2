@@ -512,7 +512,8 @@ async def set_default_series(
     res = await service.set_default_series(db, series_id)
     await service.log_user_activity(
         db, current_user, "SERIES_DEFAULT_SET", "settings", "series_master", str(series_id), f"Set series ID {series_id} as default",
-        entity_identifier=f"Series #{series_id}"
+        entity_identifier=f"Series #{series_id}",
+        office_id=existing.issuing_office_id if existing else None,
     )
     return res
 
@@ -552,7 +553,7 @@ async def update_admin_settings(
         items = [data]
     else:
         items = data.settings
-    office_id = resolve_office_scope(current_office, current_user)
+    office_id = resolve_write_office_id(current_office, None, current_user)
     updated = await service.update_admin_settings(db, items, office_id=office_id)
     await service.log_user_activity(db, current_user, "ADMIN_SETTINGS_UPDATED", "settings", "admin_setting", "bulk", f"Updated {len(items)} settings", office_id=office_id)
     return updated
@@ -629,10 +630,12 @@ async def get_activity_stats(
     summary="Get available filter options for activity logs"
 )
 async def get_activity_filters(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "activity", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_activity_filters_service(db, current_user=current_user)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_activity_filters_service(db, current_user=current_user, office_id=office_id)
 
 
 # ==========================================================================
@@ -665,7 +668,7 @@ async def update_email_settings(
     current_user: User = Depends(require_permission("settings", "email_settings", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = resolve_office_scope(current_office, current_user)
+    office_id = resolve_write_office_id(current_office, None, current_user)
     row = await service.update_email_setting(db, data, office_id=office_id)
     return EmailSettingResponse.from_orm_model(row)
 
@@ -677,10 +680,12 @@ async def update_email_settings(
 )
 async def test_email_gateway(
     data: EmailTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "email_settings", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    success, message = await service.send_test_email_service(db, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    success, message = await service.send_test_email_service(db, data, office_id=office_id)
     if not success:
         return EmailTestResponse(success=False, message=message)
     return EmailTestResponse(success=True, message=message)

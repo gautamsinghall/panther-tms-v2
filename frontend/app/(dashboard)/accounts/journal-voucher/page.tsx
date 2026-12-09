@@ -43,6 +43,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiClient } from "@/lib/api-client";
+import { getActiveOffice } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
@@ -397,7 +398,11 @@ export default function JournalVouchersPage() {
         setAdjustmentTypes(typesRes);
       }
       if (!formOfficeId && brRes && brRes.length > 0) {
-        setFormOfficeId(brRes[0].id);
+        const active = getActiveOffice();
+        const activeId = active?.id && active.id > 0 && brRes.some((b: Branch) => b.id === active.id)
+          ? active.id
+          : brRes[0].id;
+        setFormOfficeId(activeId);
       }
     } catch (err: any) {
       console.error("Failed to load journal vouchers:", err);
@@ -585,7 +590,11 @@ export default function JournalVouchersPage() {
   const handleOpenCreate = () => {
     setEditingVoucher(null);
     setFormVoucherDate(new Date().toISOString().split("T")[0]);
-    setFormOfficeId(branches.length > 0 ? branches[0].id : "");
+    const active = getActiveOffice();
+    const defaultOfficeId = active?.id && active.id > 0 && branches.some((b) => b.id === active.id)
+      ? active.id
+      : (branches.length > 0 ? branches[0].id : "");
+    setFormOfficeId(defaultOfficeId);
     setFormAdjustmentType("GENERAL");
     setFormReferenceNumber("");
     setFormReferenceDate("");
@@ -609,7 +618,7 @@ export default function JournalVouchersPage() {
   const handleEditVoucher = (v: VoucherRecord) => {
     setEditingVoucher(v);
     setFormVoucherDate(v.voucher_date || new Date().toISOString().split("T")[0]);
-    setFormOfficeId(v.issuing_office_id || (branches.length > 0 ? branches[0].id : ""));
+    setFormOfficeId(v.issuing_office_id || (getActiveOffice()?.id && getActiveOffice()!.id > 0 ? getActiveOffice()!.id : (branches.length > 0 ? branches[0].id : "")));
     setFormAdjustmentType(v.note_category || "GENERAL");
     setFormReferenceNumber(v.reference_number || "");
     setFormReferenceDate(v.reference_date || "");
@@ -639,7 +648,7 @@ export default function JournalVouchersPage() {
   const handleDuplicate = (v: VoucherRecord) => {
     setEditingVoucher(null);
     setFormVoucherDate(new Date().toISOString().split("T")[0]);
-    setFormOfficeId(v.issuing_office_id || (branches.length > 0 ? branches[0].id : ""));
+    setFormOfficeId(v.issuing_office_id || (getActiveOffice()?.id && getActiveOffice()!.id > 0 ? getActiveOffice()!.id : (branches.length > 0 ? branches[0].id : "")));
     setFormAdjustmentType(v.note_category || "GENERAL");
     setFormReferenceNumber(v.reference_number ? `${v.reference_number}-COPY` : "");
     setFormReferenceDate(new Date().toISOString().split("T")[0]);

@@ -1,9 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import raiseload, selectinload
 from fastapi import HTTPException, status
 
 from app.tenant_db.models import (
@@ -183,11 +183,12 @@ async def get_account_ledger(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Account with id {account_id} not found",
         )
-    if office_id is not None and account.issuing_office_id is not None and account.issuing_office_id != office_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account belongs to another issuing office",
-        )
+    if office_id is not None and account.issuing_office_id != office_id:
+        if not (include_unassigned and account.issuing_office_id is None):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account belongs to another issuing office",
+            )
 
     initial_bal = Decimal(str(account.opening_balance or "0.00"))
     initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
@@ -317,30 +318,42 @@ async def get_account_ledger(
 
 
 # ==============================================================================
-# 3. Trial Balance Service (Rules §9 strict reconciliation)
+# Shared Branch-Wise Ledger & Chart-of-Accounts Loader
 # ==============================================================================
 
-async def get_trial_balance(
+_PG_ORDER = {"EQUITY": 1, "LIABILITY": 2, "ASSET": 3, "INCOME": 4, "EXPENSE": 5}
+
+
+def _classify_primary_group(pg: Optional[PrimaryGroup]) -> str:
+    if not pg:
+        return "ASSET"
+    code = (pg.code or "").strip().upper()
+    name = (pg.name or "").strip().lower()
+    if code in ("ASSET", "ASSETS") or name.startswith("asset"):
+        return "ASSET"
+    if code in ("LIABILITY", "LIABILITIES", "LIAB") or name.startswith("liabilit"):
+        return "LIABILITY"
+    if code in ("EQUITY", "CAPITAL") or "equity" in name or "capital" in name:
+        return "EQUITY"
+    if code in ("INCOME", "REVENUE") or "income" in name or "revenue" in name:
+        return "INCOME"
+    if code in ("EXPENSE", "EXPENSES") or "expense" in name:
+        return "EXPENSE"
+    return "LIABILITY" if (pg.nature or "").strip().upper() == "CREDIT" else "ASSET"
+
+
+async def _load_branch_ledger_and_accounts(
     session: AsyncSession,
-    as_of_date: Optional[date] = None,
+    effective_to: date,
+    from_date: Optional[date] = None,
     office_id: Optional[int] = None,
-) -> TrialBalanceResponse:
-    effective_date = as_of_date or date.today()
-
-    # 1. Fetch all Primary Groups with hierarchy
-    pg_stmt = (
-        select(PrimaryGroup)
-        .options(
-            selectinload(PrimaryGroup.groups).selectinload(GroupInPrimary.accounts)
-        )
-        .order_by(PrimaryGroup.id.asc())
-    )
-    if office_id is not None:
-        pg_stmt = pg_stmt.where(PrimaryGroup.issuing_office_id == office_id)
-    pg_res = await session.execute(pg_stmt)
-    primary_groups = pg_res.scalars().all()
-
-    # 2. Query ledger totals up to effective_date grouped by account_id
+) -> Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]:
+    """
+    Loads all non-void LedgerEntry sums for the requested branch/period AND all
+    Account rows needed for double-entry consistency:
+    - Every account with ledger activity in the branch (even if Account.issuing_office_id is NULL/different)
+    - Every account owned by the branch with a non-zero opening balance (when from_date is None)
+    """
     le_stmt = (
         select(
             LedgerEntry.account_id,
@@ -349,91 +362,178 @@ async def get_trial_balance(
         )
         .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
         .where(
-            LedgerEntry.entry_date <= effective_date,
+            LedgerEntry.entry_date <= effective_to,
             Voucher.is_void == False,
         )
-        .group_by(LedgerEntry.account_id)
     )
+    if from_date is not None:
+        le_stmt = le_stmt.where(LedgerEntry.entry_date >= from_date)
     if office_id is not None:
         le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
+    le_stmt = le_stmt.group_by(LedgerEntry.account_id)
+
     le_res = await session.execute(le_stmt)
-    ledger_map = {row.account_id: (Decimal(str(row.sum_debit)), Decimal(str(row.sum_credit))) for row in le_res.all()}
+    ledger_map: Dict[int, Tuple[Decimal, Decimal]] = {
+        row.account_id: (Decimal(str(row.sum_debit or "0.00")), Decimal(str(row.sum_credit or "0.00")))
+        for row in le_res.all()
+    }
+
+    acc_conds = []
+    if ledger_map:
+        acc_conds.append(Account.id.in_(list(ledger_map.keys())))
+    if from_date is None:
+        if office_id is not None:
+            acc_conds.append(and_(Account.issuing_office_id == office_id, Account.opening_balance != Decimal("0.00")))
+        else:
+            acc_conds.append(Account.opening_balance != Decimal("0.00"))
+
+    if not acc_conds:
+        return [], ledger_map
+
+    acc_stmt = (
+        select(Account)
+        .options(
+            raiseload("*"),
+            selectinload(Account.group).options(
+                raiseload("*"),
+                selectinload(GroupInPrimary.primary_group).options(raiseload("*")),
+            ),
+        )
+        .where(or_(*acc_conds))
+        .order_by(Account.id.asc())
+    )
+    accounts = list((await session.execute(acc_stmt)).scalars().all())
+    return accounts, ledger_map
+
+
+def _account_opening_dr_cr(
+    acc: Account,
+    office_id: Optional[int],
+    include_opening: bool = True,
+) -> Tuple[Decimal, Decimal, Decimal]:
+    owns_opening = include_opening and ((office_id is None) or (acc.issuing_office_id == office_id))
+    open_bal = Decimal(str(acc.opening_balance or "0.00")) if owns_opening else Decimal("0.00")
+    open_type = (acc.opening_balance_type or "DR").strip().upper()
+    init_dr = open_bal if open_type == "DR" else Decimal("0.00")
+    init_cr = open_bal if open_type == "CR" else Decimal("0.00")
+    return open_bal, init_dr, init_cr
+
+
+# ==============================================================================
+# 3. Trial Balance Service (Branch-Wise & Indian Accounting Standard)
+# ==============================================================================
+
+async def get_trial_balance(
+    session: AsyncSession,
+    as_of_date: Optional[date] = None,
+    office_id: Optional[int] = None,
+) -> TrialBalanceResponse:
+    effective_date = as_of_date or date.today()
+    accounts, ledger_map = await _load_branch_ledger_and_accounts(
+        session, effective_to=effective_date, from_date=None, office_id=office_id
+    )
+
+    # Group by canonical PrimaryGroup & GroupInPrimary (consolidates across branches when office_id is None
+    # and never drops an account whose PrimaryGroup/Account issuing_office_id differs from Voucher's office).
+    pg_buckets: Dict[str, Dict[str, Any]] = {}
+
+    for acc in accounts:
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=True)
+        txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
+
+        total_dr = init_dr + txn_dr
+        total_cr = init_cr + txn_cr
+
+        if total_dr > total_cr:
+            net_dr = total_dr - total_cr
+            net_cr = Decimal("0.00")
+        elif total_cr > total_dr:
+            net_dr = Decimal("0.00")
+            net_cr = total_cr - total_dr
+        else:
+            net_dr = Decimal("0.00")
+            net_cr = Decimal("0.00")
+
+        if not (net_dr > 0 or net_cr > 0 or open_bal > 0 or txn_dr > 0 or txn_cr > 0):
+            continue
+
+        grp = acc.group
+        pg = grp.primary_group if grp else None
+        pg_class = _classify_primary_group(pg)
+        pg_code = (pg.code if pg else pg_class).upper()
+        pg_name = pg.name if pg else pg_class.title()
+        pg_nature = pg.nature if pg else ("CREDIT" if pg_class in ("LIABILITY", "EQUITY", "INCOME") else "DEBIT")
+        pg_id = pg.id if pg else 0
+
+        grp_code = (grp.code if grp else "UNCLASSIFIED").upper()
+        grp_name = grp.name if grp else "Unclassified Accounts"
+        grp_id = grp.id if grp else 0
+
+        pg_bucket = pg_buckets.setdefault(
+            pg_code,
+            {
+                "id": pg_id,
+                "name": pg_name,
+                "code": pg_code,
+                "nature": pg_nature,
+                "order": _PG_ORDER.get(pg_class, 99),
+                "groups": {},
+            },
+        )
+        grp_bucket = pg_bucket["groups"].setdefault(
+            grp_code,
+            {
+                "id": grp_id,
+                "name": grp_name,
+                "code": grp_code,
+                "accounts": [],
+                "debit": Decimal("0.00"),
+                "credit": Decimal("0.00"),
+            },
+        )
+        grp_bucket["accounts"].append(
+            TrialBalanceAccount(
+                account_id=acc.id,
+                account_code=acc.code,
+                account_name=acc.name,
+                debit_balance=net_dr,
+                credit_balance=net_cr,
+            )
+        )
+        grp_bucket["debit"] += net_dr
+        grp_bucket["credit"] += net_cr
 
     grand_total_debit = Decimal("0.00")
     grand_total_credit = Decimal("0.00")
-
     result_pgs: List[TrialBalancePrimaryGroup] = []
 
-    for pg in primary_groups:
+    for pg_bucket in sorted(pg_buckets.values(), key=lambda x: (x["order"], x["id"], x["code"])):
         pg_debit = Decimal("0.00")
         pg_credit = Decimal("0.00")
         result_groups: List[TrialBalanceGroup] = []
 
-        for grp in pg.groups:
-            if office_id is not None and grp.issuing_office_id not in (office_id, None):
-                continue
-            grp_debit = Decimal("0.00")
-            grp_credit = Decimal("0.00")
-            result_accs: List[TrialBalanceAccount] = []
-
-            for acc in grp.accounts:
-                if office_id is not None and acc.issuing_office_id != office_id:
-                    continue
-                open_bal = Decimal(str(acc.opening_balance or "0.00"))
-                init_dr = open_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-                init_cr = open_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
-
-                txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
-
-                total_dr = init_dr + txn_dr
-                total_cr = init_cr + txn_cr
-
-                # Net balance for Trial Balance presentation
-                if total_dr > total_cr:
-                    net_dr = total_dr - total_cr
-                    net_cr = Decimal("0.00")
-                elif total_cr > total_dr:
-                    net_dr = Decimal("0.00")
-                    net_cr = total_cr - total_dr
-                else:
-                    net_dr = Decimal("0.00")
-                    net_cr = Decimal("0.00")
-
-                # Include account if it has opening balance or ledger activity
-                if net_dr > 0 or net_cr > 0 or open_bal > 0 or txn_dr > 0 or txn_cr > 0:
-                    result_accs.append(
-                        TrialBalanceAccount(
-                            account_id=acc.id,
-                            account_code=acc.code,
-                            account_name=acc.name,
-                            debit_balance=net_dr,
-                            credit_balance=net_cr,
-                        )
-                    )
-                    grp_debit += net_dr
-                    grp_credit += net_cr
-
-            if result_accs:
-                result_groups.append(
-                    TrialBalanceGroup(
-                        group_id=grp.id,
-                        group_name=grp.name,
-                        group_code=grp.code,
-                        accounts=result_accs,
-                        group_debit=grp_debit,
-                        group_credit=grp_credit,
-                    )
+        for g_bucket in sorted(pg_bucket["groups"].values(), key=lambda x: (x["id"], x["name"])):
+            g_bucket["accounts"].sort(key=lambda a: (a.account_name.lower(), a.account_id))
+            result_groups.append(
+                TrialBalanceGroup(
+                    group_id=g_bucket["id"],
+                    group_name=g_bucket["name"],
+                    group_code=g_bucket["code"],
+                    accounts=g_bucket["accounts"],
+                    group_debit=g_bucket["debit"],
+                    group_credit=g_bucket["credit"],
                 )
-                pg_debit += grp_debit
-                pg_credit += grp_credit
+            )
+            pg_debit += g_bucket["debit"]
+            pg_credit += g_bucket["credit"]
 
         if result_groups:
             result_pgs.append(
                 TrialBalancePrimaryGroup(
-                    primary_group_id=pg.id,
-                    primary_group_name=pg.name,
-                    primary_group_code=pg.code,
-                    nature=pg.nature,
+                    primary_group_id=pg_bucket["id"],
+                    primary_group_name=pg_bucket["name"],
+                    primary_group_code=pg_bucket["code"],
+                    nature=pg_bucket["nature"],
                     groups=result_groups,
                     primary_debit=pg_debit,
                     primary_credit=pg_credit,
@@ -456,7 +556,7 @@ async def get_trial_balance(
 
 
 # ==============================================================================
-# 4. Profit & Loss Service
+# 4. Profit & Loss Service (Branch-Wise & Indian Accounting Standard)
 # ==============================================================================
 
 async def get_profit_and_loss(
@@ -466,80 +566,47 @@ async def get_profit_and_loss(
     office_id: Optional[int] = None,
 ) -> ProfitLossResponse:
     effective_to = to_date or date.today()
-
-    # Query groups and accounts under INCOME and EXPENSE
-    stmt = (
-        select(Account)
-        .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
-        .join(PrimaryGroup, GroupInPrimary.primary_group_id == PrimaryGroup.id)
-        .options(
-            selectinload(Account.group).selectinload(GroupInPrimary.primary_group)
-        )
-        .where(PrimaryGroup.code.in_(["INCOME", "EXPENSE"]))
-        .order_by(GroupInPrimary.code.asc(), Account.code.asc())
+    include_opening = from_date is None
+    accounts, ledger_map = await _load_branch_ledger_and_accounts(
+        session, effective_to=effective_to, from_date=from_date, office_id=office_id
     )
-    if office_id is not None:
-        stmt = stmt.where(Account.issuing_office_id == office_id)
-    res = await session.execute(stmt)
-    accounts = res.scalars().all()
 
-    # Query period ledger totals
-    le_stmt = (
-        select(
-            LedgerEntry.account_id,
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")).label("sum_debit"),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")).label("sum_credit"),
-        )
-        .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
-        .where(
-            LedgerEntry.entry_date <= effective_to,
-            Voucher.is_void == False,
-        )
-    )
-    if office_id is not None:
-        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
-    if from_date:
-        le_stmt = le_stmt.where(LedgerEntry.entry_date >= from_date)
-
-    le_stmt = le_stmt.group_by(LedgerEntry.account_id)
-    le_res = await session.execute(le_stmt)
-    ledger_map = {row.account_id: (Decimal(str(row.sum_debit)), Decimal(str(row.sum_credit))) for row in le_res.all()}
-
-    # Categorize into Direct Income, Indirect Income, Direct Expense, Indirect Expense
     direct_income_groups: Dict[str, List[PnLAccountItem]] = {}
     indirect_income_groups: Dict[str, List[PnLAccountItem]] = {}
     direct_expense_groups: Dict[str, List[PnLAccountItem]] = {}
     indirect_expense_groups: Dict[str, List[PnLAccountItem]] = {}
 
-    for acc in accounts:
+    for acc in sorted(accounts, key=lambda a: ((a.group.code if a.group else ""), a.code or "", a.id)):
         grp = acc.group
         pg = grp.primary_group if grp else None
-        if not grp or not pg:
+        pg_class = _classify_primary_group(pg)
+        if pg_class not in ("INCOME", "EXPENSE"):
             continue
 
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=include_opening)
         txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
+        grp_code = (grp.code if grp else "").upper()
+        grp_name = grp.name if grp else ("Direct Income" if pg_class == "INCOME" else "Direct Expenses")
 
-        if pg.code == "INCOME":
-            # Net credit balance
-            net_amt = txn_cr - txn_dr
-            if net_amt != 0 or acc.opening_balance > 0:
+        if pg_class == "INCOME":
+            net_amt = (init_cr + txn_cr) - (init_dr + txn_dr)
+            if net_amt != 0 or open_bal > 0:
                 item = PnLAccountItem(account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=net_amt)
-                target_dict = direct_income_groups if grp.code == "REV_DIRECT" else indirect_income_groups
-                target_dict.setdefault(grp.name, []).append(item)
+                target_dict = direct_income_groups if grp_code in ("REV_DIRECT", "SALES_ACC") else indirect_income_groups
+                target_dict.setdefault(grp_name, []).append(item)
 
-        elif pg.code == "EXPENSE":
-            # Net debit balance
-            net_amt = txn_dr - txn_cr
-            if net_amt != 0 or acc.opening_balance > 0:
+        elif pg_class == "EXPENSE":
+            net_amt = (init_dr + txn_dr) - (init_cr + txn_cr)
+            if net_amt != 0 or open_bal > 0:
                 item = PnLAccountItem(account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=net_amt)
-                target_dict = direct_expense_groups if grp.code == "EXP_DIRECT" else indirect_expense_groups
-                target_dict.setdefault(grp.name, []).append(item)
+                target_dict = direct_expense_groups if grp_code in ("EXP_DIRECT", "PURCHASE_ACC") else indirect_expense_groups
+                target_dict.setdefault(grp_name, []).append(item)
 
-    def _pack_groups(gdict: Dict[str, List[PnLAccountItem]]) -> (List[PnLGroupItem], Decimal):
+    def _pack_groups(gdict: Dict[str, List[PnLAccountItem]]) -> Tuple[List[PnLGroupItem], Decimal]:
         items = []
         tot = Decimal("0.00")
         for gname, accs in gdict.items():
-            gtot = sum(a.amount for a in accs)
+            gtot = sum((a.amount for a in accs), Decimal("0.00"))
             items.append(PnLGroupItem(group_name=gname, accounts=accs, group_total=gtot))
             tot += gtot
         return items, tot
@@ -574,7 +641,7 @@ async def get_profit_and_loss(
 
 
 # ==============================================================================
-# 5. Balance Sheet Service (Rules §9 strict tie-out)
+# 5. Balance Sheet Service (Schedule III / Tally Tie-Out & Branch-Wise)
 # ==============================================================================
 
 async def get_balance_sheet(
@@ -584,44 +651,14 @@ async def get_balance_sheet(
 ) -> BalanceSheetResponse:
     effective_date = as_of_date or date.today()
 
-    # 1. First calculate Net Profit up to effective_date from P&L (inception to date)
+    # 1. Calculate Net Profit up to effective_date from P&L (inception to date, same opening & branch scope)
     pnl = await get_profit_and_loss(session, from_date=None, to_date=effective_date, office_id=office_id)
     net_profit = pnl.net_profit
 
-    # 2. Query all accounts under ASSET, LIABILITY, EQUITY
-    stmt = (
-        select(Account)
-        .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
-        .join(PrimaryGroup, GroupInPrimary.primary_group_id == PrimaryGroup.id)
-        .options(
-            selectinload(Account.group).selectinload(GroupInPrimary.primary_group)
-        )
-        .where(PrimaryGroup.code.in_(["ASSET", "LIABILITY", "EQUITY"]))
-        .order_by(PrimaryGroup.id.asc(), GroupInPrimary.id.asc(), Account.id.asc())
+    # 2. Load all Balance Sheet accounts in this branch (activity OR opening balance)
+    accounts, ledger_map = await _load_branch_ledger_and_accounts(
+        session, effective_to=effective_date, from_date=None, office_id=office_id
     )
-    if office_id is not None:
-        stmt = stmt.where(Account.issuing_office_id == office_id)
-    res = await session.execute(stmt)
-    accounts = res.scalars().all()
-
-    # 3. Query ledger sums up to effective_date
-    le_stmt = (
-        select(
-            LedgerEntry.account_id,
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")).label("sum_debit"),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")).label("sum_credit"),
-        )
-        .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
-        .where(
-            LedgerEntry.entry_date <= effective_date,
-            Voucher.is_void == False,
-        )
-        .group_by(LedgerEntry.account_id)
-    )
-    if office_id is not None:
-        le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
-    le_res = await session.execute(le_stmt)
-    ledger_map = {row.account_id: (Decimal(str(row.sum_debit)), Decimal(str(row.sum_credit))) for row in le_res.all()}
 
     asset_dict: Dict[str, List[BalanceSheetAccountItem]] = {}
     liability_dict: Dict[str, List[BalanceSheetAccountItem]] = {}
@@ -630,47 +667,88 @@ async def get_balance_sheet(
     for acc in accounts:
         grp = acc.group
         pg = grp.primary_group if grp else None
-        if not grp or not pg:
+        pg_class = _classify_primary_group(pg)
+        if pg_class in ("INCOME", "EXPENSE"):
             continue
 
-        open_bal = Decimal(str(acc.opening_balance or "0.00"))
-        init_dr = open_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-        init_cr = open_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
-
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=True)
         txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
 
         tot_dr = init_dr + txn_dr
         tot_cr = init_cr + txn_cr
+        if tot_dr == tot_cr and open_bal == Decimal("0.00"):
+            continue
 
-        if pg.code == "ASSET":
-            # Net debit balance
-            net_bal = tot_dr - tot_cr
-            if net_bal != 0 or open_bal > 0:
-                asset_dict.setdefault(grp.name, []).append(
-                    BalanceSheetAccountItem(account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=net_bal)
+        grp_code = (grp.code if grp else "").upper()
+        grp_name = grp.name if grp else "Unclassified Accounts"
+        acc_code = (acc.code or "").upper()
+        item_dr_minus_cr = tot_dr - tot_cr
+        item_cr_minus_dr = tot_cr - tot_dr
+
+        if pg_class == "EQUITY":
+            # Equity & Drawings (DR balances deduct from Capital / Reserves)
+            equity_dict.setdefault(grp_name, []).append(
+                BalanceSheetAccountItem(
+                    account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=item_cr_minus_dr
+                )
+            )
+
+        elif pg_class == "ASSET":
+            # Schedule III: Accumulated Depreciation stays under Fixed Assets as a contra-asset deduction
+            if grp_code == "FA" or acc_code == "ACC_ACCUMULATED_DEP":
+                asset_dict.setdefault(grp_name, []).append(
+                    BalanceSheetAccountItem(
+                        account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=item_dr_minus_cr
+                    )
+                )
+            elif item_dr_minus_cr >= Decimal("0.00"):
+                asset_dict.setdefault(grp_name, []).append(
+                    BalanceSheetAccountItem(
+                        account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=item_dr_minus_cr
+                    )
+                )
+            else:
+                # Reclassify credit-balance asset ledgers (Bank OD, Customer Advances, Driver Payables) to Liabilities
+                if grp_code == "BANK":
+                    reclass_grp = "Bank Overdraft / Credit Balance"
+                elif grp_code == "DEBTORS":
+                    reclass_grp = "Advances from Customers (Debtors Cr)"
+                elif grp_code == "LOANS_ADV_ASSET":
+                    reclass_grp = "Employee / Driver Payables"
+                else:
+                    reclass_grp = f"{grp_name} (Credit Balance)"
+                liability_dict.setdefault(reclass_grp, []).append(
+                    BalanceSheetAccountItem(
+                        account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=abs(item_dr_minus_cr)
+                    )
                 )
 
-        elif pg.code == "LIABILITY":
-            # Net credit balance
-            net_bal = tot_cr - tot_dr
-            if net_bal != 0 or open_bal > 0:
-                liability_dict.setdefault(grp.name, []).append(
-                    BalanceSheetAccountItem(account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=net_bal)
+        else:  # LIABILITY
+            if item_cr_minus_dr >= Decimal("0.00"):
+                liability_dict.setdefault(grp_name, []).append(
+                    BalanceSheetAccountItem(
+                        account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=item_cr_minus_dr
+                    )
+                )
+            else:
+                # Reclassify debit-balance liability ledgers (GST Input Credit, Vendor Advances) to Current Assets
+                if grp_code == "TAX":
+                    reclass_grp = "Duties & Taxes Receivable (GST Input / Credit)"
+                elif grp_code == "CREDITORS":
+                    reclass_grp = "Advances to Vendors / Suppliers (Creditors Dr)"
+                else:
+                    reclass_grp = f"{grp_name} (Debit Balance)"
+                asset_dict.setdefault(reclass_grp, []).append(
+                    BalanceSheetAccountItem(
+                        account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=abs(item_cr_minus_dr)
+                    )
                 )
 
-        elif pg.code == "EQUITY":
-            # Net credit balance
-            net_bal = tot_cr - tot_dr
-            if net_bal != 0 or open_bal > 0:
-                equity_dict.setdefault(grp.name, []).append(
-                    BalanceSheetAccountItem(account_id=acc.id, account_code=acc.code, account_name=acc.name, amount=net_bal)
-                )
-
-    def _pack_bs_groups(gdict: Dict[str, List[BalanceSheetAccountItem]]) -> (List[BalanceSheetGroupItem], Decimal):
+    def _pack_bs_groups(gdict: Dict[str, List[BalanceSheetAccountItem]]) -> Tuple[List[BalanceSheetGroupItem], Decimal]:
         items = []
         tot = Decimal("0.00")
         for gname, accs in gdict.items():
-            gtot = sum(a.amount for a in accs)
+            gtot = sum((a.amount for a in accs), Decimal("0.00"))
             items.append(BalanceSheetGroupItem(group_name=gname, accounts=accs, group_total=gtot))
             tot += gtot
         return items, tot
@@ -1028,11 +1106,12 @@ async def get_bank_reconciliation(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No operating bank account found for reconciliation",
         )
-    if office_id is not None and bank_account.issuing_office_id is not None and bank_account.issuing_office_id != office_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Bank account belongs to another issuing office",
-        )
+    if office_id is not None and bank_account.issuing_office_id != office_id:
+        if not (include_unassigned and bank_account.issuing_office_id is None):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bank account belongs to another issuing office",
+            )
 
     # 2. Get Ledger Transactions on this Bank Account
     le_stmt = (

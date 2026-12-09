@@ -306,9 +306,10 @@ async def download_export_file(
     r = await get_redis_client()
     try:
         meta_str = await r.get(f"export:{job_id}:meta")
-        if meta_str:
-            meta = json.loads(meta_str)
-            _verify_export_job_access(meta, tenant, current_office, current_user)
+        if not meta_str:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export job not found or expired")
+        meta = json.loads(meta_str)
+        _verify_export_job_access(meta, tenant, current_office, current_user)
         data = await r.get(f"export:{job_id}:data")
         if not data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export file not ready or expired")

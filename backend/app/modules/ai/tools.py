@@ -379,11 +379,11 @@ async def execute_lr_tool(
         telematics_text = None
         if lr.vehicle_number:
             try:
-                gps = await track_gps_single_vehicle(db, clean_vehicle_number(lr.vehicle_number))
+                gps = await track_gps_single_vehicle(db, clean_vehicle_number(lr.vehicle_number), office_id=lr.issuing_office_id)
                 if gps and gps.success and gps.truck_data:
                     telematics_text = f"Live GPS: {gps.truck_data.get('location', 'In Transit')} ({gps.truck_data.get('speed', 0)} km/h)"
                 else:
-                    sims = await get_sim_trips(db, limit=3)
+                    sims = await get_sim_trips(db, limit=3, office_id=lr.issuing_office_id)
                     sim_m = [s for s in sims if getattr(s, "vehicle_number", None) and clean_vehicle_number(lr.vehicle_number) in s.vehicle_number.upper()]
                     if sim_m:
                         loc = getattr(sim_m[0], "last_location_address", None) or getattr(sim_m[0], "origin_address", None)
@@ -787,11 +787,11 @@ async def execute_hire_challan_tool(
     telematics_text = None
     if hc.vehicle_number:
         try:
-            gps = await track_gps_single_vehicle(db, clean_vehicle_number(hc.vehicle_number))
+            gps = await track_gps_single_vehicle(db, clean_vehicle_number(hc.vehicle_number), office_id=hc.issuing_office_id)
             if gps and gps.success and gps.truck_data:
                 telematics_text = f"Live GPS: {gps.truck_data.get('location', 'In Transit')} ({gps.truck_data.get('speed', 0)} km/h)"
             else:
-                sims = await get_sim_trips(db, limit=3)
+                sims = await get_sim_trips(db, limit=3, office_id=hc.issuing_office_id)
                 sim_m = [s for s in sims if getattr(s, "vehicle_number", None) and clean_vehicle_number(hc.vehicle_number) in s.vehicle_number.upper()]
                 if sim_m:
                     loc = getattr(sim_m[0], "last_location_address", None) or getattr(sim_m[0], "origin_address", None)
@@ -1012,13 +1012,14 @@ async def execute_vehicle_tool(
         drv_phone = "N/A"
         active_lr_str = "None"
         try:
-            res_lr = await db.execute(
+            lr_q = (
                 select(LR)
                 .options(selectinload(LR.origin_location), selectinload(LR.destination_location))
                 .where(LR.vehicle_number.ilike(f"%{target['number']}%"))
-                .order_by(desc(LR.created_at))
-                .limit(1)
             )
+            if eff_office_id and eff_office_id != -1:
+                lr_q = lr_q.where(LR.issuing_office_id == eff_office_id)
+            res_lr = await db.execute(lr_q.order_by(desc(LR.created_at)).limit(1))
             latest_lr = res_lr.scalar_one_or_none()
             if latest_lr and latest_lr.driver_name:
                 drv_name = latest_lr.driver_name
@@ -1027,12 +1028,10 @@ async def execute_vehicle_tool(
                 dest = latest_lr.destination_location.name if latest_lr.destination_location else "Destination"
                 active_lr_str = f"LR #{latest_lr.lr_number} ({orig} → {dest}, Status: {latest_lr.status or 'Booked'})"
             else:
-                res_hc = await db.execute(
-                    select(HireChallan)
-                    .where(HireChallan.vehicle_number.ilike(f"%{target['number']}%"))
-                    .order_by(desc(HireChallan.challan_date))
-                    .limit(1)
-                )
+                hc_q = select(HireChallan).where(HireChallan.vehicle_number.ilike(f"%{target['number']}%"))
+                if eff_office_id and eff_office_id != -1:
+                    hc_q = hc_q.where(HireChallan.issuing_office_id == eff_office_id)
+                res_hc = await db.execute(hc_q.order_by(desc(HireChallan.challan_date)).limit(1))
                 latest_hc = res_hc.scalar_one_or_none()
                 if latest_hc and latest_hc.driver_name:
                     drv_name = latest_hc.driver_name
@@ -2051,10 +2050,11 @@ async def execute_tracking_tool(
             pass
 
     # 1. Check Wheelseye GPS telemetry first (continuous hardware sensor)
+    scoped_office_id = eff_office_id if (eff_office_id and eff_office_id != -1) else None
     gps_result = None
     if clean_v:
         try:
-            gps_result = await track_gps_single_vehicle(db, clean_v)
+            gps_result = await track_gps_single_vehicle(db, clean_v, office_id=scoped_office_id)
         except Exception:
             gps_result = None
 
@@ -2136,7 +2136,7 @@ async def execute_tracking_tool(
     # 2. Check SIM trip records (cellular tower ping)
     sim_trips = []
     try:
-        sim_trips = await get_sim_trips(db, limit=5)
+        sim_trips = await get_sim_trips(db, limit=5, office_id=scoped_office_id)
         if clean_v:
             sim_trips = [
                 t for t in sim_trips
@@ -2200,7 +2200,7 @@ async def execute_tracking_tool(
     # 3. Check FASTag toll plaza transactions (point-in-time plaza crossings, NOT continuous tracking)
     fastag_trips = []
     try:
-        fastag_trips = await list_fastag_trips(db, vehicle=clean_v, limit=3)
+        fastag_trips = await list_fastag_trips(db, vehicle=clean_v, limit=3, office_id=scoped_office_id)
     except Exception:
         fastag_trips = []
 

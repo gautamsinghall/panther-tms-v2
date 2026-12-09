@@ -32,12 +32,13 @@ async def tds_session():
     session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
     async with session_maker() as session:
-        # 1. Seed Chart of Accounts
-        await seed_indian_accounting_chart_of_accounts(session)
-
-        # 2. Seed Branch
+        # 1. Seed Branch first, then Chart of Accounts scoped to Branch 1
         ho = Branch(id=1, name="Mumbai Central Hub", code="MUM-HO", is_head_office=True, state="Maharashtra")
         session.add(ho)
+        await session.flush()
+
+        # 2. Seed Chart of Accounts for Branch 1
+        await seed_indian_accounting_chart_of_accounts(session, office_id=1)
 
         # 3. Seed Series
         s_np = SeriesMaster(

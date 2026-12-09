@@ -274,7 +274,10 @@ async def update_driver(db: AsyncSession, driver_id: int, data: DriverUpdate) ->
     
     if update_data.get("license_number") and update_data["license_number"].strip():
         lic = update_data["license_number"].strip()
-        existing = await db.execute(select(Driver).where(Driver.license_number == lic, Driver.id != driver_id))
+        lic_stmt = select(Driver).where(Driver.license_number == lic, Driver.id != driver_id)
+        if driver.issuing_office_id is not None:
+            lic_stmt = lic_stmt.where(Driver.issuing_office_id == driver.issuing_office_id)
+        existing = await db.execute(lic_stmt)
         if existing.scalar_one_or_none():
             raise AppException(status_code=400, error_code="DUPLICATE_LICENSE", message="License number already exists.")
 
@@ -734,6 +737,8 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
         clean_v_num = data.vehicle_number.strip().upper()
         lr_dict["vehicle_number"] = clean_v_num
         cv_stmt = select(CompanyVehicle.id).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
+        if target_office_id is not None:
+            cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == target_office_id)
         cv_res = await db.execute(cv_stmt)
         if cv_res.scalar_one_or_none():
             lr_dict["vehicle_source"] = "COMPANY"
@@ -931,6 +936,8 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
         clean_v_num = data.vehicle_number.strip().upper()
         lr.vehicle_number = clean_v_num
         cv_stmt = select(CompanyVehicle.id).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
+        if lr.issuing_office_id is not None:
+            cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == lr.issuing_office_id)
         cv_res = await db.execute(cv_stmt)
         if cv_res.scalar_one_or_none():
             lr.vehicle_source = "COMPANY"
@@ -1176,9 +1183,15 @@ async def create_hire_challan(
         owner = await db.get(VehicleOwner, hc.owner_id)
         if owner:
             from app.tenant_db.models import Vendor
-            v_cand = (await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name)))).scalars().first()
+            v_name_q = select(Vendor).where(Vendor.name.ilike(owner.name))
+            if target_office_id is not None:
+                v_name_q = v_name_q.where(Vendor.issuing_office_id == target_office_id)
+            v_cand = (await db.execute(v_name_q)).scalars().first()
             if not v_cand and owner.pan:
-                v_cand = (await db.execute(select(Vendor).where(Vendor.pan == owner.pan))).scalars().first()
+                v_pan_q = select(Vendor).where(Vendor.pan == owner.pan)
+                if target_office_id is not None:
+                    v_pan_q = v_pan_q.where(Vendor.issuing_office_id == target_office_id)
+                v_cand = (await db.execute(v_pan_q)).scalars().first()
             if not v_cand:
                 v_cand = Vendor(
                     name=owner.name,
@@ -1195,7 +1208,9 @@ async def create_hire_challan(
                 db.add(v_cand)
                 await db.flush()
             from app.modules.accounts.master_ledger_service import get_or_create_party_account
-            v_acc = await get_or_create_party_account(db, "VENDOR", v_cand.id, v_cand.name, v_cand.pan)
+            v_acc = await get_or_create_party_account(
+                db, "VENDOR", v_cand.id, v_cand.name, v_cand.pan, office_id=target_office_id
+            )
             if not v_acc.vehicle_owner_id:
                 v_acc.vehicle_owner_id = owner.id
                 await db.flush()
@@ -1238,9 +1253,15 @@ async def update_hire_challan(db: AsyncSession, hc_id: int, data: HireChallanUpd
         owner = await db.get(VehicleOwner, hc.owner_id)
         if owner:
             from app.tenant_db.models import Vendor
-            v_cand = (await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name)))).scalars().first()
+            v_name_q = select(Vendor).where(Vendor.name.ilike(owner.name))
+            if hc.issuing_office_id is not None:
+                v_name_q = v_name_q.where(Vendor.issuing_office_id == hc.issuing_office_id)
+            v_cand = (await db.execute(v_name_q)).scalars().first()
             if not v_cand and owner.pan:
-                v_cand = (await db.execute(select(Vendor).where(Vendor.pan == owner.pan))).scalars().first()
+                v_pan_q = select(Vendor).where(Vendor.pan == owner.pan)
+                if hc.issuing_office_id is not None:
+                    v_pan_q = v_pan_q.where(Vendor.issuing_office_id == hc.issuing_office_id)
+                v_cand = (await db.execute(v_pan_q)).scalars().first()
             if v_cand:
                 hc.vendor_id = v_cand.id
 
@@ -1481,7 +1502,10 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
         elif hc and hc.owner_id:
             owner = await db.get(VehicleOwner, hc.owner_id)
             if owner:
-                v_q = await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name.strip())))
+                v_stmt = select(Vendor).where(Vendor.name.ilike(owner.name.strip()))
+                if ar.issuing_office_id is not None:
+                    v_stmt = v_stmt.where(Vendor.issuing_office_id == ar.issuing_office_id)
+                v_q = await db.execute(v_stmt)
                 vendor = v_q.scalars().first()
                 if not vendor:
                     vendor = Vendor(
@@ -1496,7 +1520,10 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
                 ar.vendor_name = vendor.name
 
     if not vendor and ar.vendor_name:
-        v_q = await db.execute(select(Vendor).where(Vendor.name.ilike(ar.vendor_name.strip())))
+        v_stmt = select(Vendor).where(Vendor.name.ilike(ar.vendor_name.strip()))
+        if ar.issuing_office_id is not None:
+            v_stmt = v_stmt.where(Vendor.issuing_office_id == ar.issuing_office_id)
+        v_q = await db.execute(v_stmt)
         vendor = v_q.scalars().first()
         if not vendor:
             vendor = Vendor(
@@ -1514,12 +1541,12 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
 
     # 2. Ensure Vendor's dedicated leaf Ledger Account exists under Sundry Creditors
     vendor_account = await get_or_create_party_account(
-        db, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}"
+        db, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}", office_id=ar.issuing_office_id
     )
 
     # 3. Resolve opposing accounts
-    exp_acc_id = await get_fallback_account_id(db, "ACC_TRUCK_HIRE_EXP", "EXPENSE")
-    handling_exp_id = await get_fallback_account_id(db, "ACC_HANDLING_EXP", "EXPENSE")
+    exp_acc_id = await get_fallback_account_id(db, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=ar.issuing_office_id)
+    handling_exp_id = await get_fallback_account_id(db, "ACC_HANDLING_EXP", "EXPENSE", office_id=ar.issuing_office_id)
 
     lr = await db.get(LR, ar.lr_id) if ar.lr_id else None
     lr_num = lr.lr_number if lr else str(ar.lr_id)
@@ -1790,7 +1817,10 @@ async def create_arrival_report(
                     owner = await db.get(VehicleOwner, hc.owner_id)
                     if owner:
                         ar_dict["vendor_name"] = owner.name
-                        v_res = await db.execute(select(Vendor).where(Vendor.name.ilike(owner.name.strip())))
+                        v_stmt = select(Vendor).where(Vendor.name.ilike(owner.name.strip()))
+                        if ar_dict.get("issuing_office_id") is not None:
+                            v_stmt = v_stmt.where(Vendor.issuing_office_id == ar_dict["issuing_office_id"])
+                        v_res = await db.execute(v_stmt)
                         v = v_res.scalars().first()
                         if v:
                             ar_dict["vendor_id"] = v.id
@@ -1801,7 +1831,10 @@ async def create_arrival_report(
         if v:
             ar_dict["vendor_name"] = v.name
     elif ar_dict.get("vendor_name") and not ar_dict.get("vendor_id"):
-        v_res = await db.execute(select(Vendor).where(Vendor.name.ilike(ar_dict["vendor_name"].strip())))
+        v_stmt = select(Vendor).where(Vendor.name.ilike(ar_dict["vendor_name"].strip()))
+        if ar_dict.get("issuing_office_id") is not None:
+            v_stmt = v_stmt.where(Vendor.issuing_office_id == ar_dict["issuing_office_id"])
+        v_res = await db.execute(v_stmt)
         v = v_res.scalars().first()
         if v:
             ar_dict["vendor_id"] = v.id
@@ -2254,13 +2287,15 @@ def format_ewb_date(date_str: Optional[str]) -> Optional[str]:
     return date_clean
 
 
-async def fetch_live_eway_bill(db: AsyncSession, ewb_no: str) -> Dict[str, Any]:
+async def fetch_live_eway_bill(
+    db: AsyncSession, ewb_no: str, office_id: Optional[int] = None
+) -> Dict[str, Any]:
     ewb_clean = str(ewb_no).strip().replace(" ", "").replace("-", "")
     if not ewb_clean:
         raise AppException(status_code=400, error_code="INVALID_EWB", message="E-Way Bill number is required.")
 
     # Retrieve company settings from tenant DB
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
 
     client_id = (company.gsp_client_id_override if company and company.gsp_client_id_override else None) or settings.GSP_CLIENT_ID
     client_secret = (company.gsp_client_secret_override if company and company.gsp_client_secret_override else None) or settings.GSP_CLIENT_SECRET
@@ -2823,7 +2858,7 @@ async def sync_sim_trip(
                 trip.last_billed_at = billed_anchor + timedelta(seconds=cycles_exceeded * 86400)
                 await db.commit()
 
-    comp_setting = await get_company_setting(db)
+    comp_setting = await get_company_setting(db, office_id=trip.issuing_office_id)
 
     ft_client = FreightTigerClient(
         base_url=comp_setting.ft_base_url if comp_setting else None,
@@ -2859,6 +2894,7 @@ async def sync_sim_trip(
         speed_val = Decimal(str(round(float(speed_raw), 1))) if speed_raw is not None else Decimal("0.0")
 
         ping = TrackingPing(
+            issuing_office_id=trip.issuing_office_id,
             vehicle_number=trip.vehicle_number,
             tracking_mode=TrackingMode.SIM.value,
             identifier=trip.driver_phone,
@@ -2937,7 +2973,7 @@ async def close_sim_trip(db: AsyncSession, trip: SIMTripRecord, comment: Optiona
     """
     Closes the SIM trip in Freight Tiger and marks status Closed in PantherTMS.
     """
-    comp_setting = await get_company_setting(db)
+    comp_setting = await get_company_setting(db, office_id=trip.issuing_office_id)
 
     ft_client = FreightTigerClient(
         base_url=comp_setting.ft_base_url if comp_setting else None,
@@ -2980,11 +3016,14 @@ async def sync_all_active_sim_trips(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> int:
     """
     Refreshes location & consent across all open SIM trips.
     """
     stmt = select(SIMTripRecord).where(SIMTripRecord.status.ilike("open"))
+    if office_id is not None:
+        stmt = stmt.where(SIMTripRecord.issuing_office_id == office_id)
     res = await db.execute(stmt)
     trips = list(res.scalars().all())
     count = 0
@@ -3161,6 +3200,8 @@ async def track_fastag_vehicle(
         if should_call_api and success and raw_txns:
             # Query existing tolls to prevent duplicate entries
             existing_tolls_stmt = select(TollLog).where(TollLog.vehicle_number == clean_vehicle)
+            if office_id is not None:
+                existing_tolls_stmt = existing_tolls_stmt.where(TollLog.issuing_office_id == office_id)
             existing_tolls_res = await db.execute(existing_tolls_stmt)
             existing_tolls = existing_tolls_res.scalars().all()
 
@@ -3173,8 +3214,10 @@ async def track_fastag_vehicle(
             active_trip_stmt = (
                 select(FastagTripRecord)
                 .where(FastagTripRecord.vehicle_number == clean_vehicle, FastagTripRecord.status == "ACTIVE")
-                .order_by(desc(FastagTripRecord.id))
             )
+            if office_id is not None:
+                active_trip_stmt = active_trip_stmt.where(FastagTripRecord.issuing_office_id == office_id)
+            active_trip_stmt = active_trip_stmt.order_by(desc(FastagTripRecord.id))
             act_trip_res = await db.execute(active_trip_stmt)
             active_fastag_trip = act_trip_res.scalars().first()
 
@@ -3186,7 +3229,10 @@ async def track_fastag_vehicle(
             else:
                 lr_stmt = select(LR).where(
                     func.replace(func.replace(LR.vehicle_number, " ", ""), "-", "") == clean_vehicle
-                ).order_by(desc(LR.id)).limit(1)
+                )
+                if office_id is not None:
+                    lr_stmt = lr_stmt.where(LR.issuing_office_id == office_id)
+                lr_stmt = lr_stmt.order_by(desc(LR.id)).limit(1)
                 lr_res = await db.execute(lr_stmt)
                 lr_obj = lr_res.scalars().first()
                 if lr_obj:
@@ -3231,9 +3277,10 @@ async def track_fastag_vehicle(
                 ping_stmt = (
                     select(TrackingPing)
                     .where(TrackingPing.vehicle_number == clean_vehicle, TrackingPing.tracking_mode == "FASTAG")
-                    .order_by(desc(TrackingPing.id))
-                    .limit(1)
                 )
+                if office_id is not None:
+                    ping_stmt = ping_stmt.where(TrackingPing.issuing_office_id == office_id)
+                ping_stmt = ping_stmt.order_by(desc(TrackingPing.id)).limit(1)
                 ping_res = await db.execute(ping_stmt)
                 existing_ping = ping_res.scalars().first()
                 if existing_ping:
@@ -3287,8 +3334,10 @@ async def track_fastag_vehicle(
         active_trip_stmt = (
             select(FastagTripRecord)
             .where(FastagTripRecord.vehicle_number == clean_vehicle, FastagTripRecord.status == "ACTIVE")
-            .order_by(desc(FastagTripRecord.id))
         )
+        if office_id is not None:
+            active_trip_stmt = active_trip_stmt.where(FastagTripRecord.issuing_office_id == office_id)
+        active_trip_stmt = active_trip_stmt.order_by(desc(FastagTripRecord.id))
         act_trip_res = await db.execute(active_trip_stmt)
         active_trip = act_trip_res.scalars().first()
 
@@ -3314,6 +3363,11 @@ async def track_fastag_vehicle(
             lr_stmt = (
                 select(LR)
                 .where(func.replace(func.replace(LR.vehicle_number, " ", ""), "-", "") == clean_vehicle)
+            )
+            if office_id is not None:
+                lr_stmt = lr_stmt.where(LR.issuing_office_id == office_id)
+            lr_stmt = (
+                lr_stmt
                 .order_by(desc(LR.id))
                 .options(selectinload(LR.origin_location), selectinload(LR.destination_location))
                 .limit(1)
@@ -3351,6 +3405,8 @@ async def track_fastag_vehicle(
 
     # 4. Fetch Toll Logs for Vehicle (Filtered by Trip / 7-30 days)
     tolls_query = select(TollLog).where(TollLog.vehicle_number == clean_vehicle)
+    if office_id is not None:
+        tolls_query = tolls_query.where(TollLog.issuing_office_id == office_id)
     if trip_data and trip_data.get("waypoints"):
         seven_days_ago = now_utc - timedelta(days=7)
         tolls_query = tolls_query.where(TollLog.reader_read_time >= seven_days_ago)
@@ -3491,13 +3547,6 @@ async def create_manual_fastag_trip(
     if not data.origin_name or not data.destination_name:
         raise AppException("Origin (From) and Destination (To) locations are required.", status_code=status.HTTP_400_BAD_REQUEST)
 
-    # Generate sequential/unique trip code: FT-YYYYMM-XXXX
-    month_str = datetime.now(timezone.utc).strftime("%Y%m")
-    count_stmt = select(func.count(FastagTripRecord.id))
-    count_res = await db.execute(count_stmt)
-    seq = (count_res.scalar() or 0) + 1
-    trip_number = f"FT-{month_str}-{seq:04d}"
-
     # Check if vehicle has an LR
     lr_number = None
     eff_office_id = office_id
@@ -3509,6 +3558,15 @@ async def create_manual_fastag_trip(
                 if eff_office_id is not None and lr_obj.issuing_office_id != eff_office_id:
                     raise AppException("Referenced LR belongs to another issuing office.", status_code=403)
                 eff_office_id = lr_obj.issuing_office_id
+
+    # Generate sequential/unique trip code: FT-YYYYMM-XXXX
+    month_str = datetime.now(timezone.utc).strftime("%Y%m")
+    count_stmt = select(func.count(FastagTripRecord.id))
+    if eff_office_id is not None:
+        count_stmt = count_stmt.where(FastagTripRecord.issuing_office_id == eff_office_id)
+    count_res = await db.execute(count_stmt)
+    seq = (count_res.scalar() or 0) + 1
+    trip_number = f"FT-{month_str}-{seq:04d}"
 
     trip = FastagTripRecord(
         issuing_office_id=eff_office_id,
@@ -3533,6 +3591,8 @@ async def create_manual_fastag_trip(
         TollLog.vehicle_number == clean_vehicle,
         TollLog.fastag_trip_id.is_(None)
     )
+    if eff_office_id is not None:
+        link_stmt = link_stmt.where(TollLog.issuing_office_id == eff_office_id)
     link_res = await db.execute(link_stmt)
     recent_tolls = link_res.scalars().all()
     if recent_tolls:
@@ -3692,9 +3752,9 @@ _WHEELSEYE_FLEET_CACHE: Dict[str, Tuple[float, List[dict]]] = {}
 _GEOCODE_CACHE: Dict[str, str] = {}
 
 
-async def get_gps_config(db: AsyncSession) -> GPSConfigResponse:
+async def get_gps_config(db: AsyncSession, office_id: Optional[int] = None) -> GPSConfigResponse:
     """Returns configuration for GPS tracking, Google Maps API key, and status."""
-    setting = await get_company_setting(db)
+    setting = await get_company_setting(db, office_id=office_id)
     has_token = bool(setting and setting.wheelseye_api_token)
     is_active = bool(setting.is_wheelseye_active if setting and setting.is_wheelseye_active is not None else True)
     has_google_maps = bool(settings.GOOGLE_MAPS_API_KEY and len(settings.GOOGLE_MAPS_API_KEY) > 10)
@@ -4735,14 +4795,16 @@ async def get_consignment_360(
 
     # Load Tracking info
     vehicle_num = (lr.vehicle_number if lr else None) or (hc.vehicle_number if hc else None)
+    eff_c360_office = (lr.issuing_office_id if lr else None) or (hc.issuing_office_id if hc else None) or office_id
     tracking_data: Optional[Dict[str, Any]] = None
     if vehicle_num:
         ping_stmt = (
             select(TrackingPing)
             .where(TrackingPing.vehicle_number == vehicle_num)
-            .order_by(desc(TrackingPing.last_ping_at))
-            .limit(1)
         )
+        if eff_c360_office is not None:
+            ping_stmt = ping_stmt.where(TrackingPing.issuing_office_id == eff_c360_office)
+        ping_stmt = ping_stmt.order_by(desc(TrackingPing.last_ping_at)).limit(1)
         latest_ping = (await db.execute(ping_stmt)).scalar_one_or_none()
         if latest_ping:
             tracking_data = {

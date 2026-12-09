@@ -120,7 +120,10 @@ async def searchVehicle(
     # 3. Also include distinct vehicles recorded in LRs
     seen_numbers = {v["norm_number"] for v in all_vehicles if v.get("norm_number")}
     try:
-        stmt_lr_v = select(LR.vehicle_number).where(LR.vehicle_number.isnot(None), LR.vehicle_number != "").distinct()
+        stmt_lr_v = select(LR.vehicle_number).where(LR.vehicle_number.isnot(None), LR.vehicle_number != "")
+        if eff_office_id:
+            stmt_lr_v = stmt_lr_v.where(LR.issuing_office_id == eff_office_id)
+        stmt_lr_v = stmt_lr_v.distinct()
         res_lr_v = await db.execute(stmt_lr_v)
         for v_num in res_lr_v.scalars().all():
             if not v_num:
@@ -176,13 +179,14 @@ async def searchVehicle(
         drv_phone = "N/A"
         active_lr_str = "None"
         try:
-            res_lr = await db.execute(
+            lr_q = (
                 select(LR)
                 .options(selectinload(LR.origin_location), selectinload(LR.destination_location))
                 .where(LR.vehicle_number.ilike(f"%{target['number']}%"))
-                .order_by(desc(LR.created_at))
-                .limit(1)
             )
+            if eff_office_id:
+                lr_q = lr_q.where(LR.issuing_office_id == eff_office_id)
+            res_lr = await db.execute(lr_q.order_by(desc(LR.created_at)).limit(1))
             latest_lr = res_lr.scalar_one_or_none()
             if latest_lr and latest_lr.driver_name:
                 drv_name = latest_lr.driver_name

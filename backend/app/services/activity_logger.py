@@ -572,13 +572,16 @@ async def get_activity_stats(
 async def get_activity_filters(
     db: AsyncSession,
     current_user: User,
+    office_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Returns populated filter options (users, actions, modules, branches) scoped to user authorization.
+    Returns populated filter options (users, actions, modules, branches) scoped to user authorization and active issuing office.
     """
     is_admin = (current_user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
 
     base_filter = []
+    if office_id is not None:
+        base_filter.append(UserActivity.office_id == office_id)
     if not is_admin:
         assigned_ids = [
             a.office_id for a in (current_user.office_assignments or [])

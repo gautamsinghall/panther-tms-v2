@@ -58,7 +58,7 @@ export default function TrialBalancePage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiClient<TrialBalanceResponse>("/api/v1/reports/trial-balance");
+      const data = await apiClient<TrialBalanceResponse>("/api/v1/reports/trial-balance", { skipCache: true });
       setTbData(data);
 
       // Flatten for the table view
@@ -84,6 +84,9 @@ export default function TrialBalancePage() {
 
   useEffect(() => {
     loadTrialBalance();
+    const handleOfficeChange = () => loadTrialBalance();
+    window.addEventListener("panther_office_changed", handleOfficeChange);
+    return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
   }, []);
 
   async function handleExport() {
@@ -218,14 +221,14 @@ export default function TrialBalancePage() {
               </h4>
               <p className="text-xs opacity-90">
                 {tbData.is_balanced
-                  ? `Total Debits ₹${Number(tbData.total_debit).toLocaleString()} exactly tie out with Total Credits ₹${Number(tbData.total_credit).toLocaleString()} as of ${tbData.as_of_date}.`
-                  : `Discrepancy of ₹${Number(tbData.difference).toLocaleString()} between Debits and Credits.`}
+                  ? `Total Debits ${formatCurrency(Number(tbData.total_debit))} exactly tie out with Total Credits ${formatCurrency(Number(tbData.total_credit))} as of ${tbData.as_of_date}.`
+                  : `Discrepancy of ${formatCurrency(Number(tbData.difference))} between Debits and Credits.`}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-4 text-xs font-semibold">
-            <span>Total DR: ₹{Number(tbData.total_debit).toLocaleString()}</span>
-            <span>Total CR: ₹{Number(tbData.total_credit).toLocaleString()}</span>
+            <span>Total DR: {formatCurrency(Number(tbData.total_debit))}</span>
+            <span>Total CR: {formatCurrency(Number(tbData.total_credit))}</span>
           </div>
         </div>
       )}
@@ -258,16 +261,16 @@ export default function TrialBalancePage() {
           <div className="flex items-center gap-8 font-mono">
             <div>
               <span className="text-xs text-[#667085] mr-2">Total Debits:</span>
-              <span className="text-[#027A48]">₹{Number(tbData.total_debit).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-[#027A48]">{formatCurrency(Number(tbData.total_debit))}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Total Credits:</span>
-              <span className="text-[#027A48]">₹{Number(tbData.total_credit).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-[#027A48]">{formatCurrency(Number(tbData.total_credit))}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Difference:</span>
-              <span className={tbData.difference === 0 ? "text-[#027A48]" : "text-[#B42318]"}>
-                ₹{Number(tbData.difference).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              <span className={Number(tbData.difference) === 0 ? "text-[#027A48]" : "text-[#B42318]"}>
+                {formatCurrency(Number(tbData.difference))}
               </span>
             </div>
           </div>

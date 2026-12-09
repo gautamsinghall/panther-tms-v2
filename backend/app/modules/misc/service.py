@@ -609,6 +609,7 @@ async def activate_employee_imprest(
     if employee.imprest_account_id:
         account = (await session.execute(select(Account).where(Account.id == employee.imprest_account_id))).scalar_one_or_none()
 
+    emp_office_id = getattr(employee, "issuing_office_id", None)
     if not account:
         stmt = select(Account).where(
             or_(
@@ -617,10 +618,10 @@ async def activate_employee_imprest(
                 Account.name == f"Imprest - {employee.name}",
             )
         )
+        if emp_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == emp_office_id)
         res = await session.execute(stmt)
         account = res.scalar_one_or_none()
-
-    emp_office_id = getattr(employee, "issuing_office_id", None)
     # Find group LOANS_ADV_ASSET or CA scoped to employee's office
     grp_stmt = select(GroupInPrimary).where(GroupInPrimary.code.in_(["LOANS_ADV_ASSET", "CA"]))
     if emp_office_id is not None:

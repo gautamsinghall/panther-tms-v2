@@ -2103,8 +2103,10 @@ async def chat_with_copilot(
         support_email = "support@panthertms.com"
         if db:
             try:
-                stmt_cs = select(CompanySetting).limit(1)
-                res_cs = await db.execute(stmt_cs)
+                stmt_cs = select(CompanySetting)
+                if eff_off_id:
+                    stmt_cs = stmt_cs.where(CompanySetting.issuing_office_id == eff_off_id)
+                res_cs = await db.execute(stmt_cs.limit(1))
                 cs = res_cs.scalars().first()
                 if cs:
                     if cs.phone and cs.phone.strip() and cs.phone != "+91 98765 43210":
@@ -2712,7 +2714,7 @@ async def chat_with_copilot(
         # A: Explicit cancel of active draft
         if is_job_canc and has_active_job:
             reply_content, cards = await handle_conversational_job_booking(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 user_text=last_user_message, lang=detected_lang
             )
             return ChatResponse(
@@ -2722,7 +2724,7 @@ async def chat_with_copilot(
             )
         elif is_hc_canc and has_active_hc:
             reply_content, cards = await handle_conversational_hc_booking(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 user_text=last_user_message, lang=detected_lang
             )
             return ChatResponse(
@@ -3094,7 +3096,7 @@ async def chat_with_copilot(
 
         if chosen_workflow == "job":
             reply_content, cards = await handle_conversational_job_booking(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 user_text=last_user_message, lang=detected_lang
             )
             return ChatResponse(
@@ -3155,7 +3157,7 @@ async def chat_with_copilot(
                     )
 
             reply_content, cards = await handle_conversational_hc_booking(
-                db=db, user=current_user, tenant=tenant, current_office=current_office,
+                db=db, user=current_user, tenant=tenant, current_office=effective_office,
                 user_text=last_user_message, lang=detected_lang
             )
             return ChatResponse(

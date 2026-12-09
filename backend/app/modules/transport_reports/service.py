@@ -701,13 +701,21 @@ async def get_arrival_report_register(
 
     if office_id:
 
+        ar_office_match = or_(
+
+            ArrivalReport.issuing_office_id == office_id,
+
+            and_(ArrivalReport.issuing_office_id.is_(None), LR.issuing_office_id == office_id),
+
+        )
+
         if include_unassigned:
 
-            stmt = stmt.where(or_(LR.issuing_office_id == office_id, LR.issuing_office_id.is_(None)))
+            stmt = stmt.where(or_(ar_office_match, and_(ArrivalReport.issuing_office_id.is_(None), LR.issuing_office_id.is_(None))))
 
         else:
 
-            stmt = stmt.where(LR.issuing_office_id == office_id)
+            stmt = stmt.where(ar_office_match)
 
     result = await db.execute(stmt)
 

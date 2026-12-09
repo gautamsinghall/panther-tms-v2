@@ -910,9 +910,10 @@ async def seed_indian_accounting_chart_of_accounts(
                 updated = True
         # Fallback: if subgroup_id is missing, attach first subgroup of that group
         elif not acc.subgroup_id and acc.group_id:
-            sub_res = await session.execute(
-                select(SubgroupInGroup.id).where(SubgroupInGroup.group_id == acc.group_id).limit(1)
-            )
+            sub_q = select(SubgroupInGroup.id).where(SubgroupInGroup.group_id == acc.group_id)
+            if office_id is not None:
+                sub_q = sub_q.where(SubgroupInGroup.issuing_office_id == office_id)
+            sub_res = await session.execute(sub_q.limit(1))
             first_sub_id = sub_res.scalar_one_or_none()
             if first_sub_id:
                 acc.subgroup_id = first_sub_id
@@ -940,7 +941,14 @@ async def seed_indian_accounting_chart_of_accounts(
         if hasattr(veh, "account_id") and veh.account_id != v_acc.id:
             veh.account_id = v_acc.id
             accounts_healed += 1
-        await get_or_create_party_account(session, "VEHICLE_FASTAG", veh.id, veh.vehicle_number, f"FTAG_{veh.id:04d}")
+        await get_or_create_party_account(
+            session,
+            "VEHICLE_FASTAG",
+            veh.id,
+            veh.vehicle_number,
+            f"FTAG_{veh.id:04d}",
+            office_id=getattr(veh, "issuing_office_id", None) or office_id,
+        )
 
     # 7. Purge legacy hardcoded dummy bank accounts (ACC_HDFC_BANK, ACC_ICICI_BANK, ACC_SBI_BANK, ACC_CHEQUE_CLEARING)
     # Ensure ONLY real bank accounts created by users exist under Bank Accounts.

@@ -545,8 +545,9 @@ async def get_group_company_ledger(
 ):
     existing = await service.get_group_company(db, id)
     ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_group_company_ledger(
-        db, gid=id, from_date=from_date, to_date=to_date, search=search, tx_type=tx_type
+        db, gid=id, from_date=from_date, to_date=to_date, search=search, tx_type=tx_type, office_id=office_id
     )
 
 @router.delete("/group-companies/{id}", response_model=schemas.GroupCompanyResponse, summary="Deactivate group company")

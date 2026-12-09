@@ -34,6 +34,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiClient } from "@/lib/api-client";
+import { getActiveOffice } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
@@ -171,7 +172,11 @@ export default function CompanyBankAccountsPage() {
       setAccounts(accRes || []);
       setBranches(branchRes || []);
       if (!formOfficeId && branchRes && branchRes.length > 0) {
-        setFormOfficeId(branchRes[0].id);
+        const active = getActiveOffice();
+        const activeId = active?.id && active.id > 0 && branchRes.some((b) => b.id === active.id)
+          ? active.id
+          : branchRes[0].id;
+        setFormOfficeId(activeId);
       }
     } catch (err: any) {
       console.error("Failed to load bank accounts:", err);
@@ -275,7 +280,11 @@ export default function CompanyBankAccountsPage() {
     setFormMICR("");
     setFormUPI("");
     setFormCurrency("INR");
-    setFormOfficeId(branches.length > 0 ? branches[0].id : "");
+    const active = getActiveOffice();
+    const defaultOfficeId = active?.id && active.id > 0 && branches.some((b) => b.id === active.id)
+      ? active.id
+      : (branches.length > 0 ? branches[0].id : "");
+    setFormOfficeId(defaultOfficeId);
     setFormIsDefault(false);
     setFormLedgerName("");
     setFormLedgerGroup("Bank Accounts");

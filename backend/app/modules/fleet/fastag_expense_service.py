@@ -314,30 +314,35 @@ async def list_eligible_hcs_for_fastag(
         if te.hire_challan_id and te.hire_challan_id not in te_by_hc:
             te_by_hc[te.hire_challan_id] = te
 
-    accounts = list(
-        (
-            await session.execute(
-                select(models.Account)
-                .options(
-                    raiseload("*"),
-                    load_only(
-                        models.Account.id,
-                        models.Account.name,
-                        models.Account.code,
-                        models.Account.fastag_vehicle_id,
-                    ),
-                )
-                .where(models.Account.is_active == True)
-            )
-        ).scalars().all()
+    acc_q = (
+        select(models.Account)
+        .options(
+            raiseload("*"),
+            load_only(
+                models.Account.id,
+                models.Account.name,
+                models.Account.code,
+                models.Account.fastag_vehicle_id,
+                models.Account.issuing_office_id,
+            ),
+        )
+        .where(models.Account.is_active == True)
     )
+    if office_id is not None:
+        acc_q = acc_q.where(models.Account.issuing_office_id == office_id)
+    accounts = list((await session.execute(acc_q)).scalars().all())
 
     out: List[FastagEligibleHCResponse] = []
     for hc in eligible_hcs:
         te = te_by_hc.get(hc.id)
         cv = veh_map.get(hc.vehicle_number.strip().upper())
+        hc_accounts = (
+            [a for a in accounts if a.issuing_office_id == hc.issuing_office_id]
+            if hc.issuing_office_id is not None and office_id is None
+            else accounts
+        )
         dr_acc_id, cr_acc_id = _suggest_accounts_for_vehicle(
-            hc.vehicle_number, accounts, cv.id if cv else None
+            hc.vehicle_number, hc_accounts, cv.id if cv else None
         )
         job_num = hc.lr.job.job_number if (hc.lr and getattr(hc.lr, "job", None)) else None
         trip_no = te.expense_number if te else (job_num or (hc.lr.lr_number if hc.lr else None))
@@ -375,29 +380,29 @@ async def get_fastag_hc_context(session: AsyncSession, hc_id: int) -> FastagElig
     if not hc:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Hire Challan #{hc_id} not found.")
 
-    cv = (
-        await session.execute(
-            select(models.CompanyVehicle).where(models.CompanyVehicle.vehicle_number == hc.vehicle_number)
-        )
-    ).scalar_one_or_none()
+    eff_office_id = hc.issuing_office_id
+    cv_q = select(models.CompanyVehicle).where(models.CompanyVehicle.vehicle_number == hc.vehicle_number)
+    if eff_office_id is not None:
+        cv_q = cv_q.where(models.CompanyVehicle.issuing_office_id == eff_office_id)
+    cv = (await session.execute(cv_q.limit(1))).scalar_one_or_none()
     te = await _resolve_trip_expense_for_hc(session, hc.id)
-    accounts = list(
-        (
-            await session.execute(
-                select(models.Account)
-                .options(
-                    raiseload("*"),
-                    load_only(
-                        models.Account.id,
-                        models.Account.name,
-                        models.Account.code,
-                        models.Account.fastag_vehicle_id,
-                    ),
-                )
-                .where(models.Account.is_active == True)
-            )
-        ).scalars().all()
+    acc_q = (
+        select(models.Account)
+        .options(
+            raiseload("*"),
+            load_only(
+                models.Account.id,
+                models.Account.name,
+                models.Account.code,
+                models.Account.fastag_vehicle_id,
+                models.Account.issuing_office_id,
+            ),
+        )
+        .where(models.Account.is_active == True)
     )
+    if eff_office_id is not None:
+        acc_q = acc_q.where(models.Account.issuing_office_id == eff_office_id)
+    accounts = list((await session.execute(acc_q)).scalars().all())
     dr_acc_id, cr_acc_id = _suggest_accounts_for_vehicle(hc.vehicle_number, accounts, cv.id if cv else None)
     job_num = hc.lr.job.job_number if (hc.lr and getattr(hc.lr, "job", None)) else None
     trip_no = te.expense_number if te else (job_num or (hc.lr.lr_number if hc.lr else None))

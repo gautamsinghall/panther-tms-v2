@@ -312,11 +312,13 @@ async def get_monthly_pnl(
     summary="Get tenant API center & E-Way Bill configurations"
 )
 async def get_api_center(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "eway_bill_api", "view")),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_api_center_setting(db, tenant_id=tenant.tenant_id)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_api_center_setting(db, tenant_id=tenant.tenant_id, office_id=office_id)
 
 
 @router.put(
@@ -326,10 +328,12 @@ async def get_api_center(
 )
 async def update_api_center(
     data: ApiCenterSettingUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "eway_bill_api", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    api_center = await service.update_api_center_setting(db, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    api_center = await service.update_api_center_setting(db, data, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -338,6 +342,7 @@ async def update_api_center(
         entity_type="api_center",
         entity_id=str(getattr(api_center, "id", "1")),
         entity_identifier="API Center",
+        office_id=office_id,
         details="Updated API Center configuration (E-Way bill / GSP)"
     )
     return api_center
@@ -350,10 +355,12 @@ async def update_api_center(
 )
 async def test_ewb(
     req: ApiCenterTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "eway_bill_api", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.test_ewb_connection(db, req)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.test_ewb_connection(db, req, office_id=office_id)
 
 
 @router.post(
@@ -363,10 +370,12 @@ async def test_ewb(
 )
 async def test_wheelseye(
     req: WheelsEyeTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "gps_tracking_api", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.test_wheelseye_connection(db, req)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.test_wheelseye_connection(db, req, office_id=office_id)
 
 
 # --- GST & PAN Lookup & Verification Endpoints ---
@@ -378,16 +387,19 @@ async def test_wheelseye(
 )
 async def get_gst_lookup(
     gstin: str = Query(..., description="15-character GSTIN"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.lookup_gst(
         db,
         gstin,
         source="AUTOFILL",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -399,10 +411,12 @@ async def get_gst_lookup(
 async def get_pan_lookup(
     pan: str = Query(..., description="10-character PAN"),
     state_cd: Optional[str] = Query("07", description="2-digit state code"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.lookup_pan(
         db,
         pan,
@@ -410,6 +424,7 @@ async def get_pan_lookup(
         source="AUTOFILL",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -419,14 +434,17 @@ async def get_pan_lookup(
     summary="Get GST API verification query counter, status, and audit ledger"
 )
 async def get_gst_counter(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_gst_counter_info(
         db,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -436,14 +454,17 @@ async def get_gst_counter(
     summary="Get PAN API verification query counter, status, and audit ledger"
 )
 async def get_pan_counter(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_pan_counter_info(
         db,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -454,15 +475,18 @@ async def get_pan_counter(
 )
 async def test_gst(
     req: GSTTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.test_gst_connection(
         db,
         req,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -473,15 +497,18 @@ async def test_gst(
 )
 async def test_pan(
     req: PANTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.test_pan_connection(
         db,
         req,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -494,16 +521,19 @@ async def test_pan(
 )
 async def get_rc_lookup(
     vehicle_number: str = Query(..., description="Vehicle Registration Number, e.g. MH04AZ5678"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.lookup_rc(
         db,
         vehicle_number=vehicle_number,
         source="AUTOFILL",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -515,10 +545,12 @@ async def get_rc_lookup(
 async def get_dl_lookup(
     dlnumber: str = Query(..., description="Driving License Number"),
     dob: str = Query(..., description="Driver Date of Birth (YYYY-MM-DD or DD-MM-YYYY)"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.lookup_dl(
         db,
         dlnumber=dlnumber,
@@ -526,6 +558,7 @@ async def get_dl_lookup(
         source="AUTOFILL",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -535,14 +568,17 @@ async def get_dl_lookup(
     summary="Get RC API verification query counter, status, and audit ledger"
 )
 async def get_rc_counter(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_rc_counter_info(
         db,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -552,14 +588,17 @@ async def get_rc_counter(
     summary="Get DL API verification query counter, status, and audit ledger"
 )
 async def get_dl_counter(
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_dl_counter_info(
         db,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -570,15 +609,18 @@ async def get_dl_counter(
 )
 async def test_rc(
     req: RCTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.test_rc_connection(
         db,
         req,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -589,15 +631,18 @@ async def test_rc(
 )
 async def test_dl(
     req: DLTestRequest,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.test_dl_connection(
         db,
         req,
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=office_id,
     )
 
 
@@ -627,10 +672,12 @@ async def get_fastag_wallet(
 )
 async def update_fastag_cooldown(
     data: FastagCooldownUpdate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("api_center", "fastag_tracking_api", "edit")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    updated_val = await service.update_fastag_cooldown(db, data.cooldown_minutes)
+    office_id = resolve_office_scope(current_office, current_user)
+    updated_val = await service.update_fastag_cooldown(db, data.cooldown_minutes, office_id=office_id)
     await log_activity(
         db=db,
         user=current_user,
@@ -639,6 +686,7 @@ async def update_fastag_cooldown(
         entity_type="fastag_cooldown",
         entity_id=str(updated_val),
         entity_identifier=f"{updated_val} mins",
+        office_id=office_id,
         details=f"Updated FASTag cooldown to {updated_val} minutes"
     )
     return {

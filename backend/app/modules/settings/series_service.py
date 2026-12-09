@@ -384,11 +384,16 @@ def extract_sequence_number(voucher: str, prefix: str = "", suffix: str = "") ->
 
 
 
-async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: Optional[str] = None) -> Dict[str, Any]:
+async def get_real_voucher_usage(
+    db: AsyncSession,
+    document_type: str,
+    prefix: Optional[str] = None,
+    issuing_office_id: Optional[int] = None,
+) -> Dict[str, Any]:
     """
     Connects Series Master directly to REAL vouchers in the database.
     Queries the actual table for the last used voucher number and count,
-    optionally filtering by prefix to isolate series sequences.
+    optionally filtering by prefix and issuing office to isolate series sequences.
     """
     raw_doc = document_type.upper().strip()
     norm = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
@@ -398,10 +403,13 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
     
     try:
         from sqlalchemy import func
+        def _scope(q, col):
+            return q.where(col == issuing_office_id) if issuing_office_id is not None else q
+
         if norm == "JOB":
             from app.tenant_db.models import Job
-            stmt = select(Job.job_number)
-            cnt_stmt = select(func.count(Job.id))
+            stmt = _scope(select(Job.job_number), Job.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(Job.id)), Job.issuing_office_id)
             if prefix:
                 stmt = stmt.where(Job.job_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(Job.job_number.ilike(f"{prefix}%"))
@@ -412,8 +420,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm == "LR":
             from app.tenant_db.models import LR
-            stmt = select(LR.lr_number)
-            cnt_stmt = select(func.count(LR.id))
+            stmt = _scope(select(LR.lr_number), LR.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(LR.id)), LR.issuing_office_id)
             if prefix:
                 stmt = stmt.where(LR.lr_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(LR.lr_number.ilike(f"{prefix}%"))
@@ -424,8 +432,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm in ("HIRE_CHALLAN", "HC"):
             from app.tenant_db.models import HireChallan
-            stmt = select(HireChallan.challan_number)
-            cnt_stmt = select(func.count(HireChallan.id))
+            stmt = _scope(select(HireChallan.challan_number), HireChallan.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(HireChallan.id)), HireChallan.issuing_office_id)
             if prefix:
                 stmt = stmt.where(HireChallan.challan_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(HireChallan.challan_number.ilike(f"{prefix}%"))
@@ -436,8 +444,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm in ("LOADING_SLIP", "LS"):
             from app.tenant_db.models import LoadingSlip
-            stmt = select(LoadingSlip.slip_number)
-            cnt_stmt = select(func.count(LoadingSlip.id))
+            stmt = _scope(select(LoadingSlip.slip_number), LoadingSlip.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(LoadingSlip.id)), LoadingSlip.issuing_office_id)
             if prefix:
                 stmt = stmt.where(LoadingSlip.slip_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(LoadingSlip.slip_number.ilike(f"{prefix}%"))
@@ -448,8 +456,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm in ("ARRIVAL_REPORT", "AR"):
             from app.tenant_db.models import ArrivalReport
-            stmt = select(ArrivalReport.report_number)
-            cnt_stmt = select(func.count(ArrivalReport.id))
+            stmt = _scope(select(ArrivalReport.report_number), ArrivalReport.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(ArrivalReport.id)), ArrivalReport.issuing_office_id)
             if prefix:
                 stmt = stmt.where(ArrivalReport.report_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(ArrivalReport.report_number.ilike(f"{prefix}%"))
@@ -460,8 +468,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm == "TRIP_ADVANCE":
             from app.tenant_db.models import TripAdvance
-            stmt = select(TripAdvance.advance_number)
-            cnt_stmt = select(func.count(TripAdvance.id))
+            stmt = _scope(select(TripAdvance.advance_number), TripAdvance.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(TripAdvance.id)), TripAdvance.issuing_office_id)
             if prefix:
                 stmt = stmt.where(TripAdvance.advance_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(TripAdvance.advance_number.ilike(f"{prefix}%"))
@@ -472,8 +480,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             real_count = cnt_res.scalar() or 0
         elif norm == "TRIP_EXPENSE":
             from app.tenant_db.models import TripExpense
-            stmt = select(TripExpense.expense_number)
-            cnt_stmt = select(func.count(TripExpense.id))
+            stmt = _scope(select(TripExpense.expense_number), TripExpense.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(TripExpense.id)), TripExpense.issuing_office_id)
             if prefix:
                 stmt = stmt.where(TripExpense.expense_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(TripExpense.expense_number.ilike(f"{prefix}%"))
@@ -512,8 +520,8 @@ async def get_real_voucher_usage(db: AsyncSession, document_type: str, prefix: O
             elif norm == "CONTRA_VOUCHER":
                 v_types = ["CONTRA_VOUCHER", "CONTRA"]
             
-            stmt = select(Voucher.voucher_number).where(Voucher.voucher_type.in_(v_types))
-            cnt_stmt = select(func.count(Voucher.id)).where(Voucher.voucher_type.in_(v_types))
+            stmt = _scope(select(Voucher.voucher_number).where(Voucher.voucher_type.in_(v_types)), Voucher.issuing_office_id)
+            cnt_stmt = _scope(select(func.count(Voucher.id)).where(Voucher.voucher_type.in_(v_types)), Voucher.issuing_office_id)
             if prefix:
                 stmt = stmt.where(Voucher.voucher_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(Voucher.voucher_number.ilike(f"{prefix}%"))
@@ -866,9 +874,12 @@ async def set_default_series(db: AsyncSession, series_id: int) -> dict:
     if not target:
         raise AppException(status_code=404, error_code="SERIES_NOT_FOUND", message="Series master not found.")
 
-    all_same_doc = (await db.execute(
-        select(SeriesMaster).where(SeriesMaster.document_type == target.document_type)
-    )).scalars().all()
+    same_doc_stmt = select(SeriesMaster).where(SeriesMaster.document_type == target.document_type)
+    if target.issuing_office_id is not None:
+        same_doc_stmt = same_doc_stmt.where(SeriesMaster.issuing_office_id == target.issuing_office_id)
+    else:
+        same_doc_stmt = same_doc_stmt.where(SeriesMaster.issuing_office_id.is_(None))
+    all_same_doc = (await db.execute(same_doc_stmt)).scalars().all()
 
     for s in all_same_doc:
         s.is_default = (s.id == target.id)
@@ -1076,22 +1087,22 @@ async def allocate_or_validate_voucher_number(
                         db.add(active_target)
                         await db.flush()
             else:
-                real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix)
+                real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix, issuing_office_id=issuing_office_id)
                 disp = compute_series_display_data(series, real_usage=real_usage)
                 next_num = disp["next_number"]
                 final_number = format_series_number(prefix, next_num, suffix)
-                all_used = await get_all_used_numbers_for_doc(db, norm_type)
+                all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
                 while final_number in all_used:
                     next_num += 1
                     final_number = format_series_number(prefix, next_num, suffix)
                 series.current_number = next_num
         else:
             # AUTOMATIC Mode: Always auto-allocate next sequential number from series master
-            real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix)
+            real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix, issuing_office_id=issuing_office_id)
             disp = compute_series_display_data(series, real_usage=real_usage)
             next_num = disp["next_number"]
             final_number = format_series_number(prefix, next_num, suffix)
-            all_used = await get_all_used_numbers_for_doc(db, norm_type)
+            all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
             while final_number in all_used:
                 next_num += 1
                 final_number = format_series_number(prefix, next_num, suffix)
@@ -1112,7 +1123,7 @@ async def allocate_or_validate_voucher_number(
     # If series is NOT found, but manual number was provided for non-mandatory manual types:
     if manual_number and manual_number.strip() and not is_mandatory_manual:
         clean_val = manual_number.strip()
-        all_used = await get_all_used_numbers_for_doc(db, norm_type)
+        all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
         if clean_val in all_used:
             raise AppException(
                 status_code=400,
@@ -1204,12 +1215,14 @@ async def check_series_status(
             "series_options": [],
         }
 
-    all_used = await get_all_used_numbers_for_doc(db, norm_type)
+    all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=target_office_id)
     series_options = []
     chosen_series_data = None
 
     for s in all_series:
-        s_usage = await get_real_voucher_usage(db, norm_type, prefix=s.prefix)
+        s_usage = await get_real_voucher_usage(
+            db, norm_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id or target_office_id
+        )
         s_disp = compute_series_display_data(s, real_usage=s_usage)
         s_next_fmt = s_disp["next_number_formatted"]
         s_next_num = s_disp["next_number"]
@@ -1360,7 +1373,7 @@ async def initialize_all_standard_series(
                 )
                 db.add(series_obj)
                 await db.flush()
-                real_usage = await get_real_voucher_usage(db, series_obj.document_type, prefix=series_obj.prefix)
+                real_usage = await get_real_voucher_usage(db, series_obj.document_type, prefix=series_obj.prefix, issuing_office_id=branch_id)
                 disp = compute_series_display_data(series_obj, real_usage=real_usage)
                 created_list.append({
                     "id": series_obj.id,

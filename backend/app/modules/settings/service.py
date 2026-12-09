@@ -414,7 +414,7 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
     out = []
     now_utc = datetime.now(timezone.utc)
     for s in series_list:
-        real_usage = await get_real_voucher_usage(db, s.document_type)
+        real_usage = await get_real_voucher_usage(db, s.document_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id)
         disp = compute_series_display_data(s, real_usage=real_usage)
         out.append({
             "id": s.id,
@@ -500,7 +500,7 @@ async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> di
         if b:
             office_name = b.name
 
-    real_usage = await get_real_voucher_usage(db, series.document_type)
+    real_usage = await get_real_voucher_usage(db, series.document_type, prefix=series.prefix, issuing_office_id=series.issuing_office_id)
     disp = compute_series_display_data(series, real_usage=real_usage)
     return {
         "id": series.id,
@@ -597,7 +597,7 @@ async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMas
 
     await db.commit()
     await db.refresh(series)
-    real_usage = await get_real_voucher_usage(db, series.document_type)
+    real_usage = await get_real_voucher_usage(db, series.document_type, prefix=series.prefix, issuing_office_id=series.issuing_office_id)
     disp = compute_series_display_data(series, real_usage=real_usage)
     return {
         "id": series.id,
@@ -781,8 +781,9 @@ async def get_activity_stats_service(
 async def get_activity_filters_service(
     db: AsyncSession,
     current_user: User,
+    office_id: Optional[int] = None,
 ) -> dict:
-    return await fetch_activity_filters(db, current_user)
+    return await fetch_activity_filters(db, current_user, office_id=office_id)
 
 
 # ==========================================================================
@@ -862,9 +863,11 @@ async def update_email_setting(
     return setting
 
 
-async def send_test_email_service(db: AsyncSession, req: EmailTestRequest) -> Tuple[bool, str]:
+async def send_test_email_service(
+    db: AsyncSession, req: EmailTestRequest, office_id: Optional[int] = None
+) -> Tuple[bool, str]:
     """Dispatches a verification test email using saved or submitted SMTP settings."""
-    saved_setting = await get_email_setting(db)
+    saved_setting = await get_email_setting(db, office_id=office_id)
 
     host = req.smtp_host or saved_setting.smtp_host
     port = req.smtp_port or saved_setting.smtp_port

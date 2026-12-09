@@ -676,3 +676,120 @@ async def test_parth_ai_security_company_rbac_and_injection(multi_company_env):
         blocked_logs = list((await db.execute(select(UserActivity).where(UserActivity.status == "BLOCKED"))).scalars().all())
         assert any(a.action == "BLOCKED_PROMPT_INJECTION" for a in blocked_logs)
         assert any(a.action == "BLOCKED_CROSS_OFFICE_QUERY" for a in blocked_logs)
+
+
+@pytest.mark.asyncio
+async def test_extended_office_segregation_across_modules(multi_company_env):
+    """
+    Verifies strict issuing_office_id segregation across Series Master, Master Ledgers (Vendor/FASTag),
+    Duties & Taxes (no ghost NULL rows), Trip Context, and API Center counters.
+    """
+    from app.core.errors import ForbiddenException
+    from app.tenant_db.models import SeriesMaster, HireChallan, Vendor, TaxApiTransaction
+    from app.modules.settings import series_service
+    from app.modules.accounts import master_ledger_service, router as accounts_router
+    from app.modules.fleet import trip_service
+    from app.modules.profile import service as profile_service
+
+    _, session_maker, tenant = multi_company_env
+
+    async with session_maker() as db:
+        admin = await _load_user(db, 1)
+        delhi = await db.get(Branch, 1)
+        mumbai = await db.get(Branch, 2)
+
+        # 1. Series Master: set_default_series and get_real_voucher_usage stay office-isolated
+        s_del_1 = SeriesMaster(
+            document_type="LR", prefix="DEL-LR-", starting_number=1, current_number=0, end_number=100,
+            financial_year="2026-2027", series_mode="MANUAL", is_default=True, is_active=True, issuing_office_id=1,
+        )
+        s_mum_1 = SeriesMaster(
+            document_type="LR", prefix="MUM-A-", starting_number=1, current_number=0, end_number=100,
+            financial_year="2026-2027", series_mode="MANUAL", is_default=True, is_active=True, issuing_office_id=2,
+        )
+        s_mum_2 = SeriesMaster(
+            document_type="LR", prefix="MUM-B-", starting_number=1, current_number=0, end_number=100,
+            financial_year="2026-2027", series_mode="MANUAL", is_default=False, is_active=True, issuing_office_id=2,
+        )
+        db.add_all([s_del_1, s_mum_1, s_mum_2])
+        await db.commit()
+
+        await series_service.set_default_series(db, s_mum_2.id)
+        await db.refresh(s_del_1)
+        await db.refresh(s_mum_1)
+        await db.refresh(s_mum_2)
+        assert s_del_1.is_default is True
+        assert s_mum_1.is_default is False
+        assert s_mum_2.is_default is True
+
+        del_usage = await series_service.get_real_voucher_usage(db, "LR", issuing_office_id=1)
+        mum_usage = await series_service.get_real_voucher_usage(db, "LR", issuing_office_id=2)
+        assert del_usage["count"] == 1 and del_usage["last_voucher_number"] == "DEL-LR-0001"
+        assert mum_usage["count"] == 1 and mum_usage["last_voucher_number"] == "MUM-LR-0001"
+
+        # 2. Vendor party account stamps issuing_office_id & Vendor Ledger segregates strictly
+        v_del = Vendor(name="Delhi Fleet Logistics", is_active=True, issuing_office_id=1)
+        v_mum = Vendor(name="Mumbai Sea Movers", is_active=True, issuing_office_id=2)
+        db.add_all([v_del, v_mum])
+        await db.commit()
+
+        acc_v_del = await master_ledger_service.get_or_create_party_account(
+            db, "VENDOR", v_del.id, v_del.name, "DELVP1111A", office_id=1
+        )
+        acc_v_mum = await master_ledger_service.get_or_create_party_account(
+            db, "VENDOR", v_mum.id, v_mum.name, "MUMVP2222B", office_id=2
+        )
+        assert acc_v_del.issuing_office_id == 1
+        assert acc_v_mum.issuing_office_id == 2
+
+        del_vendors = await master_ledger_service.list_vendor_ledgers(db, office_id=1)
+        mum_vendors = await master_ledger_service.list_vendor_ledgers(db, office_id=2)
+        assert any(v.name == "Delhi Fleet Logistics" for v in del_vendors)
+        assert not any(v.name == "Mumbai Sea Movers" for v in del_vendors)
+        assert any(v.name == "Mumbai Sea Movers" for v in mum_vendors)
+        assert not any(v.name == "Delhi Fleet Logistics" for v in mum_vendors)
+
+        # 3. Duties & Taxes in "All Offices" (office_id=None) does not spawn NULL ghost accounts
+        await master_ledger_service.list_duties_and_taxes_ledgers(db, office_id=None)
+        null_accs = (await db.execute(select(Account).where(Account.issuing_office_id.is_(None)))).scalars().all()
+        assert null_accs == []
+
+        # 4. FASTag ledger endpoint works cleanly for active office & blocks cross-office query param
+        res_ft = await accounts_router.list_vehicle_fastag_ledgers_endpoint(
+            office_id=None, is_active=None, search=None, current_office=delhi, session=db, current_user=admin
+        )
+        assert isinstance(res_ft, list)
+        with pytest.raises(ForbiddenException):
+            await accounts_router.list_vehicle_fastag_ledgers_endpoint(
+                office_id=2, is_active=None, search=None, current_office=delhi, session=db, current_user=admin
+            )
+
+        # 5. Trip context by LR only surfaces same-office Hire Challans (even with identical vehicle number!)
+        hc_del = HireChallan(
+            challan_number="HC-DEL-01", challan_date=date.today(), lr_id=1,
+            vehicle_number="DL01AA1001", driver_id=1, driver_name="Ramesh Delhi", issuing_office_id=1,
+        )
+        hc_mum_same_truck = HireChallan(
+            challan_number="HC-MUM-CROSS", challan_date=date.today(), lr_id=None,
+            vehicle_number="DL01AA1001", driver_id=2, driver_name="Suresh Mumbai", issuing_office_id=2,
+        )
+        db.add_all([hc_del, hc_mum_same_truck])
+        await db.commit()
+
+        ctx_lr = await trip_service.get_trip_context_by_lr(db, lr_id=1)
+        hc_nums = [h.challan_number for h in ctx_lr.hire_challans]
+        assert "HC-DEL-01" in hc_nums
+        assert "HC-MUM-CROSS" not in hc_nums
+
+        # 6. Tax API Transactions & Counters stay segregated per issuing office
+        await profile_service._record_tax_transaction(
+            db, api_type="GST", query_value="07AAACP1234A1Z1", status="SUCCESS", office_id=1
+        )
+        await profile_service._record_tax_transaction(
+            db, api_type="GST", query_value="27AAACP5678B1Z2", status="SUCCESS", office_id=2
+        )
+        cnt_del = await profile_service.get_gst_counter_info(db, office_id=1)
+        cnt_mum = await profile_service.get_gst_counter_info(db, office_id=2)
+        assert cnt_del.total_lookups == 1 and cnt_del.transactions[0].query_value == "07AAACP1234A1Z1"
+        assert cnt_mum.total_lookups == 1 and cnt_mum.transactions[0].query_value == "27AAACP5678B1Z2"
+

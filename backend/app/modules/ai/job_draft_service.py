@@ -98,7 +98,7 @@ async def resolve_or_create_job_party(
     clean = query_text.strip()
     query = select(model_cls).where(model_cls.is_active == True)
     if office_id and hasattr(model_cls, "issuing_office_id"):
-        query = query.where(or_(model_cls.issuing_office_id == office_id, model_cls.issuing_office_id.is_(None)))
+        query = query.where(model_cls.issuing_office_id == office_id)
 
     res_exact = await db.execute(query.where(func.lower(model_cls.name) == clean.lower()))
     exact = res_exact.scalars().first()
@@ -133,7 +133,10 @@ async def resolve_or_create_job_location(
 ) -> Location:
     """Resolves location or auto-provisions if not yet in directory."""
     clean = city_name.strip()
-    res = await db.execute(select(Location).where(func.lower(Location.city_name) == clean.lower()).limit(1))
+    loc_stmt = select(Location).where(func.lower(Location.city_name) == clean.lower())
+    if office_id:
+        loc_stmt = loc_stmt.where(Location.issuing_office_id == office_id)
+    res = await db.execute(loc_stmt.limit(1))
     loc = res.scalar_one_or_none()
     if loc:
         return loc
@@ -378,12 +381,14 @@ async def handle_conversational_job_booking(
             msg = f"You don't have access to create Jobs. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
         return msg, []
 
-    eff_office_id = current_office.id if current_office else None
+    from app.auth.dependencies import resolve_office_scope
+
+    eff_office_id = resolve_office_scope(current_office, user)
     office_name = current_office.name if current_office else "Main Logistics Hub"
 
     # 1. Handle Cancellation Intent
     if is_job_cancel_intent(user_text):
-        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="job")
+        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="job", office_id=eff_office_id)
         if lang in ("hinglish", "hi_devanagari"):
             reply = "Aapka Transport Job draft cancel kar diya gaya hai. Jab aap ready hon, nayi job order create karne ke liye batayein."
         else:

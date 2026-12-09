@@ -716,19 +716,6 @@ async def import_jobs_from_excel(
             stmt_s = stmt_s.order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
         series_res = await db.execute(stmt_s)
         job_series = series_res.scalars().first()
-
-        # Fallback to active company default series if branch has no office-specific series
-        if not job_series and resolved_office_id:
-            stmt_fallback = (
-                select(SeriesMaster)
-                .where(
-                    SeriesMaster.document_type.in_(["JOB", "TRIP"]),
-                    SeriesMaster.is_active == True,
-                )
-                .order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
-            )
-            series_res = await db.execute(stmt_fallback)
-            job_series = series_res.scalars().first()
     except Exception:
         pass
 
@@ -751,7 +738,10 @@ async def import_jobs_from_excel(
 
     # Pre-populate used job numbers from database
     try:
-        existing_jobs_q = await db.execute(select(Job.job_number))
+        j_num_q = select(Job.job_number)
+        if resolved_office_id:
+            j_num_q = j_num_q.where(Job.issuing_office_id == resolved_office_id)
+        existing_jobs_q = await db.execute(j_num_q)
         for (jno,) in existing_jobs_q.all():
             if jno:
                 used_job_numbers.add(str(jno).strip().lower())
@@ -831,9 +821,12 @@ async def import_jobs_from_excel(
             check_nums = [effective_job_no.lower()]
             if raw_job_no and raw_job_no.lower() not in check_nums:
                 check_nums.append(raw_job_no.lower())
-            existing_job_res = await db.execute(
-                select(Job.id, Job.job_number, Job.status).where(func.lower(Job.job_number).in_(check_nums))
+            existing_job_stmt = select(Job.id, Job.job_number, Job.status).where(
+                func.lower(Job.job_number).in_(check_nums)
             )
+            if resolved_office_id:
+                existing_job_stmt = existing_job_stmt.where(Job.issuing_office_id == resolved_office_id)
+            existing_job_res = await db.execute(existing_job_stmt)
             existing_job = existing_job_res.first()
             if existing_job:
                 skipped_duplicates.append({
@@ -1005,7 +998,7 @@ async def import_jobs_from_excel(
                         if effective_job_no:
                             allocated_job_number = effective_job_no
                         else:
-                            real_usage = await get_real_voucher_usage(db, "JOB", prefix=series_prefix)
+                            real_usage = await get_real_voucher_usage(db, "JOB", prefix=series_prefix, issuing_office_id=resolved_office_id)
                             disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
                             next_seq = disp["next_number"]
                             prefix_to_use = series_prefix or (f"{branch_code}-JOB-2026-" if branch_code else "JOB-2026-")
@@ -1027,7 +1020,7 @@ async def import_jobs_from_excel(
                         except ValueError:
                             pass
                 else:
-                    real_usage = await get_real_voucher_usage(db, "JOB")
+                    real_usage = await get_real_voucher_usage(db, "JOB", issuing_office_id=resolved_office_id)
                     disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
                     next_seq = disp["next_number"]
                     while str(next_seq).lower() in used_job_numbers:
@@ -1831,18 +1824,6 @@ async def import_lrs_from_excel(
             stmt_lr_s = stmt_lr_s.order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
         series_res = await db.execute(stmt_lr_s)
         lr_series = series_res.scalars().first()
-
-        if not lr_series and resolved_office_id:
-            stmt_fallback = (
-                select(SeriesMaster)
-                .where(
-                    SeriesMaster.document_type == "LR",
-                    SeriesMaster.is_active == True,
-                )
-                .order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
-            )
-            series_res = await db.execute(stmt_fallback)
-            lr_series = series_res.scalars().first()
     except Exception:
         pass
 
@@ -1872,18 +1853,6 @@ async def import_lrs_from_excel(
             stmt_job_s = stmt_job_s.order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
         jseries_res = await db.execute(stmt_job_s)
         job_series = jseries_res.scalars().first()
-
-        if not job_series and resolved_office_id:
-            stmt_jfallback = (
-                select(SeriesMaster)
-                .where(
-                    SeriesMaster.document_type.in_(["JOB", "TRIP"]),
-                    SeriesMaster.is_active == True,
-                )
-                .order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.desc())
-            )
-            jseries_res = await db.execute(stmt_jfallback)
-            job_series = jseries_res.scalars().first()
     except Exception:
         pass
 
@@ -1898,11 +1867,16 @@ async def import_lrs_from_excel(
 
     # Pre-populate used numbers from database
     try:
-        existing_lrs_q = await db.execute(select(LR.lr_number))
+        ex_lr_stmt = select(LR.lr_number)
+        ex_job_stmt = select(Job.job_number)
+        if resolved_office_id:
+            ex_lr_stmt = ex_lr_stmt.where(LR.issuing_office_id == resolved_office_id)
+            ex_job_stmt = ex_job_stmt.where(Job.issuing_office_id == resolved_office_id)
+        existing_lrs_q = await db.execute(ex_lr_stmt)
         for (eno,) in existing_lrs_q.all():
             if eno:
                 used_lr_numbers.add(str(eno).strip().lower())
-        existing_jobs_q = await db.execute(select(Job.job_number))
+        existing_jobs_q = await db.execute(ex_job_stmt)
         for (jno,) in existing_jobs_q.all():
             if jno:
                 used_job_numbers.add(str(jno).strip().lower())
@@ -2146,6 +2120,8 @@ async def import_lrs_from_excel(
         # 7. Vehicle Source Identification
         vehicle_source = "MARKET"
         cv_stmt = select(CompanyVehicle.id).where(func.upper(CompanyVehicle.vehicle_number) == raw_vehicle.upper())
+        if resolved_office_id:
+            cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == resolved_office_id)
         cv_res = await db.execute(cv_stmt)
         if cv_res.scalar_one_or_none():
             vehicle_source = "COMPANY"
@@ -2216,14 +2192,14 @@ async def import_lrs_from_excel(
                     )
                     while allocated_lr_number.lower() in used_lr_numbers:
                         # Collision with previous row in same batch: generate next
-                        real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix)
+                        real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
                         disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
                         n_seq = disp["next_number"] + len(used_lr_numbers)
                         allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix)
                     used_lr_numbers.add(allocated_lr_number.lower())
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
-                        real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix)
+                        real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
                         disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
                         next_seq = disp["next_number"]
                         prefix_to_use = lr_series_prefix or (f"{branch_code}-LR-2026-" if branch_code else "LR-2026-")
@@ -2240,7 +2216,7 @@ async def import_lrs_from_excel(
                         raise ae
             else:
                 # Without series prefix/postfix: sequential integer string
-                real_usage = await get_real_voucher_usage(db, "LR")
+                real_usage = await get_real_voucher_usage(db, "LR", issuing_office_id=resolved_office_id)
                 disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
                 next_seq = disp["next_number"]
                 while str(next_seq).lower() in used_lr_numbers:
@@ -2265,14 +2241,14 @@ async def import_lrs_from_excel(
                         issuing_office_id=resolved_office_id,
                     )
                     while allocated_job_number.lower() in used_job_numbers:
-                        real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix)
+                        real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix, issuing_office_id=resolved_office_id)
                         disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
                         j_seq = disp["next_number"] + len(used_job_numbers)
                         allocated_job_number = format_series_number(job_series_prefix, j_seq, job_series_suffix)
                     used_job_numbers.add(allocated_job_number.lower())
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
-                        real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix)
+                        real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix, issuing_office_id=resolved_office_id)
                         disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
                         next_j_seq = disp["next_number"]
                         j_prefix_to_use = job_series_prefix or (f"{branch_code}-JOB-2026-" if branch_code else "JOB-2026-")
@@ -2288,7 +2264,7 @@ async def import_lrs_from_excel(
                     else:
                         raise ae
             else:
-                real_usage = await get_real_voucher_usage(db, "JOB")
+                real_usage = await get_real_voucher_usage(db, "JOB", issuing_office_id=resolved_office_id)
                 disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
                 next_j_seq = disp["next_number"]
                 while str(next_j_seq).lower() in used_job_numbers:

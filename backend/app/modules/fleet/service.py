@@ -33,28 +33,34 @@ from app.modules.fleet.schemas import (
 # Helper for Unique Identifiers
 # ==============================================================================
 
-async def _generate_expense_number(session: AsyncSession) -> str:
+async def _generate_expense_number(session: AsyncSession, office_id: Optional[int] = None) -> str:
     today = date.today()
     prefix = f"EXP-{today.year}-"
     stmt = select(func.count(models.TripExpense.id))
+    if office_id is not None:
+        stmt = stmt.where(models.TripExpense.issuing_office_id == office_id)
     res = await session.execute(stmt)
     count = res.scalar() or 0
     return f"{prefix}{count + 1:04d}"
 
 
-async def _generate_advance_number(session: AsyncSession) -> str:
+async def _generate_advance_number(session: AsyncSession, office_id: Optional[int] = None) -> str:
     today = date.today()
     prefix = f"ADV-{today.year}-"
     stmt = select(func.count(models.TripAdvance.id))
+    if office_id is not None:
+        stmt = stmt.where(models.TripAdvance.issuing_office_id == office_id)
     res = await session.execute(stmt)
     count = res.scalar() or 0
     return f"{prefix}{count + 1:04d}"
 
 
-async def _generate_job_card_number(session: AsyncSession) -> str:
+async def _generate_job_card_number(session: AsyncSession, office_id: Optional[int] = None) -> str:
     today = date.today()
     prefix = f"JC-{today.year}-"
     stmt = select(func.count(models.RepairServiceRecord.id))
+    if office_id is not None:
+        stmt = stmt.where(models.RepairServiceRecord.issuing_office_id == office_id)
     res = await session.execute(stmt)
     count = res.scalar() or 0
     return f"{prefix}{count + 1:04d}"
@@ -380,7 +386,7 @@ async def delete_tyre(session: AsyncSession, tyre_id: int) -> None:
 async def create_service(
     session: AsyncSession, data: RepairServiceCreate, office_id: Optional[int] = None
 ) -> models.RepairServiceRecord:
-    jc_no = data.job_card_number or await _generate_job_card_number(session)
+    jc_no = data.job_card_number or await _generate_job_card_number(session, office_id=office_id)
     tot = data.total_cost if data.total_cost > 0 else (data.parts_cost + data.labor_cost)
 
     srv = models.RepairServiceRecord(

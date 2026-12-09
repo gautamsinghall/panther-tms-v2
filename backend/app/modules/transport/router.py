@@ -262,6 +262,7 @@ async def delete_driver(
 @router.get("/verify-rc", summary="Verify vehicle RC number and autofill technical specs")
 async def transport_verify_rc(
     vehicle_number: str = Query(..., description="Vehicle Registration Number"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
@@ -273,6 +274,7 @@ async def transport_verify_rc(
         source="VEHICLE_FORM",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=resolve_office_scope(current_office, current_user),
     )
 
 
@@ -280,6 +282,7 @@ async def transport_verify_rc(
 async def transport_verify_dl(
     dlnumber: str = Query(..., description="Driving License Number"),
     dob: str = Query(..., description="Date of Birth"),
+    current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     tenant: Optional[Tenant] = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
@@ -292,6 +295,7 @@ async def transport_verify_dl(
         source="DRIVER_FORM",
         tenant_id=tenant.tenant_id if tenant else None,
         company_code=tenant.company_code if tenant else None,
+        office_id=resolve_office_scope(current_office, current_user),
     )
 
 # ==============================================================================
@@ -639,7 +643,7 @@ async def list_jobs(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
+    target_office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     jobs = await service.get_all_jobs(
         db,
@@ -1386,7 +1390,7 @@ async def update_lr_shipment_status(
     import logging
     logger = logging.getLogger("panther.shipment_status")
 
-    email_setting = await settings_service.get_email_setting(db)
+    email_setting = await settings_service.get_email_setting(db, office_id=lr.issuing_office_id)
     recipients_to_send: List[Tuple[str, str]] = []
 
     if req.notify_billing_client and lr.billing_customer and lr.billing_customer.email:
@@ -1395,7 +1399,7 @@ async def update_lr_shipment_status(
             recipients_to_send.append((lr.billing_customer.name, clean_email))
 
     if req.notify_staff:
-        staff_list = await settings_service.list_staff_recipients(db)
+        staff_list = await settings_service.list_staff_recipients(db, office_id=lr.issuing_office_id)
         for s in staff_list:
             if s.get("is_active") and s.get("email"):
                 st_email = str(s["email"]).strip()
@@ -1800,7 +1804,7 @@ async def get_arrival_lr_options(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     return await service.get_arrival_lr_options(db, office_id=office_id, include_unassigned=include_unassigned)
 
@@ -1812,7 +1816,7 @@ async def get_arrival_report_next_number(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     from app.modules.settings.series_service import check_series_status
-    target_office_id = current_office.id if current_office else None
+    target_office_id = resolve_office_scope(current_office, current_user)
     return await check_series_status(db, "ARRIVAL_REPORT", office_id=target_office_id, series_id=series_id)
 
 @router.get("/arrival-reports", response_model=List[ArrivalReportResponse])
@@ -1821,7 +1825,7 @@ async def list_arrival_reports(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     reports = await service.get_all_arrival_reports(db, office_id=office_id, include_unassigned=include_unassigned)
     return [_build_arrival_report_response(r) for r in reports]
@@ -1930,7 +1934,7 @@ async def list_pod_records(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     pods = await service.get_all_pod_records(db, office_id=office_id, include_unassigned=include_unassigned)
     return [
@@ -2096,7 +2100,7 @@ async def list_loading_slips(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
+    target_office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     slips = await service.get_all_loading_slips(db, office_id=target_office_id, include_unassigned=include_unassigned)
     return [_build_loading_slip_response(s) for s in slips]
@@ -2199,12 +2203,13 @@ async def fetch_eway_bill_details(
     ewb_number: Optional[str] = Query(None, description="12-digit E-Way Bill Number"),
     ewbNo: Optional[str] = Query(None, description="Legacy ewbNo parameter matching ajax_get_ewb.php"),
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target = ewb_number or ewbNo
     if not target or not target.strip():
         raise AppException(status_code=400, error_code="MISSING_EWB_PARAM", message="Please provide an E-Way Bill Number to fetch.")
-    return await service.fetch_live_eway_bill(db, target.strip())
+    return await service.fetch_live_eway_bill(db, target.strip(), office_id=resolve_office_scope(current_office, current_user))
 
 
 @router.get("/eway-bills", response_model=List[EWayBillResponse])
@@ -2213,7 +2218,7 @@ async def list_eway_bills(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    target_office_id = current_office.id if current_office else None
+    target_office_id = resolve_office_scope(current_office, current_user)
     include_unassigned = False
     bills = await service.get_all_eway_bills(db, office_id=target_office_id, include_unassigned=include_unassigned)
     return [
@@ -2535,6 +2540,7 @@ async def simulate_sim_consent(
 @router.post("/tracking/sim/sync-all", response_model=SIMTrackingSyncResponse)
 async def sync_all_sim_trips(
     current_user: User = Depends(require_permission("transport", "tracking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2543,6 +2549,7 @@ async def sync_all_sim_trips(
         db,
         tenant_id=tenant.tenant_id,
         company_code=tenant.company_code,
+        office_id=resolve_office_scope(current_office, current_user),
     )
     return SIMTrackingSyncResponse(trips_synced=count, message=f"Successfully synced {count} active SIM tracking trips.")
 
@@ -2555,6 +2562,7 @@ async def sync_all_sim_trips(
 @router.get("/tracking/fastag/config", response_model=FastagConfigResponse)
 async def get_fastag_config(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     tenant: Tenant = Depends(get_current_tenant),
     db: AsyncSession = Depends(get_tenant_db),
 ):
@@ -2580,7 +2588,11 @@ async def get_fastag_config(
 
     cooldown_minutes = 10
     try:
-        cs_res = await db.execute(select(CompanySetting.fastag_cooldown_minutes).limit(1))
+        office_id = resolve_office_scope(current_office, current_user)
+        cs_stmt = select(CompanySetting.fastag_cooldown_minutes)
+        if office_id is not None:
+            cs_stmt = cs_stmt.where(CompanySetting.issuing_office_id == office_id)
+        cs_res = await db.execute(cs_stmt.limit(1))
         cs_val = cs_res.scalar_one_or_none()
         if cs_val is not None:
             cooldown_minutes = int(cs_val)
@@ -2771,10 +2783,11 @@ async def auto_sync_fastag_endpoint(
 @router.get("/tracking/gps/config", response_model=GPSConfigResponse)
 async def get_gps_config_endpoint(
     current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     """Returns GPS tracking configuration and Google Maps API key from project env."""
-    return await service.get_gps_config(db)
+    return await service.get_gps_config(db, office_id=resolve_office_scope(current_office, current_user))
 
 
 @router.get("/tracking/gps/vehicles", response_model=GPSFleetResponse)

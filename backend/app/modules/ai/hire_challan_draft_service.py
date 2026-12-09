@@ -211,12 +211,18 @@ async def validate_and_update_hc_draft(
         draft.preview_labels["vehicle"] = norm_v
 
         # Check vehicle in master
-        res_cv = await db.execute(select(CompanyVehicle).where(CompanyVehicle.vehicle_number == norm_v).limit(1))
+        cv_q = select(CompanyVehicle).where(CompanyVehicle.vehicle_number == norm_v)
+        if office_id is not None:
+            cv_q = cv_q.where(CompanyVehicle.issuing_office_id == office_id)
+        res_cv = await db.execute(cv_q.limit(1))
         cv = res_cv.scalar_one_or_none()
         if cv:
             draft.preview_labels["vehicle_source"] = "Company Vehicle"
         else:
-            res_mv = await db.execute(select(MarketVehicle).where(MarketVehicle.vehicle_number == norm_v).limit(1))
+            mv_q = select(MarketVehicle).where(MarketVehicle.vehicle_number == norm_v)
+            if office_id is not None:
+                mv_q = mv_q.where(MarketVehicle.issuing_office_id == office_id)
+            res_mv = await db.execute(mv_q.limit(1))
             mv = res_mv.scalar_one_or_none()
             if mv:
                 draft.data["market_vehicle_id"] = mv.id
@@ -362,12 +368,14 @@ async def handle_conversational_hc_booking(
             msg = f"You don't have access to create Hire Challans. Your allowed issuing office is {office_str}. Please contact your Company Admin if you need access."
         return msg, []
 
-    eff_office_id = current_office.id if current_office else None
+    from app.auth.dependencies import resolve_office_scope
+
+    eff_office_id = resolve_office_scope(current_office, user)
     office_name = current_office.name if current_office else "Main Logistics Hub"
 
     # 1. Handle Cancellation Intent
     if is_hc_cancel_intent(user_text):
-        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="hire_challan")
+        await lr_draft_store.clear_active_draft(tenant.id, user.id, draft_type="hire_challan", office_id=eff_office_id)
         if lang in ("hinglish", "hi_devanagari"):
             reply = "Aapka Hire Challan draft cancel kar diya gaya hai. Jab aap ready hon, nayi challan create karne ke liye batayein."
         else:
@@ -413,12 +421,14 @@ async def handle_conversational_hc_booking(
     if "lr_number" in extracted:
         lr_num = extracted["lr_number"]
         clean_lr = re.sub(r"^(?:lr|gr|bilty|number|no\.?|#|[\s\-_])+", "", lr_num, flags=re.I).strip()
-        res_lr = await db.execute(
+        lr_q = (
             select(LR)
             .options(selectinload(LR.origin_location), selectinload(LR.destination_location))
             .where(or_(LR.lr_number.ilike(f"%{clean_lr}%"), cast(LR.id, String) == clean_lr))
-            .limit(1)
         )
+        if eff_office_id is not None:
+            lr_q = lr_q.where(LR.issuing_office_id == eff_office_id)
+        res_lr = await db.execute(lr_q.limit(1))
         linked_lr = res_lr.scalar_one_or_none()
         if linked_lr:
             draft.update_field("lr_id", linked_lr.id, label=linked_lr.lr_number)

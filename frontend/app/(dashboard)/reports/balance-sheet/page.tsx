@@ -45,7 +45,7 @@ export default function BalanceSheetPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiClient<BalanceSheetResponse>("/api/v1/reports/balance-sheet");
+      const data = await apiClient<BalanceSheetResponse>("/api/v1/reports/balance-sheet", { skipCache: true });
       setBsData(data);
     } catch (err: any) {
       setError(err?.message || "Failed to load Balance Sheet");
@@ -56,6 +56,9 @@ export default function BalanceSheetPage() {
 
   useEffect(() => {
     loadBalanceSheet();
+    const handleOfficeChange = () => loadBalanceSheet();
+    window.addEventListener("panther_office_changed", handleOfficeChange);
+    return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
   }, []);
 
   async function handleExport() {
@@ -63,7 +66,7 @@ export default function BalanceSheetPage() {
     try {
       const job = await apiClient<any>("/api/v1/reports/export", {
         method: "POST",
-        body: JSON.stringify({ report_name: "trial-balance", format: "csv" }),
+        body: JSON.stringify({ report_name: "balance-sheet", format: "csv" }),
       });
       if (job.download_url) {
         window.open(job.download_url, "_blank");
@@ -127,8 +130,8 @@ export default function BalanceSheetPage() {
               </h4>
               <p className="text-xs opacity-90">
                 {bsData.is_balanced
-                  ? `Total Assets ₹${Number(bsData.total_assets).toLocaleString()} exactly balance with Total Liabilities & Equity ₹${Number(bsData.total_liabilities_and_equity).toLocaleString()} as of ${bsData.as_of_date}.`
-                  : `Variance of ₹${Number(bsData.difference).toLocaleString()} detected.`}
+                  ? `Total Assets ${formatCurrency(Number(bsData.total_assets))} exactly balance with Total Liabilities & Equity ${formatCurrency(Number(bsData.total_liabilities_and_equity))} as of ${bsData.as_of_date}.`
+                  : `Variance of ${formatCurrency(Number(bsData.difference))} detected.`}
               </p>
             </div>
           </div>
@@ -168,7 +171,10 @@ export default function BalanceSheetPage() {
               </div>
               {bsData.equity_groups?.map((grp, idx) => (
                 <div key={idx} className="space-y-1 pl-2">
-                  <div className="text-xs font-semibold text-[#344054]">{grp.group_name}</div>
+                  <div className="flex justify-between text-xs font-semibold text-[#344054]">
+                    <span>{grp.group_name}</span>
+                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
+                  </div>
                   {grp.accounts?.map((acc) => (
                     <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
                       <span>{acc.account_name}</span>

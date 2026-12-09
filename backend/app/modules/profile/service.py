@@ -3,7 +3,7 @@ import httpx
 from typing import List, Optional, Tuple, Dict, Any, Union
 from datetime import datetime, timezone, date
 from decimal import Decimal
-from sqlalchemy import select, func, extract, text
+from sqlalchemy import select, func, extract, text, or_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings, sanitize_ft_base_url, resolve_freight_tiger_token
 from app.core.errors import AppException
@@ -594,8 +594,10 @@ async def calculate_monthly_pnl(
 
 # --- API Center & E-Way Bill Integration ---
 
-async def get_api_center_setting(db: AsyncSession, tenant_id: Optional[str] = None) -> ApiCenterSettingResponse:
-    company = await get_company_setting(db)
+async def get_api_center_setting(
+    db: AsyncSession, tenant_id: Optional[str] = None, office_id: Optional[int] = None
+) -> ApiCenterSettingResponse:
+    company = await get_company_setting(db, office_id=office_id)
 
     credits_left = 0
     gst_credits_left = 0
@@ -662,8 +664,10 @@ async def get_api_center_setting(db: AsyncSession, tenant_id: Optional[str] = No
     )
 
 
-async def update_api_center_setting(db: AsyncSession, data: ApiCenterSettingUpdate) -> ApiCenterSettingResponse:
-    company = await get_company_setting(db)
+async def update_api_center_setting(
+    db: AsyncSession, data: ApiCenterSettingUpdate, office_id: Optional[int] = None
+) -> ApiCenterSettingResponse:
+    company = await get_company_setting(db, office_id=office_id)
 
     if data.ewb_username is not None:
         company.ewb_username = data.ewb_username.strip() if data.ewb_username else None
@@ -735,11 +739,13 @@ async def update_api_center_setting(db: AsyncSession, data: ApiCenterSettingUpda
     await db.commit()
     await db.refresh(company)
 
-    return await get_api_center_setting(db)
+    return await get_api_center_setting(db, office_id=office_id)
 
 
-async def test_ewb_connection(db: AsyncSession, req: ApiCenterTestRequest) -> ApiCenterTestResponse:
-    company = await get_company_setting(db)
+async def test_ewb_connection(
+    db: AsyncSession, req: ApiCenterTestRequest, office_id: Optional[int] = None
+) -> ApiCenterTestResponse:
+    company = await get_company_setting(db, office_id=office_id)
 
     client_id = (req.gsp_client_id or company.gsp_client_id_override or settings.GSP_CLIENT_ID or "").strip()
     client_secret = (req.gsp_client_secret or company.gsp_client_secret_override or settings.GSP_CLIENT_SECRET or "").strip()
@@ -802,8 +808,10 @@ async def test_ewb_connection(db: AsyncSession, req: ApiCenterTestRequest) -> Ap
         )
 
 
-async def test_wheelseye_connection(db: AsyncSession, req: WheelsEyeTestRequest) -> WheelsEyeTestResponse:
-    company = await get_company_setting(db)
+async def test_wheelseye_connection(
+    db: AsyncSession, req: WheelsEyeTestRequest, office_id: Optional[int] = None
+) -> WheelsEyeTestResponse:
+    company = await get_company_setting(db, office_id=office_id)
     token = (req.wheelseye_api_token or company.wheelseye_api_token or "").strip()
     if token.startswith("••"):
         token = (company.wheelseye_api_token or "").strip()
@@ -848,8 +856,8 @@ async def test_wheelseye_connection(db: AsyncSession, req: WheelsEyeTestRequest)
 
 # --- GST & PAN API Center & Autofill Services ---
 
-async def _get_tax_credentials(db: AsyncSession) -> tuple[str, str, str]:
-    company = await get_company_setting(db)
+async def _get_tax_credentials(db: AsyncSession, office_id: Optional[int] = None) -> tuple[str, str, str]:
+    company = await get_company_setting(db, office_id=office_id)
     client_id = (company.gsp_client_id_override or settings.GSP_CLIENT_ID or "").strip()
     client_secret = (company.gsp_client_secret_override or settings.GSP_CLIENT_SECRET or "").strip()
     base_url = (company.gsp_base_url_override or settings.GSP_BASE_URL or "https://gsp.adaequare.com").rstrip("/")
@@ -943,11 +951,15 @@ async def _record_tax_transaction(
     description: Optional[str] = None,
     credits_deducted: int = 1,
     balance_after: Optional[int] = None,
+    office_id: Optional[int] = None,
 ) -> None:
     try:
         cnt_stmt = select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == api_type)
+        if office_id is not None:
+            cnt_stmt = cnt_stmt.where(TaxApiTransaction.issuing_office_id == office_id)
         cur_cnt = (await db.scalar(cnt_stmt) or 0) + 1
         tx = TaxApiTransaction(
+            issuing_office_id=office_id,
             api_type=api_type,
             query_value=query_value.strip().upper(),
             state_code=state_code,
@@ -973,6 +985,7 @@ async def lookup_gst(
     source: str = "AUTOFILL",
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> GSTLookupResponse:
     # 1. Enforce credit check in panther_control
     has_credit, rem_balance, credit_err = await check_and_deduct_tax_credit(
@@ -990,13 +1003,14 @@ async def lookup_gst(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return GSTLookupResponse(
             success=False,
             message=credit_err
         )
 
-    client_id, client_secret, base_url = await _get_tax_credentials(db)
+    client_id, client_secret, base_url = await _get_tax_credentials(db, office_id=office_id)
     client = get_gst_pan_client()
     try:
         result = await client.search_by_gstin(
@@ -1016,6 +1030,7 @@ async def lookup_gst(
             description=result.get("message") or ("GST verification successful" if result.get("success") else "GST verification failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return GSTLookupResponse(**result)
     except Exception as exc:
@@ -1029,6 +1044,7 @@ async def lookup_gst(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return GSTLookupResponse(
             success=False,
@@ -1043,6 +1059,7 @@ async def lookup_pan(
     source: str = "AUTOFILL",
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> PANLookupResponse:
     # 1. Enforce credit check in panther_control
     has_credit, rem_balance, credit_err = await check_and_deduct_tax_credit(
@@ -1061,13 +1078,14 @@ async def lookup_pan(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return PANLookupResponse(
             success=False,
             message=credit_err
         )
 
-    client_id, client_secret, base_url = await _get_tax_credentials(db)
+    client_id, client_secret, base_url = await _get_tax_credentials(db, office_id=office_id)
     client = get_gst_pan_client()
     try:
         result = await client.search_by_pan(
@@ -1089,6 +1107,7 @@ async def lookup_pan(
             description=result.get("message") or ("PAN verification successful" if result.get("success") else "PAN verification failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return PANLookupResponse(**result)
     except Exception as exc:
@@ -1103,6 +1122,7 @@ async def lookup_pan(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return PANLookupResponse(
             success=False,
@@ -1115,6 +1135,7 @@ async def test_gst_connection(
     req: GSTTestRequest,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> GSTTestResponse:
     has_credit, rem_balance, credit_err = await check_and_deduct_tax_credit(
         tenant_id=tenant_id,
@@ -1131,6 +1152,7 @@ async def test_gst_connection(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return GSTTestResponse(
             success=False,
@@ -1138,7 +1160,7 @@ async def test_gst_connection(
             gstin=req.gstin
         )
 
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     client_id = (req.gsp_client_id or company.gsp_client_id_override or settings.GSP_CLIENT_ID or "").strip()
     client_secret = (req.gsp_client_secret or company.gsp_client_secret_override or settings.GSP_CLIENT_SECRET or "").strip()
     base_url = (req.gsp_base_url or company.gsp_base_url_override or settings.GSP_BASE_URL or "https://gsp.adaequare.com").rstrip("/")
@@ -1163,6 +1185,7 @@ async def test_gst_connection(
             description=result.get("message") or ("GST test connection successful" if is_succ else "GST test failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         if is_succ:
             return GSTTestResponse(
@@ -1190,6 +1213,7 @@ async def test_gst_connection(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return GSTTestResponse(
             success=False,
@@ -1202,6 +1226,7 @@ async def test_pan_connection(
     req: PANTestRequest,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> PANTestResponse:
     has_credit, rem_balance, credit_err = await check_and_deduct_tax_credit(
         tenant_id=tenant_id,
@@ -1219,6 +1244,7 @@ async def test_pan_connection(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return PANTestResponse(
             success=False,
@@ -1226,7 +1252,7 @@ async def test_pan_connection(
             pan=req.pan
         )
 
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     client_id = (req.gsp_client_id or company.gsp_client_id_override or settings.GSP_CLIENT_ID or "").strip()
     client_secret = (req.gsp_client_secret or company.gsp_client_secret_override or settings.GSP_CLIENT_SECRET or "").strip()
     base_url = (req.gsp_base_url or company.gsp_base_url_override or settings.GSP_BASE_URL or "https://gsp.adaequare.com").rstrip("/")
@@ -1253,6 +1279,7 @@ async def test_pan_connection(
             description=result.get("message") or ("PAN test connection successful" if is_succ else "PAN test failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         if is_succ:
             return PANTestResponse(
@@ -1281,6 +1308,7 @@ async def test_pan_connection(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return PANTestResponse(
             success=False,
@@ -1292,8 +1320,9 @@ async def get_gst_counter_info(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> TaxApiCounterResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     is_active = company.is_gst_active if company.is_gst_active is not None else True
 
     credits_left = 0
@@ -1301,7 +1330,6 @@ async def get_gst_counter_info(
         try:
             from app.core.database import ControlSessionLocal
             from app.control.models import Tenant as ControlTenant
-            from sqlalchemy import select, or_
             async with ControlSessionLocal() as session:
                 stmt = select(ControlTenant.gst_credits_left).where(
                     or_(ControlTenant.tenant_id == tenant_id, ControlTenant.company_code == company_code)
@@ -1313,23 +1341,26 @@ async def get_gst_counter_info(
             logger.warning(f"Could not load gst_credits_left from control DB: {exc}")
 
     try:
-        total_stmt = select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "GST")
+        def _gst_scope(q):
+            return q.where(TaxApiTransaction.issuing_office_id == office_id) if office_id is not None else q
+
+        total_stmt = _gst_scope(select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "GST"))
         total_lookups = (await db.scalar(total_stmt)) or 0
 
-        succ_stmt = select(func.count(TaxApiTransaction.id)).where(
+        succ_stmt = _gst_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "GST",
             TaxApiTransaction.status == "SUCCESS"
-        )
+        ))
         successful_lookups = (await db.scalar(succ_stmt)) or 0
 
-        fail_stmt = select(func.count(TaxApiTransaction.id)).where(
+        fail_stmt = _gst_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "GST",
             TaxApiTransaction.status == "FAILED"
-        )
+        ))
         failed_lookups = (await db.scalar(fail_stmt)) or 0
 
         from sqlalchemy import desc
-        tx_stmt = select(TaxApiTransaction).where(TaxApiTransaction.api_type == "GST").order_by(desc(TaxApiTransaction.id)).limit(100)
+        tx_stmt = _gst_scope(select(TaxApiTransaction).where(TaxApiTransaction.api_type == "GST")).order_by(desc(TaxApiTransaction.id)).limit(100)
         tx_rows = (await db.execute(tx_stmt)).scalars().all()
 
         tx_items = [
@@ -1378,8 +1409,9 @@ async def get_pan_counter_info(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> TaxApiCounterResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     is_active = company.is_pan_active if company.is_pan_active is not None else True
 
     credits_left = 0
@@ -1387,7 +1419,6 @@ async def get_pan_counter_info(
         try:
             from app.core.database import ControlSessionLocal
             from app.control.models import Tenant as ControlTenant
-            from sqlalchemy import select, or_
             async with ControlSessionLocal() as session:
                 stmt = select(ControlTenant.pan_credits_left).where(
                     or_(ControlTenant.tenant_id == tenant_id, ControlTenant.company_code == company_code)
@@ -1399,23 +1430,26 @@ async def get_pan_counter_info(
             logger.warning(f"Could not load pan_credits_left from control DB: {exc}")
 
     try:
-        total_stmt = select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "PAN")
+        def _pan_scope(q):
+            return q.where(TaxApiTransaction.issuing_office_id == office_id) if office_id is not None else q
+
+        total_stmt = _pan_scope(select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "PAN"))
         total_lookups = (await db.scalar(total_stmt)) or 0
 
-        succ_stmt = select(func.count(TaxApiTransaction.id)).where(
+        succ_stmt = _pan_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "PAN",
             TaxApiTransaction.status == "SUCCESS"
-        )
+        ))
         successful_lookups = (await db.scalar(succ_stmt)) or 0
 
-        fail_stmt = select(func.count(TaxApiTransaction.id)).where(
+        fail_stmt = _pan_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "PAN",
             TaxApiTransaction.status == "FAILED"
-        )
+        ))
         failed_lookups = (await db.scalar(fail_stmt)) or 0
 
         from sqlalchemy import desc
-        tx_stmt = select(TaxApiTransaction).where(TaxApiTransaction.api_type == "PAN").order_by(desc(TaxApiTransaction.id)).limit(100)
+        tx_stmt = _pan_scope(select(TaxApiTransaction).where(TaxApiTransaction.api_type == "PAN")).order_by(desc(TaxApiTransaction.id)).limit(100)
         tx_rows = (await db.execute(tx_stmt)).scalars().all()
 
         tx_items = [
@@ -1462,15 +1496,15 @@ async def get_pan_counter_info(
 
 # --- RC & DL Verification Services (Vahan & Sarathi API Gateway) ---
 
-async def _get_rc_credentials(db: AsyncSession) -> tuple[str, str]:
-    company = await get_company_setting(db)
+async def _get_rc_credentials(db: AsyncSession, office_id: Optional[int] = None) -> tuple[str, str]:
+    company = await get_company_setting(db, office_id=office_id)
     api_key = (getattr(company, "rc_api_key_override", None) or settings.RC_API_KEY or settings.FASTAG_API_KEY or "").strip()
     api_url = (getattr(company, "rc_api_url_override", None) or settings.RC_API_URL or "https://logitrack.webcorevision.com:5000/api/v1/vehicle-info").strip()
     return api_key, api_url
 
 
-async def _get_dl_credentials(db: AsyncSession) -> tuple[str, str]:
-    company = await get_company_setting(db)
+async def _get_dl_credentials(db: AsyncSession, office_id: Optional[int] = None) -> tuple[str, str]:
+    company = await get_company_setting(db, office_id=office_id)
     api_key = (getattr(company, "dl_api_key_override", None) or settings.DL_API_KEY or settings.FASTAG_API_KEY or "").strip()
     api_url = (getattr(company, "dl_api_url_override", None) or settings.DL_API_URL or "https://logitrack.webcorevision.com:5000/api/v1/driver").strip()
     return api_key, api_url
@@ -1482,8 +1516,9 @@ async def lookup_rc(
     source: str = "AUTOFILL",
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> RCLookupResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     if getattr(company, "is_rc_active", True) is False:
         return RCLookupResponse(success=False, message="RC Verification API is currently disabled in API Center.")
 
@@ -1502,10 +1537,11 @@ async def lookup_rc(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return RCLookupResponse(success=False, message=credit_err, vehicle_number=vehicle_number)
 
-    api_key, api_url = await _get_rc_credentials(db)
+    api_key, api_url = await _get_rc_credentials(db, office_id=office_id)
     client = get_rc_client()
     try:
         result = await client.verify_rc(
@@ -1524,6 +1560,7 @@ async def lookup_rc(
             description=result.get("message") or ("RC verification successful" if result.get("success") else "RC verification failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return RCLookupResponse(**result)
     except Exception as exc:
@@ -1537,6 +1574,7 @@ async def lookup_rc(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return RCLookupResponse(success=False, message=f"RC lookup failed: {str(exc)}", vehicle_number=vehicle_number)
 
@@ -1548,8 +1586,9 @@ async def lookup_dl(
     source: str = "AUTOFILL",
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> DLLookupResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     if getattr(company, "is_dl_active", True) is False:
         return DLLookupResponse(success=False, message="DL Verification API is currently disabled in API Center.")
 
@@ -1568,10 +1607,11 @@ async def lookup_dl(
             description=credit_err,
             credits_deducted=0,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return DLLookupResponse(success=False, message=credit_err, dlnumber=dlnumber, dob=dob)
 
-    api_key, api_url = await _get_dl_credentials(db)
+    api_key, api_url = await _get_dl_credentials(db, office_id=office_id)
     client = get_dl_client()
     try:
         result = await client.verify_driver(
@@ -1591,6 +1631,7 @@ async def lookup_dl(
             description=result.get("message") or ("DL verification successful" if result.get("success") else "DL verification failed"),
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return DLLookupResponse(**result)
     except Exception as exc:
@@ -1604,6 +1645,7 @@ async def lookup_dl(
             description=str(exc)[:250],
             credits_deducted=1,
             balance_after=rem_balance,
+            office_id=office_id,
         )
         return DLLookupResponse(success=False, message=f"DL lookup failed: {str(exc)}", dlnumber=dlnumber, dob=dob)
 
@@ -1612,8 +1654,9 @@ async def get_rc_counter_info(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> TaxApiCounterResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     is_active = getattr(company, "is_rc_active", True) if getattr(company, "is_rc_active", None) is not None else True
 
     credits_left = 0
@@ -1621,7 +1664,6 @@ async def get_rc_counter_info(
         try:
             from app.core.database import ControlSessionLocal
             from app.control.models import Tenant as ControlTenant
-            from sqlalchemy import select, or_
             async with ControlSessionLocal() as session:
                 stmt = select(ControlTenant.rc_credits_left).where(
                     or_(ControlTenant.tenant_id == tenant_id, ControlTenant.company_code == company_code)
@@ -1633,23 +1675,26 @@ async def get_rc_counter_info(
             logger.warning(f"Could not load rc_credits_left from control DB: {exc}")
 
     try:
-        total_stmt = select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "RC")
+        def _rc_scope(q):
+            return q.where(TaxApiTransaction.issuing_office_id == office_id) if office_id is not None else q
+
+        total_stmt = _rc_scope(select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "RC"))
         total_lookups = (await db.scalar(total_stmt)) or 0
 
-        succ_stmt = select(func.count(TaxApiTransaction.id)).where(
+        succ_stmt = _rc_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "RC",
             TaxApiTransaction.status == "SUCCESS"
-        )
+        ))
         successful_lookups = (await db.scalar(succ_stmt)) or 0
 
-        fail_stmt = select(func.count(TaxApiTransaction.id)).where(
+        fail_stmt = _rc_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "RC",
             TaxApiTransaction.status == "FAILED"
-        )
+        ))
         failed_lookups = (await db.scalar(fail_stmt)) or 0
 
         from sqlalchemy import desc
-        tx_stmt = select(TaxApiTransaction).where(TaxApiTransaction.api_type == "RC").order_by(desc(TaxApiTransaction.id)).limit(100)
+        tx_stmt = _rc_scope(select(TaxApiTransaction).where(TaxApiTransaction.api_type == "RC")).order_by(desc(TaxApiTransaction.id)).limit(100)
         tx_rows = (await db.execute(tx_stmt)).scalars().all()
 
         tx_items = [
@@ -1698,8 +1743,9 @@ async def get_dl_counter_info(
     db: AsyncSession,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> TaxApiCounterResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     is_active = getattr(company, "is_dl_active", True) if getattr(company, "is_dl_active", None) is not None else True
 
     credits_left = 0
@@ -1707,7 +1753,6 @@ async def get_dl_counter_info(
         try:
             from app.core.database import ControlSessionLocal
             from app.control.models import Tenant as ControlTenant
-            from sqlalchemy import select, or_
             async with ControlSessionLocal() as session:
                 stmt = select(ControlTenant.dl_credits_left).where(
                     or_(ControlTenant.tenant_id == tenant_id, ControlTenant.company_code == company_code)
@@ -1719,23 +1764,26 @@ async def get_dl_counter_info(
             logger.warning(f"Could not load dl_credits_left from control DB: {exc}")
 
     try:
-        total_stmt = select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "DL")
+        def _dl_scope(q):
+            return q.where(TaxApiTransaction.issuing_office_id == office_id) if office_id is not None else q
+
+        total_stmt = _dl_scope(select(func.count(TaxApiTransaction.id)).where(TaxApiTransaction.api_type == "DL"))
         total_lookups = (await db.scalar(total_stmt)) or 0
 
-        succ_stmt = select(func.count(TaxApiTransaction.id)).where(
+        succ_stmt = _dl_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "DL",
             TaxApiTransaction.status == "SUCCESS"
-        )
+        ))
         successful_lookups = (await db.scalar(succ_stmt)) or 0
 
-        fail_stmt = select(func.count(TaxApiTransaction.id)).where(
+        fail_stmt = _dl_scope(select(func.count(TaxApiTransaction.id)).where(
             TaxApiTransaction.api_type == "DL",
             TaxApiTransaction.status == "FAILED"
-        )
+        ))
         failed_lookups = (await db.scalar(fail_stmt)) or 0
 
         from sqlalchemy import desc
-        tx_stmt = select(TaxApiTransaction).where(TaxApiTransaction.api_type == "DL").order_by(desc(TaxApiTransaction.id)).limit(100)
+        tx_stmt = _dl_scope(select(TaxApiTransaction).where(TaxApiTransaction.api_type == "DL")).order_by(desc(TaxApiTransaction.id)).limit(100)
         tx_rows = (await db.execute(tx_stmt)).scalars().all()
 
         tx_items = [
@@ -1785,8 +1833,9 @@ async def test_rc_connection(
     req: RCTestRequest,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> RCTestResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     api_key = (req.rc_api_key or getattr(company, "rc_api_key_override", None) or settings.RC_API_KEY or settings.FASTAG_API_KEY or "").strip()
     api_url = (req.rc_api_url or getattr(company, "rc_api_url_override", None) or settings.RC_API_URL or "https://logitrack.webcorevision.com:5000/api/v1/vehicle-info").strip()
 
@@ -1811,8 +1860,9 @@ async def test_dl_connection(
     req: DLTestRequest,
     tenant_id: Optional[str] = None,
     company_code: Optional[str] = None,
+    office_id: Optional[int] = None,
 ) -> DLTestResponse:
-    company = await get_company_setting(db)
+    company = await get_company_setting(db, office_id=office_id)
     api_key = (req.dl_api_key or getattr(company, "dl_api_key_override", None) or settings.DL_API_KEY or settings.FASTAG_API_KEY or "").strip()
     api_url = (req.dl_api_url or getattr(company, "dl_api_url_override", None) or settings.DL_API_URL or "https://logitrack.webcorevision.com:5000/api/v1/driver").strip()
 
@@ -1867,13 +1917,7 @@ async def get_fastag_wallet_info(
         if tenant_db:
             tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
             if office_id is not None:
-                # Show active office deductions plus historical/company-level entries with NULL issuing_office_id.
-                tx_stmt = tx_stmt.where(
-                    or_(
-                        FastagWalletTransaction.issuing_office_id == office_id,
-                        FastagWalletTransaction.issuing_office_id.is_(None),
-                    )
-                )
+                tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
             tx_res = await tenant_db.execute(tx_stmt)
             tx_objs = tx_res.scalars().all()
         elif resolved_company_code:
@@ -1882,12 +1926,7 @@ async def get_fastag_wallet_info(
             async with t_session_maker() as t_session:
                 tx_stmt = select(FastagWalletTransaction).order_by(desc(FastagWalletTransaction.id)).limit(100)
                 if office_id is not None:
-                    tx_stmt = tx_stmt.where(
-                        or_(
-                            FastagWalletTransaction.issuing_office_id == office_id,
-                            FastagWalletTransaction.issuing_office_id.is_(None),
-                        )
-                    )
+                    tx_stmt = tx_stmt.where(FastagWalletTransaction.issuing_office_id == office_id)
                 tx_res = await t_session.execute(tx_stmt)
                 tx_objs = tx_res.scalars().all()
     except Exception as tx_err:
@@ -1915,14 +1954,14 @@ async def get_fastag_wallet_info(
     cooldown_minutes = 10
     try:
         if tenant_db:
-            cs = await get_company_setting(tenant_db)
+            cs = await get_company_setting(tenant_db, office_id=office_id)
             if cs and cs.fastag_cooldown_minutes is not None:
                 cooldown_minutes = cs.fastag_cooldown_minutes
         elif resolved_company_code:
             resolved_db_name = f"panther_tenant_{resolved_company_code.lower()}"
             t_session_maker = get_tenant_session_maker(resolved_db_name)
             async with t_session_maker() as t_session:
-                cs = await get_company_setting(t_session)
+                cs = await get_company_setting(t_session, office_id=office_id)
                 if cs and cs.fastag_cooldown_minutes is not None:
                     cooldown_minutes = cs.fastag_cooldown_minutes
     except Exception as cs_err:
@@ -1939,8 +1978,10 @@ async def get_fastag_wallet_info(
     )
 
 
-async def update_fastag_cooldown(db: AsyncSession, cooldown_minutes: int) -> int:
-    company = await get_company_setting(db)
+async def update_fastag_cooldown(
+    db: AsyncSession, cooldown_minutes: int, office_id: Optional[int] = None
+) -> int:
+    company = await get_company_setting(db, office_id=office_id)
     company.fastag_cooldown_minutes = max(1, cooldown_minutes)
     company.updated_at = datetime.now(timezone.utc)
     await db.commit()

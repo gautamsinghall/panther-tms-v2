@@ -987,12 +987,12 @@ async def get_eligible_invoices_for_note_endpoint(
     category: Optional[str] = Query(None, description="Note Category"),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: User = Depends(require_accounts_permission("view", "credit_debit_notes")),
+    current_user: User = Depends(require_accounts_permission("view", "credit_debit_notes")),
 ):
     """
     Fetch invoices / bills eligible for credit or debit note adjustments.
     """
-    office_id = current_office.id if current_office else None
+    office_id = resolve_office_scope(current_office, current_user)
     return await service.get_eligible_invoices_for_note(
         session, party_type=party_type, party_id=party_id, category=category, office_id=office_id
     )
@@ -1673,6 +1673,8 @@ async def list_vehicle_fastag_ledgers_endpoint(
     current_user: User = Depends(require_accounts_permission("view")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and target_office_id is not None and office_id != target_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
     if target_office_id is None and office_id is not None:
         target_office_id = office_id
     return await master_ledger_service.list_vehicle_fastag_ledgers(
@@ -1746,6 +1748,7 @@ async def get_journal_adjustment_types_endpoint():
 @router.post("/journal-vouchers/preview", response_model=schemas.JournalVoucherPreviewResponse)
 async def preview_journal_voucher_endpoint(
     data: schemas.JournalVoucherCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_accounts_permission("view", "journal_voucher")),
 ):
@@ -1753,7 +1756,8 @@ async def preview_journal_voucher_endpoint(
     Dry-run preview of Journal Voucher entries, showing debit/credit balance,
     difference, and human-readable accounting impacts.
     """
-    return await service.preview_journal_voucher(session, data)
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.preview_journal_voucher(session, data, office_id=office_id)
 
 
 @router.get("/journal-vouchers", response_model=List[schemas.VoucherResponse])
