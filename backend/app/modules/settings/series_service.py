@@ -1211,10 +1211,19 @@ async def check_series_status(
         s_usage = await get_real_voucher_usage(
             db, norm_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id or target_office_id
         )
-        if eff_cc and (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and s_usage.get("count", 0) == 0:
-            s.prefix = replace_hq_prefix(s.prefix, eff_cc)
-            s.series_name = replace_hq_series_name(s.series_name, eff_cc)
-            healed_hq = True
+        if (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and s_usage.get("count", 0) == 0:
+            office_code = None
+            if s.issuing_office_id:
+                from app.tenant_db.models import Branch
+                br_obj = await db.get(Branch, s.issuing_office_id)
+                office_code = br_obj.code if br_obj else None
+            target_code = resolve_series_branch_code(
+                office_code, company_code=eff_cc, branch_id=s.issuing_office_id
+            )
+            if target_code and target_code != "HQ":
+                s.prefix = replace_hq_prefix(s.prefix, target_code)
+                s.series_name = replace_hq_series_name(s.series_name, target_code)
+                healed_hq = True
         s_disp = compute_series_display_data(s, real_usage=s_usage)
         s_next_fmt = s_disp["next_number_formatted"]
         s_next_num = s_disp["next_number"]

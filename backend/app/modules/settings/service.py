@@ -428,10 +428,15 @@ async def get_all_series_masters(
     now_utc = datetime.now(timezone.utc)
     for s in series_list:
         real_usage = await get_real_voucher_usage(db, s.document_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id)
-        if eff_cc and (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and real_usage.get("count", 0) == 0:
-            s.prefix = replace_hq_prefix(s.prefix, eff_cc)
-            s.series_name = replace_hq_series_name(s.series_name, eff_cc)
-            healed_hq = True
+        if (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and real_usage.get("count", 0) == 0:
+            office_code = s.issuing_office.code if s.issuing_office else None
+            target_code = resolve_series_branch_code(
+                office_code, company_code=eff_cc, branch_id=s.issuing_office_id
+            )
+            if target_code and target_code != "HQ":
+                s.prefix = replace_hq_prefix(s.prefix, target_code)
+                s.series_name = replace_hq_series_name(s.series_name, target_code)
+                healed_hq = True
         disp = compute_series_display_data(s, real_usage=real_usage)
         out.append({
             "id": s.id,
