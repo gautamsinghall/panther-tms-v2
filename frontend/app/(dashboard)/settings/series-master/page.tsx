@@ -865,8 +865,10 @@ export default function SeriesMasterPage() {
   const livePreviewNumber = `${prefix || ""}${String(startingNum || 1).padStart(4, "0")}${
     suffix || ""
   }`;
+  const companyCode = (getStoredAuth()?.companyCode || "").toUpperCase().trim();
   const selectedOfficeBranch = branchList.find((b) => b.id === issuingOfficeId);
-  const selectedOfficeCode = selectedOfficeBranch?.code || "";
+  const rawOfficeCode = (selectedOfficeBranch?.code || "").toUpperCase().trim();
+  const selectedOfficeCode = rawOfficeCode === "HQ" && companyCode ? companyCode : rawOfficeCode;
 
   if (!isPermitted || (error && (error.toLowerCase().includes("access denied") || error.toLowerCase().includes("missing permission")))) {
     return (

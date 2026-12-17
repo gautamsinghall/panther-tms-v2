@@ -360,11 +360,20 @@ from app.modules.settings.series_service import (
     check_series_status,
     get_real_voucher_usage,
     STANDARD_VOUCHER_METADATA,
+    resolve_series_branch_code,
+    replace_hq_prefix,
+    replace_hq_series_name,
 )
+from app.tenant_db.session import current_tenant_company_code
 
-async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = None) -> List[dict]:
+async def get_all_series_masters(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+    company_code: Optional[str] = None,
+) -> List[dict]:
     from app.modules.settings.series_service import _auto_provision_automatic_series
     from app.tenant_db.models import Branch
+    eff_cc = (company_code or current_tenant_company_code.get() or "").upper().strip()
 
     stmt = (
         select(SeriesMaster)
@@ -388,7 +397,11 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
             if s.issuing_office_id:
                 br_obj = await db.get(Branch, s.issuing_office_id)
                 if br_obj and br_obj.code:
-                    br_code = f"{br_obj.code.upper().strip()}-"
+                    resolved = resolve_series_branch_code(
+                        br_obj.code, company_code=eff_cc, branch_id=br_obj.id
+                    )
+                    if resolved:
+                        br_code = f"{resolved}-"
             tag = "ADV" if doc_u == "TRIP_ADVANCE" else "EXP"
             s.prefix = f"{br_code}{tag}-"
             s.series_name = f"{br_code.rstrip('-')} {tag}".strip()
@@ -400,7 +413,9 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
         target_office = office_id or series_list[0].issuing_office_id
         for req_doc in ("TRIP_ADVANCE", "TRIP_EXPENSE"):
             if req_doc not in existing_types:
-                await _auto_provision_automatic_series(db, req_doc, issuing_office_id=target_office)
+                await _auto_provision_automatic_series(
+                    db, req_doc, issuing_office_id=target_office, company_code=eff_cc
+                )
                 healed = True
 
     if healed:
@@ -409,9 +424,14 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
         series_list = list(result.scalars().all())
 
     out = []
+    healed_hq = False
     now_utc = datetime.now(timezone.utc)
     for s in series_list:
         real_usage = await get_real_voucher_usage(db, s.document_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id)
+        if eff_cc and (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and real_usage.get("count", 0) == 0:
+            s.prefix = replace_hq_prefix(s.prefix, eff_cc)
+            s.series_name = replace_hq_series_name(s.series_name, eff_cc)
+            healed_hq = True
         disp = compute_series_display_data(s, real_usage=real_usage)
         out.append({
             "id": s.id,
@@ -437,6 +457,8 @@ async def get_all_series_masters(db: AsyncSession, office_id: Optional[int] = No
             "created_at": s.created_at or now_utc,
             "updated_at": s.updated_at or now_utc,
         })
+    if healed_hq:
+        await db.commit()
     return out
 
 async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> dict:

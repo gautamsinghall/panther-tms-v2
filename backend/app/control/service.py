@@ -369,6 +369,7 @@ async def initialize_tenant_schema_and_admin(
     admin_email: str,
     admin_password: str,
     admin_full_name: str,
+    company_code: Optional[str] = None,
 ) -> None:
     """Creates the tables on the tenant DB and seeds initial Admin user and company settings."""
     tenant_url = settings.get_tenant_db_async_url(db_name)
@@ -471,7 +472,12 @@ async def initialize_tenant_schema_and_admin(
 
         try:
             from app.modules.settings.series_service import initialize_all_standard_series
-            await initialize_all_standard_series(session, office_id=hq_branch.id, exclude_manual=True)
+            await initialize_all_standard_series(
+                session,
+                office_id=hq_branch.id,
+                exclude_manual=True,
+                company_code=company_code,
+            )
         except Exception as e:
             logger.warning(f"Could not initialize default series for {db_name}: {e}")
 
@@ -542,6 +548,7 @@ async def provision_tenant(
         admin_email=str(data.admin_email),
         admin_password=data.admin_password,
         admin_full_name=data.admin_full_name,
+        company_code=company_code,
     )
 
     # 6. Insert control record
@@ -648,6 +655,7 @@ async def initiate_signup(
         admin_email=str(data.admin_email),
         admin_password=data.admin_password,
         admin_full_name=data.admin_full_name,
+        company_code=company_code,
     )
 
     tenant = Tenant(

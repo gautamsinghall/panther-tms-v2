@@ -73,6 +73,52 @@ async def get_branches(db: AsyncSession) -> List[Branch]:
     return list(result.scalars().all())
 
 
+async def _ensure_office_settings_and_coa(db: AsyncSession, branch: Branch) -> None:
+    """Seeds independent CompanySetting, EmailSetting, and Tally COA for a newly created Branch."""
+    from app.tenant_db.models import PrimaryGroup
+    from app.modules.misc.tally_chart_of_accounts import seed_tally_chart_of_accounts_for_office
+
+    office_id = branch.id
+    cs_res = await db.execute(select(CompanySetting).where(CompanySetting.issuing_office_id == office_id).limit(1))
+    if cs_res.scalar_one_or_none() is None:
+        tpl_cs = (await db.execute(select(CompanySetting).limit(1))).scalar_one_or_none()
+        db.add(CompanySetting(
+            issuing_office_id=office_id,
+            company_name=branch.name or (tpl_cs.company_name if tpl_cs else "Panther Logistics"),
+            gstin=branch.gstin or (tpl_cs.gstin if tpl_cs else None),
+            pan=branch.pan or (tpl_cs.pan if tpl_cs else None),
+            address=branch.address or (tpl_cs.address if tpl_cs else None),
+            city=branch.city or (tpl_cs.city if tpl_cs else None),
+            state=branch.state or (tpl_cs.state if tpl_cs else None),
+            pincode=branch.pincode or (tpl_cs.pincode if tpl_cs else None),
+            phone=branch.phone or (tpl_cs.phone if tpl_cs else None),
+            email=branch.email or (tpl_cs.email if tpl_cs else None),
+            bank_name=branch.bank_name or (tpl_cs.bank_name if tpl_cs else None),
+            bank_account_no=branch.bank_account_no or (tpl_cs.bank_account_no if tpl_cs else None),
+            bank_ifsc=branch.bank_ifsc or (tpl_cs.bank_ifsc if tpl_cs else None),
+            bank_branch=branch.bank_branch or (tpl_cs.bank_branch if tpl_cs else None),
+            issuing_office=branch.name,
+            default_issuing_office_id=office_id,
+            fastag_cooldown_minutes=tpl_cs.fastag_cooldown_minutes if tpl_cs else 10,
+            ft_base_url=tpl_cs.ft_base_url if tpl_cs else "https://api.freighttiger.com/api/tether",
+            wheelseye_base_url=tpl_cs.wheelseye_base_url if tpl_cs else "https://api.wheelseye.com",
+        ))
+        await db.flush()
+
+    es_res = await db.execute(select(EmailSetting).where(EmailSetting.issuing_office_id == office_id).limit(1))
+    if es_res.scalar_one_or_none() is None:
+        db.add(EmailSetting(
+            issuing_office_id=office_id,
+            sender_name=branch.name or "PantherTMS Dispatch",
+            sender_email=branch.email or "notifications@panthertms.com",
+        ))
+        await db.flush()
+
+    pg_res = await db.execute(select(PrimaryGroup.id).where(PrimaryGroup.issuing_office_id == office_id).limit(1))
+    if pg_res.scalar_one_or_none() is None:
+        await seed_tally_chart_of_accounts_for_office(db, office_id=office_id)
+
+
 async def create_branch(db: AsyncSession, data: BranchCreate) -> Branch:
     code = data.code.upper().strip()
     check_stmt = select(Branch).where(Branch.code == code)
@@ -151,54 +197,9 @@ async def create_branch(db: AsyncSession, data: BranchCreate) -> Branch:
     except Exception as e:
         logger.warning(f"Could not auto-initialize series for branch {branch.code}: {e}")
 
-async def _ensure_office_settings_and_coa(db: AsyncSession, branch: Branch) -> None:
-    """Seeds independent CompanySetting, EmailSetting, and Tally COA for a newly created Branch."""
-    from app.tenant_db.models import PrimaryGroup
-    from app.modules.misc.tally_chart_of_accounts import seed_tally_chart_of_accounts_for_office
-
-    office_id = branch.id
-    cs_res = await db.execute(select(CompanySetting).where(CompanySetting.issuing_office_id == office_id).limit(1))
-    if cs_res.scalar_one_or_none() is None:
-        tpl_cs = (await db.execute(select(CompanySetting).limit(1))).scalar_one_or_none()
-        db.add(CompanySetting(
-            issuing_office_id=office_id,
-            company_name=branch.name or (tpl_cs.company_name if tpl_cs else "Panther Logistics"),
-            gstin=branch.gstin or (tpl_cs.gstin if tpl_cs else None),
-            pan=branch.pan or (tpl_cs.pan if tpl_cs else None),
-            address=branch.address or (tpl_cs.address if tpl_cs else None),
-            city=branch.city or (tpl_cs.city if tpl_cs else None),
-            state=branch.state or (tpl_cs.state if tpl_cs else None),
-            pincode=branch.pincode or (tpl_cs.pincode if tpl_cs else None),
-            phone=branch.phone or (tpl_cs.phone if tpl_cs else None),
-            email=branch.email or (tpl_cs.email if tpl_cs else None),
-            bank_name=branch.bank_name or (tpl_cs.bank_name if tpl_cs else None),
-            bank_account_no=branch.bank_account_no or (tpl_cs.bank_account_no if tpl_cs else None),
-            bank_ifsc=branch.bank_ifsc or (tpl_cs.bank_ifsc if tpl_cs else None),
-            bank_branch=branch.bank_branch or (tpl_cs.bank_branch if tpl_cs else None),
-            issuing_office=branch.name,
-            default_issuing_office_id=office_id,
-            fastag_cooldown_minutes=tpl_cs.fastag_cooldown_minutes if tpl_cs else 10,
-            ft_base_url=tpl_cs.ft_base_url if tpl_cs else "https://api.freighttiger.com/api/tether",
-            wheelseye_base_url=tpl_cs.wheelseye_base_url if tpl_cs else "https://api.wheelseye.com",
-        ))
-        await db.flush()
-
-    es_res = await db.execute(select(EmailSetting).where(EmailSetting.issuing_office_id == office_id).limit(1))
-    if es_res.scalar_one_or_none() is None:
-        db.add(EmailSetting(
-            issuing_office_id=office_id,
-            sender_name=branch.name or "PantherTMS Dispatch",
-            sender_email=branch.email or "notifications@panthertms.com",
-        ))
-        await db.flush()
-
-    pg_res = await db.execute(select(PrimaryGroup.id).where(PrimaryGroup.issuing_office_id == office_id).limit(1))
-    if pg_res.scalar_one_or_none() is None:
-        await seed_tally_chart_of_accounts_for_office(db, office_id=office_id)
-
-
     try:
-        await _ensure_office_settings_and_coa(db, branch)
+        async with db.begin_nested():
+            await _ensure_office_settings_and_coa(db, branch)
     except Exception as e:
         logger.warning(f"Could not auto-seed isolated settings/COA for branch {branch.code}: {e}")
 

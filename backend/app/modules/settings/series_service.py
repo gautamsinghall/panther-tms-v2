@@ -3,6 +3,7 @@ from typing import Optional, List, Dict, Any, Set, Tuple, Union
 from sqlalchemy import select, text, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.models import SeriesMaster, SeriesCategory
+from app.tenant_db.session import current_tenant_company_code
 from app.core.errors import AppException
 
 logger = logging.getLogger(__name__)
@@ -337,6 +338,35 @@ STANDARD_VOUCHER_METADATA: List[Dict[str, Any]] = [
         "description": "Highway FASTag toll expense booking against company vehicle Hire Challans.",
     },
 ]
+
+
+def resolve_series_branch_code(
+    branch_code: Optional[str],
+    company_code: Optional[str] = None,
+    branch_id: Optional[int] = None,
+) -> str:
+    """Uses company_code instead of 'HQ' when deriving series prefixes for the Head Office."""
+    code = (branch_code or (f"OFF{branch_id}" if branch_id else "")).upper().strip()
+    eff_cc = (company_code or current_tenant_company_code.get() or "").upper().strip()
+    if code == "HQ" and eff_cc:
+        return eff_cc
+    return code
+
+
+def replace_hq_prefix(prefix: Optional[str], company_code: Optional[str] = None) -> str:
+    """Replaces a leading 'HQ-' prefix with '<COMPANY_CODE>-' when company_code is known."""
+    pref = prefix or ""
+    eff_cc = (company_code or current_tenant_company_code.get() or "").upper().strip()
+    if eff_cc and pref.upper().startswith("HQ-"):
+        return f"{eff_cc}-{pref[3:]}"
+    return pref
+
+
+def replace_hq_series_name(series_name: Optional[str], company_code: Optional[str] = None) -> Optional[str]:
+    eff_cc = (company_code or current_tenant_company_code.get() or "").upper().strip()
+    if eff_cc and series_name and series_name.upper().startswith("HQ "):
+        return f"{eff_cc} {series_name[3:]}"
+    return series_name
 
 
 def format_series_number(prefix: str, num: int, suffix: Optional[str] = "") -> str:
@@ -841,6 +871,7 @@ async def _auto_provision_automatic_series(
     doc_type: str,
     issuing_office_id: Optional[int] = None,
     financial_year: str = "2026-2027",
+    company_code: Optional[str] = None,
 ) -> SeriesMaster:
     """Auto-provisions an active automatic SeriesMaster for JOB or LOADING_SLIP when missing."""
     from app.tenant_db.models import Branch
@@ -848,7 +879,11 @@ async def _auto_provision_automatic_series(
     if issuing_office_id:
         br_obj = await db.get(Branch, issuing_office_id)
         if br_obj and br_obj.code:
-            br_code = f"{br_obj.code.upper().strip()}-"
+            resolved_code = resolve_series_branch_code(
+                br_obj.code, company_code=company_code, branch_id=br_obj.id
+            )
+            if resolved_code:
+                br_code = f"{resolved_code}-"
 
     cat_code = "ACCOUNTS" if doc_type in ("TRIP_ADVANCE", "TRIP_EXPENSE") else "TRANSPORT"
     cat = (await db.execute(select(SeriesCategory).where(SeriesCategory.code == cat_code))).scalar_one_or_none()
@@ -1096,11 +1131,13 @@ async def check_series_status(
     issuing_office_id: Optional[int] = None,
     office_id: Optional[int] = None,
     series_id: Optional[int] = None,
+    company_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Returns the series configuration and next available series number for a given document type.
     Enforces issuing office isolation and returns all series options for the voucher dropdown.
     """
+    eff_cc = (company_code or current_tenant_company_code.get() or "").upper().strip()
     target_office_id = issuing_office_id or office_id
     raw_doc = document_type.upper().strip()
     norm_type = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
@@ -1133,7 +1170,11 @@ async def check_series_status(
                 if s.issuing_office_id:
                     br_obj = await db.get(Branch, s.issuing_office_id)
                     if br_obj and br_obj.code:
-                        br_code = f"{br_obj.code.upper().strip()}-"
+                        resolved = resolve_series_branch_code(
+                            br_obj.code, company_code=eff_cc, branch_id=br_obj.id
+                        )
+                        if resolved:
+                            br_code = f"{resolved}-"
                 tag = "ADV" if norm_type == "TRIP_ADVANCE" else "EXP"
                 s.prefix = f"{br_code}{tag}-"
                 s.series_name = f"{br_code.rstrip('-')} {tag}".strip()
@@ -1143,7 +1184,7 @@ async def check_series_status(
 
     if not all_series and norm_type in ("LOADING_SLIP", "JOB", "ARRIVAL_REPORT", "TRIP_ADVANCE", "TRIP_EXPENSE"):
         auto_series = await _auto_provision_automatic_series(
-            db, norm_type, issuing_office_id=target_office_id
+            db, norm_type, issuing_office_id=target_office_id, company_code=eff_cc
         )
         await db.commit()
         await db.refresh(auto_series)
@@ -1165,10 +1206,15 @@ async def check_series_status(
     series_options = []
     chosen_series_data = None
 
+    healed_hq = False
     for s in all_series:
         s_usage = await get_real_voucher_usage(
             db, norm_type, prefix=s.prefix, issuing_office_id=s.issuing_office_id or target_office_id
         )
+        if eff_cc and (s.prefix or "").upper().startswith("HQ-") and (s.current_number or 0) == 0 and s_usage.get("count", 0) == 0:
+            s.prefix = replace_hq_prefix(s.prefix, eff_cc)
+            s.series_name = replace_hq_series_name(s.series_name, eff_cc)
+            healed_hq = True
         s_disp = compute_series_display_data(s, real_usage=s_usage)
         s_next_fmt = s_disp["next_number_formatted"]
         s_next_num = s_disp["next_number"]
@@ -1195,6 +1241,9 @@ async def check_series_status(
 
         if series_id and s.id == series_id:
             chosen_series_data = (s, s_disp, s_next_num, s_next_fmt)
+
+    if healed_hq:
+        await db.commit()
 
     if not chosen_series_data:
         first_s = all_series[0]
@@ -1238,6 +1287,7 @@ async def initialize_all_standard_series(
     financial_year: str = "2026-2027",
     exclude_manual: bool = True,
     office_id: Optional[int] = None,
+    company_code: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Initializes default series templates for automatic voucher types.
@@ -1284,7 +1334,9 @@ async def initialize_all_standard_series(
     for branch in target_branches:
         branch_id = branch.id if branch else None
         branch_name = branch.name if branch else "Company Default"
-        branch_code = (branch.code or f"OFF{branch.id}").upper().strip() if branch else ""
+        branch_code = resolve_series_branch_code(
+            branch.code, company_code=company_code, branch_id=branch.id
+        ) if branch else ""
 
         for meta in STANDARD_VOUCHER_METADATA:
             mode = (meta.get("series_mode") or "AUTOMATIC").upper().strip()

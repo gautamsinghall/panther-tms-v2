@@ -1,10 +1,15 @@
-from typing import AsyncGenerator
+import contextvars
+from typing import AsyncGenerator, Optional
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_tenant_session_maker
 from app.core.errors import TenantNotFoundException
 from app.core.tenancy import get_tenant_id_from_request, get_tenant_by_id, get_tenant_by_company_code
 from app.control.models import Tenant
+
+current_tenant_company_code: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "current_tenant_company_code", default=None
+)
 
 async def get_current_tenant(request: Request) -> Tenant:
     tenant_identifier = get_tenant_id_from_request(request)
@@ -22,6 +27,7 @@ async def get_current_tenant(request: Request) -> Tenant:
     request.state.tenant_id = tenant.tenant_id
     request.state.company_code = tenant.company_code
     request.state.tenant_db_name = tenant.db_name
+    current_tenant_company_code.set(tenant.company_code)
     return tenant
 
 async def get_tenant_db(

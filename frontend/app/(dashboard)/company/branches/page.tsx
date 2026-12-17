@@ -58,6 +58,7 @@ export default function IssuingOfficesPage() {
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -106,10 +107,12 @@ export default function IssuingOfficesPage() {
 
   const openCreateDrawer = () => {
     resetForm();
+    setFormError(null);
     setShowDrawer(true);
   };
 
   const openEditDrawer = (branch: BranchItem) => {
+    setFormError(null);
     setEditingBranchId(branch.id);
     setCode(branch.code || "");
     setName(branch.name || "");
@@ -158,6 +161,7 @@ export default function IssuingOfficesPage() {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setFormError(null);
     try {
       const payload = {
         code: code.toUpperCase().trim(),
@@ -185,13 +189,17 @@ export default function IssuingOfficesPage() {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        setSuccessMessage("Issuing office / branch updated successfully.");
+        const msg = "Issuing office / branch updated successfully.";
+        setSuccessMessage(msg);
+        toast.success(msg);
       } else {
         await apiClient("/api/v1/profile/branches", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        setSuccessMessage("New issuing office / branch registered successfully.");
+        const msg = "New issuing office / branch registered successfully.";
+        setSuccessMessage(msg);
+        toast.success(msg);
       }
 
       setShowDrawer(false);
@@ -202,7 +210,10 @@ export default function IssuingOfficesPage() {
       }
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
-      setError(err.message || "Failed to save issuing office / branch.");
+      const errMsg = err.message || "Failed to save issuing office / branch.";
+      setFormError(errMsg);
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setSubmitting(false);
     }
@@ -466,6 +477,12 @@ export default function IssuingOfficesPage() {
       >
         <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 lg:p-7 shadow-2xs">
           <form onSubmit={handleSaveBranch} className="space-y-6">
+            {formError && (
+              <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-medium flex items-center gap-2 shadow-2xs animate-in fade-in">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
             {/* Section 1: Office Identification */}
             <div className="space-y-3">
               <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider pb-1.5 border-b border-slate-200 flex items-center gap-1.5">

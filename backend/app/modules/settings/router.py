@@ -349,6 +349,7 @@ async def delete_series_category(
     summary="List all document series numbering masters"
 )
 async def list_series_masters(
+    request: Request,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "view")),
@@ -360,7 +361,11 @@ async def list_series_masters(
         effective_office_id = office_id
     else:
         effective_office_id = scoped_office_id
-    return await service.get_all_series_masters(db, office_id=effective_office_id)
+    return await service.get_all_series_masters(
+        db,
+        office_id=effective_office_id,
+        company_code=getattr(request.state, "company_code", None),
+    )
 
 @router.post(
     "/series",
@@ -429,13 +434,18 @@ async def delete_series_master(
     summary="Initialize default voucher series across Panther TMS"
 )
 async def initialize_standard_series(
+    request: Request,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_write_office_id(current_office, office_id, current_user)
-    created = await service.initialize_all_standard_series(db, office_id=target_office_id)
+    created = await service.initialize_all_standard_series(
+        db,
+        office_id=target_office_id,
+        company_code=getattr(request.state, "company_code", None),
+    )
     return {"message": f"Successfully ensured all standard document series are configured.", "initialized_count": len(created), "series": created}
 
 @router.post(
@@ -443,13 +453,18 @@ async def initialize_standard_series(
     summary="Import default template for all 17 automatic vouchers for an issuing office"
 )
 async def import_default_series_template(
+    request: Request,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_permission("settings", "series_master", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_write_office_id(current_office, office_id, current_user)
-    created = await service.initialize_all_standard_series(db, office_id=target_office_id)
+    created = await service.initialize_all_standard_series(
+        db,
+        office_id=target_office_id,
+        company_code=getattr(request.state, "company_code", None),
+    )
     return {
         "message": f"Successfully imported default series templates ({len(created)} vouchers configured).",
         "initialized_count": len(created),
@@ -462,6 +477,7 @@ async def import_default_series_template(
     summary="Check status and get next sequence for a voucher document type"
 )
 async def check_series(
+    request: Request,
     document_type: str,
     office_id: Optional[int] = Query(None),
     series_id: Optional[int] = Query(None),
@@ -475,7 +491,13 @@ async def check_series(
         target_office_id = office_id
     else:
         target_office_id = scoped_office_id
-    return await service.check_series_status(db, document_type, office_id=target_office_id, series_id=series_id)
+    return await service.check_series_status(
+        db,
+        document_type,
+        office_id=target_office_id,
+        series_id=series_id,
+        company_code=getattr(request.state, "company_code", None),
+    )
 
 @router.get(
     "/series/manual-ranges/{document_type}",
