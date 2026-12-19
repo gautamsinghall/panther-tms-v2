@@ -657,5 +657,15 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
     assert t_row.benchmark_profit == Decimal("22000.00")
     assert t_row.own_vs_market_difference == Decimal("28500.00")
 
-    # 12. Overall Double-Entry Trial Balance Check
+    # 12. Verify get_all_lrs + _build_lr_response handles raiseload("*") cleanly (regression test)
+    from app.modules.transport.router import _build_lr_response, _build_hire_challan_response
+    all_lrs = await transport_service.get_all_lrs(db, office_id=1)
+    assert len(all_lrs) >= 1
+    built_lrs = [_build_lr_response(item) for item in all_lrs]
+    assert any(b.own_truck_challan_id == otc.id and b.otc_number == otc.otc_number for b in built_lrs)
+    all_hcs = await transport_service.get_all_hire_challans(db, office_id=1)
+    built_hcs = [_build_hire_challan_response(item) for item in all_hcs]
+    assert isinstance(built_hcs, list)
+
+    # 13. Overall Double-Entry Trial Balance Check
     await _assert_trial_balance_zero_diff(db)

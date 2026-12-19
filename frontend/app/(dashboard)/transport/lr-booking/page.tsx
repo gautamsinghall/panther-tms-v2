@@ -95,7 +95,7 @@ interface LRRecord {
   challan_id?: number;
   challan_number?: string;
   own_truck_challan_id?: number;
-  own_truck_challan_number?: string;
+  otc_number?: string;
   financial_year?: string;
   eway_bill_number?: string;
   eway_bill_date?: string;
@@ -2626,7 +2626,7 @@ export default function LRBookingPage() {
     {
       label: (row: LRRecord) =>
         row.vehicle_source === "COMPANY"
-          ? (row.own_truck_challan_id ? `View OTC (${row.own_truck_challan_number || "Linked"})` : "Create OTC (Own Truck)")
+          ? (row.own_truck_challan_id ? `View OTC (${row.otc_number || "Linked"})` : "Create OTC (Own Truck)")
           : (row.challan_id ? `View Hire Challan (${row.challan_number || "Linked"})` : "Create Hire Challan"),
       icon: <Truck className="w-3.5 h-3.5 text-indigo-600" />,
       onClick: (row: LRRecord) => {

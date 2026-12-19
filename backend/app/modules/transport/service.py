@@ -528,6 +528,7 @@ async def get_all_jobs(
             selectinload(Job.lrs).options(
                 raiseload("*"),
                 selectinload(LR.hire_challan).options(raiseload("*")),
+                selectinload(LR.own_truck_challan).options(raiseload("*")),
             ),
         )
         .order_by(desc(Job.created_at))
@@ -663,6 +664,7 @@ async def get_all_lrs(
             selectinload(LR.packing_method).options(raiseload("*")),
             selectinload(LR.load_type_rel).options(raiseload("*")),
             selectinload(LR.hire_challan).options(raiseload("*")),
+            selectinload(LR.own_truck_challan).options(raiseload("*")),
         )
         .order_by(desc(LR.created_at))
     )

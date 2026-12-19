@@ -4,7 +4,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, status, UploadFile, File, Query, Form, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, inspect as sa_inspect
 from sqlalchemy.orm import selectinload
 from app.core.errors import AppException, ForbiddenException, ResourceNotFoundException as NotFoundException
 from app.tenant_db.session import get_tenant_db, get_current_tenant
@@ -808,8 +808,9 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
     if l.consignee:
         consignee_addr_parts = [p for p in [l.consignee.address, l.consignee.city, l.consignee.state, l.consignee.pincode] if p]
 
-    hc = getattr(l, "hire_challan", None)
-    otc = getattr(l, "own_truck_challan", None)
+    unloaded = sa_inspect(l).unloaded
+    hc = None if "hire_challan" in unloaded else getattr(l, "hire_challan", None)
+    otc = None if "own_truck_challan" in unloaded else getattr(l, "own_truck_challan", None)
     if otc and otc.status == "CANCELLED":
         otc = None
     inv_num = None
@@ -1405,6 +1406,7 @@ async def update_lr_shipment_status(
             selectinload(LR.issuing_office),
             selectinload(LR.job),
             selectinload(LR.hire_challan),
+            selectinload(LR.own_truck_challan),
             selectinload(LR.load_type_rel),
             selectinload(LR.packing_method),
         )
@@ -2800,7 +2802,7 @@ async def get_fastag_config(
     from app.core.database import ControlSessionLocal
     from app.control.models import Tenant as ControlTenant
     from app.tenant_db.models import CompanySetting
-    from sqlalchemy import select
+    from sqlalchemy import select, inspect as sa_inspect
 
     credits_left = 0
     try:
