@@ -657,8 +657,22 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
     assert t_row.benchmark_profit == Decimal("22000.00")
     assert t_row.own_vs_market_difference == Decimal("28500.00")
 
-    # 12. Verify get_all_lrs + _build_lr_response handles raiseload("*") cleanly (regression test)
-    from app.modules.transport.router import _build_lr_response, _build_hire_challan_response
+    # 12. Verify get_all_lrs / get_all_jobs / response builders handle raiseload("*") & empty LRs cleanly
+    from app.modules.transport.router import _build_lr_response, _build_hire_challan_response, _build_job_response
+    from app.modules.transport.schemas import JobCreate
+    empty_job = await transport_service.create_job(
+        db,
+        JobCreate(
+            job_date=date(2026, 6, 1),
+            consigner_id=1, consignee_id=1, origin_location_id=1, destination_location_id=2,
+            billing_client_id=1, issuing_office_id=1,
+        ),
+        office_id=1,
+    )
+    all_jobs = await transport_service.get_all_jobs(db, office_id=1)
+    assert len(all_jobs) >= 1
+    built_jobs = [_build_job_response(j) for j in all_jobs]
+    assert any(bj.id == empty_job.id and bj.own_truck_challan_id is None for bj in built_jobs)
     all_lrs = await transport_service.get_all_lrs(db, office_id=1)
     assert len(all_lrs) >= 1
     built_lrs = [_build_lr_response(item) for item in all_lrs]

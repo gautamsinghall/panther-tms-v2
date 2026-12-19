@@ -578,12 +578,18 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
     dest_loc = job_d.get("destination_location")
 
     hc = None
+    otc = None
     inv_id = None
     inv_num = None
     is_invoiced = False
     for l in lrs:
-        if not hc and getattr(l, "hire_challan", None):
+        lr_unloaded = sa_inspect(l).unloaded
+        if not hc and "hire_challan" not in lr_unloaded and getattr(l, "hire_challan", None):
             hc = l.hire_challan
+        if not otc and "own_truck_challan" not in lr_unloaded and getattr(l, "own_truck_challan", None):
+            cand_otc = l.own_truck_challan
+            if cand_otc.status != "CANCELLED":
+                otc = cand_otc
         if getattr(l, "is_billed", False):
             is_invoiced = True
         if invoice_map and l.id in invoice_map:
@@ -631,8 +637,8 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
         challan_number=hc.challan_number if hc else None,
         own_truck_challan_id=otc.id if otc else None,
         otc_number=otc.otc_number if otc else None,
-        is_closed=bool(getattr(l, "is_closed", False)),
-        closed_at=getattr(l, "closed_at", None),
+        is_closed=bool(getattr(linked_lr, "is_closed", False)) if linked_lr else False,
+        closed_at=getattr(linked_lr, "closed_at", None) if linked_lr else None,
         invoice_id=inv_id,
         is_invoiced=is_invoiced,
         invoice_number=inv_num,

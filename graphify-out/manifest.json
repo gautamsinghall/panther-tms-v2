@@ -696,9 +696,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/transport/router.py": {
-    "mtime": 1797673478.8849406,
-    "seen": 1797673519.6603076,
-    "ast_hash": "90bb8979b1dd1af0af72166853778c3a",
+    "mtime": 1797674437.7231028,
+    "seen": 1797674472.8513083,
+    "ast_hash": "47f1a3830c03a10c098beebbb67cea9c",
     "semantic_hash": ""
   },
   "backend/app/modules/transport/schemas.py": {
@@ -708,9 +708,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/transport/service.py": {
-    "mtime": 1797673473.408611,
-    "seen": 1797673519.6603105,
-    "ast_hash": "a4971900e003b92b789657e00e76eb69",
+    "mtime": 1797674408.5260649,
+    "seen": 1797674472.8513105,
+    "ast_hash": "27aa5427483521548a2bd528dc2f5491",
     "semantic_hash": ""
   },
   "backend/app/modules/transport_reports/__init__.py": {
@@ -2844,9 +2844,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_market_and_own_vehicle_e2e.py": {
-    "mtime": 1797673486.946713,
-    "seen": 1797673519.6603775,
-    "ast_hash": "0f30cb3de143f5a1c7ba89aec05e958a",
+    "mtime": 1797674408.5636055,
+    "seen": 1797674472.8513854,
+    "ast_hash": "84b8a94d52b9aee9b0b990b2028dd82e",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/driver-ledger/page.tsx": {

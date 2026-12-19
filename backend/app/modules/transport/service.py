@@ -562,6 +562,7 @@ async def get_job_by_id(db: AsyncSession, job_id: int) -> Job:
             selectinload(Job.billing_client),
             selectinload(Job.issuing_office),
             selectinload(Job.lrs).selectinload(LR.hire_challan),
+            selectinload(Job.lrs).selectinload(LR.own_truck_challan),
         )
         .where(Job.id == job_id)
     )
