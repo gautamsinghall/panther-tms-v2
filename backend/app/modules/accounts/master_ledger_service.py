@@ -445,6 +445,76 @@ async def get_or_create_party_account(
             veh.account_id = account.id
             await session.flush()
 
+    elif party_type == "VEHICLE_LOAN":
+        clean_name = f"Vehicle Loan - {party_name}" if not party_name.startswith("Vehicle Loan - ") else party_name
+        code_val = party_code or f"VLOAN_{party_id:04d}"
+        grp_q = select(GroupInPrimary).where(GroupInPrimary.code == "SECURED_LOANS")
+        if eff_office_id is not None:
+            grp_q = grp_q.where(GroupInPrimary.issuing_office_id == eff_office_id)
+        grp = (await session.execute(grp_q.limit(1))).scalar_one_or_none()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "SECURED_LOANS").limit(1))).scalar_one_or_none()
+        if not grp:
+            return None  # Minimal test fixture without SECURED_LOANS
+        sub_q = select(SubgroupInGroup).where(SubgroupInGroup.group_id == grp.id)
+        subgrp = (await session.execute(sub_q.limit(1))).scalar_one_or_none()
+        stmt = select(Account).where(Account.code == code_val)
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
+        account = (await session.execute(stmt.limit(1))).scalar_one_or_none()
+        if not account:
+            account = Account(
+                issuing_office_id=eff_office_id,
+                name=clean_name,
+                code=code_val,
+                group_id=grp.id,
+                subgroup_id=subgrp.id if subgrp else None,
+                opening_balance=Decimal("0.00"),
+                opening_balance_type="CR",
+                ledger_type="VEHICLE_LOAN",
+                is_active=True,
+            )
+            session.add(account)
+            await session.flush()
+        elif account.name != clean_name:
+            account.name = clean_name
+            await session.flush()
+
+    elif party_type == "VEHICLE_ACCUM_DEP":
+        clean_name = f"Accumulated Dep. - {party_name}" if not party_name.startswith("Accumulated Dep.") else party_name
+        code_val = party_code or f"VDEP_{party_id:04d}"
+        grp_q = select(GroupInPrimary).where(GroupInPrimary.code == "FA")
+        if eff_office_id is not None:
+            grp_q = grp_q.where(GroupInPrimary.issuing_office_id == eff_office_id)
+        grp = (await session.execute(grp_q.limit(1))).scalar_one_or_none()
+        if not grp and eff_office_id is not None:
+            grp = (await session.execute(select(GroupInPrimary).where(GroupInPrimary.code == "FA").limit(1))).scalar_one_or_none()
+        if not grp:
+            return None
+        sub_q = select(SubgroupInGroup).where(SubgroupInGroup.group_id == grp.id)
+        subgrp = (await session.execute(sub_q.limit(1))).scalar_one_or_none()
+        stmt = select(Account).where(Account.code == code_val)
+        if eff_office_id is not None:
+            stmt = stmt.where(Account.issuing_office_id == eff_office_id)
+        account = (await session.execute(stmt.limit(1))).scalar_one_or_none()
+        if not account:
+            account = Account(
+                issuing_office_id=eff_office_id,
+                name=clean_name,
+                code=code_val,
+                group_id=grp.id,
+                subgroup_id=subgrp.id if subgrp else None,
+                opening_balance=Decimal("0.00"),
+                opening_balance_type="CR",
+                ledger_type="VEHICLE_ACCUM_DEP",
+                is_active=True,
+            )
+            session.add(account)
+            await session.flush()
+        elif account.name != clean_name:
+            account.name = clean_name
+            await session.flush()
+
     elif party_type in ("STAFF_IMPREST", "EMPLOYEE_IMPREST", "EMPLOYEE"):
         if eff_office_id is None:
             emp_obj = await session.get(EmployeeMaster, party_id)
@@ -1902,7 +1972,8 @@ async def list_vendor_ledgers(
             # Match confirmed Hire Challans for this vendor (excluding ones already billed via voucher)
             for hc in hire_challans:
                 is_hc_match = (
-                    (hc.owner and hc.owner.name.strip().lower() == vendor.name.strip().lower())
+                    (hc.vendor_id == vendor.id)
+                    or (hc.owner and hc.owner.name.strip().lower() == vendor.name.strip().lower())
                     or (hc.vendor_ref_no and hc.vendor_ref_no.strip().lower() == vendor.name.strip().lower())
                 )
                 already_billed = any(
@@ -2020,6 +2091,7 @@ async def get_vendor_ledger_detail(
         .where(
             HireChallan.status != "DRAFT",
             or_(
+                HireChallan.vendor_id == vendor.id,
                 HireChallan.owner.has(name=vendor.name),
                 HireChallan.vendor_ref_no.ilike(vendor.name),
             )
@@ -2279,7 +2351,31 @@ async def list_driver_ledgers(
         if dname:
             adv_by_name[dname.strip().lower()].append(item)
 
-    # Fetch trip expenses with scalar fields and pre-index (exclude void/rejected)
+    # Fetch Driver Settlements (to avoid double counting settled advances & include additional payments / refunds)
+    from app.tenant_db.models import DriverSettlement
+    ds_stmt = select(
+        DriverSettlement.driver_id,
+        DriverSettlement.additional_payment_amount,
+        DriverSettlement.refund_received_amount,
+        DriverSettlement.settlement_date,
+        DriverSettlement.settled_advance_ids,
+    ).where(DriverSettlement.is_void == False)
+    if office_id is not None:
+        ds_stmt = ds_stmt.where(DriverSettlement.issuing_office_id == office_id)
+    ds_rows = (await session.execute(ds_stmt)).all()
+    ds_by_driver = defaultdict(list)
+    ds_settled_adv_ids = set()
+    for d_id, add_p, ref_r, s_date, s_advs in ds_rows:
+        ds_by_driver[d_id].append({
+            "add": Decimal(str(add_p or "0.00")),
+            "ref": Decimal(str(ref_r or "0.00")),
+            "date": s_date,
+        })
+        for entry in (s_advs or []):
+            if isinstance(entry, dict) and entry.get("advance_id"):
+                ds_settled_adv_ids.add(int(entry["advance_id"]))
+
+    # Fetch trip expenses with scalar fields and pre-index (exclude void/rejected and company-paid expenses)
     exp_stmt = select(
         TripExpense.id,
         TripExpense.driver_id,
@@ -2288,7 +2384,11 @@ async def list_driver_ledgers(
         TripExpense.driver_expense_total,
         TripExpense.is_settlement,
         TripExpense.expense_date,
-    ).where(TripExpense.is_void == False, TripExpense.status != "REJECTED")
+    ).where(
+        TripExpense.is_void == False,
+        TripExpense.status != "REJECTED",
+        or_(TripExpense.paid_by.is_(None), TripExpense.paid_by != "COMPANY"),
+    )
     if office_id is not None:
         exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
     exp_res = await session.execute(exp_stmt)
@@ -2323,7 +2423,7 @@ async def list_driver_ledgers(
     ).where(
         Voucher.is_void == False,
         Voucher.driver_id.is_not(None),
-        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
+        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT"]),
     )
     if office_id is not None:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
@@ -2380,11 +2480,18 @@ async def list_driver_ledgers(
             adv_amt = adv["advance_amount"]
             settled_amt = adv["settled_amount"]
             total_advances += adv_amt
-            # Only credit direct/manual settlements not already backed by a TripExpense record
-            if settled_amt > Decimal("0.00") and not adv.get("trip_expense_id"):
+            # Only credit direct/manual settlements not already backed by a TripExpense or DriverSettlement
+            if settled_amt > Decimal("0.00") and not adv.get("trip_expense_id") and adv["id"] not in ds_settled_adv_ids:
                 total_expenses += settled_amt
             if not last_date or (adv["date"] and adv["date"] > last_date):
                 last_date = adv["date"]
+
+        for ds_item in ds_by_driver.get(driver.id, []):
+            tx_count += 1
+            total_advances += ds_item["add"]
+            total_expenses += ds_item["ref"]
+            if not last_date or (ds_item["date"] and ds_item["date"] > last_date):
+                last_date = ds_item["date"]
 
         # Trip Expenses (indexed O(1))
         seen_exp = set()
@@ -2509,10 +2616,26 @@ async def get_driver_ledger_detail(
     adv_res = await session.execute(adv_stmt)
     advances = list(adv_res.scalars().all())
 
-    # Fetch Trip Expenses (exclude void/rejected)
+    # Fetch Driver Settlements (to include additional payments / refunds & avoid double-counting settled advances)
+    from app.tenant_db.models import DriverSettlement
+    ds_stmt = select(DriverSettlement).options(selectinload(DriverSettlement.lr)).where(
+        DriverSettlement.is_void == False,
+        DriverSettlement.driver_id == driver.id,
+    )
+    if office_id is not None:
+        ds_stmt = ds_stmt.where(DriverSettlement.issuing_office_id == office_id)
+    settlements = list((await session.execute(ds_stmt)).scalars().all())
+    ds_settled_adv_ids = set()
+    for ds in settlements:
+        for entry in (ds.settled_advance_ids or []):
+            if isinstance(entry, dict) and entry.get("advance_id"):
+                ds_settled_adv_ids.add(int(entry["advance_id"]))
+
+    # Fetch Trip Expenses (exclude void/rejected and company-paid expenses)
     exp_stmt = select(TripExpense).options(selectinload(TripExpense.lr)).where(
         TripExpense.is_void == False,
         TripExpense.status != "REJECTED",
+        or_(TripExpense.paid_by.is_(None), TripExpense.paid_by != "COMPANY"),
         or_(
             TripExpense.driver_id == driver.id,
             TripExpense.driver_name.ilike(driver.name),
@@ -2523,9 +2646,9 @@ async def get_driver_ledger_detail(
     exp_res = await session.execute(exp_stmt)
     expenses = list(exp_res.scalars().all())
 
-    # Fetch Direct Vouchers (excluding auto-posted TRIP_ADVANCE / TRIP_EXPENSE vouchers)
+    # Fetch Direct Vouchers (excluding auto-posted TRIP_ADVANCE / TRIP_EXPENSE / PAYMENT_ATD / DRIVER_SETTLEMENT)
     v_stmt = select(Voucher).options(selectinload(Voucher.lr)).where(
-        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE"]),
+        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT"]),
         or_(
             Voucher.driver_id == driver.id,
             Voucher.account_id == account.id,
@@ -2559,8 +2682,8 @@ async def get_driver_ledger_detail(
             "source_type": "TRIP_ADVANCE",
             "source_id": adv.id,
         })
-        # If there is direct advance settlement recorded (not via TripExpense)
-        if settled_amt > Decimal("0.00") and not getattr(adv, "trip_expense_id", None):
+        # If there is direct advance settlement recorded (not via TripExpense or DriverSettlement)
+        if settled_amt > Decimal("0.00") and not getattr(adv, "trip_expense_id", None) and adv.id not in ds_settled_adv_ids:
             raw_txs.append({
                 "id": f"adv-set-{adv.id}",
                 "date": adv.settlement_date or adv.advance_date,
@@ -2575,6 +2698,31 @@ async def get_driver_ledger_detail(
                 "is_void": False,
                 "source_type": "TRIP_ADVANCE",
                 "source_id": adv.id,
+            })
+
+    # 1b. Driver Settlements (Additional Payments DR / Refunds CR)
+    for ds in settlements:
+        add_p = Decimal(str(ds.additional_payment_amount or "0.00"))
+        ref_r = Decimal(str(ds.refund_received_amount or "0.00"))
+        if add_p > Decimal("0.00") or ref_r > Decimal("0.00"):
+            raw_txs.append({
+                "id": f"ds-{ds.id}",
+                "date": ds.settlement_date,
+                "voucher_id": ds.voucher_id,
+                "voucher_number": ds.settlement_number,
+                "voucher_type": "DRIVER_SETTLEMENT",
+                "reference_number": (f"LR {ds.lr.lr_number}" if ds.lr else f"Vehicle {ds.vehicle_number}"),
+                "particulars": (
+                    f"Driver Settlement {ds.settlement_number}: Additional payment via {ds.payment_mode}"
+                    if add_p > Decimal("0.00")
+                    else f"Driver Settlement {ds.settlement_number}: Advance refund received via {ds.payment_mode}"
+                ),
+                "debit_amount": add_p,
+                "credit_amount": ref_r,
+                "status": ds.status,
+                "is_void": False,
+                "source_type": "DRIVER_SETTLEMENT",
+                "source_id": ds.id,
             })
 
     # 2. Trip Expenses

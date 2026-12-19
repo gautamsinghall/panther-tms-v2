@@ -137,6 +137,7 @@ interface LROption {
   id: number;
   lr_number: string;
   lr_date?: string;
+  vehicle_source?: string;
   vehicle_number?: string;
   vehicle_type?: string;
   driver_name?: string;
@@ -265,6 +266,7 @@ export default function HireChallansPage() {
     new Date().toISOString().split("T")[0]
   );
   const [vehicleNumber, setVehicleNumber] = useState<string>("");
+  const [companyVehicleNums, setCompanyVehicleNums] = useState<Set<string>>(new Set());
   const [driverId, setDriverId] = useState<string>("");
   const [driverName, setDriverName] = useState<string>("");
   const [driverPhone, setDriverPhone] = useState<string>("");
@@ -482,9 +484,13 @@ export default function HireChallansPage() {
           }
         });
       }
+      const compNums = new Set<string>();
       if (Array.isArray(companyVehiclesRes)) {
         companyVehiclesRes.forEach((cv: any) => {
           const reg = cv.registration_number || cv.vehicle_number;
+          if (reg) {
+            compNums.add(String(reg).replace(/[\s-]/g, "").toUpperCase());
+          }
           if (reg && !vMap.has(reg)) {
             vMap.set(reg, {
               id: cv.id,
@@ -494,6 +500,7 @@ export default function HireChallansPage() {
           }
         });
       }
+      setCompanyVehicleNums(compNums);
       setVehicles(Array.from(vMap.values()));
       setDrivers(Array.isArray(driversRes) ? driversRes : []);
       setOwners(Array.isArray(ownersRes) ? ownersRes : []);
@@ -1337,6 +1344,12 @@ export default function HireChallansPage() {
       scrollToMissedField("vehicleNumber");
       return;
     }
+    const normVeh = vehicleNumber.replace(/[\s-]/g, "").toUpperCase();
+    const selLr = lrs.find((item) => String(item.id) === selectedLrId);
+    if (companyVehicleNums.has(normVeh) || selLr?.vehicle_source === "COMPANY") {
+      toast.error("This is a Company-Owned Vehicle. Hire Challan is only for Market Vehicles — use Own Truck Challan (OTC).");
+      return;
+    }
     if (!driverName) {
       toast.warning("Please select a Driver.");
       return;
@@ -2081,6 +2094,29 @@ export default function HireChallansPage() {
                   placeholder="Select vehicle number"
                   searchPlaceholder="Search vehicle number..."
                 />
+                {(() => {
+                  const normV = vehicleNumber.replace(/[\s-]/g, "").toUpperCase();
+                  const selLrObj = lrs.find((item) => String(item.id) === selectedLrId);
+                  if ((vehicleNumber && companyVehicleNums.has(normV)) || selLrObj?.vehicle_source === "COMPANY") {
+                    return (
+                      <div className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 flex items-center justify-between gap-2">
+                        <span>
+                          Own Company Vehicle detected. Market Hire Challan cannot be used — use <strong>Own Truck Challan (OTC)</strong> instead.
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => router.push(`/transport/own-truck-challan${selectedLrId ? `?lr_id=${selectedLrId}` : ""}`)}
+                          className="h-7 text-[11px] border-amber-400 bg-white hover:bg-amber-100 text-amber-900 shrink-0"
+                        >
+                          Open OTC
+                        </Button>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               {/* Driver Name with standardized pale purple '+' */}

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Plus,
   Fuel,
@@ -58,7 +59,8 @@ interface ExpenseLineRow {
 const EXPENSE_CATEGORIES = [
   { value: "DIESEL", label: "Diesel / Fuel" },
   { value: "TOLL", label: "Toll / FASTag" },
-  { value: "DRIVER_ALLOWANCE", label: "Driver Allowance / Fooding" },
+  { value: "DRIVER_ALLOWANCE", label: "Driver Batta / Allowance / Fooding" },
+  { value: "PARKING", label: "Parking / Weighbridge / Yard" },
   { value: "MAINTENANCE", label: "En-Route Repair / Maintenance" },
   { value: "LOADING_UNLOADING", label: "Loading / Unloading / Hamali" },
   { value: "POLICE_RTO", label: "Police / RTO / Border" },
@@ -86,6 +88,7 @@ const EMPTY_LINE: ExpenseLineRow = {
 };
 
 export default function TripExpensePage() {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<TripExpenseRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -107,6 +110,7 @@ export default function TripExpensePage() {
 
   // Master Lookups
   const [hcs, setHcs] = useState<any[]>([]);
+  const [otcs, setOtcs] = useState<any[]>([]);
   const [lrs, setLrs] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -125,6 +129,8 @@ export default function TripExpensePage() {
     expense_date: todayStr,
     expense_number: "",
     hire_challan_id: "",
+    own_truck_challan_id: "",
+    paid_by: "DRIVER",
     lr_id: "",
     vendor_id: "",
     vehicle_number: "",
@@ -178,8 +184,9 @@ export default function TripExpensePage() {
     const hcQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
-    const [hcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, serRes] = await Promise.all([
+    const [hcRes, otcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, serRes] = await Promise.all([
       apiClient<any[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+      apiClient<any[]>("/api/v1/transport/own-truck-challans").catch(() => []),
       apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
       apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
       apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
@@ -189,6 +196,7 @@ export default function TripExpensePage() {
       apiClient<any>(`/api/v1/settings/series/check/TRIP_EXPENSE${officeParam}`).catch(() => null),
     ]);
     setHcs(Array.isArray(hcRes) ? hcRes : []);
+    setOtcs(Array.isArray(otcRes) ? otcRes : []);
     setLrs(Array.isArray(lrRes) ? lrRes : []);
     setVendors(Array.isArray(vendRes) ? vendRes : []);
     setDrivers(Array.isArray(drvRes) ? drvRes : []);
@@ -211,6 +219,8 @@ export default function TripExpensePage() {
       expense_date: todayStr,
       expense_number: "",
       hire_challan_id: "",
+      own_truck_challan_id: "",
+      paid_by: "DRIVER",
       lr_id: "",
       vendor_id: "",
       vehicle_number: "",
@@ -305,6 +315,8 @@ export default function TripExpensePage() {
       expense_date: exp.expense_date,
       expense_number: exp.expense_number,
       hire_challan_id: exp.hire_challan_id ? String(exp.hire_challan_id) : "",
+      own_truck_challan_id: (exp as any).own_truck_challan_id ? String((exp as any).own_truck_challan_id) : "",
+      paid_by: (exp as any).paid_by || "DRIVER",
       lr_id: exp.lr_id ? String(exp.lr_id) : "",
       vendor_id: exp.vendor_id ? String(exp.vendor_id) : "",
       vehicle_number: exp.vehicle_number,
@@ -395,6 +407,43 @@ export default function TripExpensePage() {
     };
   }, [entryMode, formData.amount, formData.fastag_amount, hcContext, lines, selectedAdvanceIds]);
 
+  const handleSelectOTC = (otcIdStr: string) => {
+    if (!otcIdStr) {
+      setFormData((prev) => ({ ...prev, own_truck_challan_id: "" }));
+      return;
+    }
+    const otc = otcs.find((o) => String(o.id) === String(otcIdStr));
+    if (!otc) return;
+    const drvId = otc.driver_id ? String(otc.driver_id) : "";
+    const drv = drivers.find((d) => String(d.id) === drvId);
+    const drvAcc = accounts.find((a) => String(a.driver_id) === drvId);
+    setHcContext(null);
+    setFormData((prev) => ({
+      ...prev,
+      own_truck_challan_id: String(otc.id),
+      hire_challan_id: "",
+      lr_id: otc.lr_id ? String(otc.lr_id) : prev.lr_id,
+      vendor_id: "",
+      vehicle_number: otc.vehicle_number || prev.vehicle_number,
+      driver_id: drvId,
+      driver_name: drv?.name || otc.driver_name || "",
+      driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
+    }));
+  };
+
+  useEffect(() => {
+    const otcParam = searchParams.get("otc_id");
+    if (!otcParam) return;
+    openCreateForm("QUICK");
+  }, [searchParams]);
+
+  useEffect(() => {
+    const otcParam = searchParams.get("otc_id");
+    if (otcParam && isFormOpen && otcs.length > 0 && formData.own_truck_challan_id !== otcParam) {
+      handleSelectOTC(otcParam);
+    }
+  }, [searchParams, isFormOpen, otcs]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.vehicle_number.trim()) {
@@ -426,6 +475,8 @@ export default function TripExpensePage() {
     const payload: any = {
       expense_date: formData.expense_date,
       hire_challan_id: formData.hire_challan_id ? Number(formData.hire_challan_id) : null,
+      own_truck_challan_id: formData.own_truck_challan_id ? Number(formData.own_truck_challan_id) : null,
+      paid_by: formData.paid_by || (formData.payment_mode === "PETROCARD" || formData.payment_mode === "FASTAG" || formData.payment_mode === "BANK" ? "COMPANY" : "DRIVER"),
       lr_id: formData.lr_id ? Number(formData.lr_id) : null,
       vendor_id: formData.vendor_id ? Number(formData.vendor_id) : null,
       vehicle_number: formData.vehicle_number.trim().toUpperCase(),
@@ -1192,6 +1243,25 @@ export default function TripExpensePage() {
               </div>
 
               <div>
+                <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 block mb-1.5">
+                  Own Truck Challan (OTC)
+                </label>
+                <SearchableSelect
+                  portal
+                  value={formData.own_truck_challan_id}
+                  onChange={(val) => handleSelectOTC(String(val))}
+                  options={[
+                    { value: "", label: "— Select OTC (Own Truck) —" },
+                    ...otcs.map((o) => ({
+                      value: String(o.id),
+                      label: `${o.otc_number} · ${o.vehicle_number} (${o.driver_name || "Driver"})`,
+                    })),
+                  ]}
+                  placeholder="Select Own Truck Challan..."
+                />
+              </div>
+
+              <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                   Vehicle No <span className="text-rose-500">*</span>
                 </label>
@@ -1912,8 +1982,29 @@ export default function TripExpensePage() {
                   <SearchableSelect
                     portal
                     value={formData.payment_mode}
-                    onChange={(val) => setFormData({ ...formData, payment_mode: String(val) })}
+                    onChange={(val) => {
+                      const pm = String(val);
+                      setFormData((prev) => ({
+                        ...prev,
+                        payment_mode: pm,
+                        paid_by: pm === "PETROCARD" || pm === "FASTAG" || pm === "BANK" ? "COMPANY" : "DRIVER",
+                      }));
+                    }}
                     options={PAYMENT_MODES}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Paid By (Ledger Allocation)
+                  </label>
+                  <SearchableSelect
+                    portal
+                    value={formData.paid_by}
+                    onChange={(val) => setFormData({ ...formData, paid_by: String(val) })}
+                    options={[
+                      { value: "DRIVER", label: "Driver (Adjusts against Driver Advance)" },
+                      { value: "COMPANY", label: "Company Direct (Bank / Petrocard / FASTag)" },
+                    ]}
                   />
                 </div>
                 <div>

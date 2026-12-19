@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 # ==============================================================================
@@ -44,6 +44,10 @@ class TripExpenseBase(BaseModel):
     lr_id: Optional[int] = None
     job_id: Optional[int] = None
     hire_challan_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    financial_year: Optional[str] = None
+    paid_by: Optional[str] = Field(None, description="DRIVER or COMPANY")
     vendor_id: Optional[int] = None
     vehicle_number: str = Field(..., max_length=20)
     driver_id: Optional[int] = None
@@ -80,6 +84,10 @@ class TripExpenseUpdate(BaseModel):
     issuing_office_id: Optional[int] = None
     lr_id: Optional[int] = None
     hire_challan_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    financial_year: Optional[str] = None
+    paid_by: Optional[str] = None
     vendor_id: Optional[int] = None
     vehicle_number: Optional[str] = None
     driver_id: Optional[int] = None
@@ -131,6 +139,7 @@ class TripExpenseResponse(TripExpenseBase):
     voucher_number: Optional[str] = None
     is_void: bool = False
     hc_number: Optional[str] = None
+    otc_number: Optional[str] = None
     lr_number: Optional[str] = None
     vendor_name: Optional[str] = None
     driver_account_name: Optional[str] = None
@@ -177,6 +186,9 @@ class TripAdvanceBase(BaseModel):
     series_id: Optional[int] = None
     lr_id: Optional[int] = None
     hire_challan_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    financial_year: Optional[str] = None
     vendor_id: Optional[int] = None
     vehicle_number: str = Field(..., max_length=20)
     driver_id: Optional[int] = None
@@ -204,6 +216,9 @@ class TripAdvanceUpdate(BaseModel):
     issuing_office_id: Optional[int] = None
     lr_id: Optional[int] = None
     hire_challan_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    company_vehicle_id: Optional[int] = None
+    financial_year: Optional[str] = None
     vendor_id: Optional[int] = None
     vehicle_number: Optional[str] = None
     driver_id: Optional[int] = None
@@ -243,6 +258,10 @@ class TripAdvanceResponse(BaseModel):
     lr_number: Optional[str] = None
     hire_challan_id: Optional[int] = None
     hc_number: Optional[str] = None
+    own_truck_challan_id: Optional[int] = None
+    otc_number: Optional[str] = None
+    company_vehicle_id: Optional[int] = None
+    financial_year: Optional[str] = None
     vendor_id: Optional[int] = None
     vendor_name: Optional[str] = None
     vehicle_number: str
@@ -558,18 +577,27 @@ class TruckPnLTripDrilldownItem(BaseModel):
     lr_id: int
     lr_number: str
     lr_date: date
+    financial_year: Optional[str] = None
+    vehicle_source: Optional[str] = None
+    otc_number: Optional[str] = None
+    driver_name: Optional[str] = None
+    customer_name: Optional[str] = None
     origin_city: Optional[str] = None
     destination_city: Optional[str] = None
     freight_revenue: Decimal
     diesel_cost: Decimal
     toll_cost: Decimal
     driver_cost: Decimal
+    loading_unloading_cost: Decimal = Decimal("0.00")
     maintenance_cost: Decimal
     other_cost: Decimal
     hire_challan_cost: Decimal
     total_expense: Decimal
     net_margin: Decimal
     margin_pct: Decimal
+    market_hire_benchmark: Decimal = Decimal("0.00")
+    benchmark_profit: Decimal = Decimal("0.00")
+    variance_vs_market: Decimal = Decimal("0.00")
 
 
 class TruckPnLVehicleItem(BaseModel):
@@ -582,11 +610,19 @@ class TruckPnLVehicleItem(BaseModel):
     toll_cost: Decimal
     maintenance_cost: Decimal
     driver_cost: Decimal
+    loading_unloading_cost: Decimal = Decimal("0.00")
     hire_cost: Decimal
     other_cost: Decimal
+    insurance_cost: Decimal = Decimal("0.00")
+    depreciation_cost: Decimal = Decimal("0.00")
+    loan_interest_cost: Decimal = Decimal("0.00")
+    actual_trip_expenses: Decimal = Decimal("0.00")
+    total_ownership_overheads: Decimal = Decimal("0.00")
     total_operating_cost: Decimal
     net_profit: Decimal
     profit_margin_pct: Decimal
+    market_hire_benchmark_total: Decimal = Decimal("0.00")
+    benchmark_comparison_diff: Decimal = Decimal("0.00")
     trips: List[TruckPnLTripDrilldownItem] = []
 
 
@@ -597,11 +633,204 @@ class TruckPnLSummary(BaseModel):
     total_operating_costs: Decimal
     total_net_profit: Decimal
     avg_profit_margin_pct: Decimal
+    total_insurance_cost: Decimal = Decimal("0.00")
+    total_depreciation_cost: Decimal = Decimal("0.00")
+    total_loan_interest_cost: Decimal = Decimal("0.00")
+    total_market_benchmark: Decimal = Decimal("0.00")
 
 
 class TruckPnLResponse(BaseModel):
     summary: TruckPnLSummary
     vehicles: List[TruckPnLVehicleItem]
+
+
+# ==============================================================================
+# Driver Settlement, Driver Report, Trip Profitability & Vehicle Accounting Schemas
+# ==============================================================================
+
+class DriverSettlementCreate(BaseModel):
+    settlement_number: Optional[str] = None
+    settlement_date: date = Field(default_factory=date.today)
+    financial_year: Optional[str] = None
+    issuing_office_id: Optional[int] = None
+    series_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    lr_id: Optional[int] = None
+    driver_id: int
+    vehicle_number: Optional[str] = None
+    additional_payment_amount: Optional[Decimal] = Field(None, ge=0)
+    refund_received_amount: Optional[Decimal] = Field(None, ge=0)
+    payment_mode: str = Field("CASH", description="CASH, BANK, UPI, ADJUSTMENT")
+    company_bank_account_id: Optional[int] = None
+    reference_number: Optional[str] = None
+    remarks: Optional[str] = None
+
+
+class DriverSettlementPreviewResponse(BaseModel):
+    driver_id: int
+    driver_name: str
+    driver_account_id: Optional[int] = None
+    own_truck_challan_id: Optional[int] = None
+    otc_number: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    vehicle_number: Optional[str] = None
+    total_advance: Decimal = Decimal("0.00")
+    total_driver_expenses: Decimal = Decimal("0.00")
+    net_difference: Decimal = Decimal("0.00")  # expenses - advance (+ payable to driver, - refund due)
+    suggested_additional_payment: Decimal = Decimal("0.00")
+    suggested_refund_received: Decimal = Decimal("0.00")
+    current_driver_ledger_balance: Decimal = Decimal("0.00")
+    current_driver_ledger_balance_type: str = "NIL"
+    advances: List[LinkedAdvanceSummaryItem] = Field(default_factory=list)
+    expenses: List[TripExpenseResponse] = Field(default_factory=list)
+
+
+class DriverSettlementResponse(BaseModel):
+    id: int
+    settlement_number: str
+    settlement_date: date
+    financial_year: Optional[str] = None
+    issuing_office_id: Optional[int] = None
+    issuing_office_name: Optional[str] = None
+    own_truck_challan_id: Optional[int] = None
+    otc_number: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    company_vehicle_id: Optional[int] = None
+    vehicle_number: str
+    driver_id: int
+    driver_name: Optional[str] = None
+    driver_account_id: Optional[int] = None
+    total_advance: Decimal
+    total_driver_expenses: Decimal
+    net_difference: Decimal
+    additional_payment_amount: Decimal
+    refund_received_amount: Decimal
+    outstanding_after_settlement: Decimal
+    payment_mode: str
+    company_bank_account_id: Optional[int] = None
+    reference_number: Optional[str] = None
+    voucher_id: Optional[int] = None
+    voucher_number: Optional[str] = None
+    status: str
+    is_void: bool = False
+    remarks: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CompanyVehicleAccountingCreate(BaseModel):
+    entry_type: str = Field(
+        ...,
+        description="VEHICLE_PURCHASE, PURCHASE_PAYABLE_PAYMENT, VEHICLE_LOAN_RECEIPT, LOAN_EMI_REPAYMENT, VEHICLE_DEPRECIATION, VEHICLE_INSURANCE, VEHICLE_REPAIR",
+    )
+    voucher_date: date = Field(default_factory=date.today)
+    financial_year: Optional[str] = None
+    total_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    down_payment_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    loan_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    payable_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    principal_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    interest_amount: Decimal = Field(Decimal("0.00"), ge=0)
+    payment_mode: str = Field("BANK", description="BANK, CASH, PAYABLE")
+    company_bank_account_id: Optional[int] = None
+    vendor_id: Optional[int] = None
+    reference_number: Optional[str] = None
+    narration: Optional[str] = None
+
+
+class CompanyVehicleAccountingSummary(BaseModel):
+    company_vehicle_id: int
+    vehicle_number: str
+    asset_account_id: Optional[int] = None
+    asset_gross_cost: Decimal = Decimal("0.00")
+    accumulated_depreciation: Decimal = Decimal("0.00")
+    net_book_value: Decimal = Decimal("0.00")
+    loan_outstanding: Decimal = Decimal("0.00")
+    purchase_payable_outstanding: Decimal = Decimal("0.00")
+    total_interest_paid: Decimal = Decimal("0.00")
+    total_insurance_cost: Decimal = Decimal("0.00")
+    total_repair_cost: Decimal = Decimal("0.00")
+    vouchers: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class DriverLedgerReportItem(BaseModel):
+    driver_id: int
+    driver_name: str
+    phone: Optional[str] = None
+    license_number: Optional[str] = None
+    opening_balance: Decimal = Decimal("0.00")
+    opening_balance_type: str = "DR"
+    advances_paid: Decimal = Decimal("0.00")
+    expenses_adjusted: Decimal = Decimal("0.00")
+    additional_payments: Decimal = Decimal("0.00")
+    refunds_received: Decimal = Decimal("0.00")
+    settlement_count: int = 0
+    closing_balance: Decimal = Decimal("0.00")
+    closing_balance_type: str = "NIL"
+    status: str = "SETTLED"
+
+
+class DriverLedgerReportResponse(BaseModel):
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    financial_year: Optional[str] = None
+    total_drivers: int = 0
+    total_advances_paid: Decimal = Decimal("0.00")
+    total_expenses_adjusted: Decimal = Decimal("0.00")
+    total_additional_payments: Decimal = Decimal("0.00")
+    total_refunds_received: Decimal = Decimal("0.00")
+    total_net_outstanding: Decimal = Decimal("0.00")
+    items: List[DriverLedgerReportItem] = Field(default_factory=list)
+
+
+class TripProfitabilityItem(BaseModel):
+    lr_id: int
+    lr_number: str
+    lr_date: date
+    financial_year: Optional[str] = None
+    vehicle_source: str
+    vehicle_number: Optional[str] = None
+    challan_number: Optional[str] = None
+    driver_name: Optional[str] = None
+    vendor_name: Optional[str] = None
+    customer_name: Optional[str] = None
+    origin_city: Optional[str] = None
+    destination_city: Optional[str] = None
+    customer_freight_revenue: Decimal = Decimal("0.00")
+    diesel_cost: Decimal = Decimal("0.00")
+    toll_cost: Decimal = Decimal("0.00")
+    driver_bata_cost: Decimal = Decimal("0.00")
+    loading_unloading_cost: Decimal = Decimal("0.00")
+    repairs_cost: Decimal = Decimal("0.00")
+    parking_other_cost: Decimal = Decimal("0.00")
+    market_hire_cost: Decimal = Decimal("0.00")
+    actual_trip_cost: Decimal = Decimal("0.00")
+    actual_trip_profit: Decimal = Decimal("0.00")
+    saved_market_hire_rate: Decimal = Decimal("0.00")
+    benchmark_profit: Decimal = Decimal("0.00")
+    own_vs_market_difference: Decimal = Decimal("0.00")
+    is_billed: bool = False
+    is_closed: bool = False
+    trip_status: str = "OPEN"
+
+
+class TripProfitabilityResponse(BaseModel):
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    financial_year: Optional[str] = None
+    total_trips: int = 0
+    total_revenue: Decimal = Decimal("0.00")
+    total_actual_cost: Decimal = Decimal("0.00")
+    total_actual_profit: Decimal = Decimal("0.00")
+    total_saved_market_benchmark: Decimal = Decimal("0.00")
+    total_benchmark_profit: Decimal = Decimal("0.00")
+    total_own_vs_market_difference: Decimal = Decimal("0.00")
+    items: List[TripProfitabilityItem] = Field(default_factory=list)
 
 
 # Trip Expense Register Derived Reporting Schema

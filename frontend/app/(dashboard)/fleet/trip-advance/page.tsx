@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Plus,
   CheckCircle,
@@ -75,6 +76,7 @@ const INSTRUMENT_OPTIONS = [
 ];
 
 export default function TripAdvancePage() {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<TripAdvanceRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -98,6 +100,7 @@ export default function TripAdvancePage() {
 
   // Master Lookups
   const [hcs, setHcs] = useState<any[]>([]);
+  const [otcs, setOtcs] = useState<any[]>([]);
   const [lrs, setLrs] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -118,6 +121,8 @@ export default function TripAdvancePage() {
     advance_number: "",
     lr_id: "",
     hire_challan_id: "",
+    own_truck_challan_id: "",
+    voucher_type: "PAYMENT_ADVANCE",
     vendor_id: "",
     vehicle_number: "",
     driver_id: "",
@@ -166,9 +171,10 @@ export default function TripAdvancePage() {
     const hcQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
-    const [hcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, bankRes, empRes, serRes] =
+    const [hcRes, otcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, bankRes, empRes, serRes] =
       await Promise.all([
         apiClient<any[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+        apiClient<any[]>("/api/v1/transport/own-truck-challans").catch(() => []),
         apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
         apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
         apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
@@ -181,6 +187,7 @@ export default function TripAdvancePage() {
       ]);
 
     setHcs(Array.isArray(hcRes) ? hcRes : []);
+    setOtcs(Array.isArray(otcRes) ? otcRes : []);
     setLrs(Array.isArray(lrRes) ? lrRes : []);
     setVendors(Array.isArray(vendRes) ? vendRes : []);
     setDrivers(Array.isArray(drvRes) ? drvRes : []);
@@ -231,6 +238,8 @@ export default function TripAdvancePage() {
       advance_number: "",
       lr_id: "",
       hire_challan_id: "",
+      own_truck_challan_id: "",
+      voucher_type: "PAYMENT_ADVANCE",
       vendor_id: "",
       vehicle_number: "",
       driver_id: "",
@@ -279,6 +288,8 @@ export default function TripAdvancePage() {
       advance_number: adv.advance_number,
       lr_id: adv.lr_id ? String(adv.lr_id) : "",
       hire_challan_id: adv.hire_challan_id ? String(adv.hire_challan_id) : "",
+      own_truck_challan_id: (adv as any).own_truck_challan_id ? String((adv as any).own_truck_challan_id) : "",
+      voucher_type: (adv as any).voucher_type || "PAYMENT_ADVANCE",
       vendor_id: adv.vendor_id ? String(adv.vendor_id) : "",
       vehicle_number: adv.vehicle_number,
       driver_id: adv.driver_id ? String(adv.driver_id) : "",
@@ -537,6 +548,51 @@ export default function TripAdvancePage() {
     }
   };
 
+  useEffect(() => {
+    const otcParam = searchParams.get("otc_id");
+    if (!otcParam) return;
+    resetForm();
+    setIsFormOpen(true);
+    fetchLookups();
+    refreshNextSeries();
+  }, [searchParams]);
+
+  const handleSelectOTC = (otcIdStr: string) => {
+    if (!otcIdStr) {
+      setFormData((prev) => ({ ...prev, own_truck_challan_id: "", voucher_type: "PAYMENT_ADVANCE" }));
+      return;
+    }
+    const otc = otcs.find((o) => String(o.id) === String(otcIdStr));
+    if (!otc) return;
+    const drvId = otc.driver_id ? String(otc.driver_id) : "";
+    const drv = drivers.find((d) => String(d.id) === drvId);
+    const drvAcc = accounts.find((a) => String(a.driver_id) === drvId);
+    setLinkedHcContext(null);
+    setFormData((prev) => ({
+      ...prev,
+      own_truck_challan_id: String(otc.id),
+      hire_challan_id: "",
+      voucher_type: "PAYMENT_ATD",
+      lr_id: otc.lr_id ? String(otc.lr_id) : prev.lr_id,
+      vehicle_number: otc.vehicle_number || prev.vehicle_number,
+      vendor_id: "",
+      driver_id: drvId,
+      driver_name: drv?.name || otc.driver_name || "",
+      driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
+      debit_account_id: drvAcc ? String(drvAcc.id) : prev.debit_account_id,
+    }));
+    if (drvAcc) {
+      setLines((prev) => prev.map((row, idx) => (idx === 0 ? { ...row, account_id: String(drvAcc.id), ref_no: otc.otc_number } : row)));
+    }
+  };
+
+  useEffect(() => {
+    const otcParam = searchParams.get("otc_id");
+    if (otcParam && isFormOpen && otcs.length > 0 && formData.own_truck_challan_id !== otcParam) {
+      handleSelectOTC(otcParam);
+    }
+  }, [searchParams, isFormOpen, otcs]);
+
   const handleTransactionTypeChange = (txType: string) => {
     const newBankId = txType === "BANK_PAYMENT" ? formData.company_bank_account_id || defaultBankAccId : "";
     const crAcc = resolveCreditAccountForTx(txType, newBankId, formData.employee_id);
@@ -766,6 +822,8 @@ export default function TripAdvancePage() {
       vehicle_number: formData.vehicle_number.trim().toUpperCase(),
       lr_id: formData.lr_id ? Number(formData.lr_id) : null,
       hire_challan_id: formData.hire_challan_id ? Number(formData.hire_challan_id) : null,
+      own_truck_challan_id: formData.own_truck_challan_id ? Number(formData.own_truck_challan_id) : null,
+      voucher_type: formData.own_truck_challan_id ? "PAYMENT_ATD" : (formData.voucher_type || "PAYMENT_ADVANCE"),
       vendor_id: formData.vendor_id ? Number(formData.vendor_id) : null,
       driver_id: formData.driver_id ? Number(formData.driver_id) : null,
       driver_name: formData.driver_name || null,
@@ -1550,6 +1608,25 @@ export default function TripAdvancePage() {
                   onChange={(val) => handleSelectHC(String(val))}
                   options={hcOptions}
                   placeholder="Select Hire Challan..."
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 block mb-1.5">
+                  Own Truck Challan (ATD — Own Vehicle)
+                </label>
+                <SearchableSelect
+                  portal
+                  value={formData.own_truck_challan_id}
+                  onChange={(val) => handleSelectOTC(String(val))}
+                  options={[
+                    { value: "", label: "— Select OTC (Own Truck) —" },
+                    ...otcs.map((o) => ({
+                      value: String(o.id),
+                      label: `${o.otc_number} · ${o.vehicle_number} (${o.driver_name || "Driver"})`,
+                    })),
+                  ]}
+                  placeholder="Select Own Truck Challan..."
                 />
               </div>
 

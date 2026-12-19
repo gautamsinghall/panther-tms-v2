@@ -24,7 +24,9 @@ import {
   CheckCircle2,
   Info,
   Lock,
+  Landmark,
 } from "lucide-react";
+import { CompanyVehicleAccountingDrawer } from "@/components/modals/company-vehicle-accounting-drawer";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
@@ -189,6 +191,7 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
   // Details View Drawer State
   const [detailsRecord, setDetailsRecord] = useState<CompanyVehicleRecord | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [accountingVehicle, setAccountingVehicle] = useState<CompanyVehicleRecord | null>(null);
 
   const { openMasterTab } = useWorkspaceTabs();
 
@@ -740,6 +743,13 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       onClick: (row) => {
         setDetailsRecord(row);
         setIsDetailsOpen(true);
+      },
+    },
+    {
+      label: "Asset & Loan Accounting",
+      icon: <Landmark className="w-3.5 h-3.5 text-emerald-600" />,
+      onClick: (row) => {
+        setAccountingVehicle(row);
       },
     },
     {
@@ -2244,6 +2254,13 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
           </div>
         )}
       </EntityDrawer>
+
+      <CompanyVehicleAccountingDrawer
+        isOpen={Boolean(accountingVehicle)}
+        onClose={() => setAccountingVehicle(null)}
+        vehicleId={accountingVehicle?.id || null}
+        vehicleNumber={accountingVehicle?.vehicle_number || ""}
+      />
     </div>
   );
 }

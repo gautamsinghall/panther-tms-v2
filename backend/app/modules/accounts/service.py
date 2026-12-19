@@ -57,6 +57,7 @@ from app.modules.accounts.schemas import (
 )
 from app.modules.accounts.master_ledger_service import get_or_create_party_account
 from app.modules.settings.series_service import allocate_or_validate_voucher_number
+from app.core.fy import derive_financial_year
 
 VOUCHER_PREFIXES = {
     VoucherType.TRANSPORT_INVOICE.value: "TI",
@@ -566,6 +567,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         voucher_number=v_num,
         voucher_type=data.voucher_type,
         voucher_date=data.voucher_date,
+        financial_year=getattr(data, "financial_year", None) or derive_financial_year(data.voucher_date),
         party_name=data.party_name,
         party_type=data.party_type,
         reference_number=data.reference_number,
@@ -2529,26 +2531,73 @@ async def update_receipt_voucher(
 # ------------------------------------------------------------------------------
 # ATH and BTH Transporter Payments
 # ------------------------------------------------------------------------------
-async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, office_id: Optional[int] = None) -> Voucher:
-    stmt = select(HireChallan).options(selectinload(HireChallan.owner)).where(HireChallan.id == data.hire_challan_id)
-    res = await session.execute(stmt)
-    hc = res.scalar_one_or_none()
-    if not hc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Hire Challan {data.hire_challan_id} not found")
+async def _sync_hc_payment_state(
+    session: AsyncSession,
+    hc: HireChallan,
+    payment_type_tag: str,
+    amount_applied: Decimal,
+) -> None:
+    """Update HireChallan advance/balance/status and linked HIRE_CHALLAN voucher without double-counting."""
+    payable_base = Decimal(str(hc.net_payable_amount or "0.00"))
+    if payable_base <= Decimal("0.00"):
+        payable_base = Decimal(str(hc.hire_rate or "0.00"))
 
-    target_office = office_id or hc.issuing_office_id
-    if data.bank_account_id:
-        bank_id = data.bank_account_id
-    elif data.payment_mode.upper() == "CASH":
-        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
-    else:
-        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
-    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
+    hc_v_res = await session.execute(
+        select(Voucher).where(
+            Voucher.hire_challan_id == hc.id,
+            Voucher.is_void == False,
+            Voucher.voucher_type.in_([
+                VoucherType.PAYMENT_ATH.value,
+                VoucherType.PAYMENT_BTH.value,
+                VoucherType.PAYMENT_VOUCHER.value,
+                "ATH_PAYMENT",
+                "BTH_PAYMENT",
+            ]),
+        )
+    )
+    pmt_vouchers = list(hc_v_res.scalars().all())
+    ath_paid = sum(
+        (Decimal(str(v.total_amount or v.net_amount or "0.00")) for v in pmt_vouchers if v.voucher_type in (VoucherType.PAYMENT_ATH.value, "ATH_PAYMENT")),
+        Decimal("0.00"),
+    )
+    total_paid = sum(
+        (Decimal(str(v.total_amount or v.net_amount or "0.00")) for v in pmt_vouchers),
+        Decimal("0.00"),
+    )
 
-    owner_name = hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner")
+    if (payment_type_tag or "").upper() == "ATH":
+        hc.advance_amount = ath_paid if ath_paid > Decimal("0.00") else (hc.advance_amount or Decimal("0.00")) + amount_applied
+    hc.balance_amount = max(Decimal("0.00"), payable_base - total_paid)
+    if hc.balance_amount <= Decimal("0.00") and payable_base > Decimal("0.00"):
+        hc.status = "SETTLED"
 
-    actual_vendor_id = None
-    if getattr(hc, "owner", None):
+    # Sync linked HIRE_CHALLAN payable voucher if present
+    if getattr(hc, "voucher_id", None):
+        hc_v = await session.get(Voucher, hc.voucher_id)
+        if hc_v and not hc_v.is_void:
+            hc_v.paid_amount = min(hc_v.net_amount, total_paid)
+            hc_v.balance_amount = max(Decimal("0.00"), hc_v.net_amount - hc_v.paid_amount)
+            hc_v.payment_status = "PAID" if hc_v.balance_amount <= Decimal("0.00") else ("PARTIALLY_PAID" if hc_v.paid_amount > Decimal("0.00") else "UNPAID")
+
+
+async def _resolve_hc_vendor_and_debit_account(
+    session: AsyncSession,
+    hc: HireChallan,
+    target_office: Optional[int],
+) -> Tuple[Optional[int], str, int]:
+    """
+    Resolve Vendor & Vendor Creditor Account for ATH/BTH so payments reduce Vendor Payable
+    (falling back to ACC_TRUCK_HIRE_EXP only if no vendor/owner exists).
+    """
+    from app.modules.accounts.master_ledger_service import get_or_create_party_account
+
+    owner_name = (
+        hc.vendor.name if getattr(hc, "vendor", None)
+        else (hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner"))
+    )
+    actual_vendor_id = hc.vendor_id
+
+    if not actual_vendor_id and getattr(hc, "owner", None):
         v_q = select(Vendor).where(Vendor.name.ilike(hc.owner.name))
         if target_office is not None:
             v_q = v_q.where(Vendor.issuing_office_id == target_office)
@@ -2569,6 +2618,72 @@ async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, offi
             session.add(v_cand)
             await session.flush()
         actual_vendor_id = v_cand.id
+        hc.vendor_id = actual_vendor_id
+
+    if actual_vendor_id:
+        vend = await session.get(Vendor, actual_vendor_id)
+        if vend:
+            v_acc = await get_or_create_party_account(
+                session, "VENDOR", vend.id, vend.name, vend.pan, office_id=vend.issuing_office_id or target_office
+            )
+            return actual_vendor_id, vend.name, v_acc.id
+
+    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
+    return None, owner_name, hire_exp_id
+
+
+async def _validate_hc_payable_for_payment(session: AsyncSession, hc: HireChallan, amount: Decimal) -> None:
+    if hc.status == "CANCELLED":
+        raise HTTPException(status_code=400, detail=f"Hire Challan {hc.challan_number} is CANCELLED and cannot be paid.")
+    if hc.status == "SETTLED":
+        raise HTTPException(status_code=400, detail=f"Hire Challan {hc.challan_number} is already SETTLED.")
+
+    payable_base = Decimal(str(hc.net_payable_amount or "0.00")) or Decimal(str(hc.hire_rate or "0.00"))
+    if payable_base > Decimal("0.00"):
+        existing_paid = (
+            await session.execute(
+                select(func.coalesce(func.sum(Voucher.net_amount), Decimal("0.00"))).where(
+                    Voucher.hire_challan_id == hc.id,
+                    Voucher.is_void == False,
+                    Voucher.voucher_type.in_([
+                        VoucherType.PAYMENT_ATH.value,
+                        VoucherType.PAYMENT_BTH.value,
+                        VoucherType.PAYMENT_VOUCHER.value,
+                        "ATH_PAYMENT",
+                        "BTH_PAYMENT",
+                    ]),
+                )
+            )
+        ).scalar() or Decimal("0.00")
+        remaining = max(Decimal("0.00"), payable_base - Decimal(str(existing_paid)))
+        if amount > remaining + Decimal("0.01"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Payment amount ₹{amount} exceeds remaining Hire Challan payable ₹{remaining} for {hc.challan_number}.",
+            )
+
+
+async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, office_id: Optional[int] = None) -> Voucher:
+    stmt = (
+        select(HireChallan)
+        .options(selectinload(HireChallan.owner), selectinload(HireChallan.vendor))
+        .where(HireChallan.id == data.hire_challan_id)
+    )
+    hc = (await session.execute(stmt)).scalar_one_or_none()
+    if not hc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Hire Challan {data.hire_challan_id} not found")
+
+    await _validate_hc_payable_for_payment(session, hc, data.amount)
+
+    target_office = office_id or hc.issuing_office_id
+    if data.bank_account_id:
+        bank_id = data.bank_account_id
+    elif data.payment_mode.upper() == "CASH":
+        bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
+    else:
+        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
+
+    actual_vendor_id, owner_name, debit_acc_id = await _resolve_hc_vendor_and_debit_account(session, hc, target_office)
 
     voucher_create = VoucherCreate(
         voucher_type=VoucherType.PAYMENT_ATH.value,
@@ -2580,29 +2695,33 @@ async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, offi
         tax_amount=Decimal("0.00"),
         net_amount=data.amount,
         narration=data.narration or f"Advance To Hired (ATH) payment for Challan {hc.challan_number}",
-        account_id=hire_exp_id,
+        account_id=debit_acc_id,
         credit_account_id=bank_id,
         hire_challan_id=hc.id,
         lr_id=hc.lr_id,
         driver_id=hc.driver_id,
         vendor_id=actual_vendor_id,
         issuing_office_id=target_office,
+        cost_center=hc.vehicle_number,
         items=[],
     )
     voucher = await post_voucher(session, voucher_create, office_id=target_office)
-
-    hc.advance_amount = (hc.advance_amount or Decimal("0.00")) + data.amount
-    hc.balance_amount = max(Decimal("0.00"), (hc.hire_rate or Decimal("0.00")) - hc.advance_amount)
+    await _sync_hc_payment_state(session, hc, "ATH", data.amount)
     await session.commit()
     return voucher
 
 
 async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, office_id: Optional[int] = None) -> Voucher:
-    stmt = select(HireChallan).options(selectinload(HireChallan.owner)).where(HireChallan.id == data.hire_challan_id)
-    res = await session.execute(stmt)
-    hc = res.scalar_one_or_none()
+    stmt = (
+        select(HireChallan)
+        .options(selectinload(HireChallan.owner), selectinload(HireChallan.vendor))
+        .where(HireChallan.id == data.hire_challan_id)
+    )
+    hc = (await session.execute(stmt)).scalar_one_or_none()
     if not hc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Hire Challan {data.hire_challan_id} not found")
+
+    await _validate_hc_payable_for_payment(session, hc, data.amount)
 
     target_office = office_id or hc.issuing_office_id
     if data.bank_account_id:
@@ -2611,32 +2730,8 @@ async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, offi
         bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
         bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
-    hire_exp_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office)
 
-    owner_name = hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner")
-
-    actual_vendor_id = None
-    if getattr(hc, "owner", None):
-        v_q = select(Vendor).where(Vendor.name.ilike(hc.owner.name))
-        if target_office is not None:
-            v_q = v_q.where(Vendor.issuing_office_id == target_office)
-        v_cand = (await session.execute(v_q)).scalars().first()
-        if not v_cand:
-            v_cand = Vendor(
-                name=hc.owner.name,
-                phone=hc.owner.phone,
-                pan=hc.owner.pan,
-                state=hc.owner.state,
-                city=hc.owner.city,
-                address=hc.owner.address,
-                industry="Transporter / Fleet Owner",
-                account_status="Active",
-                issuing_office_id=target_office,
-                is_active=True,
-            )
-            session.add(v_cand)
-            await session.flush()
-        actual_vendor_id = v_cand.id
+    actual_vendor_id, owner_name, debit_acc_id = await _resolve_hc_vendor_and_debit_account(session, hc, target_office)
 
     voucher_create = VoucherCreate(
         voucher_type=VoucherType.PAYMENT_BTH.value,
@@ -2648,20 +2743,18 @@ async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, offi
         tax_amount=Decimal("0.00"),
         net_amount=data.amount,
         narration=data.narration or f"Balance To Hired (BTH) settlement for Challan {hc.challan_number}",
-        account_id=hire_exp_id,
+        account_id=debit_acc_id,
         credit_account_id=bank_id,
         hire_challan_id=hc.id,
         lr_id=hc.lr_id,
         driver_id=hc.driver_id,
         vendor_id=actual_vendor_id,
         issuing_office_id=target_office,
+        cost_center=hc.vehicle_number,
         items=[],
     )
     voucher = await post_voucher(session, voucher_create, office_id=target_office)
-
-    hc.balance_amount = max(Decimal("0.00"), (hc.balance_amount or Decimal("0.00")) - data.amount)
-    if hc.balance_amount == Decimal("0.00"):
-        hc.status = "SETTLED"
+    await _sync_hc_payment_state(session, hc, "BTH", data.amount)
     await session.commit()
     return voucher
 
@@ -2714,13 +2807,28 @@ async def create_purchase_bill(
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
     await ensure_standard_accounts(session)
 
-    # 1. Check duplicate supplier invoice
+    # 1. Check duplicate supplier invoice & duplicate HC payable voucher
     await check_duplicate_purchase_bill(
         session,
         bill_number=data.bill_number,
         vendor_id=data.vendor_id,
         party_name=data.party_name,
     )
+    if data.hire_challan_id:
+        dup_hc_v = (
+            await session.execute(
+                select(Voucher).where(
+                    Voucher.hire_challan_id == data.hire_challan_id,
+                    Voucher.is_void == False,
+                    Voucher.voucher_type.in_([VoucherType.HIRE_CHALLAN.value, VoucherType.NORMAL_PURCHASE.value]),
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if dup_hc_v:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Hire Challan already has an active vendor payable posted in Voucher {dup_hc_v.voucher_number}. Duplicate booking blocked.",
+            )
 
     # 2. Resolve issuing office and branch state
     target_office = office_id
@@ -3804,28 +3912,29 @@ async def create_payment_voucher(
             hc = hc_res.scalar_one_or_none()
             if not hc:
                 raise HTTPException(status_code=404, detail=f"Hire Challan #{hire_challan_id} not found")
+            await _validate_hc_payable_for_payment(session, hc, gross_disbursement_val)
             owner_name = hc.vendor.name if getattr(hc, "vendor", None) else (hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner"))
             party_name = owner_name
             vendor_id = hc.vendor_id or hc.owner_id
             driver_id = hc.driver_id
 
-            # Check if this hire challan has a booked Purchase Bill (NORMAL_PURCHASE)
+            # Check if this hire challan has a booked payable voucher (HIRE_CHALLAN or NORMAL_PURCHASE)
             pb_res = await session.execute(
                 select(Voucher).where(
                     Voucher.hire_challan_id == hc.id,
                     Voucher.is_void == False,
-                    Voucher.voucher_type == VoucherType.NORMAL_PURCHASE.value,
+                    Voucher.voucher_type.in_([VoucherType.HIRE_CHALLAN.value, VoucherType.NORMAL_PURCHASE.value]),
                 )
             )
-            pb = pb_res.scalar_one_or_none()
-            if pb:
+            pb = pb_res.scalars().first()
+            if pb and pb.account_id:
                 creditor_id = pb.account_id
             elif hc.vendor_id:
                 vendor_acc = await get_or_create_party_account(session, "VENDOR", hc.vendor_id, owner_name, office_id=hc.issuing_office_id or office_id)
                 creditor_id = vendor_acc.id
             elif hc.owner_id:
-                owner_acc = await get_or_create_party_account(session, "VENDOR", hc.owner_id, owner_name, office_id=hc.issuing_office_id or office_id)
-                creditor_id = owner_acc.id
+                _, _, resolved_acc_id = await _resolve_hc_vendor_and_debit_account(session, hc, hc.issuing_office_id or office_id)
+                creditor_id = resolved_acc_id
             else:
                 creditor_id = await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=office_id)
         else:
@@ -3918,16 +4027,6 @@ async def create_payment_voucher(
     else:
         unapplied_advance = Decimal("0.00")
 
-    # If settling Hire Challan directly
-    if p_type == "HIRE_CHALLAN" and hire_challan_id:
-        hc_res = await session.execute(select(HireChallan).where(HireChallan.id == hire_challan_id))
-        hc_obj = hc_res.scalar_one_or_none()
-        if hc_obj:
-            hc_obj.advance_amount = (hc_obj.advance_amount or Decimal("0.00")) + net_cash
-            hc_obj.balance_amount = max(Decimal("0.00"), (hc_obj.hire_rate or Decimal("0.00")) - hc_obj.advance_amount)
-            if hc_obj.balance_amount == Decimal("0.00"):
-                hc_obj.status = "SETTLED"
-
     ref_num = data.reference_number or data.cheque_number
     ref_dt = data.cheque_date
 
@@ -3955,6 +4054,7 @@ async def create_payment_voucher(
         voucher_number=v_num,
         voucher_type=v_type,
         voucher_date=data.voucher_date or date.today(),
+        financial_year=derive_financial_year(data.voucher_date or date.today()),
         party_name=party_name,
         party_type=party_type,
         reference_number=ref_num,
@@ -4081,13 +4181,12 @@ async def create_payment_voucher(
         if hire_challan_id:
             hc = await session.get(HireChallan, hire_challan_id)
             if hc:
-                if (data.hire_challan_payment_type or "").upper() == "ATH":
-                    hc.advance_amount = (hc.advance_amount or Decimal("0.00")) + gross_disbursement_val
-                    hc.balance_amount = max(Decimal("0.00"), (hc.hire_rate or Decimal("0.00")) - hc.advance_amount)
-                else:
-                    hc.balance_amount = max(Decimal("0.00"), (hc.balance_amount or Decimal("0.00")) - gross_disbursement_val)
-                if hc.balance_amount == Decimal("0.00"):
-                    hc.status = "SETTLED"
+                await _sync_hc_payment_state(
+                    session,
+                    hc,
+                    "ATH" if (data.hire_challan_payment_type or "").upper() == "ATH" else "BTH",
+                    gross_disbursement_val,
+                )
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -4518,13 +4617,12 @@ async def update_payment_voucher(
         if hire_challan_id:
             hc = await session.get(HireChallan, hire_challan_id)
             if hc:
-                if (data.hire_challan_payment_type or "").upper() == "ATH":
-                    hc.advance_amount = (hc.advance_amount or Decimal("0.00")) + gross_disbursement_val
-                    hc.balance_amount = max(Decimal("0.00"), (hc.hire_rate or Decimal("0.00")) - hc.advance_amount)
-                else:
-                    hc.balance_amount = max(Decimal("0.00"), (hc.balance_amount or Decimal("0.00")) - gross_disbursement_val)
-                if hc.balance_amount == Decimal("0.00"):
-                    hc.status = "SETTLED"
+                await _sync_hc_payment_state(
+                    session,
+                    hc,
+                    "ATH" if (data.hire_challan_payment_type or "").upper() == "ATH" else "BTH",
+                    gross_disbursement_val,
+                )
     elif p_type == "DRIVER_ADVANCE":
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -6266,10 +6364,18 @@ async def void_voucher(
             hc_res = await session.execute(hc_stmt)
             hc_obj = hc_res.scalar_one_or_none()
             if hc_obj:
-                hc_obj.advance_amount = max(Decimal("0.00"), (hc_obj.advance_amount or Decimal("0.00")) - voucher.net_amount)
-                hc_obj.balance_amount = min(hc_obj.hire_rate or Decimal("0.00"), (hc_obj.balance_amount or Decimal("0.00")) + voucher.net_amount)
-                if hc_obj.balance_amount > Decimal("0.00"):
+                payable_base = Decimal(str(hc_obj.net_payable_amount or "0.00")) or Decimal(str(hc_obj.hire_rate or "0.00"))
+                if voucher.voucher_type in (VoucherType.PAYMENT_ATH.value, "ATH_PAYMENT"):
+                    hc_obj.advance_amount = max(Decimal("0.00"), (hc_obj.advance_amount or Decimal("0.00")) - voucher.total_amount)
+                hc_obj.balance_amount = min(payable_base, (hc_obj.balance_amount or Decimal("0.00")) + voucher.total_amount)
+                if hc_obj.balance_amount > Decimal("0.00") and hc_obj.status == "SETTLED":
                     hc_obj.status = "ISSUED"
+                if getattr(hc_obj, "voucher_id", None):
+                    hc_v = await session.get(Voucher, hc_obj.voucher_id)
+                    if hc_v and not hc_v.is_void:
+                        hc_v.paid_amount = max(Decimal("0.00"), (hc_v.paid_amount or Decimal("0.00")) - voucher.total_amount)
+                        hc_v.balance_amount = min(hc_v.net_amount, (hc_v.balance_amount or Decimal("0.00")) + voucher.total_amount)
+                        hc_v.payment_status = "UNPAID" if hc_v.paid_amount <= Decimal("0.00") else "PARTIALLY_PAID"
 
     # Mark voucher as void
     voucher.is_void = True

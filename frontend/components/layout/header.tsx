@@ -23,7 +23,7 @@ import { NotificationsPopover } from "@/components/layout/notifications-popover"
 import { OfficeSwitcher } from "@/components/layout/office-switcher";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { useTheme } from "@/lib/theme-context";
-import { getStoredAuth, clearStoredAuth } from "@/lib/auth";
+import { getStoredAuth, clearStoredAuth, useActiveFinancialYear, getFinancialYearOptions } from "@/lib/auth";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 
 export function Header() {
@@ -31,6 +31,8 @@ export function Header() {
   const { isDark, toggleTheme } = useTheme();
   const { toggleAI } = usePantherAI();
   const { toggleMobileNav } = useWorkspaceTabs();
+  const [activeFy, setActiveFy] = useActiveFinancialYear();
+  const fyOptions = getFinancialYearOptions(5);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [authData, setAuthData] = useState<{
     userName: string;
@@ -144,12 +146,12 @@ export function Header() {
           <OfficeSwitcher />
         </div>
 
-        {/* Current Date & Financial Year Badge */}
+        {/* Current Date & Interactive Financial Year Switcher */}
         {dateInfo && (
           <>
             <div className="h-4 w-[1px] bg-slate-200 dark:bg-white/10 hidden md:block shrink-0" />
             <div
-              className="hidden md:flex items-center gap-1.5 px-2 py-1 sm:py-1.5 rounded-lg bg-slate-50 dark:bg-[#17171B] border border-slate-200/80 dark:border-[#303036] hover:border-slate-300 dark:hover:border-slate-600 transition-all duration-150 shadow-2xs shrink-0 select-none cursor-default group"
+              className="hidden md:flex items-center gap-1.5 px-2 py-1 sm:py-1.5 rounded-lg bg-slate-50 dark:bg-[#17171B] border border-slate-200/80 dark:border-[#303036] hover:border-slate-300 dark:hover:border-slate-600 transition-all duration-150 shadow-2xs shrink-0 select-none group"
               title={dateInfo.fullTitle}
             >
               <div className="hidden xl:flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
@@ -159,9 +161,18 @@ export function Header() {
               </div>
               <div className="h-3.5 w-[1px] bg-slate-200 dark:bg-white/10 hidden xl:block shrink-0" />
               <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[10px] sm:text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-200/70 dark:border-emerald-800/60 tracking-tight shrink-0 whitespace-nowrap">
-                  {dateInfo.financialYear}
-                </span>
+                <select
+                  aria-label="Select Financial Year"
+                  value={activeFy}
+                  onChange={(e) => setActiveFy(e.target.value)}
+                  className="text-[10px] sm:text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-200/70 dark:border-emerald-800/60 tracking-tight shrink-0 cursor-pointer outline-none"
+                >
+                  {fyOptions.map((fy) => (
+                    <option key={fy} value={fy}>
+                      FY {fy}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </>

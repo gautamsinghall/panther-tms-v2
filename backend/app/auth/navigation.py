@@ -71,6 +71,7 @@ ALL_NAVIGATION_MODULES = [
             {"feature": "jobs", "title": "Job Creation", "href": "/transport/jobs"},
             {"feature": "lr_booking", "title": "GR/LR Booking", "href": "/transport/lr-booking"},
             {"feature": "hire_challan", "title": "Hire Challan", "href": "/transport/hire-challan"},
+            {"feature": "own_truck_challan", "title": "Own Truck Challan (OTC)", "href": "/transport/own-truck-challan"},
             {"feature": "drivers", "title": "Manage Driver", "href": "/transport/drivers"},
             {"feature": "company_vehicles", "title": "Company Vehicle", "href": "/transport/company-vehicles"},
             {"feature": "market_vehicles", "title": "Market Vehicle", "href": "/transport/market-vehicles"},
@@ -185,9 +186,12 @@ ALL_NAVIGATION_MODULES = [
         "items": [
             {"feature": "trip_expense", "title": "Trip Expense", "href": "/fleet/trip-expense"},
             {"feature": "trip_advance", "title": "Trip Advance", "href": "/fleet/trip-advance"},
+            {"feature": "driver_settlement", "title": "Driver Settlement", "href": "/fleet/driver-settlement"},
             {"feature": "fastag_expense", "title": "FASTag Expense", "href": "/fleet/fastag-expense"},
             {"feature": "expense_register", "title": "Trip Expense Register", "href": "/fleet/trip-expense-register"},
             {"feature": "truck_pnl", "title": "Truck-Wise P&L", "href": "/fleet/truck-pnl"},
+            {"feature": "driver_ledger", "title": "Driver-Wise Ledger", "href": "/fleet/driver-ledger"},
+            {"feature": "trip_profitability", "title": "Trip Profitability & Benchmark", "href": "/fleet/trip-profitability"},
             {"feature": "vehicle_health", "title": "Vehicle Health", "href": "/fleet/vehicle-health"},
             {"feature": "documents", "title": "Vehicle Documents", "href": "/fleet/documents"},
             {"feature": "tyre", "title": "Tyre Management", "href": "/fleet/tyre"},
@@ -341,6 +345,13 @@ def build_user_navigation(
                     allowed_features.add(("transport", "consignment_360"))
                 if mod_norm == "transport" and feat_norm in ("truck_hiring_note", "loading_slip"):
                     allowed_features.add(("transport", "loading_slip"))
+                if mod_norm == "transport" and feat_norm in ("hire_challan", "lr_booking"):
+                    allowed_features.add(("transport", "own_truck_challan"))
+                if mod_norm == "fleet" and feat_norm in ("trip_advance", "trip_expense"):
+                    allowed_features.add(("fleet", "driver_settlement"))
+                if mod_norm == "fleet" and feat_norm == "truck_pnl":
+                    allowed_features.add(("fleet", "driver_ledger"))
+                    allowed_features.add(("fleet", "trip_profitability"))
                 if mod_norm in ("tracking", "transport") and feat_norm in ("tracking", "sim_tracking"):
                     allowed_features.add(("tracking", "tracking"))
                     allowed_features.add(("tracking", "sim_tracking"))

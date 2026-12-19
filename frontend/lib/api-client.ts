@@ -345,3 +345,17 @@ apiClient.put = <T = any>(endpoint: string, body?: any, options?: ApiClientOptio
 apiClient.delete = <T = any>(endpoint: string, options?: ApiClientOptions) =>
   apiClient<T>(endpoint, { ...options, method: "DELETE" });
 
+export async function downloadAuthenticatedCsv(endpoint: string, filename: string): Promise<void> {
+  const csvText = await apiClient.get<string>(endpoint, { skipCache: true });
+  const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+

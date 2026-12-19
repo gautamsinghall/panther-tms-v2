@@ -176,6 +176,67 @@ export function useIsAllOfficesViewOnly(): boolean {
   return isViewOnly;
 }
 
+const ACTIVE_FY_STORAGE_KEY = "panther_tms_active_fy";
+
+export function getCurrentFinancialYear(refDate: Date = new Date()): string {
+  const month = refDate.getMonth();
+  const year = refDate.getFullYear();
+  const startYear = month >= 3 ? year : year - 1;
+  return `${startYear}-${String(startYear + 1).slice(-2)}`;
+}
+
+export function getFinancialYearOptions(count: number = 5): string[] {
+  const now = new Date();
+  const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  const options: string[] = [];
+  for (let i = 1; i >= -(count - 2); i--) {
+    const sy = startYear + i;
+    options.push(`${sy}-${String(sy + 1).slice(-2)}`);
+  }
+  return options;
+}
+
+export function getActiveFinancialYear(): string {
+  if (typeof window === "undefined") return getCurrentFinancialYear();
+  try {
+    return localStorage.getItem(ACTIVE_FY_STORAGE_KEY) || getCurrentFinancialYear();
+  } catch {
+    return getCurrentFinancialYear();
+  }
+}
+
+export function setActiveFinancialYear(fy: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(ACTIVE_FY_STORAGE_KEY, fy);
+    window.dispatchEvent(new CustomEvent("panther_fy_changed", { detail: fy }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function useActiveFinancialYear(): [string, (fy: string) => void] {
+  const [fy, setFyState] = useState<string>(() => getActiveFinancialYear());
+
+  useEffect(() => {
+    const sync = () => setFyState(getActiveFinancialYear());
+    sync();
+    window.addEventListener("panther_fy_changed", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("panther_fy_changed", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const updateFy = (nextFy: string) => {
+    setActiveFinancialYear(nextFy);
+    setFyState(nextFy);
+  };
+
+  return [fy, updateFy];
+}
+
 export function getAssignedOffices(): OfficeSummary[] {
   const auth = getStoredAuth();
   return auth?.assignedOffices || [];

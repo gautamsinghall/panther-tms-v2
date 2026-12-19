@@ -87,8 +87,16 @@ interface LRRecord {
   vehicle_source: string;
   vehicle_number: string;
   vehicle_type?: string;
+  company_vehicle_id?: number;
+  market_vehicle_id?: number;
+  driver_id?: number;
   driver_name?: string;
   driver_phone?: string;
+  challan_id?: number;
+  challan_number?: string;
+  own_truck_challan_id?: number;
+  own_truck_challan_number?: string;
+  financial_year?: string;
   eway_bill_number?: string;
   eway_bill_date?: string;
   eway_bill_expiry?: string;
@@ -1320,6 +1328,13 @@ export default function LRBookingPage() {
         vehicle_source: vehicleSource,
         vehicle_number: values.vehicle_number ? String(values.vehicle_number).trim().toUpperCase() : null,
         vehicle_type: values.vehicle_type ? String(values.vehicle_type).trim() : null,
+        company_vehicle_id: isCompanyVehicle
+          ? companyVehicles.find((cv: any) => (cv.vehicle_number || "").toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase())?.id || null
+          : null,
+        market_vehicle_id: !isCompanyVehicle
+          ? marketVehicles.find((mv: any) => (mv.vehicle_number || "").toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase())?.id || null
+          : null,
+        driver_id: values.driver_id ? parseInt(String(values.driver_id), 10) : null,
         driver_name: values.driver_name
           ? String(values.driver_name).trim()
           : (values.driver_id
@@ -2337,7 +2352,7 @@ export default function LRBookingPage() {
             ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
             : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
         )}>
-          {row.vehicle_source || "FLEET"}
+          {row.vehicle_source === "COMPANY" ? "OWN TRUCK (OTC)" : row.vehicle_source === "MARKET" ? "MARKET (HC)" : (row.vehicle_source || "FLEET")}
         </span>
       ),
     },
@@ -2606,6 +2621,39 @@ export default function LRBookingPage() {
         const isBilled = Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number);
         if (isBilled) return;
         router.push(`/accounts/transport-invoice?lr_id=${row.id}`);
+      },
+    },
+    {
+      label: (row: LRRecord) =>
+        row.vehicle_source === "COMPANY"
+          ? (row.own_truck_challan_id ? `View OTC (${row.own_truck_challan_number || "Linked"})` : "Create OTC (Own Truck)")
+          : (row.challan_id ? `View Hire Challan (${row.challan_number || "Linked"})` : "Create Hire Challan"),
+      icon: <Truck className="w-3.5 h-3.5 text-indigo-600" />,
+      onClick: (row: LRRecord) => {
+        if (row.vehicle_source === "COMPANY") {
+          router.push(`/transport/own-truck-challan?lr_id=${row.id}`);
+        } else if (row.challan_id) {
+          handleOpenChallanPrint(row.challan_id, row.challan_number);
+        } else {
+          router.push(`/transport/hire-challan?lr_id=${row.id}`);
+        }
+      },
+    },
+    {
+      label: "Close Trip / LR",
+      icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+      disabled: (row: LRRecord) => row.status === "CLOSED" || row.status === "CANCELLED",
+      onClick: async (row: LRRecord) => {
+        try {
+          await apiClient(`/api/v1/transport/lrs/${row.id}/close`, {
+            method: "POST",
+            body: JSON.stringify({ allow_unbilled: false }),
+          });
+          toast.success(`LR #${row.lr_number} closed successfully.`);
+          loadData();
+        } catch (err: any) {
+          toast.error(err.message || "Cannot close LR yet — verify challan, billing, and driver/vendor settlement.");
+        }
       },
     },
     {

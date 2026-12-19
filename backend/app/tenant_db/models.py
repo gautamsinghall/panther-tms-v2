@@ -514,6 +514,7 @@ class LRStatus(str, enum.Enum):
     DELIVERED = "DELIVERED"
     POD_RECEIVED = "POD_RECEIVED"
     POD_VERIFIED = "POD_VERIFIED"
+    CLOSED = "CLOSED"
     CANCELLED = "CANCELLED"
 
 
@@ -523,6 +524,14 @@ class HireChallanStatus(str, enum.Enum):
     ISSUED = "ISSUED"
     TRANSIT = "TRANSIT"
     SETTLED = "SETTLED"
+    CANCELLED = "CANCELLED"
+
+
+class OwnTruckChallanStatus(str, enum.Enum):
+    ISSUED = "ISSUED"
+    IN_TRANSIT = "IN_TRANSIT"
+    COMPLETED = "COMPLETED"
+    CLOSED = "CLOSED"
     CANCELLED = "CANCELLED"
 
 
@@ -827,8 +836,14 @@ class LR(TenantBase):
     destination_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
     vehicle_source = Column(String(20), default="MARKET", nullable=False)  # COMPANY or MARKET
     vehicle_number = Column(String(20), nullable=True, index=True)
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    market_vehicle_id = Column(Integer, ForeignKey("transport_market_vehicles.id"), nullable=True, index=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
     driver_name = Column(String(150), nullable=True)
     driver_phone = Column(String(20), nullable=True)
+    financial_year = Column(String(20), nullable=True, index=True)
+    is_closed = Column(Boolean, default=False, nullable=False, index=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
     eway_bill_number = Column(String(50), nullable=True, index=True)
     unit_id = Column(Integer, ForeignKey("general_units.id"), nullable=True)
     packing_method_id = Column(Integer, ForeignKey("general_packing_methods.id"), nullable=True)
@@ -896,6 +911,7 @@ class LR(TenantBase):
     unit = relationship("Unit", lazy="selectin")
     packing_method = relationship("MethodOfPacking", lazy="selectin")
     hire_challan = relationship("HireChallan", back_populates="lr", uselist=False, lazy="selectin")
+    own_truck_challan = relationship("OwnTruckChallan", back_populates="lr", uselist=False, lazy="selectin")
     pod_record = relationship("PODRecord", back_populates="lr", uselist=False, lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
     billing_customer = relationship("BillingClient", foreign_keys=[billing_customer_id], lazy="selectin")
@@ -938,6 +954,8 @@ class HireChallan(TenantBase):
     remarks = Column(Text, nullable=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     hc_series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
     vendor_ref_no = Column(String(100), nullable=True)
     tds_category = Column(String(100), nullable=True)
     loading_expenses = Column(JSON, default=list, nullable=True)
@@ -958,6 +976,61 @@ class HireChallan(TenantBase):
     driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
     hc_series = relationship("SeriesMaster", foreign_keys=[hc_series_id], lazy="selectin")
+
+
+class OwnTruckChallan(TenantBase):
+    """Own Truck Challan (OTC) for Company-Owned Vehicles with non-accounting market rate benchmark."""
+    __tablename__ = "transport_own_truck_challans"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "otc_number", name="uq_transport_otcs_office_num"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    otc_number = Column(String(50), unique=False, nullable=False, index=True)
+    otc_date = Column(Date, default=date.today, nullable=False, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
+
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True, index=True)
+    trip_number = Column(String(100), nullable=True, index=True)
+
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=False, index=True)
+    vehicle_number = Column(String(20), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=False, index=True)
+    driver_name = Column(String(150), nullable=True)
+    driver_phone = Column(String(20), nullable=True)
+
+    from_location = Column(String(150), nullable=True)
+    to_location = Column(String(150), nullable=True)
+    opening_odometer_km = Column(Integer, nullable=True)
+    closing_odometer_km = Column(Integer, nullable=True)
+    total_km = Column(Integer, nullable=True)
+
+    # Internal comparison benchmark ONLY — never creates a vendor payable or expense entry
+    market_hire_benchmark = Column(Numeric(12, 2), default=0, nullable=False)
+    benchmark_notes = Column(Text, nullable=True)
+
+    status = Column(String(50), default=OwnTruckChallanStatus.ISSUED.value, nullable=False, index=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    closed_by_user_id = Column(Integer, nullable=True)
+    closure_remarks = Column(Text, nullable=True)
+    remarks = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, nullable=True)
+    created_by_user_name = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    lr = relationship("LR", back_populates="own_truck_challan", lazy="selectin")
+    job = relationship("Job", foreign_keys=[job_id], lazy="selectin")
+    company_vehicle = relationship("CompanyVehicle", foreign_keys=[company_vehicle_id], lazy="selectin")
+    driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+    series = relationship("SeriesMaster", foreign_keys=[series_id], lazy="selectin")
 
 
 class ArrivalReport(TenantBase):
@@ -1650,6 +1723,10 @@ class VoucherType(str, enum.Enum):
     PAYMENT_VOUCHER = "PAYMENT_VOUCHER"
     PAYMENT_ATH = "PAYMENT_ATH"  # Advance To Hired
     PAYMENT_BTH = "PAYMENT_BTH"  # Balance To Hired
+    PAYMENT_ATD = "PAYMENT_ATD"  # Advance To Driver
+    HIRE_CHALLAN = "HIRE_CHALLAN"
+    DRIVER_SETTLEMENT = "DRIVER_SETTLEMENT"
+    VEHICLE_ACCOUNTING = "VEHICLE_ACCOUNTING"
     CREDIT_NOTE = "CREDIT_NOTE"
     DEBIT_NOTE = "DEBIT_NOTE"
     GENERAL_VOUCHER = "GENERAL_VOUCHER"
@@ -1689,6 +1766,8 @@ class Voucher(TenantBase):
     # Cross-module links
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    own_truck_challan_id = Column(Integer, ForeignKey("transport_own_truck_challans.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
     account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)  # Primary party ledger account
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     billing_client_id = Column(Integer, ForeignKey("general_billing_clients.id"), nullable=True, index=True)
@@ -1726,7 +1805,7 @@ class Voucher(TenantBase):
     items = relationship("VoucherItem", back_populates="voucher", cascade="all, delete-orphan", lazy="selectin")
     ledger_entries = relationship("LedgerEntry", back_populates="voucher", cascade="all, delete-orphan", lazy="selectin")
     lr = relationship("LR", lazy="selectin")
-    hire_challan = relationship("HireChallan", lazy="selectin")
+    hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
     einvoice = relationship("EInvoiceRecord", back_populates="voucher", uselist=False, lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
     billing_client = relationship("BillingClient", foreign_keys=[billing_client_id], lazy="selectin")
@@ -1869,6 +1948,10 @@ class TripExpense(TenantBase):
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     job_id = Column(Integer, ForeignKey("transport_jobs.id"), nullable=True, index=True)
     hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    own_truck_challan_id = Column(Integer, ForeignKey("transport_own_truck_challans.id"), nullable=True, index=True)
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
+    paid_by = Column(String(30), nullable=True, index=True)  # DRIVER or COMPANY
     vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
@@ -1911,6 +1994,7 @@ class TripExpense(TenantBase):
     lr = relationship("LR", lazy="selectin")
     job = relationship("Job", lazy="selectin")
     hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    own_truck_challan = relationship("OwnTruckChallan", foreign_keys=[own_truck_challan_id], lazy="selectin")
     vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
     driver = relationship("Driver", lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
@@ -1958,6 +2042,9 @@ class TripAdvance(TenantBase):
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
+    own_truck_challan_id = Column(Integer, ForeignKey("transport_own_truck_challans.id"), nullable=True, index=True)
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
     vendor_id = Column(Integer, ForeignKey("general_vendors.id"), nullable=True, index=True)
     vehicle_number = Column(String(20), nullable=False, index=True)
     driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
@@ -1992,6 +2079,7 @@ class TripAdvance(TenantBase):
 
     lr = relationship("LR", lazy="selectin")
     hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
+    own_truck_challan = relationship("OwnTruckChallan", foreign_keys=[own_truck_challan_id], lazy="selectin")
     vendor = relationship("Vendor", foreign_keys=[vendor_id], lazy="selectin")
     driver = relationship("Driver", lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
@@ -2208,6 +2296,9 @@ class RepairServiceRecord(TenantBase):
     total_cost = Column(Numeric(12, 2), default=0, nullable=False)
     invoice_number = Column(String(100), nullable=True)
     status = Column(String(50), default="COMPLETED", nullable=False, index=True)  # SCHEDULED, IN_PROGRESS, COMPLETED
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
     remarks = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(
@@ -2608,6 +2699,67 @@ class BankStatementLine(TenantBase):
     suggested_ledger_account = relationship("Account", foreign_keys=[suggested_ledger_account_id], lazy="selectin")
     matched_voucher = relationship("Voucher", foreign_keys=[matched_voucher_id], lazy="selectin")
     created_voucher = relationship("Voucher", foreign_keys=[created_voucher_id], lazy="selectin")
+
+
+class DriverSettlement(TenantBase):
+    """
+    Own-Vehicle Driver Settlement Voucher reconciling ATD advances, driver-paid trip expenses,
+    additional company payments, and cash/bank refunds from driver.
+    """
+    __tablename__ = "fleet_driver_settlements"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "settlement_number", name="uq_fleet_driver_settlements_office_num"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    settlement_number = Column(String(50), unique=False, nullable=False, index=True)
+    settlement_date = Column(Date, default=date.today, nullable=False, index=True)
+    financial_year = Column(String(20), nullable=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
+
+    own_truck_challan_id = Column(Integer, ForeignKey("transport_own_truck_challans.id"), nullable=True, index=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    vehicle_number = Column(String(20), nullable=False, index=True)
+
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=False, index=True)
+    driver_name = Column(String(150), nullable=True)
+    driver_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+
+    total_advance = Column(Numeric(12, 2), default=0, nullable=False)
+    total_driver_expenses = Column(Numeric(12, 2), default=0, nullable=False)
+    net_difference = Column(Numeric(12, 2), default=0, nullable=False)  # expenses - advances (+ payable to driver, - refund due)
+    additional_payment_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    refund_received_amount = Column(Numeric(12, 2), default=0, nullable=False)
+    outstanding_after_settlement = Column(Numeric(12, 2), default=0, nullable=False)
+
+    payment_mode = Column(String(50), default="CASH", nullable=False)  # CASH, BANK, UPI, ADJUSTMENT
+    company_bank_account_id = Column(Integer, ForeignKey("company_bank_accounts.id"), nullable=True)
+    reference_number = Column(String(100), nullable=True)
+
+    settled_advance_ids = Column(JSON, default=list, nullable=True)
+    settled_expense_ids = Column(JSON, default=list, nullable=True)
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    status = Column(String(50), default="SETTLED", nullable=False, index=True)  # SETTLED, PARTIALLY_SETTLED, VOIDED
+    is_void = Column(Boolean, default=False, nullable=False, index=True)
+    void_reason = Column(Text, nullable=True)
+    remarks = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    own_truck_challan = relationship("OwnTruckChallan", foreign_keys=[own_truck_challan_id], lazy="selectin")
+    lr = relationship("LR", foreign_keys=[lr_id], lazy="selectin")
+    company_vehicle = relationship("CompanyVehicle", foreign_keys=[company_vehicle_id], lazy="selectin")
+    driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
+    driver_account = relationship("Account", foreign_keys=[driver_account_id], lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+    company_bank_account = relationship("CompanyBankAccount", foreign_keys=[company_bank_account_id], lazy="selectin")
+    voucher = relationship("Voucher", foreign_keys=[voucher_id], lazy="selectin")
 
 
 class MasterAlias(TenantBase):

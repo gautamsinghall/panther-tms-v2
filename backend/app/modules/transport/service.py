@@ -16,6 +16,7 @@ from app.tenant_db.models import (
     JobStatus,
     LRStatus,
     HireChallanStatus,
+    OwnTruckChallanStatus,
     PODCondition,
     PODVerificationStatus,
     TrackingMode,
@@ -112,9 +113,10 @@ ALLOWED_LR_TRANSITIONS = {
     LRStatus.LOADED: {LRStatus.IN_TRANSIT, LRStatus.CANCELLED},
     LRStatus.IN_TRANSIT: {LRStatus.ARRIVED, LRStatus.DELIVERED, LRStatus.CANCELLED},
     LRStatus.ARRIVED: {LRStatus.DELIVERED, LRStatus.POD_RECEIVED},
-    LRStatus.DELIVERED: {LRStatus.POD_RECEIVED},
+    LRStatus.DELIVERED: {LRStatus.POD_RECEIVED, LRStatus.CLOSED},
     LRStatus.POD_RECEIVED: {LRStatus.POD_VERIFIED},
-    LRStatus.POD_VERIFIED: set(),
+    LRStatus.POD_VERIFIED: {LRStatus.CLOSED},
+    LRStatus.CLOSED: set(),
     LRStatus.CANCELLED: set(),
 }
 
@@ -414,6 +416,22 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate, o
         party_code=f"FTAG_{vehicle.id:04d}",
         office_id=eff_office_id,
     )
+    await get_or_create_party_account(
+        db,
+        party_type="VEHICLE_LOAN",
+        party_id=vehicle.id,
+        party_name=vehicle.vehicle_number,
+        party_code=f"VLOAN_{vehicle.id:04d}",
+        office_id=eff_office_id,
+    )
+    await get_or_create_party_account(
+        db,
+        party_type="VEHICLE_ACCUM_DEP",
+        party_id=vehicle.id,
+        party_name=vehicle.vehicle_number,
+        party_code=f"VDEP_{vehicle.id:04d}",
+        office_id=eff_office_id,
+    )
 
     await db.commit()
     await db.refresh(vehicle)
@@ -455,6 +473,22 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
             party_id=vehicle.id,
             party_name=vehicle.vehicle_number,
             party_code=f"FTAG_{vehicle.id:04d}",
+            office_id=vehicle.issuing_office_id,
+        )
+        await get_or_create_party_account(
+            db,
+            party_type="VEHICLE_LOAN",
+            party_id=vehicle.id,
+            party_name=vehicle.vehicle_number,
+            party_code=f"VLOAN_{vehicle.id:04d}",
+            office_id=vehicle.issuing_office_id,
+        )
+        await get_or_create_party_account(
+            db,
+            party_type="VEHICLE_ACCUM_DEP",
+            party_id=vehicle.id,
+            party_name=vehicle.vehicle_number,
+            party_code=f"VDEP_{vehicle.id:04d}",
             office_id=vehicle.issuing_office_id,
         )
 
@@ -718,23 +752,46 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
     lr_dict["created_by_user_id"] = user_id
     lr_dict["issuing_office_id"] = target_office_id
 
-    # Canonical single Booking Date
+    # Canonical single Booking Date & Financial Year
+    from app.core.fy import derive_financial_year, normalize_financial_year
     canonical_date = data.dispatch_date or data.lr_date or date.today()
     lr_dict["lr_date"] = canonical_date
     lr_dict["dispatch_date"] = canonical_date
+    lr_dict["financial_year"] = normalize_financial_year(data.financial_year) or derive_financial_year(canonical_date)
 
-    # Determine vehicle source from CompanyVehicle master
+    # Determine vehicle source and resolve master FKs (CompanyVehicle / MarketVehicle / Driver)
     if data.vehicle_number:
         clean_v_num = data.vehicle_number.strip().upper()
         lr_dict["vehicle_number"] = clean_v_num
-        cv_stmt = select(CompanyVehicle.id).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
+        cv_stmt = select(CompanyVehicle).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
         if target_office_id is not None:
             cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == target_office_id)
-        cv_res = await db.execute(cv_stmt)
-        if cv_res.scalar_one_or_none():
+        cv_obj = (await db.execute(cv_stmt.limit(1))).scalar_one_or_none()
+        if cv_obj:
             lr_dict["vehicle_source"] = "COMPANY"
-        elif not lr_dict.get("vehicle_source") or lr_dict["vehicle_source"] == "MARKET":
-            lr_dict["vehicle_source"] = "MARKET"
+            lr_dict["company_vehicle_id"] = cv_obj.id
+            lr_dict["market_vehicle_id"] = None
+            if not lr_dict.get("driver_id") and cv_obj.default_driver_id:
+                lr_dict["driver_id"] = cv_obj.default_driver_id
+                if not lr_dict.get("driver_name") and cv_obj.default_driver:
+                    lr_dict["driver_name"] = cv_obj.default_driver.name
+                    lr_dict["driver_phone"] = lr_dict.get("driver_phone") or cv_obj.default_driver.phone
+        else:
+            if not lr_dict.get("vehicle_source") or lr_dict["vehicle_source"] == "MARKET":
+                lr_dict["vehicle_source"] = "MARKET"
+            mv_stmt = select(MarketVehicle.id).where(func.upper(MarketVehicle.vehicle_number) == clean_v_num)
+            if target_office_id is not None:
+                mv_stmt = mv_stmt.where(MarketVehicle.issuing_office_id == target_office_id)
+            mv_id = (await db.execute(mv_stmt.limit(1))).scalar_one_or_none()
+            if mv_id:
+                lr_dict["market_vehicle_id"] = mv_id
+    if not lr_dict.get("driver_id") and lr_dict.get("driver_name"):
+        drv_stmt = select(Driver).where(Driver.name.ilike(lr_dict["driver_name"].strip()))
+        if target_office_id is not None:
+            drv_stmt = drv_stmt.where(Driver.issuing_office_id == target_office_id)
+        drv_obj = (await db.execute(drv_stmt.limit(1))).scalar_one_or_none()
+        if drv_obj:
+            lr_dict["driver_id"] = drv_obj.id
 
     # Handle booking status
     b_status = data.booking_status or "Booked"
@@ -914,26 +971,31 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(lr, field, val)
 
-    # Sync canonical booking date
+    # Sync canonical booking date & FY
+    from app.core.fy import derive_financial_year, normalize_financial_year
     if data.dispatch_date:
         lr.dispatch_date = data.dispatch_date
         lr.lr_date = data.dispatch_date
     elif data.lr_date:
         lr.lr_date = data.lr_date
         lr.dispatch_date = data.lr_date
+    lr.financial_year = normalize_financial_year(data.financial_year) or lr.financial_year or derive_financial_year(lr.lr_date)
 
-    # Determine vehicle source from CompanyVehicle master
+    # Determine vehicle source and resolve master FKs
     if data.vehicle_number:
         clean_v_num = data.vehicle_number.strip().upper()
         lr.vehicle_number = clean_v_num
-        cv_stmt = select(CompanyVehicle.id).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
+        cv_stmt = select(CompanyVehicle).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
         if lr.issuing_office_id is not None:
             cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == lr.issuing_office_id)
-        cv_res = await db.execute(cv_stmt)
-        if cv_res.scalar_one_or_none():
+        cv_obj = (await db.execute(cv_stmt.limit(1))).scalar_one_or_none()
+        if cv_obj:
             lr.vehicle_source = "COMPANY"
+            lr.company_vehicle_id = cv_obj.id
+            lr.market_vehicle_id = None
         elif data.vehicle_source:
             lr.vehicle_source = data.vehicle_source
+            lr.company_vehicle_id = None
 
     # Sync status with booking_status if provided
     if data.booking_status:
@@ -1039,12 +1101,17 @@ async def transition_lr_status(db: AsyncSession, lr_id: int, target_status: LRSt
         # If linked Hire Challan is ISSUED or CONFIRMED, advance Hire Challan to TRANSIT
         if lr.hire_challan and lr.hire_challan.status in (HireChallanStatus.ISSUED.value, HireChallanStatus.CONFIRMED.value):
             lr.hire_challan.status = HireChallanStatus.TRANSIT.value
+        # If linked Own Truck Challan is ISSUED, advance OTC to IN_TRANSIT
+        if getattr(lr, "own_truck_challan", None) and lr.own_truck_challan.status == "ISSUED":
+            lr.own_truck_challan.status = "IN_TRANSIT"
 
     elif target_status in (LRStatus.ARRIVED, LRStatus.DELIVERED):
         if lr.job_id:
             job = await db.get(Job, lr.job_id)
             if job and job.status == JobStatus.DISPATCHED.value:
                 job.status = JobStatus.DELIVERED.value
+        if getattr(lr, "own_truck_challan", None) and lr.own_truck_challan.status in ("ISSUED", "IN_TRANSIT"):
+            lr.own_truck_challan.status = "COMPLETED"
 
     elif target_status == LRStatus.POD_VERIFIED:
         if lr.job_id:
@@ -1102,11 +1169,38 @@ async def create_hire_challan(
         from app.tenant_db.models import Branch
         br_res = await db.execute(select(Branch.id).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1))
         target_office_id = br_res.scalar_one_or_none()
+
+    # Enforce Market vs Own vehicle separation: Own Company Vehicles must use Own Truck Challan (OTC)
+    clean_v_num = (data.vehicle_number or "").strip().upper()
+    if data.lr_id:
+        lr_obj = await db.get(LR, data.lr_id)
+        if lr_obj and (lr_obj.vehicle_source or "").upper() == "COMPANY":
+            raise AppException(
+                status_code=400,
+                error_code="OWN_VEHICLE_USE_OTC",
+                message=f"LR {lr_obj.lr_number} uses Company-Owned Vehicle {lr_obj.vehicle_number}. Create an Own Truck Challan (OTC) instead of a Market Hire Challan.",
+            )
+    if clean_v_num:
+        cv_chk_stmt = select(CompanyVehicle.id).where(
+            func.upper(CompanyVehicle.vehicle_number) == clean_v_num,
+            CompanyVehicle.is_active == True,
+        )
+        if target_office_id is not None:
+            cv_chk_stmt = cv_chk_stmt.where(CompanyVehicle.issuing_office_id == target_office_id)
+        if (await db.execute(cv_chk_stmt.limit(1))).scalar_one_or_none():
+            raise AppException(
+                status_code=400,
+                error_code="OWN_VEHICLE_USE_OTC",
+                message=f"Vehicle {clean_v_num} is a Company-Owned Vehicle. Create an Own Truck Challan (OTC) instead of a Market Hire Challan.",
+            )
+
     challan_number = await allocate_or_validate_voucher_number(db, "HIRE_CHALLAN", manual_number=data.challan_number, issuing_office_id=target_office_id, series_id=data.hc_series_id)
+    from app.core.fy import derive_financial_year
     hc_dict = data.model_dump()
     hc_dict["challan_number"] = challan_number
     hc_dict["status"] = HireChallanStatus.ISSUED.value  # Confirmed on creation
     hc_dict["issuing_office_id"] = target_office_id
+    hc_dict["financial_year"] = derive_financial_year(hc_dict.get("challan_date") or date.today())
     if current_user:
         hc_dict["created_by_user_id"] = current_user.id
         hc_dict["created_by_user_name"] = getattr(current_user, "full_name", None) or getattr(current_user, "email", "Operations Executive")
@@ -1206,12 +1300,161 @@ async def create_hire_challan(
                 hc.vendor_id = v_cand.id
                 await db.flush()
 
+    await _sync_hire_challan_voucher(db, hc)
+
     if auto_commit:
         await db.commit()
         await db.refresh(hc)
     else:
         await db.flush()
     return hc
+
+
+async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
+    """
+    Create or update the balanced Vendor Payable Voucher for a Market Hire Challan:
+      Dr. Truck Hire Expense (net_payable + tds)
+      Cr. Vendor Creditor Account (net_payable)
+      Cr. TDS Payable u/s 194C (tds, if > 0)
+    Skipped gracefully if COA is not initialized (e.g. minimal unit tests) or hire_rate <= 0.
+    """
+    from app.tenant_db.models import GroupInPrimary, Account, Vendor, Voucher, LedgerEntry, VoucherType
+    from app.core.fy import derive_financial_year
+
+    has_coa = (await db.execute(select(GroupInPrimary.id).limit(1))).scalar_one_or_none() is not None and (
+        await db.execute(select(Account.id).limit(1))
+    ).scalar_one_or_none() is not None
+    if not has_coa:
+        return
+
+    net_payable = Decimal(str(hc.net_payable_amount or "0.00"))
+    tds_amt = Decimal(str(hc.tds_amount or "0.00"))
+    gross_exp = net_payable + tds_amt
+    if net_payable <= Decimal("0.00") or not (hc.vendor_id or hc.owner_id):
+        return
+
+    # Do not duplicate if a NORMAL_PURCHASE voucher was already linked externally
+    existing_np = (
+        await db.execute(
+            select(Voucher.id).where(
+                Voucher.hire_challan_id == hc.id,
+                Voucher.is_void == False,
+                Voucher.voucher_type == VoucherType.NORMAL_PURCHASE.value,
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing_np:
+        return
+
+    from app.modules.accounts.master_ledger_service import get_or_create_party_account
+    from app.modules.accounts.service import get_fallback_account_id
+
+    vendor_obj = await db.get(Vendor, hc.vendor_id) if hc.vendor_id else None
+    if not vendor_obj:
+        return
+
+    vendor_acc = await get_or_create_party_account(
+        db, "VENDOR", vendor_obj.id, vendor_obj.name, vendor_obj.pan, office_id=hc.issuing_office_id
+    )
+    hire_exp_id = await get_fallback_account_id(db, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=hc.issuing_office_id)
+    tds_acc_id = (
+        await get_fallback_account_id(db, "ACC_TDS_PAYABLE_194C", "TAX", office_id=hc.issuing_office_id)
+        if tds_amt > Decimal("0.00")
+        else None
+    )
+
+    voucher = await db.get(Voucher, hc.voucher_id) if hc.voucher_id else None
+    if voucher and (voucher.paid_amount or Decimal("0.00")) > Decimal("0.00"):
+        return  # Do not rewrite payable voucher once ATH/BTH payments have already settled against it
+
+    fy = hc.financial_year or derive_financial_year(hc.challan_date)
+    narration = f"Market Hire Challan {hc.challan_number} | Vehicle {hc.vehicle_number} ({hc.from_location or ''} -> {hc.to_location or ''})".strip()
+
+    if not voucher:
+        v_num = hc.challan_number
+        dup_q = select(Voucher.id).where(Voucher.voucher_number == v_num)
+        if hc.issuing_office_id is not None:
+            dup_q = dup_q.where(Voucher.issuing_office_id == hc.issuing_office_id)
+        if (await db.execute(dup_q.limit(1))).scalar_one_or_none():
+            v_num = f"HC-V-{hc.challan_number}"[:50]
+        voucher = Voucher(
+            voucher_number=v_num,
+            voucher_type=VoucherType.HIRE_CHALLAN.value,
+            voucher_date=hc.challan_date,
+            financial_year=fy,
+            party_name=vendor_obj.name,
+            party_type="VENDOR",
+            reference_number=hc.challan_number,
+            reference_date=hc.challan_date,
+            total_amount=gross_exp,
+            tax_amount=tds_amt,
+            net_amount=net_payable,
+            paid_amount=Decimal("0.00"),
+            balance_amount=net_payable,
+            payment_status="UNPAID",
+            narration=narration,
+            lr_id=hc.lr_id,
+            hire_challan_id=hc.id,
+            vendor_id=vendor_obj.id,
+            driver_id=hc.driver_id,
+            account_id=vendor_acc.id,
+            issuing_office_id=hc.issuing_office_id,
+            cost_center=hc.vehicle_number,
+            is_void=False,
+        )
+        db.add(voucher)
+        await db.flush()
+        hc.voucher_id = voucher.id
+    else:
+        voucher.voucher_date = hc.challan_date
+        voucher.financial_year = fy
+        voucher.party_name = vendor_obj.name
+        voucher.total_amount = gross_exp
+        voucher.tax_amount = tds_amt
+        voucher.net_amount = net_payable
+        voucher.balance_amount = net_payable
+        voucher.narration = narration
+        voucher.vendor_id = vendor_obj.id
+        voucher.account_id = vendor_acc.id
+        voucher.cost_center = hc.vehicle_number
+        old_entries = (
+            await db.execute(
+                select(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id, LedgerEntry.is_reversal == False)
+            )
+        ).scalars().all()
+        for oe in old_entries:
+            await db.delete(oe)
+        await db.flush()
+
+    db.add(LedgerEntry(
+        voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
+        account_id=hire_exp_id,
+        entry_date=hc.challan_date,
+        debit_amount=gross_exp,
+        credit_amount=Decimal("0.00"),
+        narration=narration,
+    ))
+    db.add(LedgerEntry(
+        voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
+        account_id=vendor_acc.id,
+        entry_date=hc.challan_date,
+        debit_amount=Decimal("0.00"),
+        credit_amount=net_payable,
+        narration=f"Vendor payable for {hc.challan_number} - {vendor_obj.name}",
+    ))
+    if tds_amt > Decimal("0.00") and tds_acc_id:
+        db.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=tds_acc_id,
+            entry_date=hc.challan_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=tds_amt,
+            narration=f"TDS u/s 194C on {hc.challan_number}",
+        ))
+    await db.flush()
 
 async def update_hire_challan(db: AsyncSession, hc_id: int, data: HireChallanUpdate) -> HireChallan:
     hc = await db.get(HireChallan, hc_id)
@@ -1253,6 +1496,7 @@ async def update_hire_challan(db: AsyncSession, hc_id: int, data: HireChallanUpd
             if v_cand:
                 hc.vendor_id = v_cand.id
 
+    await _sync_hire_challan_voucher(db, hc)
     await db.commit()
     stmt = (
         select(HireChallan)
@@ -1281,6 +1525,491 @@ async def settle_hire_challan(db: AsyncSession, hc_id: int, settlement_notes: Op
     await db.commit()
     await db.refresh(hc)
     return hc
+
+
+# ===========================================================================
+# Own Truck Challan (OTC) Services & Trip/LR Closure Validations
+# ===========================================================================
+
+async def _allocate_otc_number(
+    db: AsyncSession,
+    manual_number: Optional[str],
+    issuing_office_id: Optional[int],
+    series_id: Optional[int],
+) -> str:
+    from app.tenant_db.models import OwnTruckChallan, SeriesMaster
+    if manual_number and manual_number.strip():
+        clean = manual_number.strip()
+        dup_q = select(OwnTruckChallan.id).where(OwnTruckChallan.otc_number == clean)
+        if issuing_office_id is not None:
+            dup_q = dup_q.where(OwnTruckChallan.issuing_office_id == issuing_office_id)
+        if (await db.execute(dup_q.limit(1))).scalar_one_or_none():
+            raise AppException(status_code=400, error_code="DUPLICATE_OTC_NUMBER", message=f"OTC number '{clean}' already exists.")
+        return clean
+
+    try:
+        sq = select(SeriesMaster).where(SeriesMaster.document_type == "OWN_TRUCK_CHALLAN", SeriesMaster.is_active == True)
+        if series_id:
+            sq = sq.where(SeriesMaster.id == series_id)
+        elif issuing_office_id:
+            sq = sq.where(SeriesMaster.issuing_office_id == issuing_office_id)
+        if (await db.execute(sq.limit(1))).scalar_one_or_none():
+            return await allocate_or_validate_voucher_number(
+                db, "OWN_TRUCK_CHALLAN", manual_number=manual_number, issuing_office_id=issuing_office_id, series_id=series_id
+            )
+    except AppException:
+        raise
+    except Exception:
+        pass
+
+    today = date.today()
+    cnt_q = select(func.count(OwnTruckChallan.id))
+    if issuing_office_id is not None:
+        cnt_q = cnt_q.where(OwnTruckChallan.issuing_office_id == issuing_office_id)
+    cnt = (await db.execute(cnt_q)).scalar() or 0
+    candidate = f"OTC-{today.year}-{cnt + 1:04d}"
+    chk_q = select(OwnTruckChallan.id).where(OwnTruckChallan.otc_number == candidate)
+    if issuing_office_id is not None:
+        chk_q = chk_q.where(OwnTruckChallan.issuing_office_id == issuing_office_id)
+    while (await db.execute(chk_q.limit(1))).scalar_one_or_none():
+        cnt += 1
+        candidate = f"OTC-{today.year}-{cnt + 1:04d}"
+        chk_q = select(OwnTruckChallan.id).where(OwnTruckChallan.otc_number == candidate)
+        if issuing_office_id is not None:
+            chk_q = chk_q.where(OwnTruckChallan.issuing_office_id == issuing_office_id)
+    return candidate
+
+
+async def compute_otc_closure_diagnostics(db: AsyncSession, otc: Any) -> Dict[str, Any]:
+    """Compute live advances, expenses, billing, driver settlement state, and closure blockers for an OTC."""
+    from app.tenant_db.models import TripAdvance, TripExpense, DriverSettlement, Voucher, VoucherType
+    adv_conds = [TripAdvance.own_truck_challan_id == otc.id]
+    if otc.lr_id:
+        adv_conds.append((TripAdvance.lr_id == otc.lr_id) & (TripAdvance.own_truck_challan_id.is_(None)))
+    advances = list(
+        (await db.execute(select(TripAdvance).where(or_(*adv_conds), TripAdvance.is_void == False))).scalars().all()
+    )
+    total_adv = sum((Decimal(str(a.advance_amount or "0.00")) for a in advances), Decimal("0.00"))
+    open_adv_bal = sum((Decimal(str(a.balance_due or "0.00")) for a in advances), Decimal("0.00"))
+    unsettled_advs = [a for a in advances if a.status in ("OPEN", "PARTIALLY_SETTLED") or Decimal(str(a.balance_due or "0.00")) > Decimal("0.00")]
+
+    exp_conds = [TripExpense.own_truck_challan_id == otc.id]
+    if otc.lr_id:
+        exp_conds.append((TripExpense.lr_id == otc.lr_id) & (TripExpense.own_truck_challan_id.is_(None)))
+    expenses = list(
+        (await db.execute(select(TripExpense).where(or_(*exp_conds), TripExpense.is_void == False))).scalars().all()
+    )
+    pending_exps = [e for e in expenses if e.status == "PENDING"]
+    approved_exps = [e for e in expenses if e.status != "REJECTED"]
+    total_exp = sum((Decimal(str(e.amount or "0.00")) for e in approved_exps), Decimal("0.00"))
+    driver_paid_exp = sum(
+        (
+            Decimal(str(e.driver_expense_total if (e.is_settlement and Decimal(str(e.driver_expense_total or 0)) > 0) else e.amount or "0.00"))
+            for e in approved_exps
+            if (e.paid_by or ("DRIVER" if (e.driver_account_id and (e.payment_mode or "").upper() in ("CASH", "DRIVER_SETTLEMENT", "PETROCARD")) else "COMPANY")).upper() == "DRIVER"
+        ),
+        Decimal("0.00"),
+    )
+    company_paid_exp = max(Decimal("0.00"), total_exp - driver_paid_exp)
+
+    # Check active DriverSettlement
+    ds_conds = [DriverSettlement.own_truck_challan_id == otc.id]
+    if otc.lr_id:
+        ds_conds.append(DriverSettlement.lr_id == otc.lr_id)
+    ds_rows = list(
+        (await db.execute(select(DriverSettlement).where(or_(*ds_conds), DriverSettlement.is_void == False))).scalars().all()
+    )
+    driver_settled = any(d.status == "SETTLED" for d in ds_rows) or (len(advances) == 0 and len(approved_exps) > 0 and driver_paid_exp == Decimal("0.00"))
+
+    # Revenue / Customer Billing check
+    freight_rev = Decimal("0.00")
+    is_billed = False
+    if otc.lr_id and otc.lr:
+        is_billed = bool(otc.lr.is_billed)
+        ti_rows = list(
+            (await db.execute(
+                select(Voucher).where(
+                    Voucher.lr_id == otc.lr_id,
+                    Voucher.is_void == False,
+                    Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
+                )
+            )).scalars().all()
+        )
+        if ti_rows:
+            is_billed = True
+            freight_rev = sum((Decimal(str(v.total_amount or "0.00")) for v in ti_rows), Decimal("0.00"))
+        else:
+            freight_rev = Decimal(str(otc.lr.total_freight_amount or otc.lr.freight_amount or "0.00"))
+
+    blockers: List[str] = []
+    if otc.status == "CANCELLED":
+        blockers.append("OTC is cancelled.")
+    if otc.lr_id and otc.lr and otc.lr.status in ("DRAFT", "BOOKED", "RESERVED"):
+        blockers.append(f"LR {otc.lr.lr_number} is still in '{otc.lr.status}' status (not dispatched/delivered).")
+    if otc.lr_id and not is_billed:
+        blockers.append(f"Customer Billing (Transport Invoice) pending for LR {otc.lr.lr_number if otc.lr else otc.lr_id}.")
+    if unsettled_advs:
+        blockers.append(f"{len(unsettled_advs)} unsettled driver advance(s) totaling ₹{open_adv_bal:.2f}.")
+    if pending_exps:
+        blockers.append(f"{len(pending_exps)} trip expense voucher(s) pending approval.")
+    if (total_adv > Decimal("0.00") or driver_paid_exp > Decimal("0.00")) and not driver_settled:
+        blockers.append("Driver Settlement Voucher not yet completed.")
+
+    return {
+        "total_advances": total_adv,
+        "open_advance_balance": open_adv_bal,
+        "total_trip_expenses": total_exp,
+        "driver_paid_expenses": driver_paid_exp,
+        "company_paid_expenses": company_paid_exp,
+        "freight_revenue": freight_rev,
+        "is_billed": is_billed,
+        "driver_settled": driver_settled,
+        "closure_blockers": blockers,
+    }
+
+
+async def list_own_truck_challans(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+    vehicle_number: Optional[str] = None,
+    driver_id: Optional[int] = None,
+    lr_id: Optional[int] = None,
+    status_filter: Optional[str] = None,
+    financial_year: Optional[str] = None,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+) -> List[Any]:
+    from app.tenant_db.models import OwnTruckChallan
+    from app.core.fy import fy_date_bounds, normalize_financial_year
+
+    stmt = (
+        select(OwnTruckChallan)
+        .options(
+            selectinload(OwnTruckChallan.lr),
+            selectinload(OwnTruckChallan.job),
+            selectinload(OwnTruckChallan.company_vehicle),
+            selectinload(OwnTruckChallan.driver),
+            selectinload(OwnTruckChallan.issuing_office),
+        )
+        .order_by(desc(OwnTruckChallan.otc_date), desc(OwnTruckChallan.id))
+    )
+    if office_id is not None:
+        stmt = stmt.where(OwnTruckChallan.issuing_office_id == office_id)
+    if vehicle_number:
+        stmt = stmt.where(func.upper(OwnTruckChallan.vehicle_number) == vehicle_number.strip().upper())
+    if driver_id:
+        stmt = stmt.where(OwnTruckChallan.driver_id == driver_id)
+    if lr_id:
+        stmt = stmt.where(OwnTruckChallan.lr_id == lr_id)
+    if status_filter and status_filter.upper() != "ALL":
+        stmt = stmt.where(OwnTruckChallan.status == status_filter.strip().upper())
+    norm_fy = normalize_financial_year(financial_year)
+    if norm_fy:
+        fy_start, fy_end = fy_date_bounds(norm_fy)
+        stmt = stmt.where(
+            or_(
+                OwnTruckChallan.financial_year == norm_fy,
+                (OwnTruckChallan.financial_year.is_(None)) & (OwnTruckChallan.otc_date >= fy_start) & (OwnTruckChallan.otc_date <= fy_end),
+            )
+        )
+    if from_date:
+        stmt = stmt.where(OwnTruckChallan.otc_date >= from_date)
+    if to_date:
+        stmt = stmt.where(OwnTruckChallan.otc_date <= to_date)
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def get_own_truck_challan(db: AsyncSession, otc_id: int) -> Any:
+    from app.tenant_db.models import OwnTruckChallan
+    stmt = (
+        select(OwnTruckChallan)
+        .options(
+            selectinload(OwnTruckChallan.lr),
+            selectinload(OwnTruckChallan.job),
+            selectinload(OwnTruckChallan.company_vehicle),
+            selectinload(OwnTruckChallan.driver),
+            selectinload(OwnTruckChallan.issuing_office),
+        )
+        .where(OwnTruckChallan.id == otc_id)
+    )
+    otc = (await db.execute(stmt)).scalar_one_or_none()
+    if not otc:
+        raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Own Truck Challan #{otc_id} not found.")
+    return otc
+
+
+async def create_own_truck_challan(
+    db: AsyncSession,
+    data: Any,
+    office_id: Optional[int] = None,
+    current_user: Optional[Any] = None,
+) -> Any:
+    from app.tenant_db.models import OwnTruckChallan, GroupInPrimary
+    from app.core.fy import derive_financial_year, normalize_financial_year
+
+    target_office_id = data.issuing_office_id or office_id
+    if not target_office_id:
+        from app.tenant_db.models import Branch
+        br_res = await db.execute(select(Branch.id).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1))
+        target_office_id = br_res.scalar_one_or_none()
+
+    clean_v = (data.vehicle_number or "").strip().upper()
+    cv = None
+    if data.company_vehicle_id:
+        cv = await db.get(CompanyVehicle, data.company_vehicle_id)
+    if not cv and clean_v:
+        cv_q = select(CompanyVehicle).where(func.upper(CompanyVehicle.vehicle_number) == clean_v, CompanyVehicle.is_active == True)
+        if target_office_id is not None:
+            cv_q = cv_q.where(CompanyVehicle.issuing_office_id == target_office_id)
+        cv = (await db.execute(cv_q.limit(1))).scalar_one_or_none()
+    if not cv:
+        raise AppException(
+            status_code=400,
+            error_code="INVALID_COMPANY_VEHICLE",
+            message=f"Vehicle '{clean_v or data.company_vehicle_id}' is not an active Company-Owned Vehicle. Use Market Hire Challan for hired trucks.",
+        )
+
+    lr_obj = await db.get(LR, data.lr_id) if data.lr_id else None
+    if data.lr_id and not lr_obj:
+        raise AppException(status_code=404, error_code="NOT_FOUND", message=f"LR #{data.lr_id} not found.")
+    if lr_obj:
+        if (lr_obj.vehicle_source or "").upper() != "COMPANY":
+            raise AppException(
+                status_code=400,
+                error_code="MARKET_VEHICLE_USE_HC",
+                message=f"LR {lr_obj.lr_number} is assigned to a Market Vehicle ({lr_obj.vehicle_number}). Create a Market Hire Challan (HC) instead.",
+            )
+        if lr_obj.vehicle_number and lr_obj.vehicle_number.strip().upper() != cv.vehicle_number.strip().upper():
+            raise AppException(
+                status_code=400,
+                error_code="TRUCK_MISMATCH",
+                message=f"Truck mismatch: LR {lr_obj.lr_number} is booked for {lr_obj.vehicle_number}, cannot assign {cv.vehicle_number}.",
+            )
+        dup_otc = (
+            await db.execute(
+                select(OwnTruckChallan).where(
+                    OwnTruckChallan.lr_id == lr_obj.id,
+                    OwnTruckChallan.status != "CANCELLED",
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if dup_otc:
+            raise AppException(
+                status_code=400,
+                error_code="DUPLICATE_OTC",
+                message=f"LR {lr_obj.lr_number} already has an active Own Truck Challan ({dup_otc.otc_number}).",
+            )
+
+    # Resolve & validate Driver
+    drv_id = data.driver_id or (lr_obj.driver_id if lr_obj else None) or cv.default_driver_id
+    drv = await db.get(Driver, drv_id) if drv_id else None
+    if not drv and data.driver_name:
+        dq = select(Driver).where(Driver.name.ilike(data.driver_name.strip()), Driver.is_active == True)
+        if target_office_id is not None:
+            dq = dq.where(Driver.issuing_office_id == target_office_id)
+        drv = (await db.execute(dq.limit(1))).scalar_one_or_none()
+    if not drv or not drv.is_active:
+        raise AppException(
+            status_code=400,
+            error_code="DRIVER_REQUIRED",
+            message="An active assigned Driver is required for an Own Truck Challan (OTC).",
+        )
+
+    # Auto-provision Driver & Company Vehicle ledgers when COA exists
+    if (await db.execute(select(GroupInPrimary.id).limit(1))).scalar_one_or_none() is not None:
+        from app.modules.accounts.master_ledger_service import get_or_create_party_account
+        await get_or_create_party_account(db, "DRIVER", drv.id, drv.name, f"DRV_{drv.id:04d}", office_id=target_office_id)
+        await get_or_create_party_account(db, "COMPANY_VEHICLE", cv.id, cv.vehicle_number, f"VEH_{cv.id:04d}", office_id=target_office_id)
+
+    otc_num = await _allocate_otc_number(db, data.otc_number, target_office_id, data.series_id)
+    fy = normalize_financial_year(data.financial_year) or (lr_obj.financial_year if lr_obj and lr_obj.financial_year else None) or derive_financial_year(data.otc_date)
+
+    from_loc = data.from_location or (lr_obj.origin_location.city_name if lr_obj and lr_obj.origin_location else None)
+    to_loc = data.to_location or (lr_obj.destination_location.city_name if lr_obj and lr_obj.destination_location else None)
+    open_odo = data.opening_odometer_km if data.opening_odometer_km is not None else cv.current_odometer_km
+
+    otc = OwnTruckChallan(
+        otc_number=otc_num,
+        otc_date=data.otc_date,
+        financial_year=fy,
+        issuing_office_id=target_office_id,
+        series_id=data.series_id,
+        lr_id=lr_obj.id if lr_obj else None,
+        job_id=data.job_id or (lr_obj.job_id if lr_obj else None),
+        trip_number=data.trip_number or (lr_obj.job.job_number if lr_obj and lr_obj.job else None),
+        company_vehicle_id=cv.id,
+        vehicle_number=cv.vehicle_number.strip().upper(),
+        driver_id=drv.id,
+        driver_name=drv.name,
+        driver_phone=data.driver_phone or drv.phone,
+        from_location=from_loc,
+        to_location=to_loc,
+        opening_odometer_km=open_odo,
+        market_hire_benchmark=Decimal(str(data.market_hire_benchmark or "0.00")),
+        benchmark_notes=data.benchmark_notes,
+        status=OwnTruckChallanStatus.ISSUED.value,
+        remarks=data.remarks,
+        created_by_user_id=current_user.id if current_user else None,
+        created_by_user_name=(getattr(current_user, "full_name", None) or getattr(current_user, "email", None)) if current_user else None,
+    )
+    db.add(otc)
+    if lr_obj:
+        lr_obj.company_vehicle_id = cv.id
+        lr_obj.driver_id = drv.id
+        lr_obj.driver_name = drv.name
+        lr_obj.driver_phone = drv.phone
+    await db.commit()
+    return await get_own_truck_challan(db, otc.id)
+
+
+async def update_own_truck_challan(db: AsyncSession, otc_id: int, data: Any) -> Any:
+    from app.core.fy import normalize_financial_year
+    otc = await get_own_truck_challan(db, otc_id)
+    if otc.status in ("CLOSED", "CANCELLED"):
+        raise AppException(status_code=400, error_code="OTC_LOCKED", message=f"OTC {otc.otc_number} is {otc.status} and cannot be modified.")
+
+    upd = data.model_dump(exclude_unset=True)
+    if "financial_year" in upd and upd["financial_year"]:
+        upd["financial_year"] = normalize_financial_year(upd["financial_year"])
+    for k, v in upd.items():
+        if v is not None:
+            setattr(otc, k, v)
+
+    if otc.opening_odometer_km is not None and otc.closing_odometer_km is not None:
+        if otc.closing_odometer_km < otc.opening_odometer_km:
+            raise AppException(status_code=400, error_code="INVALID_ODOMETER", message="Closing odometer cannot be less than opening odometer.")
+        otc.total_km = otc.closing_odometer_km - otc.opening_odometer_km
+
+    await db.commit()
+    return await get_own_truck_challan(db, otc.id)
+
+
+async def close_own_truck_challan(
+    db: AsyncSession,
+    otc_id: int,
+    data: Any,
+    user_id: Optional[int] = None,
+) -> Any:
+    from app.tenant_db.models import VehicleHealthRecord
+    otc = await get_own_truck_challan(db, otc_id)
+    if otc.status == "CLOSED":
+        raise AppException(status_code=400, error_code="ALREADY_CLOSED", message=f"OTC {otc.otc_number} is already CLOSED.")
+    if otc.status == "CANCELLED":
+        raise AppException(status_code=400, error_code="OTC_CANCELLED", message=f"OTC {otc.otc_number} is CANCELLED.")
+
+    if data.closing_odometer_km is not None:
+        if otc.opening_odometer_km is not None and data.closing_odometer_km < otc.opening_odometer_km:
+            raise AppException(
+                status_code=400,
+                error_code="INVALID_ODOMETER",
+                message=f"Closing odometer ({data.closing_odometer_km}) cannot be less than opening odometer ({otc.opening_odometer_km}).",
+            )
+        otc.closing_odometer_km = data.closing_odometer_km
+        if otc.opening_odometer_km is not None:
+            otc.total_km = data.closing_odometer_km - otc.opening_odometer_km
+
+    diag = await compute_otc_closure_diagnostics(db, otc)
+    blockers = list(diag["closure_blockers"])
+    if data.allow_unbilled:
+        blockers = [b for b in blockers if "Customer Billing" not in b]
+    if blockers:
+        raise AppException(
+            status_code=400,
+            error_code="PREMATURE_CLOSURE_BLOCKED",
+            message="Cannot close trip/OTC yet: " + " | ".join(blockers),
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    otc.status = OwnTruckChallanStatus.CLOSED.value
+    otc.closed_at = now_utc
+    otc.closed_by_user_id = user_id
+    otc.closure_remarks = data.closure_remarks
+
+    if otc.closing_odometer_km:
+        cv = await db.get(CompanyVehicle, otc.company_vehicle_id)
+        if cv and otc.closing_odometer_km > (cv.current_odometer_km or 0):
+            cv.current_odometer_km = otc.closing_odometer_km
+        vh = (await db.execute(select(VehicleHealthRecord).where(VehicleHealthRecord.vehicle_number == otc.vehicle_number).limit(1))).scalar_one_or_none()
+        if vh and otc.closing_odometer_km > (vh.odometer_km or 0):
+            vh.odometer_km = otc.closing_odometer_km
+
+    if otc.lr_id:
+        lr = await db.get(LR, otc.lr_id)
+        if lr:
+            lr.is_closed = True
+            lr.closed_at = now_utc
+            lr.status = LRStatus.CLOSED.value
+            if lr.job_id:
+                job = await db.get(Job, lr.job_id)
+                if job and job.status != JobStatus.CANCELLED.value:
+                    job.status = JobStatus.CLOSED.value
+
+    await db.commit()
+    return await get_own_truck_challan(db, otc.id)
+
+
+async def cancel_own_truck_challan(db: AsyncSession, otc_id: int, reason: Optional[str] = None) -> Any:
+    from app.tenant_db.models import TripAdvance, TripExpense, DriverSettlement
+    otc = await get_own_truck_challan(db, otc_id)
+    if otc.status == "CLOSED":
+        raise AppException(status_code=400, error_code="OTC_CLOSED", message="Closed OTC cannot be cancelled.")
+    has_adv = (await db.execute(select(TripAdvance.id).where(TripAdvance.own_truck_challan_id == otc.id, TripAdvance.is_void == False).limit(1))).scalar_one_or_none()
+    has_exp = (await db.execute(select(TripExpense.id).where(TripExpense.own_truck_challan_id == otc.id, TripExpense.is_void == False).limit(1))).scalar_one_or_none()
+    has_ds = (await db.execute(select(DriverSettlement.id).where(DriverSettlement.own_truck_challan_id == otc.id, DriverSettlement.is_void == False).limit(1))).scalar_one_or_none()
+    if has_adv or has_exp or has_ds:
+        raise AppException(status_code=400, error_code="OTC_HAS_TRANSACTIONS", message="Void all linked ATD advances, trip expenses, and settlements before cancelling OTC.")
+    otc.status = OwnTruckChallanStatus.CANCELLED.value
+    if reason:
+        otc.remarks = f"{otc.remarks or ''}\n[CANCELLED]: {reason}".strip()
+    await db.commit()
+    return await get_own_truck_challan(db, otc.id)
+
+
+async def close_lr_workflow(
+    db: AsyncSession,
+    lr_id: int,
+    allow_unbilled: bool = False,
+    closure_remarks: Optional[str] = None,
+    user_id: Optional[int] = None,
+) -> LR:
+    """Unified Trip/LR closure enforcing Market HC settlement or Own OTC/Driver settlement."""
+    lr = await get_lr_by_id(db, lr_id)
+    if lr.is_closed or lr.status == LRStatus.CLOSED.value:
+        raise AppException(status_code=400, error_code="ALREADY_CLOSED", message=f"LR {lr.lr_number} is already closed.")
+    if lr.status == LRStatus.CANCELLED.value:
+        raise AppException(status_code=400, error_code="LR_CANCELLED", message=f"LR {lr.lr_number} is cancelled.")
+    if lr.status in ("DRAFT", "BOOKED", "RESERVED"):
+        raise AppException(status_code=400, error_code="PREMATURE_CLOSURE_BLOCKED", message=f"LR {lr.lr_number} cannot be closed in '{lr.status}' status.")
+    if not allow_unbilled and not lr.is_billed:
+        raise AppException(status_code=400, error_code="PREMATURE_CLOSURE_BLOCKED", message=f"Customer billing (Transport Invoice) must be completed before closing LR {lr.lr_number}.")
+
+    if (lr.vehicle_source or "").upper() == "COMPANY":
+        from app.tenant_db.models import OwnTruckChallan
+        otc = (await db.execute(select(OwnTruckChallan).where(OwnTruckChallan.lr_id == lr.id, OwnTruckChallan.status != "CANCELLED").limit(1))).scalar_one_or_none()
+        if otc and otc.status != "CLOSED":
+            from app.modules.transport.schemas import OwnTruckChallanCloseRequest
+            await close_own_truck_challan(db, otc.id, OwnTruckChallanCloseRequest(allow_unbilled=allow_unbilled, closure_remarks=closure_remarks), user_id=user_id)
+            return await get_lr_by_id(db, lr.id)
+    else:
+        hc = getattr(lr, "hire_challan", None)
+        if hc and hc.status != HireChallanStatus.SETTLED.value and Decimal(str(hc.balance_amount or "0.00")) > Decimal("0.00"):
+            raise AppException(
+                status_code=400,
+                error_code="PREMATURE_CLOSURE_BLOCKED",
+                message=f"Market Hire Challan {hc.challan_number} still has unpaid balance ₹{hc.balance_amount}. Complete BTH payment before closing LR.",
+            )
+
+    lr.is_closed = True
+    lr.closed_at = datetime.now(timezone.utc)
+    lr.status = LRStatus.CLOSED.value
+    if closure_remarks:
+        lr.remarks = f"{lr.remarks or ''}\n[CLOSED]: {closure_remarks}".strip()
+    if lr.job_id:
+        job = await db.get(Job, lr.job_id)
+        if job and job.status != JobStatus.CANCELLED.value:
+            job.status = JobStatus.CLOSED.value
+    await db.commit()
+    return await get_lr_by_id(db, lr.id)
 
 # ===========================================================================
 # Arrival Report Services

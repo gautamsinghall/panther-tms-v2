@@ -407,6 +407,10 @@ class JobResponse(JobBase):
     total_freight_amount: Optional[Decimal] = None
     challan_id: Optional[int] = None
     challan_number: Optional[str] = None
+    own_truck_challan_id: Optional[int] = None
+    otc_number: Optional[str] = None
+    is_closed: bool = False
+    closed_at: Optional[datetime] = None
     invoice_id: Optional[int] = None
     is_invoiced: bool = False
     invoice_number: Optional[str] = None
@@ -459,9 +463,13 @@ class LRBase(BaseModel):
     via: Optional[str] = None
     vehicle_source: str = "MARKET"
     vehicle_number: Optional[str] = Field(None, min_length=2, max_length=50)
+    company_vehicle_id: Optional[int] = None
+    market_vehicle_id: Optional[int] = None
+    driver_id: Optional[int] = None
     vehicle_type: Optional[str] = None
     driver_name: Optional[str] = None
     driver_phone: Optional[str] = None
+    financial_year: Optional[str] = None
     eway_bill_number: Optional[str] = None
     eway_bill_date: Optional[date] = None
     eway_bill_expiry: Optional[date] = None
@@ -562,9 +570,13 @@ class LRUpdate(BaseModel):
     via: Optional[str] = None
     vehicle_source: Optional[str] = None
     vehicle_number: Optional[str] = None
+    company_vehicle_id: Optional[int] = None
+    market_vehicle_id: Optional[int] = None
+    driver_id: Optional[int] = None
     vehicle_type: Optional[str] = None
     driver_name: Optional[str] = None
     driver_phone: Optional[str] = None
+    financial_year: Optional[str] = None
     eway_bill_number: Optional[str] = None
     eway_bill_date: Optional[date] = None
     eway_bill_expiry: Optional[date] = None
@@ -680,6 +692,10 @@ class LRResponse(LRBase):
     issuing_office_code: Optional[str] = None
     challan_id: Optional[int] = None
     challan_number: Optional[str] = None
+    own_truck_challan_id: Optional[int] = None
+    otc_number: Optional[str] = None
+    is_closed: bool = False
+    closed_at: Optional[datetime] = None
     invoice_id: Optional[int] = None
     is_invoiced: Optional[bool] = False
     invoice_number: Optional[str] = None
@@ -754,6 +770,8 @@ class HireChallanResponse(HireChallanBase):
     id: int
     challan_number: str
     status: Union[HireChallanStatus, str]
+    voucher_id: Optional[int] = None
+    financial_year: Optional[str] = None
     lr_number: Optional[str] = None
     owner_name: Optional[str] = None
     vendor_name: Optional[str] = None
@@ -762,6 +780,109 @@ class HireChallanResponse(HireChallanBase):
     created_by_user_id: Optional[int] = None
     created_by_user_name: Optional[str] = None
     issued_by: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# Own Truck Challan (OTC) & Closure Schemas
+# ---------------------------------------------------------------------------
+class OwnTruckChallanCreate(BaseModel):
+    otc_number: Optional[str] = None
+    otc_date: date = Field(default_factory=date.today)
+    financial_year: Optional[str] = None
+    issuing_office_id: Optional[int] = None
+    series_id: Optional[int] = None
+    lr_id: Optional[int] = None
+    job_id: Optional[int] = None
+    trip_number: Optional[str] = None
+    company_vehicle_id: Optional[int] = None
+    vehicle_number: str = Field(..., min_length=2, max_length=20)
+    driver_id: Optional[int] = None
+    driver_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    opening_odometer_km: Optional[int] = Field(None, ge=0)
+    market_hire_benchmark: Decimal = Field(Decimal("0.00"), ge=0)
+    benchmark_notes: Optional[str] = None
+    remarks: Optional[str] = None
+
+
+class OwnTruckChallanUpdate(BaseModel):
+    otc_date: Optional[date] = None
+    financial_year: Optional[str] = None
+    lr_id: Optional[int] = None
+    trip_number: Optional[str] = None
+    company_vehicle_id: Optional[int] = None
+    vehicle_number: Optional[str] = None
+    driver_id: Optional[int] = None
+    driver_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    opening_odometer_km: Optional[int] = Field(None, ge=0)
+    closing_odometer_km: Optional[int] = Field(None, ge=0)
+    market_hire_benchmark: Optional[Decimal] = Field(None, ge=0)
+    benchmark_notes: Optional[str] = None
+    status: Optional[str] = None
+    remarks: Optional[str] = None
+
+
+class OwnTruckChallanCloseRequest(BaseModel):
+    closing_odometer_km: Optional[int] = Field(None, ge=0)
+    closure_remarks: Optional[str] = None
+    allow_unbilled: bool = False
+
+
+class LRCloseRequest(BaseModel):
+    closure_remarks: Optional[str] = None
+    allow_unbilled: bool = False
+
+
+class OwnTruckChallanResponse(BaseModel):
+    id: int
+    otc_number: str
+    otc_date: date
+    financial_year: Optional[str] = None
+    issuing_office_id: Optional[int] = None
+    issuing_office_name: Optional[str] = None
+    issuing_office_code: Optional[str] = None
+    series_id: Optional[int] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    job_id: Optional[int] = None
+    job_number: Optional[str] = None
+    trip_number: Optional[str] = None
+    company_vehicle_id: int
+    vehicle_number: str
+    vehicle_type: Optional[str] = None
+    driver_id: int
+    driver_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    opening_odometer_km: Optional[int] = None
+    closing_odometer_km: Optional[int] = None
+    total_km: Optional[int] = None
+    market_hire_benchmark: Decimal = Decimal("0.00")
+    benchmark_notes: Optional[str] = None
+    status: str
+    closed_at: Optional[datetime] = None
+    closure_remarks: Optional[str] = None
+    remarks: Optional[str] = None
+    # Live operational & accounting summary (derived, non-accounting benchmark preserved)
+    total_advances: Decimal = Decimal("0.00")
+    open_advance_balance: Decimal = Decimal("0.00")
+    total_trip_expenses: Decimal = Decimal("0.00")
+    driver_paid_expenses: Decimal = Decimal("0.00")
+    company_paid_expenses: Decimal = Decimal("0.00")
+    freight_revenue: Decimal = Decimal("0.00")
+    is_billed: bool = False
+    driver_settled: bool = False
+    closure_blockers: List[str] = Field(default_factory=list)
+    created_by_user_name: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)

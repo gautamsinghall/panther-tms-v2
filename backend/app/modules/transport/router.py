@@ -39,6 +39,8 @@ from app.modules.transport.schemas import (
     LRCreate, LRUpdate, LRResponse, LRStatusTransitionRequest, LRSearchResult,
     LRShipmentStatusUpdateRequest, LRShipmentStatusRecipientsResponse,
     HireChallanCreate, HireChallanUpdate, HireChallanResponse, HireChallanSettleRequest,
+    OwnTruckChallanCreate, OwnTruckChallanUpdate, OwnTruckChallanCloseRequest, OwnTruckChallanResponse,
+    LRCloseRequest,
     ArrivalReportCreate, ArrivalReportResponse, ArrivalReportUpdate,
     PODRecordCreate, PODRecordVerifyRequest, PODRecordResponse,
     LoadingSlipCreate, LoadingSlipUpdate, LoadingSlipResponse,
@@ -627,6 +629,10 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
         total_freight_amount=linked_lr.total_freight_amount if linked_lr else None,
         challan_id=hc.id if hc else None,
         challan_number=hc.challan_number if hc else None,
+        own_truck_challan_id=otc.id if otc else None,
+        otc_number=otc.otc_number if otc else None,
+        is_closed=bool(getattr(l, "is_closed", False)),
+        closed_at=getattr(l, "closed_at", None),
         invoice_id=inv_id,
         is_invoiced=is_invoiced,
         invoice_number=inv_num,
@@ -803,6 +809,9 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         consignee_addr_parts = [p for p in [l.consignee.address, l.consignee.city, l.consignee.state, l.consignee.pincode] if p]
 
     hc = getattr(l, "hire_challan", None)
+    otc = getattr(l, "own_truck_challan", None)
+    if otc and otc.status == "CANCELLED":
+        otc = None
     inv_num = None
     inv_id = None
     is_invoiced = False
@@ -847,9 +856,13 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         via=l.via,
         vehicle_source=l.vehicle_source,
         vehicle_number=l.vehicle_number,
+        company_vehicle_id=getattr(l, "company_vehicle_id", None),
+        market_vehicle_id=getattr(l, "market_vehicle_id", None),
+        driver_id=getattr(l, "driver_id", None),
         vehicle_type=l.vehicle_type,
         driver_name=l.driver_name,
         driver_phone=l.driver_phone,
+        financial_year=getattr(l, "financial_year", None),
         eway_bill_number=l.eway_bill_number,
         eway_bill_date=l.eway_bill_date,
         eway_bill_expiry=l.eway_bill_expiry,
@@ -893,6 +906,10 @@ def _build_lr_response(l: LR, invoice_map: Optional[Dict[int, Any]] = None) -> L
         job_number=l.job.job_number if l.job else None,
         challan_id=hc.id if hc else None,
         challan_number=hc.challan_number if hc else None,
+        own_truck_challan_id=otc.id if otc else None,
+        otc_number=otc.otc_number if otc else None,
+        is_closed=bool(getattr(l, "is_closed", False)),
+        closed_at=getattr(l, "closed_at", None),
         invoice_id=inv_id,
         is_invoiced=billed_flag,
         invoice_number=inv_num,
@@ -1065,6 +1082,27 @@ async def search_lrs(
         )
         for lr in matches
     ]
+
+@router.post("/lrs/{id}/close", response_model=LRResponse)
+async def close_lr(
+    id: int,
+    data: LRCloseRequest = LRCloseRequest(),
+    current_user: User = Depends(require_permission("transport", "lr_booking", "edit")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    existing = await service.get_lr_by_id(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    lr = await service.close_lr_workflow(
+        db, id, allow_unbilled=data.allow_unbilled, closure_remarks=data.closure_remarks, user_id=current_user.id
+    )
+    await log_activity(
+        db=db, user=current_user, action="LR_CLOSED", module="transport",
+        entity_type="LR", entity_id=str(lr.id), entity_identifier=lr.lr_number,
+        office_id=lr.issuing_office_id, details=f"Closed LR {lr.lr_number}",
+    )
+    return _build_lr_response(lr)
+
 
 @router.get("/lrs/{id}", response_model=LRResponse)
 async def get_lr(
@@ -1532,6 +1570,8 @@ def _build_hire_challan_response(c: Any) -> HireChallanResponse:
         loading_expenses=c.loading_expenses or [],
         unloading_expenses=c.unloading_expenses or [],
         status=c.status,
+        voucher_id=getattr(c, "voucher_id", None),
+        financial_year=getattr(c, "financial_year", None),
         remarks=c.remarks,
         lr_number=c.lr.lr_number if c.lr else None,
         owner_name=c.vendor.name if c.vendor else (c.owner.name if c.owner else None),
@@ -1692,6 +1732,195 @@ async def settle_hire_challan(
         details_json={"settlement_notes": req.settlement_notes, "status": hc.status},
     )
     return _build_hire_challan_response(hc)
+
+
+# ==============================================================================
+# 7b. Own Truck Challans (OTC) for Company-Owned Vehicles
+# ==============================================================================
+async def _build_otc_response(db: AsyncSession, otc: Any) -> OwnTruckChallanResponse:
+    diag = await service.compute_otc_closure_diagnostics(db, otc)
+    return OwnTruckChallanResponse(
+        id=otc.id,
+        otc_number=otc.otc_number,
+        otc_date=otc.otc_date,
+        financial_year=otc.financial_year,
+        issuing_office_id=otc.issuing_office_id,
+        issuing_office_name=otc.issuing_office.name if getattr(otc, "issuing_office", None) else None,
+        issuing_office_code=otc.issuing_office.code if getattr(otc, "issuing_office", None) else None,
+        series_id=otc.series_id,
+        lr_id=otc.lr_id,
+        lr_number=otc.lr.lr_number if getattr(otc, "lr", None) else None,
+        job_id=otc.job_id,
+        job_number=otc.job.job_number if getattr(otc, "job", None) else None,
+        trip_number=otc.trip_number,
+        company_vehicle_id=otc.company_vehicle_id,
+        vehicle_number=otc.vehicle_number,
+        vehicle_type=otc.company_vehicle.vehicle_type if getattr(otc, "company_vehicle", None) else None,
+        driver_id=otc.driver_id,
+        driver_name=otc.driver_name or (otc.driver.name if getattr(otc, "driver", None) else None),
+        driver_phone=otc.driver_phone,
+        from_location=otc.from_location,
+        to_location=otc.to_location,
+        opening_odometer_km=otc.opening_odometer_km,
+        closing_odometer_km=otc.closing_odometer_km,
+        total_km=otc.total_km,
+        market_hire_benchmark=otc.market_hire_benchmark or Decimal("0.00"),
+        benchmark_notes=otc.benchmark_notes,
+        status=otc.status,
+        closed_at=otc.closed_at,
+        closure_remarks=otc.closure_remarks,
+        remarks=otc.remarks,
+        total_advances=diag["total_advances"],
+        open_advance_balance=diag["open_advance_balance"],
+        total_trip_expenses=diag["total_trip_expenses"],
+        driver_paid_expenses=diag["driver_paid_expenses"],
+        company_paid_expenses=diag["company_paid_expenses"],
+        freight_revenue=diag["freight_revenue"],
+        is_billed=diag["is_billed"],
+        driver_settled=diag["driver_settled"],
+        closure_blockers=diag["closure_blockers"],
+        created_by_user_name=otc.created_by_user_name,
+        created_at=otc.created_at,
+        updated_at=otc.updated_at,
+    )
+
+
+def _ensure_otc_permission(current_user: User, perm: str, office_id: Optional[int] = None) -> None:
+    if is_admin_user(current_user):
+        return
+    eff_role = get_effective_role(current_user, office_id)
+    if not eff_role or not eff_role.permissions:
+        raise ForbiddenException(message=f"Access denied. Missing permission: transport.own_truck_challan.{perm}")
+    ok = any(
+        _matches_permission("transport", feat, perm, p.module, p.feature, p.permission, p.is_allowed)
+        for feat in ("own_truck_challan", "hire_challan", "lr_booking")
+        for p in eff_role.permissions
+    ) or any(
+        _matches_permission("fleet", "general", perm, p.module, p.feature, p.permission, p.is_allowed)
+        for p in eff_role.permissions
+    )
+    if not ok:
+        raise ForbiddenException(message=f"Access denied. Missing permission: transport.own_truck_challan.{perm}")
+
+
+@router.get("/own-truck-challans", response_model=List[OwnTruckChallanResponse])
+async def list_own_truck_challans(
+    vehicle_number: Optional[str] = Query(None),
+    driver_id: Optional[int] = Query(None),
+    lr_id: Optional[int] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    financial_year: Optional[str] = Query(None),
+    from_date: Optional[date] = Query(None),
+    to_date: Optional[date] = Query(None),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "view", current_office.id if current_office else None)
+    rows = await service.list_own_truck_challans(
+        db,
+        office_id=resolve_office_scope(current_office, current_user),
+        vehicle_number=vehicle_number,
+        driver_id=driver_id,
+        lr_id=lr_id,
+        status_filter=status_filter,
+        financial_year=financial_year,
+        from_date=from_date,
+        to_date=to_date,
+    )
+    return [await _build_otc_response(db, r) for r in rows]
+
+
+@router.get("/own-truck-challans/{id}", response_model=OwnTruckChallanResponse)
+async def get_own_truck_challan(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "view", current_office.id if current_office else None)
+    otc = await service.get_own_truck_challan(db, id)
+    ensure_record_office_access(otc.issuing_office_id, current_office, current_user)
+    return await _build_otc_response(db, otc)
+
+
+@router.post("/own-truck-challans", response_model=OwnTruckChallanResponse, status_code=status.HTTP_201_CREATED)
+async def create_own_truck_challan(
+    data: OwnTruckChallanCreate,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "create", current_office.id if current_office else None)
+    eff_office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
+    otc = await service.create_own_truck_challan(db, data, office_id=eff_office_id, current_user=current_user)
+    await log_activity(
+        db=db, user=current_user, action="OTC_CREATED", module="transport",
+        entity_type="OwnTruckChallan", entity_id=str(otc.id), entity_identifier=otc.otc_number,
+        office_id=otc.issuing_office_id,
+        details_json={"otc_number": otc.otc_number, "vehicle_number": otc.vehicle_number, "driver_name": otc.driver_name, "market_hire_benchmark": float(otc.market_hire_benchmark or 0)},
+    )
+    return await _build_otc_response(db, otc)
+
+
+@router.put("/own-truck-challans/{id}", response_model=OwnTruckChallanResponse)
+async def update_own_truck_challan(
+    id: int,
+    data: OwnTruckChallanUpdate,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "edit", current_office.id if current_office else None)
+    existing = await service.get_own_truck_challan(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    otc = await service.update_own_truck_challan(db, id, data)
+    await log_activity(
+        db=db, user=current_user, action="OTC_UPDATED", module="transport",
+        entity_type="OwnTruckChallan", entity_id=str(otc.id), entity_identifier=otc.otc_number,
+        office_id=otc.issuing_office_id, details=f"Updated OTC {otc.otc_number}",
+    )
+    return await _build_otc_response(db, otc)
+
+
+@router.post("/own-truck-challans/{id}/close", response_model=OwnTruckChallanResponse)
+async def close_own_truck_challan(
+    id: int,
+    data: OwnTruckChallanCloseRequest = OwnTruckChallanCloseRequest(),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "edit", current_office.id if current_office else None)
+    existing = await service.get_own_truck_challan(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    otc = await service.close_own_truck_challan(db, id, data, user_id=current_user.id)
+    await log_activity(
+        db=db, user=current_user, action="OTC_CLOSED", module="transport",
+        entity_type="OwnTruckChallan", entity_id=str(otc.id), entity_identifier=otc.otc_number,
+        office_id=otc.issuing_office_id, details=f"Closed OTC {otc.otc_number}",
+    )
+    return await _build_otc_response(db, otc)
+
+
+@router.post("/own-truck-challans/{id}/cancel", response_model=OwnTruckChallanResponse)
+async def cancel_own_truck_challan(
+    id: int,
+    reason: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    _ensure_otc_permission(current_user, "edit", current_office.id if current_office else None)
+    existing = await service.get_own_truck_challan(db, id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    otc = await service.cancel_own_truck_challan(db, id, reason=reason)
+    await log_activity(
+        db=db, user=current_user, action="OTC_CANCELLED", module="transport",
+        entity_type="OwnTruckChallan", entity_id=str(otc.id), entity_identifier=otc.otc_number,
+        office_id=otc.issuing_office_id, details=f"Cancelled OTC {otc.otc_number}",
+    )
+    return await _build_otc_response(db, otc)
 
 @router.delete("/hire-challans/{id}", status_code=status.HTTP_403_FORBIDDEN)
 async def delete_hire_challan(

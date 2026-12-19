@@ -686,6 +686,8 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_TRUCK_HIRE_EXP", "name": "Truck Hire Expense", "group": "EXP_DIRECT", "subgroup": "EXP_TRUCK_HIRE", "opening_balance_type": "DR"},
     {"code": "ACC_FUEL_EXP", "name": "Diesel & Fuel Expense", "group": "EXP_DIRECT", "subgroup": "EXP_DIESEL_FUEL", "opening_balance_type": "DR"},
     {"code": "ACC_TOLL_EXP", "name": "Toll Expense", "group": "EXP_DIRECT", "subgroup": "EXP_TOLL_FASTAG", "opening_balance_type": "DR"},
+    {"code": "ACC_DRIVER_BATA_EXP", "name": "Driver Trip Bata & Allowance", "group": "EXP_DIRECT", "subgroup": "EXP_DRIVER_TRIP", "opening_balance_type": "DR"},
+    {"code": "ACC_PARKING_RTO_EXP", "name": "Parking, Border & RTO Expense", "group": "EXP_DIRECT", "subgroup": "EXP_TOLL_FASTAG", "opening_balance_type": "DR"},
     {"code": "ACC_VEHICLE_MAINT_EXP", "name": "Vehicle Maintenance & Repair Expense", "group": "EXP_DIRECT", "subgroup": "EXP_ENROUTE_REPAIRS", "opening_balance_type": "DR"},
     {"code": "ACC_TYRE_EXP", "name": "Tyres & Tubes Expense", "group": "EXP_DIRECT", "subgroup": "EXP_ENROUTE_REPAIRS", "opening_balance_type": "DR"},
     {"code": "ACC_SPARES_EXP", "name": "Vehicle Spare Parts Expense", "group": "EXP_DIRECT", "subgroup": "EXP_ENROUTE_REPAIRS", "opening_balance_type": "DR"},
@@ -695,6 +697,8 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_DISCOUNT_ALLOWED", "name": "Consignment Discount Allowed", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_OFFICE_EXP", "name": "Office Supplies & Admin Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_PRINTING_STATIONERY", "opening_balance_type": "DR"},
     {"code": "ACC_BANK_CHARGES_EXP", "name": "Bank Charges & Commission Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
+    {"code": "ACC_LOAN_INTEREST_EXP", "name": "Vehicle Loan Interest Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
+    {"code": "ACC_VEHICLE_INSURANCE_EXP", "name": "Vehicle Insurance Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_DEPRECIATION_EXP", "name": "Depreciation on Vehicles & Equipment", "group": "EXP_INDIRECT", "subgroup": "EXP_DEPRECIATION", "opening_balance_type": "DR"},
     {"code": "ACC_BAD_DEBTS_EXP", "name": "Bad Debts Written Off", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_ROUNDING_OFF", "name": "Round Off & Small Balances", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
@@ -705,7 +709,9 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_ACCUMULATED_DEP", "name": "Accumulated Depreciation Account", "group": "FA", "subgroup": "FA_HEAVY_VEHICLES", "opening_balance_type": "CR"},
     {"code": "ACC_CAPITAL", "name": "Owners / Share Capital Account", "group": "CAPITAL_GRP", "subgroup": "CAP_PROPRIETOR", "opening_balance_type": "CR"},
 
-    # --- Current Liabilities & Provisions ---
+    # --- Current Liabilities, Vehicle Financing & Provisions ---
+    {"code": "ACC_VEHICLE_LOAN", "name": "Vehicle Loan Account", "group": "SECURED_LOANS", "subgroup": "LOAN_VEHICLE_FINANCE", "opening_balance_type": "CR"},
+    {"code": "ACC_VEHICLE_PURCHASE_PAYABLE", "name": "Vehicle Purchase Payable", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
     {"code": "ACC_CUSTOMER_ADVANCES", "name": "Customer Advances & Unapplied Receipts", "group": "CL", "subgroup": "CL_ADV_FROM_CLIENTS", "opening_balance_type": "CR"},
     {"code": "ACC_OUTSTANDING_EXP", "name": "Outstanding Expenses Payable", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
     {"code": "ACC_PROVISION_EXP", "name": "Provision for Expenses & Contingencies", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
