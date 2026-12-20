@@ -135,6 +135,7 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/fleet/trip-expense-register": { title: "Trip Expense Register", icon: FileSpreadsheet },
 
   // Reports
+  "/reports/account-dashboard": { title: "Account Dashboard", icon: BarChart3 },
   "/reports/daybook": { title: "Daybook", icon: BarChart3 },
   "/reports/ledger": { title: "Ledger", icon: BarChart3 },
   "/reports/trial-balance": { title: "Trial Balance", icon: BarChart3 },

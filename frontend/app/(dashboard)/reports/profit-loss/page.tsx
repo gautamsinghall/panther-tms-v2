@@ -8,30 +8,19 @@ import { Card } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 
-interface PnLAccountItem {
-  account_id: number;
-  account_code: string;
-  account_name: string;
-  amount: number;
-}
-
-interface PnLGroupItem {
-  group_name: string;
-  accounts: PnLAccountItem[];
-  group_total: number;
-}
+import { AccountGroups, type GroupItem } from "../account-groups";
 
 interface ProfitLossResponse {
   from_date?: string;
   to_date?: string;
-  direct_income: PnLGroupItem[];
+  direct_income: GroupItem[];
   total_direct_income: number;
-  indirect_income: PnLGroupItem[];
+  indirect_income: GroupItem[];
   total_indirect_income: number;
   total_revenue: number;
-  direct_expenses: PnLGroupItem[];
+  direct_expenses: GroupItem[];
   total_direct_expenses: number;
-  indirect_expenses: PnLGroupItem[];
+  indirect_expenses: GroupItem[];
   total_indirect_expenses: number;
   total_expenses: number;
   gross_profit: number;
@@ -180,20 +169,7 @@ export default function ProfitLossPage() {
               <div className="text-xs font-bold text-[#475467] uppercase tracking-wider">
                 Direct Operating Expenses
               </div>
-              {pnlData.direct_expenses?.map((grp, idx) => (
-                <div key={idx} className="space-y-1 pl-2">
-                  <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                    <span>{grp.group_name}</span>
-                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                  </div>
-                  {grp.accounts?.map((acc) => (
-                    <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                      <span>{acc.account_name}</span>
-                      <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <AccountGroups groups={pnlData.direct_expenses} />
               {pnlData.direct_expenses?.length === 0 && (
                 <div className="text-xs text-[#98A2B3] italic pl-2">No direct expenses recorded</div>
               )}
@@ -203,20 +179,7 @@ export default function ProfitLossPage() {
                   <div className="text-xs font-bold text-[#475467] uppercase tracking-wider pt-2 border-t border-[#F2F4F7]">
                     Indirect Expenses
                   </div>
-                  {pnlData.indirect_expenses?.map((grp, idx) => (
-                    <div key={idx} className="space-y-1 pl-2">
-                      <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                        <span>{grp.group_name}</span>
-                        <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                      </div>
-                      {grp.accounts?.map((acc) => (
-                        <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                          <span>{acc.account_name}</span>
-                          <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
+                  <AccountGroups groups={pnlData.indirect_expenses} />
                 </>
               )}
             </div>
@@ -240,20 +203,7 @@ export default function ProfitLossPage() {
               <div className="text-xs font-bold text-[#475467] uppercase tracking-wider">
                 Direct Operational Income
               </div>
-              {pnlData.direct_income?.map((grp, idx) => (
-                <div key={idx} className="space-y-1 pl-2">
-                  <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                    <span>{grp.group_name}</span>
-                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                  </div>
-                  {grp.accounts?.map((acc) => (
-                    <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                      <span>{acc.account_name}</span>
-                      <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <AccountGroups groups={pnlData.direct_income} />
               {pnlData.direct_income?.length === 0 && (
                 <div className="text-xs text-[#98A2B3] italic pl-2">No income recorded</div>
               )}
@@ -263,20 +213,7 @@ export default function ProfitLossPage() {
                   <div className="text-xs font-bold text-[#475467] uppercase tracking-wider pt-2 border-t border-[#F2F4F7]">
                     Indirect Revenue
                   </div>
-                  {pnlData.indirect_income?.map((grp, idx) => (
-                    <div key={idx} className="space-y-1 pl-2">
-                      <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                        <span>{grp.group_name}</span>
-                        <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                      </div>
-                      {grp.accounts?.map((acc) => (
-                        <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                          <span>{acc.account_name}</span>
-                          <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
+                  <AccountGroups groups={pnlData.indirect_income} />
                 </>
               )}
             </div>

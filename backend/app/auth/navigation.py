@@ -156,6 +156,7 @@ ALL_NAVIGATION_MODULES = [
         "id": "reports",
         "title": "Reports (Financial)",
         "items": [
+            {"feature": "account_dashboard", "title": "Account Dashboard", "href": "/reports/account-dashboard"},
             {"feature": "daybook", "title": "Daybook", "href": "/reports/daybook"},
             {"feature": "ledger", "title": "Ledger", "href": "/reports/ledger"},
             {"feature": "trial_balance", "title": "Trial Balance", "href": "/reports/trial-balance"},

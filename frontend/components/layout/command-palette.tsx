@@ -256,6 +256,15 @@ const COMMAND_ITEMS: CommandItem[] = [
 
   // Reports
   {
+    id: "account-dashboard",
+    title: "Account Dashboard",
+    description: "Sales, purchases, cash flow and financial position",
+    category: "Reports",
+    href: "/reports/account-dashboard",
+    icon: <FileSpreadsheet className="w-4 h-4 text-[#175CD3]" />,
+    keywords: ["account", "dashboard", "sales", "cash flow", "ratios"],
+  },
+  {
     id: "trial-balance",
     title: "Trial Balance Report",
     description: "Ledger debit and credit mathematical integrity verification",

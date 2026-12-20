@@ -61,7 +61,14 @@ class DaybookResponse(BaseModel):
 # 2. Ledger Schemas
 # ==============================================================================
 
+class LedgerParticular(BaseModel):
+    account_name: str
+    debit_amount: Decimal
+    credit_amount: Decimal
+
+
 class LedgerTransaction(BaseModel):
+    particulars: List[LedgerParticular] = []
     id: int
     entry_date: date
     voucher_id: int
@@ -216,6 +223,35 @@ class BalanceSheetResponse(BaseModel):
 # ==============================================================================
 # 6. Sales Register Schemas
 # ==============================================================================
+
+class DashboardMonth(BaseModel):
+    month: date
+    sales: Decimal = Decimal(0)
+    purchases: Decimal = Decimal(0)
+
+
+class AccountDashboard(BaseModel):
+    from_date: date
+    to_date: date
+    trend: List[DashboardMonth]
+    gross_profit: Decimal
+    net_profit: Decimal
+    revenue: Decimal
+    expenses: Decimal
+    direct_income: Decimal
+    assets: Decimal
+    liabilities: Decimal
+    equity: Decimal
+    cash: Decimal
+    bank: Decimal
+    top_banks: List[BalanceSheetAccountItem]
+    inflow: Decimal
+    outflow: Decimal
+    receivables: Decimal
+    payables: Decimal
+    overdue_receivables: Decimal
+    overdue_payables: Decimal
+
 
 class SalesRegisterItem(BaseModel):
     voucher_id: int

@@ -6,6 +6,7 @@ import { Download, Printer, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { ColumnDef } from "@/types/table";
+import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -24,6 +25,7 @@ interface LedgerTransaction {
   voucher_number: string;
   voucher_type: string;
   party_name?: string;
+  particulars?: { account_name: string; debit_amount: number; credit_amount: number }[];
   debit_amount: number;
   credit_amount: number;
   narration?: string;
@@ -74,25 +76,30 @@ export default function LedgerReportPage() {
     loadAccounts();
   }, []);
 
-  // Load ledger for selected account
-  async function loadLedger(accId: number) {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const data = await apiClient<LedgerResponse>(`/api/v1/reports/ledger?account_id=${accId}`);
-      setLedgerData(data);
-    } catch (err: any) {
-      setError(err.message || "Failed to load ledger for this account");
-    } finally {
-      setIsLoading(false);
-    }
-  }
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(value => value + 1);
+  const invalidPeriod = Boolean(from && to && from > to);
 
   useEffect(() => {
-    if (selectedAccountId) {
-      loadLedger(selectedAccountId);
+    setLedgerData(null);
+    if (!selectedAccountId || invalidPeriod) {
+      setIsLoading(false);
+      return;
     }
-  }, [selectedAccountId]);
+    let active = true;
+    setIsLoading(true);
+    setError(null);
+    const params = new URLSearchParams({ account_id: String(selectedAccountId) });
+    if (from) params.set("from_date", from);
+    if (to) params.set("to_date", to);
+    apiClient<LedgerResponse>(`/api/v1/reports/ledger?${params}`, { skipCache: true })
+      .then(data => { if (active) setLedgerData(data); })
+      .catch(err => { if (active) setError(err.message || "Failed to load ledger"); })
+      .finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
+  }, [selectedAccountId, from, to, revision, invalidPeriod]);
 
   async function handleExport() {
     if (!selectedAccountId) return;
@@ -103,7 +110,7 @@ export default function LedgerReportPage() {
         body: JSON.stringify({
           report_name: "ledger",
           format: "csv",
-          filters: { account_id: selectedAccountId },
+          filters: { account_id: selectedAccountId, from_date: from || undefined, to_date: to || undefined },
         }),
       });
       if (job.download_url) {
@@ -124,18 +131,34 @@ export default function LedgerReportPage() {
       cell: (row) => <span className="text-xs text-[#475467]">{formatDate(row.entry_date)}</span>,
     },
     {
-      key: "voucher_number",
-      header: "Voucher #",
-      sortable: true,
+      key: "narration",
+      header: "Particulars",
       cell: (row) => (
-        <span className="font-mono font-semibold text-xs text-[#172033]">
-          {row.voucher_number}
-        </span>
+        <div className="min-w-52 max-w-md space-y-1 whitespace-normal text-xs">
+          <div className="font-semibold text-gray-900">
+            {row.particulars?.length === 1 ? row.particulars[0].account_name :
+              row.particulars?.length ? "As per details" : row.party_name || row.narration || "—"}
+          </div>
+          {row.particulars && row.particulars.length > 1 && (
+            <div className="space-y-1 border-l-2 border-primary-100 pl-3 text-gray-700">
+              {row.particulars.map((line, index) => (
+                <div key={index} className="flex justify-between gap-3">
+                  <span>{line.account_name}</span>
+                  <span className="whitespace-nowrap font-mono">
+                    {Number(line.debit_amount) ? formatCurrency(Number(line.debit_amount)) + " Dr" : formatCurrency(Number(line.credit_amount)) + " Cr"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {!!row.particulars?.length && row.party_name && row.party_name !== row.particulars[0].account_name && <div>{row.party_name}</div>}
+          {(row.party_name || !!row.particulars?.length) && row.narration && <div className="text-[11px] text-gray-500">{row.narration}</div>}
+        </div>
       ),
     },
     {
       key: "voucher_type",
-      header: "Type",
+      header: "Voucher type",
       cell: (row) => (
         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#F2F4F7] text-[#172033] font-medium border border-[#E4E7EC]">
           {row.voucher_type.replace(/_/g, " ")}
@@ -143,17 +166,13 @@ export default function LedgerReportPage() {
       ),
     },
     {
-      key: "narration",
-      header: "Particulars / Narration",
+      key: "voucher_number",
+      header: "Voucher #",
+      sortable: true,
       cell: (row) => (
-        <div>
-          {row.party_name && (
-            <div className="font-semibold text-xs text-[#172033]">{row.party_name}</div>
-          )}
-          <div className="text-[11px] text-[#667085] truncate max-w-xs">
-            {row.narration || "No narration"}
-          </div>
-        </div>
+        <span className="font-mono font-semibold text-xs text-[#172033]">
+          {row.voucher_number}
+        </span>
       ),
     },
     {
@@ -209,14 +228,14 @@ export default function LedgerReportPage() {
           label: isExporting ? "Exporting..." : "Export CSV",
           icon: <Download className="w-4 h-4" />,
           onClick: handleExport,
-          disabled: isExporting || !selectedAccountId,
+          disabled: isExporting || !selectedAccountId || invalidPeriod,
         }}
         secondaryActions={[
           {
             label: "Refresh",
             icon: <RefreshCw className="w-4 h-4" />,
             variant: "outline",
-            onClick: () => selectedAccountId && loadLedger(selectedAccountId),
+            onClick: refresh,
           },
           {
             label: "Print",
@@ -250,24 +269,15 @@ export default function LedgerReportPage() {
           </div>
         </div>
 
+        <div className="flex gap-3">
+          <Input type="date" label="From" value={from} max={to} onChange={e => setFrom(e.target.value)} />
+          <Input type="date" label="To" value={to} min={from} onChange={e => setTo(e.target.value)} />
+        </div>
+        {invalidPeriod && <p role="alert" className="text-sm text-rose-600">Choose an end date on or after the start date.</p>}
         {ledgerData && (
-          <div className="flex items-center gap-6 text-xs font-semibold">
-            <div>
-              <span className="text-[#667085] mr-1.5">Group:</span>
-              <span className="text-[#172033]">{ledgerData.group_name}</span>
-            </div>
-            <div>
-              <span className="text-[#667085] mr-1.5">Opening Balance:</span>
-              <span className="font-mono text-[#172033]">
-                ₹{Number(ledgerData.opening_balance).toLocaleString()} {ledgerData.opening_balance_type}
-              </span>
-            </div>
-            <div>
-              <span className="text-[#667085] mr-1.5">Closing Balance:</span>
-              <span className="font-mono text-[#027A48]">
-                ₹{Number(ledgerData.closing_balance).toLocaleString()} {ledgerData.closing_balance_type}
-              </span>
-            </div>
+          <div className="w-full flex flex-wrap justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-semibold text-gray-800">
+            <h2>{ledgerData.account_name} <span className="font-normal text-gray-500">· {ledgerData.group_name}</span></h2>
+            <span>{from ? formatDate(from) : "Beginning"} – {to ? formatDate(to) : "Latest entry"}</span>
           </div>
         )}
       </Card>
@@ -280,11 +290,27 @@ export default function LedgerReportPage() {
 
       <DataTable
         columns={columns}
+        tableFooter={keys => ledgerData && (
+          <tfoot className="bg-gray-50 text-right text-xs text-gray-700">
+            {[
+              ["Opening Balance", ledgerData.opening_balance_type === "DR" ? ledgerData.opening_balance : 0, ledgerData.opening_balance_type === "CR" ? ledgerData.opening_balance : 0],
+              ["Current Total", ledgerData.period_debit, ledgerData.period_credit],
+              ["Closing Balance", ledgerData.closing_balance_type === "DR" ? ledgerData.closing_balance : 0, ledgerData.closing_balance_type === "CR" ? ledgerData.closing_balance : 0],
+            ].map(([label, debit, credit]) => (
+              <tr key={label} className="last:bg-primary-50 last:font-bold last:text-primary-700">
+                <th scope="row" colSpan={1 + keys.filter(key => ["entry_date", "narration", "voucher_type", "voucher_number"].includes(key)).length} className="px-3 py-2">{label}</th>
+                {keys.includes("debit_amount") && <td className="px-3 font-mono">{Number(debit) ? formatCurrency(Number(debit)) : "—"}</td>}
+                {keys.includes("credit_amount") && <td className="px-3 font-mono">{Number(credit) ? formatCurrency(Number(credit)) : "—"}</td>}
+                {keys.includes("running_balance") && <td />}
+              </tr>
+            ))}
+          </tfoot>
+        )}
         data={ledgerData?.transactions || []}
         isLoading={isLoading || isLoadingAccounts}
         isError={Boolean(error)}
         errorMessage={error}
-        onRetry={() => selectedAccountId ? loadLedger(selectedAccountId) : window.location.reload()}
+        onRetry={() => selectedAccountId ? refresh() : window.location.reload()}
         searchPlaceholder="Filter transactions by voucher number..."
         searchColumn="voucher_number"
         emptyKind={accounts.length === 0 ? "not-configured" : !selectedAccountId ? "not-selected" : "no-records"}
@@ -304,29 +330,6 @@ export default function LedgerReportPage() {
         }
         emptyAction={accounts.length === 0 ? { label: "Open Account Masters", onClick: () => window.location.href = "/misc/subgroup" } : undefined}
       />
-
-      {/* Period Totals Summary */}
-      {ledgerData && (
-        <div className="flex items-center justify-between p-4 bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl text-sm font-semibold text-[#172033]">
-          <span>Account Statement Summary</span>
-          <div className="flex items-center gap-8 font-mono">
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Period Debits:</span>
-              <span className="text-[#172033]">₹{Number(ledgerData.period_debit).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Period Credits:</span>
-              <span className="text-emerald-600">₹{Number(ledgerData.period_credit).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Net Closing:</span>
-              <span className="text-[#027A48]">
-                ₹{Number(ledgerData.closing_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })} {ledgerData.closing_balance_type}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -2,8 +2,9 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect } from "react";
-import { Scale, Download, Printer, CheckCircle2, AlertTriangle, RefreshCw } from "lucide-react";
+import { ChevronRight, Download, Printer, CheckCircle2, AlertTriangle, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/tables/data-table";
 import { ColumnDef } from "@/types/table";
 import { formatCurrency } from "@/lib/utils";
@@ -47,7 +48,86 @@ interface TrialBalanceResponse {
   is_balanced: boolean;
 }
 
+function Balances({ debit, credit }: { debit: number; credit: number }) {
+  return (
+    <>
+      <td className="px-4 text-right font-mono whitespace-nowrap">{Number(debit) ? formatCurrency(Number(debit)) : "—"}</td>
+      <td className="px-4 text-right font-mono whitespace-nowrap">{Number(credit) ? formatCurrency(Number(credit)) : "—"}</td>
+    </>
+  );
+}
+
+function GroupedBalance({ data }: { data: TrialBalanceResponse }) {
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const groups = data.primary_groups.flatMap(primary =>
+    primary.groups.map(group => ({
+      group,
+      primary: primary.primary_group_name,
+      key: JSON.stringify([primary.primary_group_code, group.group_code]),
+    }))
+  );
+  const allOpen = expanded.length === groups.length;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-800">
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <h2 className="text-sm font-semibold">Closing balance · {data.as_of_date}</h2>
+        <Button size="sm" variant="outline" className="print:hidden" onClick={() => setExpanded(allOpen ? [] : groups.map(row => row.key))}>
+          {allOpen ? "Collapse all" : "Expand all"}
+        </Button>
+      </div>
+      <div className="overflow-auto max-h-[65vh] print:max-h-none print:overflow-visible">
+        <table className="w-full text-left text-xs" aria-label="Trial balance by account group">
+          <thead className="sticky top-0 z-10 bg-gray-50 text-gray-600">
+            <tr>
+              <th scope="col" className="px-4 py-3">Particulars</th>
+              <th scope="col" className="w-1/5 px-4 text-right">Debit (₹)</th>
+              <th scope="col" className="w-1/5 px-4 text-right">Credit (₹)</th>
+            </tr>
+          </thead>
+          {groups.map(({ group, primary, key }) => {
+            const open = expanded.includes(key);
+            return (
+              <tbody key={key} className="border-t border-gray-100">
+                <tr className={`font-semibold hover:bg-primary-50 focus-within:bg-primary-50 ${open ? "bg-primary-50 text-primary-700" : ""}`}>
+                  <th scope="row" className="font-semibold">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setExpanded(prev => prev.includes(key) ? prev.filter(id => id !== key) : [...prev, key])}
+                      className="flex w-full min-w-48 items-center gap-2 px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                    >
+                      <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-primary motion-safe:transition-transform print:hidden ${open ? "rotate-90" : ""}`} />
+                      <span>{group.group_name} <span className="ml-1 text-[11px] font-normal text-gray-500">{primary}</span></span>
+                    </button>
+                  </th>
+                  <Balances debit={group.group_debit} credit={group.group_credit} />
+                </tr>
+                {group.accounts.map(account => (
+                  <tr key={account.account_id} className={open ? "text-gray-600 hover:bg-gray-50" : "hidden print:table-row"}>
+                    <th scope="row" className="py-2 pl-12 pr-4 font-normal">
+                      {account.account_name} <span className="ml-1 font-mono text-[10px] text-gray-500">{account.account_code}</span>
+                    </th>
+                    <Balances debit={account.debit_balance} credit={account.credit_balance} />
+                  </tr>
+                ))}
+              </tbody>
+            );
+          })}
+          <tfoot className="sticky bottom-0 bg-gray-50 text-sm font-bold">
+            <tr className="border-t-2 border-gray-300">
+              <th scope="row" className="px-4 py-3">Grand Total</th>
+              <Balances debit={data.total_debit} credit={data.total_credit} />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function TrialBalancePage() {
+  const [ledgerView, setLedgerView] = useState(false);
   const [tbData, setTbData] = useState<TrialBalanceResponse | null>(null);
   const [flatAccounts, setFlatAccounts] = useState<TrialBalanceAccount[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -173,7 +253,7 @@ export default function TrialBalancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Trial Balance"
-        description="Verify financial equilibrium across ledger accounts from double-entry postings."
+        description="Review closing debits and credits by group or ledger."
         breadcrumbs={[
           { label: "Reports", href: "/reports/daybook" },
           { label: "Trial Balance" },
@@ -185,6 +265,11 @@ export default function TrialBalancePage() {
           disabled: isExporting,
         }}
         secondaryActions={[
+          {
+            label: ledgerView ? "Group view" : "Ledger view",
+            variant: "outline",
+            onClick: () => setLedgerView(value => !value),
+          },
           {
             label: "Refresh",
             icon: <RefreshCw className="w-4 h-4" />,
@@ -201,8 +286,8 @@ export default function TrialBalancePage() {
       />
 
       {/* Equilibrium Status Banner */}
-      {tbData && flatAccounts.length > 0 && (
-        <div className={`p-4 rounded-xl border flex items-center justify-between ${
+      {!isLoading && !error && tbData && flatAccounts.length > 0 && (
+        <div className={`p-4 rounded-xl border flex flex-wrap gap-3 items-center justify-between ${
           tbData.is_balanced
             ? "bg-[#ECFDF3] border-[#A6F4C5] text-[#027A48] dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-300"
             : "bg-[#FEF3F2] border-[#FECDCA] text-[#B42318] dark:bg-rose-950/40 dark:border-rose-800/60 dark:text-rose-300"
@@ -216,17 +301,17 @@ export default function TrialBalancePage() {
             <div>
               <h4 className="text-sm font-semibold">
                 {tbData.is_balanced
-                  ? "Books are in Perfect Equilibrium (Zero Variance)"
-                  : "Books Unbalanced — Audit Difference Detected"}
+                  ? "Debits and credits match"
+                  : "Debits and credits differ"}
               </h4>
               <p className="text-xs opacity-90">
                 {tbData.is_balanced
-                  ? `Total Debits ${formatCurrency(Number(tbData.total_debit))} exactly tie out with Total Credits ${formatCurrency(Number(tbData.total_credit))} as of ${tbData.as_of_date}.`
-                  : `Discrepancy of ${formatCurrency(Number(tbData.difference))} between Debits and Credits.`}
+                  ? `As of ${tbData.as_of_date}`
+                  : `Difference of ${formatCurrency(Number(tbData.difference))} as of ${tbData.as_of_date}`}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
             <span>Total DR: {formatCurrency(Number(tbData.total_debit))}</span>
             <span>Total CR: {formatCurrency(Number(tbData.total_credit))}</span>
           </div>
@@ -239,23 +324,26 @@ export default function TrialBalancePage() {
         </div>
       )}
 
-      <DataTable
-        columns={columns}
-        data={flatAccounts}
-        isLoading={isLoading}
-        isError={Boolean(error)}
-        errorMessage={error}
-        onRetry={loadTrialBalance}
-        searchPlaceholder="Filter accounts by name or code..."
-        searchColumn="account_name"
-        emptyKind="not-configured"
-        emptyMessage="No ledger accounts to verify"
-        emptySubtext="A zero total without ledger accounts is not a verified trial balance. Configure accounts and post vouchers before checking equilibrium."
-        emptyAction={{ label: "Open Account Masters", onClick: () => window.location.href = "/misc/subgroup" }}
-      />
+      {!ledgerView && !isLoading && !error && tbData && flatAccounts.length > 0 ? (
+        <GroupedBalance data={tbData} />
+      ) : (
+        <DataTable
+          columns={columns}
+          data={flatAccounts}
+          isLoading={isLoading}
+          isError={Boolean(error)}
+          errorMessage={error}
+          onRetry={loadTrialBalance}
+          searchPlaceholder="Filter accounts by name or code..."
+          emptyKind="not-configured"
+          emptyMessage="No ledger accounts to verify"
+          emptySubtext="A zero total without ledger accounts is not a verified trial balance. Configure accounts and post vouchers before checking equilibrium."
+          emptyAction={{ label: "Open Account Masters", onClick: () => window.location.href = "/misc/subgroup" }}
+        />
+      )}
 
       {/* Bottom Summary Bar */}
-      {tbData && flatAccounts.length > 0 && (
+      {ledgerView && !isLoading && !error && tbData && flatAccounts.length > 0 && (
         <div className="flex items-center justify-between p-4 bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl text-sm font-semibold text-[#172033]">
           <span>Equilibrium Summary</span>
           <div className="flex items-center gap-8 font-mono">

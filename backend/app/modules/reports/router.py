@@ -76,6 +76,18 @@ def require_reports_permission(permission: str = "view", feature: Optional[str] 
     return _check
 
 
+@router.get("/account-dashboard", response_model=schemas.AccountDashboard)
+async def get_account_dashboard(
+    months: int = Query(0, ge=0, le=12),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_reports_permission("view", "account_dashboard")),
+):
+    return await service.get_account_dashboard(
+        session, months=months, office_id=resolve_office_scope(current_office, current_user)
+    )
+
+
 @router.get("/daybook", response_model=schemas.DaybookResponse)
 async def get_daybook(
     from_date: Optional[date] = Query(None),

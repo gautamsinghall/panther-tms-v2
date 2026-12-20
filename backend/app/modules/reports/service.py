@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
-from sqlalchemy import select, func, and_, or_
+from sqlalchemy import select, func, and_, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, selectinload
 from fastapi import HTTPException, status
@@ -19,9 +19,12 @@ from app.tenant_db.models import (
     TaxCategory,
 )
 from app.modules.reports.schemas import (
+    AccountDashboard,
+    DashboardMonth,
     DaybookEntry,
     DaybookResponse,
     LedgerTransaction,
+    LedgerParticular,
     LedgerResponse,
     TrialBalanceAccount,
     TrialBalanceGroup,
@@ -227,7 +230,7 @@ async def get_account_ledger(
     tx_stmt = (
         select(LedgerEntry)
         .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
-        .options(selectinload(LedgerEntry.voucher))
+        .options(selectinload(LedgerEntry.voucher).selectinload(Voucher.ledger_entries).selectinload(LedgerEntry.account))
         .where(
             LedgerEntry.account_id == account_id,
             Voucher.is_void == False,
@@ -252,6 +255,7 @@ async def get_account_ledger(
     # Current net position (positive = Net DR, negative = Net CR)
     current_net = opening_balance if opening_balance_type == "DR" else -opening_balance
 
+    previous_voucher = None
     for e in entries:
         debit = Decimal(str(e.debit_amount or "0.00"))
         credit = Decimal(str(e.credit_amount or "0.00"))
@@ -268,6 +272,12 @@ async def get_account_ledger(
 
         transactions.append(
             LedgerTransaction(
+                particulars=[
+                    LedgerParticular(account_name=line.account.name, debit_amount=line.debit_amount, credit_amount=line.credit_amount)
+                    for line in e.voucher.ledger_entries
+                    if line.account_id != account_id and line.account
+                    and (office_id is None or line.account.issuing_office_id in (None, office_id))
+                ] if previous_voucher != e.voucher_id else [],
                 id=e.id,
                 entry_date=e.entry_date,
                 voucher_id=e.voucher.id,
@@ -281,6 +291,8 @@ async def get_account_ledger(
                 running_balance_type=run_type,
             )
         )
+
+        previous_voucher = e.voucher_id
 
     if current_net >= Decimal("0.00"):
         closing_balance = current_net
@@ -773,6 +785,95 @@ async def get_balance_sheet(
 # 6. Sales Register Service
 # ==============================================================================
 
+SALES_TYPES = (VoucherType.TRANSPORT_INVOICE.value, VoucherType.GENERAL_INVOICE.value)
+PURCHASE_TYPES = (
+    VoucherType.NORMAL_PURCHASE.value, VoucherType.GENERAL_PURCHASE.value,
+    VoucherType.PAYMENT_ATH.value, VoucherType.PAYMENT_BTH.value,
+)
+
+
+async def get_account_dashboard(
+    session: AsyncSession, months: int = 0, office_id: Optional[int] = None,
+) -> AccountDashboard:
+    today = date.today()
+    # Zero selects the Indian financial year to date.
+    count = months or (today.month - 4) % 12 + 1
+    trend = {}
+    for offset in range(count - 1, -1, -1):
+        year_delta, month = divmod(today.month - 1 - offset, 12)
+        start = date(today.year + year_delta, month + 1, 1)
+        trend[start] = DashboardMonth(month=start)
+    first = next(iter(trend))
+    pnl = await get_profit_and_loss(session, first, today, office_id)
+    sheet = await get_balance_sheet(session, today, office_id)
+    tb = await get_trial_balance(session, today, office_id)
+    groups = {g.group_code: g for pg in tb.primary_groups for g in pg.groups}
+    banks = [
+        BalanceSheetAccountItem(account_id=a.account_id, account_code=a.account_code,
+                                account_name=a.account_name, amount=a.debit_balance - a.credit_balance)
+        for a in (groups["BANK"].accounts if "BANK" in groups else [])
+    ]
+    cash = groups.get("CASH")
+    scope = [Voucher.is_void.is_(False)]
+    if office_id is not None:
+        scope.append(Voucher.issuing_office_id == office_id)
+
+    activity = select(Voucher.voucher_date, Voucher.voucher_type, func.sum(Voucher.net_amount)).where(
+        *scope, Voucher.voucher_date.between(first, today),
+        Voucher.voucher_type.in_(SALES_TYPES + PURCHASE_TYPES),
+    ).group_by(Voucher.voucher_date, Voucher.voucher_type)
+    for day, kind, amount in await session.execute(activity):
+        point = trend[day.replace(day=1)]
+        if kind in SALES_TYPES:
+            point.sales += amount
+        else:
+            point.purchases += amount
+
+    # Outstanding bills include earlier periods, but only dated past-due bills are overdue.
+    pending = select(
+        Voucher.voucher_type, func.sum(Voucher.balance_amount),
+        func.sum(case((Voucher.due_date < today, Voucher.balance_amount), else_=0)),
+    ).where(
+        *scope, Voucher.voucher_date <= today, Voucher.balance_amount > 0,
+        Voucher.voucher_type.in_(SALES_TYPES + PURCHASE_TYPES),
+    ).group_by(Voucher.voucher_type)
+    receivables = payables = overdue_receivables = overdue_payables = Decimal(0)
+    for kind, balance, overdue in await session.execute(pending):
+        if kind in SALES_TYPES:
+            receivables += balance
+            overdue_receivables += overdue
+        else:
+            payables += balance
+            overdue_payables += overdue
+
+    # Net cash and bank postings per voucher to exclude internal transfers.
+    movements = (
+        select(func.sum(LedgerEntry.debit_amount - LedgerEntry.credit_amount).label("net"))
+        .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+        .join(Account, Account.id == LedgerEntry.account_id)
+        .join(GroupInPrimary, GroupInPrimary.id == Account.group_id)
+        .where(*scope, LedgerEntry.entry_date.between(first, today),
+               func.upper(GroupInPrimary.code).in_(("CASH", "BANK")))
+        .group_by(LedgerEntry.voucher_id).subquery()
+    )
+    net = movements.c.net
+    inflow, outflow = (await session.execute(select(
+        func.sum(case((net > 0, net), else_=0)),
+        func.sum(case((net < 0, -net), else_=0)),
+    ))).one()
+    return AccountDashboard(
+        from_date=first, to_date=today, trend=list(trend.values()),
+        gross_profit=pnl.gross_profit, net_profit=pnl.net_profit, revenue=pnl.total_revenue,
+        expenses=pnl.total_expenses, direct_income=pnl.total_direct_income,
+        assets=sheet.total_assets, liabilities=sheet.total_liabilities, equity=sheet.total_equity,
+        cash=cash.group_debit - cash.group_credit if cash else 0,
+        bank=sum(b.amount for b in banks),
+        top_banks=sorted(banks, key=lambda b: abs(b.amount), reverse=True)[:5],
+        inflow=inflow or 0, outflow=outflow or 0, receivables=receivables, payables=payables,
+        overdue_receivables=overdue_receivables, overdue_payables=overdue_payables,
+    )
+
+
 async def get_sales_register(
     session: AsyncSession,
     from_date: Optional[date] = None,
@@ -788,7 +889,7 @@ async def get_sales_register(
             selectinload(Voucher.einvoice),
         )
         .where(
-            Voucher.voucher_type.in_([VoucherType.TRANSPORT_INVOICE.value, VoucherType.GENERAL_INVOICE.value]),
+            Voucher.voucher_type.in_(SALES_TYPES),
             Voucher.is_void == False,
         )
     )
@@ -892,12 +993,6 @@ async def get_purchase_register(
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> PurchaseRegisterResponse:
-    purchase_types = [
-        VoucherType.NORMAL_PURCHASE.value,
-        VoucherType.GENERAL_PURCHASE.value,
-        VoucherType.PAYMENT_ATH.value,
-        VoucherType.PAYMENT_BTH.value,
-    ]
     stmt = (
         select(Voucher)
         .options(
@@ -906,7 +1001,7 @@ async def get_purchase_register(
             selectinload(Voucher.vendor),
         )
         .where(
-            Voucher.voucher_type.in_(purchase_types),
+            Voucher.voucher_type.in_(PURCHASE_TYPES),
             Voucher.is_void == False,
         )
     )

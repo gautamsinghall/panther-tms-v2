@@ -58,6 +58,7 @@ export interface DataTableProps<T> {
   tableClassName?: string;
   defaultDensity?: TableDensity;
   toolbarExtra?: React.ReactNode;
+  tableFooter?: (visibleKeys: string[]) => React.ReactNode;
   selectable?: boolean;
   bulkActions?: BulkActionDef<T>[];
   getRowId?: (row: T, index: number) => string | number;
@@ -99,6 +100,7 @@ export function DataTable<T extends Record<string, any>>({
   tableClassName,
   defaultDensity = "comfortable",
   toolbarExtra,
+  tableFooter,
   selectable = true,
   bulkActions = [],
   getRowId,
@@ -935,6 +937,7 @@ export function DataTable<T extends Record<string, any>>({
                   );
                 })}
             </tbody>
+            {!isLoading && !isError && tableFooter?.(activeColumns.map(col => col._stableKey))}
           </table>
         </div>
 

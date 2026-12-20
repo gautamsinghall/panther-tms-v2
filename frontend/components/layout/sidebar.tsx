@@ -242,6 +242,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
     id: "reports",
     title: "Reports (Financial)",
     items: [
+      { feature: "account_dashboard", title: "Account Dashboard", href: "/reports/account-dashboard" },
       { feature: "daybook", title: "Daybook", href: "/reports/daybook" },
       { feature: "ledger", title: "Ledger", href: "/reports/ledger" },
       { feature: "trial_balance", title: "Trial Balance", href: "/reports/trial-balance" },
@@ -429,6 +430,7 @@ const SUB_ITEM_ICONS_BY_HREF: Record<string, React.ComponentType<{ className?: s
   "/employee-management/employee-imprest": Wallet,
 
   // Reports
+  "/reports/account-dashboard": LayoutDashboard,
   "/reports/daybook": Calendar,
   "/reports/ledger": BookMarked,
   "/reports/trial-balance": Scale,
@@ -549,6 +551,7 @@ const SUB_ITEM_ICONS_BY_FEATURE: Record<string, React.ComponentType<{ className?
   employee_imprest: Wallet,
   charge_head: Tag,
   tax_category: BadgePercent,
+  account_dashboard: LayoutDashboard,
   daybook: Calendar,
   ledger: BookMarked,
   trial_balance: Scale,

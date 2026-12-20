@@ -9,7 +9,7 @@ import app.tenant_db.models as models
 
 
 @pytest.mark.asyncio
-async def test_branch_wise_trial_balance_pnl_and_schedule3_balance_sheet():
+async def test_branch_wise_trial_balance_pnl_and_schedule3_balance_sheet(monkeypatch):
     """
     Verify branch-wise and consolidated Trial Balance, P&L, and Balance Sheet:
     - Vouchers in Branch 1 touching an unscoped (issuing_office_id=None) account still tie out
@@ -106,6 +106,9 @@ async def test_branch_wise_trial_balance_pnl_and_schedule3_balance_sheet():
         # Branch 2 Voucher:
         v6 = models.Voucher(id=6, voucher_number="INV-MUM-1", voucher_type="TRANSPORT_INVOICE", voucher_date=date(2026, 4, 15), total_amount=Decimal("8000.00"), net_amount=Decimal("8000.00"), issuing_office_id=2, is_void=False)
 
+        v2.voucher_type = models.VoucherType.NORMAL_PURCHASE.value
+        v2.balance_amount = Decimal("1000")
+        v2.due_date = date(2026, 4, 20)
         session.add_all([v1, v2, v3, v4, v5, v6])
         await session.flush()
 
@@ -134,6 +137,24 @@ async def test_branch_wise_trial_balance_pnl_and_schedule3_balance_sheet():
         await session.commit()
 
     async with sm() as session:
+        ledger = await reports_service.get_account_ledger(session, account_id=7, office_id=1)
+        assert {line.account_name for line in ledger.transactions[0].particulars} == {
+            "Truck Hire Expense", "GST Input IGST", "TDS Payable 194C",
+        }
+        assert ledger.period_credit == 11600 and ledger.period_debit == 15000
+
+        class ReportDate(date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 5, 1)
+
+        monkeypatch.setattr(reports_service, "date", ReportDate)
+        dashboard = await reports_service.get_account_dashboard(session, office_id=1)
+        assert [(m.sales, m.purchases) for m in dashboard.trend] == [(30000, 11600), (0, 0)]
+        assert dashboard.payables == dashboard.overdue_payables == 1000
+        assert dashboard.inflow == 42000 and dashboard.outflow == 15000
+        assert dashboard.cash == 77000
+
         # 1. Branch 1 Trial Balance
         tb1 = await reports_service.get_trial_balance(session, as_of_date=date(2026, 4, 30), office_id=1)
         assert tb1.is_balanced is True
