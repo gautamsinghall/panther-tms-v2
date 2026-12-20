@@ -2,7 +2,7 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect } from "react";
-import { Download, Printer, RefreshCw, CheckCircle2, AlertTriangle } from "lucide-react";
+import { ChevronRight, Download, Printer, RefreshCw, CheckCircle2, AlertTriangle } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/utils";
@@ -33,6 +33,45 @@ interface BalanceSheetResponse {
   total_liabilities_and_equity: number;
   difference: number;
   is_balanced: boolean;
+}
+
+function AccountGroups({ groups }: { groups: GroupItem[] }) {
+  return (
+    <div className="divide-y divide-gray-100">
+      {groups?.map(group => <AccountGroup key={group.group_name} group={group} />)}
+    </div>
+  );
+}
+
+function AccountGroup({ group }: { group: GroupItem }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasAccounts = !!group.accounts?.length;
+
+  return (
+    <div className="py-1 text-xs">
+      <button
+        type="button"
+        disabled={!hasAccounts}
+        aria-expanded={hasAccounts ? expanded : undefined}
+        onClick={() => setExpanded(open => !open)}
+        className="flex w-full items-center gap-2 rounded-lg py-3 pl-2 text-left font-semibold text-gray-800 transition-colors enabled:hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-primary aria-expanded:bg-primary-50 aria-expanded:text-primary-700 print:pl-0"
+      >
+        {hasAccounts && (
+          <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-primary motion-safe:transition-transform print:hidden ${expanded ? "rotate-90" : ""}`} />
+        )}
+        <span className="min-w-0 flex-1 break-words">{group.group_name}</span>
+        <span className="shrink-0 font-mono">{formatCurrency(Number(group.group_total))}</span>
+      </button>
+      <div className={`ml-4 border-l border-primary-100 pl-4 text-gray-600 print:block ${expanded ? "" : "hidden"}`}>
+        {group.accounts?.map(account => (
+          <div key={account.account_id} className="flex justify-between gap-2 py-1.5">
+            <span className="min-w-0 break-words">{account.account_name}</span>
+            <span className="shrink-0 font-mono text-gray-900">{formatCurrency(Number(account.amount))}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function BalanceSheetPage() {
@@ -169,20 +208,7 @@ export default function BalanceSheetPage() {
               <div className="text-xs font-bold text-[#172033] uppercase tracking-wider text-[11px] text-[#475467]">
                 Equity & Reserves
               </div>
-              {bsData.equity_groups?.map((grp, idx) => (
-                <div key={idx} className="space-y-1 pl-2">
-                  <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                    <span>{grp.group_name}</span>
-                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                  </div>
-                  {grp.accounts?.map((acc) => (
-                    <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                      <span>{acc.account_name}</span>
-                      <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <AccountGroups groups={bsData.equity_groups} />
               <div className="flex justify-between text-xs py-1 pl-2 bg-[#F8FAFC] rounded px-2">
                 <span className="font-semibold text-[#344054]">Net Profit / (Loss) for Period</span>
                 <span className={`font-mono font-bold ${bsData.net_profit_transferred >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
@@ -196,20 +222,7 @@ export default function BalanceSheetPage() {
               <div className="text-xs font-bold text-[#172033] uppercase tracking-wider text-[11px] text-[#475467]">
                 Liabilities
               </div>
-              {bsData.liability_groups?.map((grp, idx) => (
-                <div key={idx} className="space-y-1 pl-2">
-                  <div className="flex justify-between text-xs font-semibold text-[#344054]">
-                    <span>{grp.group_name}</span>
-                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                  </div>
-                  {grp.accounts?.map((acc) => (
-                    <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                      <span>{acc.account_name}</span>
-                      <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <AccountGroups groups={bsData.liability_groups} />
               {bsData.liability_groups?.length === 0 && (
                 <div className="text-xs text-[#98A2B3] italic pl-2">No liabilities recorded</div>
               )}
@@ -233,21 +246,8 @@ export default function BalanceSheetPage() {
               <span className="text-xs font-semibold text-[#667085]">Amount (₹)</span>
             </div>
 
-            <div className="space-y-4">
-              {bsData.asset_groups?.map((grp, idx) => (
-                <div key={idx} className="space-y-1">
-                  <div className="flex justify-between text-xs font-bold text-[#344054] pb-1 border-b border-[#F2F4F7]">
-                    <span>{grp.group_name}</span>
-                    <span className="font-mono">{formatCurrency(Number(grp.group_total))}</span>
-                  </div>
-                  {grp.accounts?.map((acc) => (
-                    <div key={acc.account_id} className="flex justify-between text-xs text-[#667085] py-0.5 pl-2">
-                      <span>{acc.account_name}</span>
-                      <span className="font-mono text-[#172033]">{formatCurrency(Number(acc.amount))}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+            <div>
+              <AccountGroups groups={bsData.asset_groups} />
               {bsData.asset_groups?.length === 0 && (
                 <div className="text-xs text-[#98A2B3] italic">No assets recorded</div>
               )}
