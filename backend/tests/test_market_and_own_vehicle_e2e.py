@@ -705,3 +705,121 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
 
     # 13. Overall Double-Entry Trial Balance Check
     await _assert_trial_balance_zero_diff(db)
+
+
+@pytest.mark.asyncio
+async def test_hire_challan_tds_separate_ledger_entries_indian_as(e2e_session: AsyncSession):
+    """
+    Verify Indian Accounting Standards TDS ledger separation when booking a Hire Challan with TDS:
+      Hire Rate ₹50,000 + 2% TDS (₹1,000) -> Net Payable ₹49,000:
+      1) GL LedgerEntry posts 4 lines:
+         - Dr Truck Hire Expense ₹50,000
+         - Cr Vendor (Gross) ₹50,000
+         - Dr Vendor (TDS Deducted u/s 194C) ₹1,000
+         - Cr TDS Payable u/s 194C ₹1,000
+      2) Vendor Account Ledger (Reports -> Ledger) shows Cr ₹50,000 & separate Dr ₹1,000 = ₹49,000 CR
+      3) Vendor Master Ledger summary & statement show Gross Credit ₹50,000 & separate TDS_DEDUCTION Debit ₹1,000 = ₹49,000 CR
+      4) BTH Payment settles ₹49,000 leaving Vendor ₹0.00 and Trial Balance balanced.
+    """
+    db = e2e_session
+
+    lr = await transport_service.create_lr(
+        db,
+        LRCreate(
+            lr_number="DEL/26-27/0099",
+            lr_date=date(2026, 6, 15),
+            billing_customer_id=1,
+            consigner_id=1,
+            consignee_id=1,
+            origin_location_id=1,
+            destination_location_id=2,
+            vehicle_source="MARKET",
+            vehicle_number="MH04TDS999",
+            freight_amount=Decimal("65000.00"),
+            issuing_office_id=1,
+        ),
+        office_id=1,
+    )
+
+    hc = await transport_service.create_hire_challan(
+        db,
+        HireChallanCreate(
+            challan_number="HC-2026-TDS1",
+            challan_date=date(2026, 6, 15),
+            lr_id=lr.id,
+            vehicle_number="MH04TDS999",
+            vendor_id=1,
+            from_location="Delhi",
+            to_location="Mumbai",
+            hire_rate=Decimal("50000.00"),
+            tds_rate=Decimal("2.00"),
+            tds_amount=Decimal("1000.00"),
+            advance_amount=Decimal("0.00"),
+            issuing_office_id=1,
+        ),
+        office_id=1,
+    )
+    assert hc.tds_amount == Decimal("1000.00")
+    assert hc.net_payable_amount == Decimal("49000.00")
+    assert hc.voucher_id is not None
+
+    # 1. Verify GL Voucher LedgerEntry separation (4 rows)
+    v_entries = (
+        await db.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == hc.voucher_id))
+    ).scalars().all()
+    assert len(v_entries) == 4
+    vendor = await db.get(Vendor, 1)
+    v_acc = await master_ledger_service.get_or_create_party_account(
+        db, "VENDOR", vendor.id, vendor.name, vendor.pan, office_id=1
+    )
+
+    vendor_cr = next(e for e in v_entries if e.account_id == v_acc.id and e.credit_amount > 0)
+    vendor_tds_dr = next(e for e in v_entries if e.account_id == v_acc.id and e.debit_amount > 0)
+    assert vendor_cr.credit_amount == Decimal("50000.00")
+    assert vendor_tds_dr.debit_amount == Decimal("1000.00")
+    assert "TDS" in vendor_tds_dr.narration
+
+    # 2. Verify Vendor Account Ledger statement shows separate Cr 50,000 and Dr 1,000 rows
+    gl_ledger = await reports_service.get_account_ledger(db, v_acc.id, office_id=1)
+    hc_rows = [t for t in gl_ledger.transactions if t.voucher_id == hc.voucher_id]
+    assert len(hc_rows) == 2
+    assert any(r.credit_amount == Decimal("50000.00") for r in hc_rows)
+    assert any(r.debit_amount == Decimal("1000.00") for r in hc_rows)
+    assert gl_ledger.closing_balance == Decimal("49000.00")
+    assert gl_ledger.closing_balance_type == "CR"
+
+    # 3. Verify Master Ledger -> Vendors summary & detail show separate TDS_DEDUCTION row
+    v_summary = await master_ledger_service.list_vendor_ledgers(db, office_id=1)
+    vl = next(x for x in v_summary if x.id == 1)
+    assert vl.total_credit == Decimal("50000.00")
+    assert vl.total_debit == Decimal("1000.00")
+    assert vl.outstanding_payable == Decimal("49000.00")
+    assert vl.balance_type == "CR"
+
+    v_detail = await master_ledger_service.get_vendor_ledger_detail(db, 1, office_id=1)
+    tds_txs = [t for t in v_detail.transactions if t.voucher_type == "TDS_DEDUCTION"]
+    hc_txs = [t for t in v_detail.transactions if t.voucher_type == "HIRE_CHALLAN"]
+    assert len(hc_txs) == 1 and hc_txs[0].credit_amount == Decimal("50000.00")
+    assert len(tds_txs) == 1 and tds_txs[0].debit_amount == Decimal("1000.00")
+    assert v_detail.closing_balance == Decimal("49000.00")
+    assert v_detail.closing_balance_type == "CR"
+
+    # 4. Settle Net Balance ₹49,000 via BTH & verify zero balance
+    bth = await accounts_service.create_bth_payment(
+        db,
+        BTHPaymentCreate(
+            hire_challan_id=hc.id,
+            voucher_date=date(2026, 6, 16),
+            amount=Decimal("49000.00"),
+            payment_mode="BANK",
+            bank_account_id=1,
+        ),
+        office_id=1,
+    )
+    assert bth.net_amount == Decimal("49000.00")
+    gl_after = await reports_service.get_account_ledger(db, v_acc.id, office_id=1)
+    assert gl_after.closing_balance == Decimal("0.00")
+    v_detail_after = await master_ledger_service.get_vendor_ledger_detail(db, 1, office_id=1)
+    assert v_detail_after.closing_balance == Decimal("0.00")
+    await _assert_trial_balance_zero_diff(db)
+

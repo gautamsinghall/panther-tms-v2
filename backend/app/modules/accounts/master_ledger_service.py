@@ -1817,6 +1817,14 @@ async def ensure_unified_creditor_vendors(session: AsyncSession, office_id: Opti
         await session.flush()
 
 
+def _extract_vendor_voucher_tds(v: Voucher) -> Tuple[Decimal, str]:
+    """Return (tds_amount, tds_section) for a vendor booking or payment voucher."""
+    if v.voucher_type == VoucherType.HIRE_CHALLAN.value:
+        return Decimal(str(v.tax_amount or "0.00")), "194C"
+    tb = v.tax_breakup if isinstance(v.tax_breakup, dict) else {}
+    return Decimal(str(tb.get("tds_amount") or "0.00")), str(tb.get("tds_section") or "194C")
+
+
 async def list_vendor_ledgers(
     session: AsyncSession,
     office_id: Optional[int] = None,
@@ -1948,6 +1956,7 @@ async def list_vendor_ledgers(
                 if is_match:
                     tx_count += 1
                     amt = Decimal(str(v.net_amount or "0.00"))
+                    v_tds, _ = _extract_vendor_voucher_tds(v)
                     if not last_date or (v.voucher_date and v.voucher_date > last_date):
                         last_date = v.voucher_date
 
@@ -1960,14 +1969,20 @@ async def list_vendor_ledgers(
                         "BTH_PAYMENT",
                         VoucherType.DEBIT_NOTE.value,
                     ]:
-                        total_debit += amt
-                    # Purchase, Credit Note = Credit (+CR to Vendor payable)
+                        total_debit += amt + v_tds
+                        if v_tds > Decimal("0.00"):
+                            tx_count += 1
+                    # Purchase, Hire Challan, Credit Note = Credit (+CR Gross payable; TDS shown as separate Dr)
                     elif v.voucher_type in [
                         VoucherType.NORMAL_PURCHASE.value,
                         VoucherType.GENERAL_PURCHASE.value,
+                        VoucherType.HIRE_CHALLAN.value,
                         VoucherType.CREDIT_NOTE.value,
                     ]:
-                        total_credit += amt
+                        total_credit += amt + v_tds
+                        if v_tds > Decimal("0.00"):
+                            total_debit += v_tds
+                            tx_count += 1
 
             # Match confirmed Hire Challans for this vendor (excluding ones already billed via voucher)
             for hc in hire_challans:
@@ -1983,9 +1998,13 @@ async def list_vendor_ledgers(
                 )
                 if is_hc_match and not already_billed:
                     tx_count += 1
-                    # The freight payable amount
+                    # Gross freight payable + separate TDS deduction entry per Indian Accounting Standards
                     hc_payable = Decimal(str(hc.net_payable_amount or hc.hire_rate or "0.00"))
-                    total_credit += hc_payable
+                    hc_tds = Decimal(str(hc.tds_amount or "0.00"))
+                    total_credit += hc_payable + hc_tds
+                    if hc_tds > Decimal("0.00"):
+                        total_debit += hc_tds
+                        tx_count += 1
                     if not last_date or (hc.challan_date and hc.challan_date > last_date):
                         last_date = hc.challan_date
 
@@ -2108,6 +2127,7 @@ async def get_vendor_ledger_detail(
 
     for v in all_vouchers:
         amt = Decimal(str(v.net_amount or "0.00"))
+        v_tds, v_sec = _extract_vendor_voucher_tds(v)
         is_payment = v.voucher_type in [
             VoucherType.PAYMENT_VOUCHER.value,
             VoucherType.PAYMENT_ATH.value,
@@ -2116,8 +2136,19 @@ async def get_vendor_ledger_detail(
             "BTH_PAYMENT",
             VoucherType.DEBIT_NOTE.value,
         ]
+        has_separate_tds = v_tds > Decimal("0.00") and (
+            is_payment
+            or v.voucher_type in [
+                VoucherType.HIRE_CHALLAN.value,
+                VoucherType.NORMAL_PURCHASE.value,
+                VoucherType.GENERAL_PURCHASE.value,
+            ]
+        )
         debit = amt if is_payment else Decimal("0.00")
-        credit = Decimal("0.00") if is_payment else amt
+        credit = Decimal("0.00") if is_payment else (amt + (v_tds if has_separate_tds else Decimal("0.00")))
+        ref_str = v.reference_number or (f"LR {v.lr.lr_number}" if v.lr else None)
+        src_type = "HIRE_CHALLAN" if v.hire_challan_id else ("LR" if v.lr_id else "VOUCHER")
+        src_id = v.hire_challan_id or v.lr_id or v.id
 
         raw_txs.append({
             "id": f"v-{v.id}",
@@ -2125,36 +2156,70 @@ async def get_vendor_ledger_detail(
             "voucher_id": v.id,
             "voucher_number": v.voucher_number,
             "voucher_type": v.voucher_type,
-            "reference_number": v.reference_number or (f"LR {v.lr.lr_number}" if v.lr else None),
+            "reference_number": ref_str,
             "particulars": v.narration or f"{v.voucher_type.replace('_', ' ').title()} - {v.voucher_number}",
             "debit_amount": debit,
             "credit_amount": credit,
             "status": "VOIDED" if v.is_void else "POSTED",
             "is_void": v.is_void,
-            "source_type": "HIRE_CHALLAN" if v.hire_challan_id else ("LR" if v.lr_id else "VOUCHER"),
-            "source_id": v.hire_challan_id or v.lr_id or v.id,
+            "source_type": src_type,
+            "source_id": src_id,
         })
+        if has_separate_tds:
+            raw_txs.append({
+                "id": f"v-{v.id}-tds",
+                "date": v.voucher_date,
+                "voucher_id": v.id,
+                "voucher_number": f"{v.voucher_number}-TDS",
+                "voucher_type": "TDS_DEDUCTION",
+                "reference_number": ref_str,
+                "particulars": f"TDS Deducted u/s {v_sec} on {ref_str or v.voucher_number}",
+                "debit_amount": v_tds,
+                "credit_amount": Decimal("0.00"),
+                "status": "VOIDED" if v.is_void else "POSTED",
+                "is_void": v.is_void,
+                "source_type": src_type,
+                "source_id": src_id,
+            })
 
     for hc in hire_challans:
         # Check if already posted as voucher to avoid duplicates
         existing_v = any(v.hire_challan_id == hc.id for v in all_vouchers)
         if not existing_v:
             hc_payable = Decimal(str(hc.net_payable_amount or hc.hire_rate or "0.00"))
+            hc_tds = Decimal(str(hc.tds_amount or "0.00"))
+            hc_ref = f"Truck {hc.vehicle_number}" + (f" | LR {hc.lr.lr_number}" if hc.lr else "")
             raw_txs.append({
                 "id": f"hc-{hc.id}",
                 "date": hc.challan_date,
                 "voucher_id": None,
                 "voucher_number": hc.challan_number,
                 "voucher_type": "HIRE_CHALLAN_LIABILITY",
-                "reference_number": f"Truck {hc.vehicle_number}" + (f" | LR {hc.lr.lr_number}" if hc.lr else ""),
+                "reference_number": hc_ref,
                 "particulars": f"Freight Payable for Hired Vehicle {hc.vehicle_number} ({hc.from_location or 'Origin'} -> {hc.to_location or 'Dest'})",
                 "debit_amount": Decimal("0.00"),
-                "credit_amount": hc_payable,
+                "credit_amount": hc_payable + hc_tds,
                 "status": hc.status,
                 "is_void": False,
                 "source_type": "HIRE_CHALLAN",
                 "source_id": hc.id,
             })
+            if hc_tds > Decimal("0.00"):
+                raw_txs.append({
+                    "id": f"hc-{hc.id}-tds",
+                    "date": hc.challan_date,
+                    "voucher_id": None,
+                    "voucher_number": f"{hc.challan_number}-TDS",
+                    "voucher_type": "TDS_DEDUCTION",
+                    "reference_number": hc_ref,
+                    "particulars": f"TDS Deducted u/s 194C on {hc.challan_number}",
+                    "debit_amount": hc_tds,
+                    "credit_amount": Decimal("0.00"),
+                    "status": hc.status,
+                    "is_void": False,
+                    "source_type": "HIRE_CHALLAN",
+                    "source_id": hc.id,
+                })
 
     # Calculate prior opening balance if from_date is set
     prior_dr = Decimal("0.00")

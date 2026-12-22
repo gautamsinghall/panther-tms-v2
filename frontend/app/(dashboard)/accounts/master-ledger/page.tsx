@@ -3986,6 +3986,7 @@ export default function MasterLedgerPage() {
                       <option value="NORMAL_PURCHASE">Normal Purchase</option>
                       <option value="GENERAL_PURCHASE">General Purchase</option>
                       <option value="HIRE_CHALLAN_LIABILITY">Hire Challan Liability</option>
+                      <option value="TDS_DEDUCTION">TDS Deduction</option>
                       <option value="PAYMENT_VOUCHER">Payment Voucher</option>
                       <option value="PAYMENT_ATH">Advance to Hired (ATH)</option>
                       <option value="PAYMENT_BTH">Balance to Hired (BTH)</option>
@@ -4124,7 +4125,7 @@ export default function MasterLedgerPage() {
                                 ? "primary"
                                 : tx.voucher_type.includes("RECEIPT") || tx.voucher_type.includes("EXPENSE")
                                 ? "success"
-                                : tx.voucher_type.includes("PAYMENT")
+                                : tx.voucher_type.includes("PAYMENT") || tx.voucher_type === "TDS_DEDUCTION"
                                 ? "warning"
                                 : "neutral"
                             }

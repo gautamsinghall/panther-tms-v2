@@ -1439,16 +1439,25 @@ async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
         credit_amount=Decimal("0.00"),
         narration=narration,
     ))
-    db.add(LedgerEntry(
-        voucher_id=voucher.id,
-        issuing_office_id=voucher.issuing_office_id,
-        account_id=vendor_acc.id,
-        entry_date=hc.challan_date,
-        debit_amount=Decimal("0.00"),
-        credit_amount=net_payable,
-        narration=f"Vendor payable for {hc.challan_number} - {vendor_obj.name}",
-    ))
     if tds_amt > Decimal("0.00") and tds_acc_id:
+        db.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=vendor_acc.id,
+            entry_date=hc.challan_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=gross_exp,
+            narration=f"Gross vendor payable for {hc.challan_number} - {vendor_obj.name}",
+        ))
+        db.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=vendor_acc.id,
+            entry_date=hc.challan_date,
+            debit_amount=tds_amt,
+            credit_amount=Decimal("0.00"),
+            narration=f"TDS Deducted u/s 194C on {hc.challan_number}",
+        ))
         db.add(LedgerEntry(
             voucher_id=voucher.id,
             issuing_office_id=voucher.issuing_office_id,
@@ -1456,7 +1465,17 @@ async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
             entry_date=hc.challan_date,
             debit_amount=Decimal("0.00"),
             credit_amount=tds_amt,
-            narration=f"TDS u/s 194C on {hc.challan_number}",
+            narration=f"TDS Payable u/s 194C on {hc.challan_number}",
+        ))
+    else:
+        db.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=vendor_acc.id,
+            entry_date=hc.challan_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=net_payable,
+            narration=f"Vendor payable for {hc.challan_number} - {vendor_obj.name}",
         ))
     await db.flush()
 

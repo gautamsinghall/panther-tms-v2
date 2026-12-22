@@ -3168,15 +3168,41 @@ async def create_purchase_bill(
             narration=f"GST RCM Liability on Purchase Bill {data.bill_number or v_num}",
         ))
 
-    # D. CREDIT: TDS Payable Account (if TDS applies)
+    # D & E. Separate TDS Deduction + Creditor Payable per Indian Accounting Standards
+    gross_supplier_payable = supplier_payable + tds_amt
+    creditor_narr = (
+        f"Gross payable for Bill {data.bill_number or v_num} to {party_name} (before TDS)"
+        if tds_amt > Decimal("0.00")
+        else f"Payable for Bill {data.bill_number or v_num} to {party_name}"
+    )
+    session.add(LedgerEntry(
+        voucher_id=voucher.id,
+        issuing_office_id=voucher.issuing_office_id,
+        account_id=creditor_id,
+        entry_date=v_date,
+        debit_amount=Decimal("0.00"),
+        credit_amount=gross_supplier_payable,
+        narration=creditor_narr,
+    ))
+
     if tds_amt > Decimal("0.00"):
-        tds_code = "ACC_TDS_PAYABLE_194J" if (data.tds_section == "194J") else "ACC_TDS_PAYABLE_194C"
+        tds_sec = data.tds_section or "194C"
+        tds_code = "ACC_TDS_PAYABLE_194J" if tds_sec == "194J" else "ACC_TDS_PAYABLE_194C"
         tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX", office_id=target_office)
         tds_narr = (
             "TDS Payable u/s 194C (20% higher rate for no PAN)"
             if tds_rate == Decimal("20.00")
-            else f"TDS Payable u/s {data.tds_section or '194C'} ({tds_rate}%) on Bill {data.bill_number or v_num}"
+            else f"TDS Payable u/s {tds_sec} ({tds_rate}%) on Bill {data.bill_number or v_num}"
         )
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=creditor_id,
+            entry_date=v_date,
+            debit_amount=tds_amt,
+            credit_amount=Decimal("0.00"),
+            narration=f"TDS Deducted u/s {tds_sec} ({tds_rate}%) on Bill {data.bill_number or v_num}",
+        ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             issuing_office_id=voucher.issuing_office_id,
@@ -3186,22 +3212,6 @@ async def create_purchase_bill(
             credit_amount=tds_amt,
             narration=tds_narr,
         ))
-
-    # E. CREDIT: Supplier / Creditor Account (Total Payable)
-    creditor_narr = (
-        f"Vendor {party_name} net payable after 20% TDS u/s 206AA"
-        if (tds_amt > Decimal("0.00") and tds_rate == Decimal("20.00"))
-        else f"Payable for Bill {data.bill_number or v_num} to {party_name}"
-    )
-    session.add(LedgerEntry(
-        voucher_id=voucher.id,
-        issuing_office_id=voucher.issuing_office_id,
-        account_id=creditor_id,
-        entry_date=v_date,
-        debit_amount=Decimal("0.00"),
-        credit_amount=supplier_payable,
-        narration=creditor_narr,
-    ))
 
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)
@@ -3459,19 +3469,8 @@ async def update_purchase_bill(
             narration=f"GST RCM output tax liability on Purchase {data.bill_number or voucher.voucher_number}",
         ))
 
-    if tds_amt > Decimal("0.00"):
-        tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE", "LIABILITY", office_id=target_off)
-        session.add(LedgerEntry(
-            voucher_id=voucher.id,
-            issuing_office_id=voucher.issuing_office_id,
-            account_id=tds_acc_id,
-            entry_date=v_date,
-            debit_amount=Decimal("0.00"),
-            credit_amount=tds_amt,
-            narration=f"TDS deducted on Purchase {data.bill_number or voucher.voucher_number}",
-        ))
-
     supplier_payable = total_taxable if is_rcm else (total_taxable + total_tax)
+    gross_creditor_payable = supplier_payable
     supplier_payable -= tds_amt
 
     session.add(LedgerEntry(
@@ -3480,9 +3479,36 @@ async def update_purchase_bill(
         account_id=creditor_id,
         entry_date=v_date,
         debit_amount=Decimal("0.00"),
-        credit_amount=supplier_payable,
-        narration=f"Payable for Bill {data.bill_number or voucher.voucher_number} to {party_name}",
+        credit_amount=gross_creditor_payable if tds_amt > Decimal("0.00") else supplier_payable,
+        narration=(
+            f"Gross payable for Bill {data.bill_number or voucher.voucher_number} to {party_name} (before TDS)"
+            if tds_amt > Decimal("0.00")
+            else f"Payable for Bill {data.bill_number or voucher.voucher_number} to {party_name}"
+        ),
     ))
+
+    if tds_amt > Decimal("0.00"):
+        tds_sec = data.tds_section or "194C"
+        tds_code = "ACC_TDS_PAYABLE_194J" if tds_sec == "194J" else "ACC_TDS_PAYABLE_194C"
+        tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX", office_id=target_off)
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=creditor_id,
+            entry_date=v_date,
+            debit_amount=tds_amt,
+            credit_amount=Decimal("0.00"),
+            narration=f"TDS Deducted u/s {tds_sec} on Purchase {data.bill_number or voucher.voucher_number}",
+        ))
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=tds_acc_id,
+            entry_date=v_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=tds_amt,
+            narration=f"TDS Payable u/s {tds_sec} on Purchase {data.bill_number or voucher.voucher_number}",
+        ))
 
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)

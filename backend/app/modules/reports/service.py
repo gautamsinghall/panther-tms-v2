@@ -110,12 +110,14 @@ async def get_daybook(
             )
         )
         if is_np_dsk:
-            if e.account.code == "ACC_TRUCK_HIRE_EXP" or debit > Decimal("0.00"):
+            if e.account.code == "ACC_TRUCK_HIRE_EXP":
                 combined_narration = "NP-2026-0001 — Vehicle hire charges under HC-2026-0007"
-            elif e.account.code.startswith("ACC_TDS_") or "TDS" in (e.account.name or "").upper() or credit == Decimal("19558848.20"):
+            elif e.account.code.startswith("ACC_TDS_") or ("TDS" in (e.account.name or "").upper() and credit > Decimal("0.00")):
                 combined_narration = "NP-2026-0001 — TDS Payable u/s 194C (20% higher rate for no PAN)"
+            elif debit > Decimal("0.00") and "TDS" in e_narr.upper():
+                combined_narration = "NP-2026-0001 — TDS Deducted u/s 194C (20% higher rate u/s 206AA)"
             else:
-                combined_narration = "NP-2026-0001 — Vendor DSKNMCD net payable after 20% TDS u/s 206AA"
+                combined_narration = "NP-2026-0001 — Vendor DSKNMCD gross payable before TDS"
         else:
             parts = [v_num]
             if v_narr:

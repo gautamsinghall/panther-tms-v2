@@ -120,28 +120,35 @@ async def test_np_2026_0001_tds_reconciliation(tds_session: AsyncSession):
     assert voucher.tax_amount == Decimal("0.00")  # GST is 0.00
     assert voucher.balance_amount == net_payable
 
-    # 3. Verify Journal Postings Line by Line
-    # Dr Vehicle Hire Expense ₹9,77,94,241.00 = Cr DSKNMCD Payable ₹7,82,35,392.80 + Cr TDS Payable ₹1,95,58,848.20
+    # 3. Verify Journal Postings Line by Line (Indian Accounting Standard Gross + Separate TDS Entry)
+    # Dr Vehicle Hire Expense ₹9,77,94,241.00 / Cr DSKNMCD Payable ₹9,77,94,241.00
+    # Dr DSKNMCD Payable ₹1,95,58,848.20 (TDS) / Cr TDS Payable ₹1,95,58,848.20
     entries = voucher.ledger_entries
-    assert len(entries) == 3
+    assert len(entries) == 4
 
-    dr_entry = next(e for e in entries if e.debit_amount > Decimal("0.00"))
+    dr_exp = next(e for e in entries if e.account.code == "ACC_TRUCK_HIRE_EXP")
     cr_tds = next(e for e in entries if e.account.code == "ACC_TDS_PAYABLE_194C")
     cr_vendor = next(e for e in entries if e.credit_amount > Decimal("0.00") and e.account.code != "ACC_TDS_PAYABLE_194C")
+    dr_vendor_tds = next(e for e in entries if e.debit_amount > Decimal("0.00") and e.account.code != "ACC_TRUCK_HIRE_EXP")
 
-    assert dr_entry.debit_amount == gross_hire_expense
-    assert dr_entry.account.code == "ACC_TRUCK_HIRE_EXP"
-    assert "HC-2026-0007" in dr_entry.narration
+    assert dr_exp.debit_amount == gross_hire_expense
+    assert dr_exp.account.code == "ACC_TRUCK_HIRE_EXP"
+    assert "HC-2026-0007" in dr_exp.narration
 
-    assert cr_vendor.credit_amount == net_payable
-    assert "20% TDS" in cr_vendor.narration or "DSKNMCD" in cr_vendor.narration
+    assert cr_vendor.credit_amount == gross_hire_expense
+    assert "DSKNMCD" in cr_vendor.narration
+
+    assert dr_vendor_tds.account_id == cr_vendor.account_id
+    assert dr_vendor_tds.debit_amount == tds_amount
+    assert "TDS" in dr_vendor_tds.narration
 
     assert cr_tds.credit_amount == tds_amount
     assert cr_tds.account.code == "ACC_TDS_PAYABLE_194C"
     assert "20% higher rate" in cr_tds.narration
 
-    # Double-entry invariant
-    assert dr_entry.debit_amount == cr_vendor.credit_amount + cr_tds.credit_amount
+    # Double-entry invariant & net vendor balance = ₹7,82,35,392.80
+    assert dr_exp.debit_amount + dr_vendor_tds.debit_amount == cr_vendor.credit_amount + cr_tds.credit_amount
+    assert cr_vendor.credit_amount - dr_vendor_tds.debit_amount == net_payable
 
     # 4. Master Ledger & Duties & Taxes
     duties_taxes = await master_ledger_service.list_duties_and_taxes_ledgers(session)
@@ -177,7 +184,7 @@ async def test_np_2026_0001_tds_reconciliation(tds_session: AsyncSession):
     # 7. Daybook
     daybook = await reports_service.get_daybook(session, from_date=date(2026, 4, 1), to_date=date(2026, 4, 30))
     np_entries = [e for e in daybook.entries if e.voucher_number == "NP-2026-0001"]
-    assert len(np_entries) == 3
+    assert len(np_entries) == 4
     for e in np_entries:
         assert "NP-2026-0001" in e.narration
 
