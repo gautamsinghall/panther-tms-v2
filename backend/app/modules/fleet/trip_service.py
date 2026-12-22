@@ -748,7 +748,13 @@ async def _get_driver_ledger_balance_fast(
         v_conds.append(models.Voucher.party_name.ilike(driver_name))
     v_filters = [
         models.Voucher.is_void == False,
-        models.Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT"]),
+        models.Voucher.hire_challan_id.is_(None),
+        or_(models.Voucher.party_type.is_(None), models.Voucher.party_type.notin_(["VENDOR", "VEHICLE_OWNER"])),
+        models.Voucher.voucher_type.notin_([
+            "TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT",
+            "HIRE_CHALLAN", "PAYMENT_ATH", "PAYMENT_BTH", "ATH_PAYMENT", "BTH_PAYMENT",
+            "NORMAL_PURCHASE", "GENERAL_PURCHASE",
+        ]),
         or_(*v_conds),
     ]
     if office_id is not None:
@@ -763,7 +769,7 @@ async def _get_driver_ledger_balance_fast(
             .group_by(models.Voucher.voucher_type)
         )
     ).all()
-    payment_types = {"PAYMENT_VOUCHER", "PAYMENT_ATH", "ATH_PAYMENT"}
+    payment_types = {"PAYMENT_VOUCHER"}
     for v_type, v_sum in v_rows:
         amt = Decimal(str(v_sum or "0.00"))
         if v_type in payment_types:

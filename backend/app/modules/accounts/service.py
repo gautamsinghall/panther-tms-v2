@@ -2593,7 +2593,7 @@ async def _resolve_hc_vendor_and_debit_account(
 
     owner_name = (
         hc.vendor.name if getattr(hc, "vendor", None)
-        else (hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner"))
+        else (hc.owner.name if getattr(hc, "owner", None) else "Market Vendor")
     )
     actual_vendor_id = hc.vendor_id
 
@@ -2689,7 +2689,7 @@ async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, offi
         voucher_type=VoucherType.PAYMENT_ATH.value,
         voucher_date=data.voucher_date or date.today(),
         party_name=owner_name,
-        party_type="VEHICLE_OWNER",
+        party_type="VENDOR" if actual_vendor_id else "VEHICLE_OWNER",
         reference_number=hc.challan_number,
         total_amount=data.amount,
         tax_amount=Decimal("0.00"),
@@ -2699,7 +2699,7 @@ async def create_ath_payment(session: AsyncSession, data: ATHPaymentCreate, offi
         credit_account_id=bank_id,
         hire_challan_id=hc.id,
         lr_id=hc.lr_id,
-        driver_id=hc.driver_id,
+        driver_id=None,
         vendor_id=actual_vendor_id,
         issuing_office_id=target_office,
         cost_center=hc.vehicle_number,
@@ -2737,7 +2737,7 @@ async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, offi
         voucher_type=VoucherType.PAYMENT_BTH.value,
         voucher_date=data.voucher_date or date.today(),
         party_name=owner_name,
-        party_type="VEHICLE_OWNER",
+        party_type="VENDOR" if actual_vendor_id else "VEHICLE_OWNER",
         reference_number=hc.challan_number,
         total_amount=data.amount,
         tax_amount=Decimal("0.00"),
@@ -2747,7 +2747,7 @@ async def create_bth_payment(session: AsyncSession, data: BTHPaymentCreate, offi
         credit_account_id=bank_id,
         hire_challan_id=hc.id,
         lr_id=hc.lr_id,
-        driver_id=hc.driver_id,
+        driver_id=None,
         vendor_id=actual_vendor_id,
         issuing_office_id=target_office,
         cost_center=hc.vehicle_number,
@@ -3913,10 +3913,10 @@ async def create_payment_voucher(
             if not hc:
                 raise HTTPException(status_code=404, detail=f"Hire Challan #{hire_challan_id} not found")
             await _validate_hc_payable_for_payment(session, hc, gross_disbursement_val)
-            owner_name = hc.vendor.name if getattr(hc, "vendor", None) else (hc.owner.name if getattr(hc, "owner", None) else (hc.driver_name or "Vehicle Owner"))
+            owner_name = hc.vendor.name if getattr(hc, "vendor", None) else (hc.owner.name if getattr(hc, "owner", None) else "Market Vendor")
             party_name = owner_name
             vendor_id = hc.vendor_id or hc.owner_id
-            driver_id = hc.driver_id
+            driver_id = None
 
             # Check if this hire challan has a booked payable voucher (HIRE_CHALLAN or NORMAL_PURCHASE)
             pb_res = await session.execute(

@@ -1399,7 +1399,7 @@ async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
             lr_id=hc.lr_id,
             hire_challan_id=hc.id,
             vendor_id=vendor_obj.id,
-            driver_id=hc.driver_id,
+            driver_id=None,
             account_id=vendor_acc.id,
             issuing_office_id=hc.issuing_office_id,
             cost_center=hc.vehicle_number,
@@ -1418,6 +1418,7 @@ async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
         voucher.balance_amount = net_payable
         voucher.narration = narration
         voucher.vendor_id = vendor_obj.id
+        voucher.driver_id = None
         voucher.account_id = vendor_acc.id
         voucher.cost_center = hc.vehicle_number
         old_entries = (

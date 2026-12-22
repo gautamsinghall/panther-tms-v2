@@ -190,6 +190,8 @@ async def test_market_vehicle_full_workflow_and_guards(e2e_session: AsyncSession
             lr_id=lr.id,
             vehicle_number="MH12MV9999",
             vendor_id=1,
+            driver_id=drv.id,
+            driver_name="Mahesh",
             from_location="Delhi",
             to_location="Mumbai",
             hire_rate=Decimal("50000.00"),
@@ -286,6 +288,18 @@ async def test_market_vehicle_full_workflow_and_guards(e2e_session: AsyncSession
 
     v_led_final = await master_ledger_service.get_vendor_ledger_detail(db, 1, office_id=1)
     assert Decimal(str(v_led_final.closing_balance)) == Decimal("0.00")
+
+    # Verify Market Hire Challan, ATH, and BTH NEVER post to Driver Account / Driver Ledger
+    hc_v = await db.get(Voucher, hc.voucher_id)
+    assert hc_v is not None and hc_v.driver_id is None
+    assert ath_v.driver_id is None
+    drv_led = await master_ledger_service.get_driver_ledger_detail(db, drv.id, office_id=1)
+    assert Decimal(str(drv_led.closing_balance)) == Decimal("0.00")
+    assert len(drv_led.transactions) == 0
+    drv_list = await master_ledger_service.list_driver_ledgers(db, office_id=1)
+    mahesh_row = next(r for r in drv_list if r.id == drv.id)
+    assert mahesh_row.transaction_count == 0
+    assert mahesh_row.current_balance == Decimal("0.00")
 
     # 6. Deliver LR and Close Market Workflow
     lr.status = LRStatus.DELIVERED

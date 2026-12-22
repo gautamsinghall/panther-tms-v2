@@ -1350,10 +1350,6 @@ export default function HireChallansPage() {
       toast.error("This is a Company-Owned Vehicle. Hire Challan is only for Market Vehicles — use Own Truck Challan (OTC).");
       return;
     }
-    if (!driverName) {
-      toast.warning("Please select a Driver.");
-      return;
-    }
     if (!ownerId && !vendorId) {
       toast.warning("Please select a Vendor or Vehicle Owner.");
       return;
@@ -1364,11 +1360,6 @@ export default function HireChallansPage() {
       const primaryLrId =
         loadingExpenses[0]?.lr_id || unloadingExpenses[0]?.lr_id || undefined;
 
-      const parsedDriverId =
-        driverId && !driverId.startsWith("lr-driver:") && !isNaN(parseInt(driverId, 10))
-          ? parseInt(driverId, 10)
-          : undefined;
-
       const payload = {
         challan_number: challanNumber.trim(),
         issuing_office_id: parseInt(effectiveOfficeId, 10),
@@ -1378,7 +1369,7 @@ export default function HireChallansPage() {
         vehicle_number: vehicleNumber.trim().toUpperCase(),
         owner_id: ownerId ? parseInt(ownerId, 10) : (editingId ? null : undefined),
         vendor_id: vendorId ? parseInt(vendorId, 10) : (editingId ? null : undefined),
-        driver_id: parsedDriverId,
+        driver_id: undefined,
         driver_name: driverName.trim() || undefined,
         driver_phone: driverPhone.trim() || undefined,
         from_location: fromLocation.trim(),
@@ -2119,19 +2110,18 @@ export default function HireChallansPage() {
                 })()}
               </div>
 
-              {/* Driver Name with standardized pale purple '+' */}
+              {/* Driver Name (Optional contact metadata — accounting posts strictly to Vendor) */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700">
-                  Driver Name <span className="text-rose-500">*</span>
+                  Driver Contact Name <span className="text-[11px] font-normal text-slate-400">(Optional — Vendor-only accounting)</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <SearchableSelect
                     value={driverId}
                     onChange={(value) => handleDriverSelect(String(value))}
                     options={driverOptions}
-                    placeholder="Select driver"
+                    placeholder="Optional driver contact"
                     searchPlaceholder="Search driver name or phone..."
-                    required
                   />
 
                   <button

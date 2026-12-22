@@ -2412,7 +2412,7 @@ async def list_driver_ledgers(
         if dname:
             exp_by_name[dname.strip().lower()].append(item)
 
-    # Fetch direct vouchers linked to drivers (excluding vouchers auto-posted by TripAdvance/TripExpense)
+    # Fetch direct vouchers linked to drivers (excluding TripAdvance/TripExpense/ATD/DriverSettlement and Market Hire Challan Vendor vouchers)
     v_stmt = select(
         Voucher.id,
         Voucher.driver_id,
@@ -2423,7 +2423,13 @@ async def list_driver_ledgers(
     ).where(
         Voucher.is_void == False,
         Voucher.driver_id.is_not(None),
-        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT"]),
+        Voucher.hire_challan_id.is_(None),
+        or_(Voucher.party_type.is_(None), Voucher.party_type.notin_(["VENDOR", "VEHICLE_OWNER"])),
+        Voucher.voucher_type.notin_([
+            "TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT",
+            "HIRE_CHALLAN", "PAYMENT_ATH", "PAYMENT_BTH", "ATH_PAYMENT", "BTH_PAYMENT",
+            "NORMAL_PURCHASE", "GENERAL_PURCHASE",
+        ]),
     )
     if office_id is not None:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
@@ -2529,7 +2535,7 @@ async def list_driver_ledgers(
         for v in c_vouchers:
             tx_count += 1
             v_amt = v["amount"]
-            if v["type"] in [VoucherType.PAYMENT_VOUCHER.value, VoucherType.PAYMENT_ATH.value, "ATH_PAYMENT"]:
+            if v["type"] == VoucherType.PAYMENT_VOUCHER.value:
                 total_advances += v_amt
             else:
                 total_expenses += v_amt
@@ -2646,9 +2652,15 @@ async def get_driver_ledger_detail(
     exp_res = await session.execute(exp_stmt)
     expenses = list(exp_res.scalars().all())
 
-    # Fetch Direct Vouchers (excluding auto-posted TRIP_ADVANCE / TRIP_EXPENSE / PAYMENT_ATD / DRIVER_SETTLEMENT)
+    # Fetch Direct Vouchers (excluding auto-posted trip vouchers and Market Hire Challan Vendor vouchers)
     v_stmt = select(Voucher).options(selectinload(Voucher.lr)).where(
-        Voucher.voucher_type.notin_(["TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT"]),
+        Voucher.hire_challan_id.is_(None),
+        or_(Voucher.party_type.is_(None), Voucher.party_type.notin_(["VENDOR", "VEHICLE_OWNER"])),
+        Voucher.voucher_type.notin_([
+            "TRIP_ADVANCE", "TRIP_EXPENSE", "PAYMENT_ATD", "DRIVER_SETTLEMENT",
+            "HIRE_CHALLAN", "PAYMENT_ATH", "PAYMENT_BTH", "ATH_PAYMENT", "BTH_PAYMENT",
+            "NORMAL_PURCHASE", "GENERAL_PURCHASE",
+        ]),
         or_(
             Voucher.driver_id == driver.id,
             Voucher.account_id == account.id,
@@ -2750,11 +2762,7 @@ async def get_driver_ledger_detail(
     # 3. Direct Vouchers
     for v in vouchers:
         v_amt = Decimal(str(v.net_amount or "0.00"))
-        is_payment = v.voucher_type in [
-            VoucherType.PAYMENT_VOUCHER.value,
-            VoucherType.PAYMENT_ATH.value,
-            "ATH_PAYMENT",
-        ]
+        is_payment = v.voucher_type == VoucherType.PAYMENT_VOUCHER.value
         raw_txs.append({
             "id": f"v-{v.id}",
             "date": v.voucher_date,
