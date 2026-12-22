@@ -89,8 +89,7 @@ export default function TripProfitabilityReportPage() {
     setIsLoading(true);
     try {
       const res = await apiClient<ReportResponse>(
-        `/api/v1/fleet/reports/trip-profitability?${buildQs()}`,
-        { skipCache: true }
+        `/api/v1/fleet/reports/trip-profitability?${buildQs()}`
       );
       setReport(res || null);
     } catch (err: any) {
@@ -101,7 +100,10 @@ export default function TripProfitabilityReportPage() {
   }, [buildQs]);
 
   useEffect(() => {
-    loadData();
+    const timer = window.setTimeout(() => {
+      loadData();
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [loadData]);
 
   const handleExport = async () => {

@@ -54,12 +54,6 @@ export default function DriverLedgerReportPage() {
   const [toDate, setToDate] = useState("");
   const [drivers, setDrivers] = useState<any[]>([]);
 
-  useEffect(() => {
-    apiClient<any[]>("/api/v1/transport/drivers")
-      .then((res) => setDrivers(Array.isArray(res) ? res : []))
-      .catch(() => []);
-  }, []);
-
   const buildQs = useCallback(() => {
     const qs = new URLSearchParams();
     if (activeFy) qs.set("financial_year", activeFy);
@@ -72,14 +66,17 @@ export default function DriverLedgerReportPage() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await apiClient<ReportSummary>(`/api/v1/fleet/reports/driver-ledger?${buildQs()}`, { skipCache: true });
+      const res = await apiClient<ReportSummary>(`/api/v1/fleet/reports/driver-ledger?${buildQs()}`);
       setReport(res || null);
+      if (res?.items && !driverId) {
+        setDrivers(res.items.map((i) => ({ id: i.driver_id, name: i.driver_name, phone: i.phone })));
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to load Driver-Wise Ledger Report.");
     } finally {
       setIsLoading(false);
     }
-  }, [buildQs]);
+  }, [buildQs, driverId]);
 
   useEffect(() => {
     loadData();

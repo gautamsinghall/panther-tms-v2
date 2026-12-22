@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 _redis_client: Optional[aioredis.Redis] = None
 _redis_down_until: float = 0.0
-_REDIS_COOLDOWN_SEC = 30.0
+_REDIS_COOLDOWN_SEC = 60.0
 
 # In-process fallback TTL cache: key -> (json_str, expire_monotonic)
 _local_cache: dict[str, Tuple[str, float]] = {}
@@ -138,3 +138,38 @@ async def cache_delete(key: str) -> None:
             await r.delete(key)
         except Exception:
             _mark_redis_down()
+
+
+async def cached_tenant_call(
+    db: Any,
+    cache_key: str,
+    ttl_seconds: int,
+    fn: Any,
+    schema: Any = None,
+) -> Any:
+    """Versioned per-tenant cache helper; bypasses in-memory unit-test DBs."""
+    scope = getattr(getattr(db.get_bind(), "url", None), "database", None) or "default"
+    if scope == ":memory:":
+        return await fn()
+    ver = await get_tenant_cache_version(scope)
+    full_key = f"panther:{scope}:v{ver}:{cache_key}"
+    cached = await cache_get(full_key)
+    if cached is not None:
+        return cached
+    res = await fn()
+    try:
+        if schema is not None:
+            if isinstance(res, list):
+                payload = [schema.model_validate(x, from_attributes=True).model_dump(mode="json") for x in res]
+            else:
+                payload = schema.model_validate(res, from_attributes=True).model_dump(mode="json")
+        elif isinstance(res, list):
+            payload = [x.model_dump(mode="json") if hasattr(x, "model_dump") else x for x in res]
+        elif hasattr(res, "model_dump"):
+            payload = res.model_dump(mode="json")
+        else:
+            payload = res
+        await cache_set(full_key, payload, ttl_seconds=ttl_seconds)
+    except Exception:
+        pass
+    return res

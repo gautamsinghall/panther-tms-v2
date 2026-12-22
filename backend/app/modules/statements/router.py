@@ -14,6 +14,7 @@ from app.auth.dependencies import (
     _matches_permission,
     resolve_office_scope,
 )
+from app.core.cache import cached_tenant_call
 from app.core.errors import ForbiddenException
 from app.modules.statements import schemas, service
 
@@ -95,10 +96,11 @@ async def get_os_debtor(
     current_user: User = Depends(require_statements_permission("view", "os_debtor")),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_os_debtor(
+    return await cached_tenant_call(
         session,
-        as_of_date=as_of_date,
-        office_id=office_id,
+        f"st:os_dr:{office_id if office_id is not None else 'all'}:{as_of_date}",
+        30,
+        lambda: service.get_os_debtor(session, as_of_date=as_of_date, office_id=office_id),
     )
 
 
@@ -110,10 +112,11 @@ async def get_os_creditor(
     current_user: User = Depends(require_statements_permission("view", "os_creditor")),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_os_creditor(
+    return await cached_tenant_call(
         session,
-        as_of_date=as_of_date,
-        office_id=office_id,
+        f"st:os_cr:{office_id if office_id is not None else 'all'}:{as_of_date}",
+        30,
+        lambda: service.get_os_creditor(session, as_of_date=as_of_date, office_id=office_id),
     )
 
 
@@ -126,11 +129,11 @@ async def get_tds_payable(
     current_user: User = Depends(require_statements_permission("view", "tds_payable")),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_tds_payable(
+    return await cached_tenant_call(
         session,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=office_id,
+        f"st:tds_p:{office_id if office_id is not None else 'all'}:{from_date}:{to_date}",
+        30,
+        lambda: service.get_tds_payable(session, from_date=from_date, to_date=to_date, office_id=office_id),
     )
 
 

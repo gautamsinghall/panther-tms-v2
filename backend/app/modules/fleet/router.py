@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.cache import cached_tenant_call
 
 from app.auth.dependencies import (
     get_current_user,
@@ -794,16 +795,21 @@ async def get_truck_pnl(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await fleet_service.get_truck_pnl(
-        session=db,
-        vehicle_number=vehicle_number,
-        vehicle_source=vehicle_source,
-        driver_id=driver_id,
-        customer_id=customer_id,
-        financial_year=financial_year,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=office_id,
+    return await cached_tenant_call(
+        db,
+        f"fl:tpnl:{office_id if office_id is not None else 'all'}:{vehicle_number or ''}:{vehicle_source or ''}:{driver_id}:{customer_id}:{financial_year or ''}:{from_date}:{to_date}",
+        30,
+        lambda: fleet_service.get_truck_pnl(
+            session=db,
+            vehicle_number=vehicle_number,
+            vehicle_source=vehicle_source,
+            driver_id=driver_id,
+            customer_id=customer_id,
+            financial_year=financial_year,
+            from_date=from_date,
+            to_date=to_date,
+            office_id=office_id,
+        ),
     )
 
 
@@ -999,10 +1005,15 @@ async def get_driver_ledger_report(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await fleet_service.get_driver_ledger_report(
-        session=db, driver_id=driver_id, vehicle_number=vehicle_number, lr_id=lr_id,
-        own_truck_challan_id=own_truck_challan_id, financial_year=financial_year,
-        from_date=from_date, to_date=to_date, office_id=office_id,
+    return await cached_tenant_call(
+        db,
+        f"fl:drvl:{office_id if office_id is not None else 'all'}:{driver_id}:{vehicle_number or ''}:{lr_id}:{own_truck_challan_id}:{financial_year or ''}:{from_date}:{to_date}",
+        30,
+        lambda: fleet_service.get_driver_ledger_report(
+            session=db, driver_id=driver_id, vehicle_number=vehicle_number, lr_id=lr_id,
+            own_truck_challan_id=own_truck_challan_id, financial_year=financial_year,
+            from_date=from_date, to_date=to_date, office_id=office_id,
+        ),
     )
 
 
@@ -1062,11 +1073,16 @@ async def get_trip_profitability_report(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await fleet_service.get_trip_profitability_report(
-        session=db, vehicle_number=vehicle_number, vehicle_source=vehicle_source,
-        driver_id=driver_id, lr_number=lr_number, challan_number=challan_number,
-        vendor_id=vendor_id, customer_id=customer_id, financial_year=financial_year,
-        from_date=from_date, to_date=to_date, office_id=office_id,
+    return await cached_tenant_call(
+        db,
+        f"fl:tprof:{office_id if office_id is not None else 'all'}:{vehicle_number or ''}:{vehicle_source or ''}:{driver_id}:{lr_number or ''}:{challan_number or ''}:{vendor_id}:{customer_id}:{financial_year or ''}:{from_date}:{to_date}",
+        30,
+        lambda: fleet_service.get_trip_profitability_report(
+            session=db, vehicle_number=vehicle_number, vehicle_source=vehicle_source,
+            driver_id=driver_id, lr_number=lr_number, challan_number=challan_number,
+            vendor_id=vendor_id, customer_id=customer_id, financial_year=financial_year,
+            from_date=from_date, to_date=to_date, office_id=office_id,
+        ),
     )
 
 
@@ -1139,15 +1155,20 @@ async def get_trip_expense_register(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await fleet_service.get_trip_expense_register(
-        session=db,
-        vehicle_number=vehicle_number,
-        category=category,
-        status=status,
-        paid_by=paid_by,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=office_id,
+    return await cached_tenant_call(
+        db,
+        f"fl:expreg:{office_id if office_id is not None else 'all'}:{vehicle_number or ''}:{category or ''}:{status or ''}:{paid_by or ''}:{from_date}:{to_date}",
+        30,
+        lambda: fleet_service.get_trip_expense_register(
+            session=db,
+            vehicle_number=vehicle_number,
+            category=category,
+            status=status,
+            paid_by=paid_by,
+            from_date=from_date,
+            to_date=to_date,
+            office_id=office_id,
+        ),
     )
 
 

@@ -1,10 +1,11 @@
+from collections import defaultdict
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, List, Optional, Tuple, Dict
-from sqlalchemy import select, func, or_, desc
+from sqlalchemy import select, func, or_, desc, case
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, raiseload
 
 from app.core.errors import AppException
 from app.core.fy import derive_financial_year, fy_date_bounds, normalize_financial_year
@@ -233,7 +234,7 @@ async def update_vehicle_health(
 async def list_all_vehicle_health(
     session: AsyncSession, office_id: Optional[int] = None
 ) -> List[models.VehicleHealthRecord]:
-    stmt = select(models.VehicleHealthRecord).order_by(models.VehicleHealthRecord.vehicle_number.asc())
+    stmt = select(models.VehicleHealthRecord).options(raiseload("*")).order_by(models.VehicleHealthRecord.vehicle_number.asc())
     if office_id is not None:
         stmt = stmt.where(models.VehicleHealthRecord.issuing_office_id == office_id)
     res = await session.execute(stmt)
@@ -244,10 +245,10 @@ async def get_all_vehicle_current_status(
     session: AsyncSession, office_id: Optional[int] = None
 ) -> List[dict]:
     # Query all company vehicles and market vehicles
-    cv_stmt = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
-    mv_stmt = select(models.MarketVehicle).where(models.MarketVehicle.is_active == True)
-    h_stmt = select(models.VehicleHealthRecord)
-    lr_stmt = select(models.LR).where(models.LR.status.in_(["BOOKED", "DISPATCHED", "IN_TRANSIT"]))
+    cv_stmt = select(models.CompanyVehicle).options(raiseload("*")).where(models.CompanyVehicle.is_active == True)
+    mv_stmt = select(models.MarketVehicle).options(raiseload("*")).where(models.MarketVehicle.is_active == True)
+    h_stmt = select(models.VehicleHealthRecord).options(raiseload("*"))
+    lr_stmt = select(models.LR).options(raiseload("*")).where(models.LR.status.in_(["BOOKED", "DISPATCHED", "IN_TRANSIT"]))
     if office_id is not None:
         cv_stmt = cv_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
         mv_stmt = mv_stmt.where(models.MarketVehicle.issuing_office_id == office_id)
@@ -446,7 +447,7 @@ async def list_services(
     status: Optional[str] = None,
     office_id: Optional[int] = None,
 ) -> List[models.RepairServiceRecord]:
-    stmt = select(models.RepairServiceRecord).order_by(desc(models.RepairServiceRecord.service_date))
+    stmt = select(models.RepairServiceRecord).options(raiseload("*")).order_by(desc(models.RepairServiceRecord.service_date))
     if office_id is not None:
         stmt = stmt.where(models.RepairServiceRecord.issuing_office_id == office_id)
     if vehicle_number:
@@ -675,18 +676,31 @@ async def get_company_vehicle_accounting_summary(
 ) -> CompanyVehicleAccountingSummary:
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
 
-    veh = await session.get(models.CompanyVehicle, vehicle_id)
+    veh = (await session.execute(select(models.CompanyVehicle).options(raiseload("*")).where(models.CompanyVehicle.id == vehicle_id))).scalar_one_or_none()
     if not veh:
         raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Company Vehicle #{vehicle_id} not found.")
     eff_office_id = office_id or veh.issuing_office_id
 
-    veh_acc = await get_or_create_party_account(session, "COMPANY_VEHICLE", veh.id, veh.vehicle_number, f"VEH_{veh.id:04d}", office_id=eff_office_id)
-    loan_acc = await get_or_create_party_account(session, "VEHICLE_LOAN", veh.id, veh.vehicle_number, f"VLOAN_{veh.id:04d}", office_id=eff_office_id)
-    dep_acc = await get_or_create_party_account(session, "VEHICLE_ACCUM_DEP", veh.id, veh.vehicle_number, f"VDEP_{veh.id:04d}", office_id=eff_office_id)
+    code_veh = f"COMP_VEH_{veh.id}"
+    code_loan = f"VEH_LOAN_{veh.id}"
+    code_dep = f"VEH_DEP_{veh.id}"
+    acc_q = select(models.Account).options(raiseload("*")).where(models.Account.code.in_([code_veh, code_loan, code_dep]))
+    if eff_office_id is not None:
+        acc_q = acc_q.where(models.Account.issuing_office_id == eff_office_id)
+    acc_by_code = {a.code: a for a in (await session.execute(acc_q)).scalars().all()}
+    veh_acc = acc_by_code.get(code_veh) or await get_or_create_party_account(session, "COMPANY_VEHICLE", veh.id, veh.vehicle_number, f"VEH_{veh.id:04d}", office_id=eff_office_id)
+    loan_acc = acc_by_code.get(code_loan) or await get_or_create_party_account(session, "VEHICLE_LOAN", veh.id, veh.vehicle_number, f"VLOAN_{veh.id:04d}", office_id=eff_office_id)
+    dep_acc = acc_by_code.get(code_dep) or await get_or_create_party_account(session, "VEHICLE_ACCUM_DEP", veh.id, veh.vehicle_number, f"VDEP_{veh.id:04d}", office_id=eff_office_id)
 
     v_stmt = (
         select(models.Voucher)
-        .options(selectinload(models.Voucher.ledger_entries).selectinload(models.LedgerEntry.account))
+        .options(
+            raiseload("*"),
+            selectinload(models.Voucher.ledger_entries).options(
+                raiseload("*"),
+                selectinload(models.LedgerEntry.account).options(raiseload("*")),
+            ),
+        )
         .where(
             models.Voucher.is_void == False,
             or_(
@@ -802,7 +816,7 @@ async def get_truck_pnl(
     # 1. Fetch vehicles (Company + Market)
     company_vehicles: List[models.CompanyVehicle] = []
     if src_filter in (None, "COMPANY", "OWN"):
-        cv_stmt = select(models.CompanyVehicle).where(models.CompanyVehicle.is_active == True)
+        cv_stmt = select(models.CompanyVehicle).options(raiseload("*")).where(models.CompanyVehicle.is_active == True)
         if office_id is not None:
             cv_stmt = cv_stmt.where(models.CompanyVehicle.issuing_office_id == office_id)
         if v_filter:
@@ -811,7 +825,7 @@ async def get_truck_pnl(
 
     market_vehicles: List[models.MarketVehicle] = []
     if src_filter in (None, "MARKET"):
-        mv_stmt = select(models.MarketVehicle).where(models.MarketVehicle.is_active == True)
+        mv_stmt = select(models.MarketVehicle).options(raiseload("*")).where(models.MarketVehicle.is_active == True)
         if office_id is not None:
             mv_stmt = mv_stmt.where(models.MarketVehicle.issuing_office_id == office_id)
         if v_filter:
@@ -836,10 +850,11 @@ async def get_truck_pnl(
     lr_stmt = (
         select(models.LR)
         .options(
-            selectinload(models.LR.origin_location),
-            selectinload(models.LR.destination_location),
-            selectinload(models.LR.billing_customer),
-            selectinload(models.LR.own_truck_challan),
+            raiseload("*"),
+            selectinload(models.LR.origin_location).options(raiseload("*")),
+            selectinload(models.LR.destination_location).options(raiseload("*")),
+            selectinload(models.LR.billing_customer).options(raiseload("*")),
+            selectinload(models.LR.own_truck_challan).options(raiseload("*")),
         )
         .where(models.LR.vehicle_number.in_(all_v_numbers), models.LR.status != "CANCELLED")
     )
@@ -860,10 +875,14 @@ async def get_truck_pnl(
     # 3. Transport Invoices for these LRs
     vouchers_map: Dict[int, List[models.Voucher]] = {}
     if lr_ids:
-        v_stmt = select(models.Voucher).where(
-            models.Voucher.lr_id.in_(lr_ids),
-            models.Voucher.voucher_type == models.VoucherType.TRANSPORT_INVOICE.value,
-            models.Voucher.is_void == False,
+        v_stmt = (
+            select(models.Voucher)
+            .options(raiseload("*"))
+            .where(
+                models.Voucher.lr_id.in_(lr_ids),
+                models.Voucher.voucher_type == models.VoucherType.TRANSPORT_INVOICE.value,
+                models.Voucher.is_void == False,
+            )
         )
         if office_id is not None:
             v_stmt = v_stmt.where(models.Voucher.issuing_office_id == office_id)
@@ -873,7 +892,7 @@ async def get_truck_pnl(
     # 4. Trip Expenses for these vehicles / LRs (excluding void/rejected)
     exp_stmt = (
         select(models.TripExpense)
-        .options(selectinload(models.TripExpense.lines))
+        .options(raiseload("*"), selectinload(models.TripExpense.lines).options(raiseload("*")))
         .where(
             models.TripExpense.is_void == False,
             models.TripExpense.status != "REJECTED",
@@ -892,7 +911,7 @@ async def get_truck_pnl(
     all_expenses = list((await session.execute(exp_stmt)).scalars().all())
 
     # 5. Workshop Repairs (exclude ones backed by a Voucher to avoid double counting)
-    srv_stmt = select(models.RepairServiceRecord).where(
+    srv_stmt = select(models.RepairServiceRecord).options(raiseload("*")).where(
         models.RepairServiceRecord.vehicle_number.in_(all_v_numbers),
         models.RepairServiceRecord.voucher_id.is_(None),
     )
@@ -909,7 +928,7 @@ async def get_truck_pnl(
     mkt_v_nums = [v for v in all_v_numbers if v not in comp_v_nums]
     all_hire_challans: List[models.HireChallan] = []
     if mkt_v_nums:
-        hc_stmt = select(models.HireChallan).where(
+        hc_stmt = select(models.HireChallan).options(raiseload("*")).where(
             models.HireChallan.vehicle_number.in_(mkt_v_nums),
             models.HireChallan.status != "CANCELLED",
         )
@@ -928,7 +947,13 @@ async def get_truck_pnl(
     if cv_ids:
         ov_stmt = (
             select(models.Voucher)
-            .options(selectinload(models.Voucher.ledger_entries).selectinload(models.LedgerEntry.account))
+            .options(
+                raiseload("*"),
+                selectinload(models.Voucher.ledger_entries).options(
+                    raiseload("*"),
+                    selectinload(models.LedgerEntry.account).options(raiseload("*")),
+                ),
+            )
             .where(
                 models.Voucher.is_void == False,
                 models.Voucher.company_vehicle_id.in_(cv_ids),
@@ -1029,9 +1054,14 @@ async def get_truck_pnl(
     total_fleet_int = Decimal("0.00")
     total_fleet_bm = Decimal("0.00")
 
+    lrs_by_num: Dict[str, List[models.LR]] = defaultdict(list)
+    for l in lrs:
+        if l.vehicle_number:
+            lrs_by_num[l.vehicle_number].append(l)
+
     for v_num in all_v_numbers:
         v_type, v_model = all_v_metadata.get(v_num, ("UNKNOWN", "Commercial Freight Vehicle"))
-        v_lrs = [l for l in lrs if l.vehicle_number == v_num]
+        v_lrs = lrs_by_num.get(v_num, [])
 
         # Trips drilldown
         trip_items: List[TruckPnLTripDrilldownItem] = []
@@ -1403,7 +1433,7 @@ async def get_driver_ledger_report(
     if norm_fy and not from_date and not to_date:
         from_date, to_date = fy_date_bounds(norm_fy)
 
-    d_stmt = select(models.Driver).where(models.Driver.is_active == True).order_by(models.Driver.name.asc())
+    d_stmt = select(models.Driver).options(raiseload("*")).where(models.Driver.is_active == True).order_by(models.Driver.name.asc())
     if office_id is not None:
         d_stmt = d_stmt.where(models.Driver.issuing_office_id == office_id)
     if driver_id:
@@ -1413,42 +1443,79 @@ async def get_driver_ledger_report(
         return DriverLedgerReportResponse(from_date=from_date, to_date=to_date, financial_year=norm_fy)
 
     d_ids = [d.id for d in drivers]
-    acc_stmt = select(models.Account).where(models.Account.driver_id.in_(d_ids))
+    acc_stmt = select(models.Account).options(raiseload("*")).where(models.Account.driver_id.in_(d_ids))
     if office_id is not None:
         acc_stmt = acc_stmt.where(models.Account.issuing_office_id == office_id)
     acc_map = {a.driver_id: a for a in (await session.execute(acc_stmt)).scalars().all()}
 
     v_filter = vehicle_number.strip().upper() if vehicle_number else None
 
-    adv_stmt = select(models.TripAdvance).where(models.TripAdvance.is_void == False, models.TripAdvance.driver_id.in_(d_ids))
-    exp_stmt = select(models.TripExpense).where(
+    # Shared scope filters
+    adv_base = [models.TripAdvance.is_void == False, models.TripAdvance.driver_id.in_(d_ids)]
+    exp_base = [
         models.TripExpense.is_void == False,
         models.TripExpense.status != "REJECTED",
         or_(models.TripExpense.paid_by.is_(None), models.TripExpense.paid_by != "COMPANY"),
         models.TripExpense.driver_id.in_(d_ids),
-    )
-    ds_stmt = select(models.DriverSettlement).where(models.DriverSettlement.is_void == False, models.DriverSettlement.driver_id.in_(d_ids))
+    ]
+    ds_base = [models.DriverSettlement.is_void == False, models.DriverSettlement.driver_id.in_(d_ids)]
 
     if office_id is not None:
-        adv_stmt = adv_stmt.where(models.TripAdvance.issuing_office_id == office_id)
-        exp_stmt = exp_stmt.where(models.TripExpense.issuing_office_id == office_id)
-        ds_stmt = ds_stmt.where(models.DriverSettlement.issuing_office_id == office_id)
+        adv_base.append(models.TripAdvance.issuing_office_id == office_id)
+        exp_base.append(models.TripExpense.issuing_office_id == office_id)
+        ds_base.append(models.DriverSettlement.issuing_office_id == office_id)
     if v_filter:
-        adv_stmt = adv_stmt.where(models.TripAdvance.vehicle_number == v_filter)
-        exp_stmt = exp_stmt.where(models.TripExpense.vehicle_number == v_filter)
-        ds_stmt = ds_stmt.where(models.DriverSettlement.vehicle_number == v_filter)
+        adv_base.append(models.TripAdvance.vehicle_number == v_filter)
+        exp_base.append(models.TripExpense.vehicle_number == v_filter)
+        ds_base.append(models.DriverSettlement.vehicle_number == v_filter)
     if lr_id:
-        adv_stmt = adv_stmt.where(models.TripAdvance.lr_id == lr_id)
-        exp_stmt = exp_stmt.where(models.TripExpense.lr_id == lr_id)
-        ds_stmt = ds_stmt.where(models.DriverSettlement.lr_id == lr_id)
+        adv_base.append(models.TripAdvance.lr_id == lr_id)
+        exp_base.append(models.TripExpense.lr_id == lr_id)
+        ds_base.append(models.DriverSettlement.lr_id == lr_id)
     if own_truck_challan_id:
-        adv_stmt = adv_stmt.where(models.TripAdvance.own_truck_challan_id == own_truck_challan_id)
-        exp_stmt = exp_stmt.where(models.TripExpense.own_truck_challan_id == own_truck_challan_id)
-        ds_stmt = ds_stmt.where(models.DriverSettlement.own_truck_challan_id == own_truck_challan_id)
+        adv_base.append(models.TripAdvance.own_truck_challan_id == own_truck_challan_id)
+        exp_base.append(models.TripExpense.own_truck_challan_id == own_truck_challan_id)
+        ds_base.append(models.DriverSettlement.own_truck_challan_id == own_truck_challan_id)
 
-    advs = list((await session.execute(adv_stmt)).scalars().all())
-    exps = list((await session.execute(exp_stmt)).scalars().all())
-    dss = list((await session.execute(ds_stmt)).scalars().all())
+    # SQL GROUP BY aggregates per driver_id (eliminates O(D * N) full-table ORM hydration)
+    def _in_period_cond(dt_col):
+        c = []
+        if from_date:
+            c.append(dt_col >= from_date)
+        if to_date:
+            c.append(dt_col <= to_date)
+        if len(c) == 2:
+            return c[0] & c[1]
+        return c[0] if c else True
+
+    adv_agg_q = select(
+        models.TripAdvance.driver_id,
+        func.coalesce(func.sum(case((models.TripAdvance.advance_date < from_date, models.TripAdvance.advance_amount), else_=Decimal("0.00")) if from_date else Decimal("0.00")), Decimal("0.00")),
+        func.coalesce(func.sum(case((_in_period_cond(models.TripAdvance.advance_date), models.TripAdvance.advance_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+    ).where(*adv_base).group_by(models.TripAdvance.driver_id)
+
+    exp_eff_expr = case(
+        ((models.TripExpense.is_settlement == True) & (models.TripExpense.driver_expense_total > Decimal("0.00")), models.TripExpense.driver_expense_total),
+        else_=models.TripExpense.amount,
+    )
+    exp_agg_q = select(
+        models.TripExpense.driver_id,
+        func.coalesce(func.sum(case((models.TripExpense.expense_date < from_date, exp_eff_expr), else_=Decimal("0.00")) if from_date else Decimal("0.00")), Decimal("0.00")),
+        func.coalesce(func.sum(case((_in_period_cond(models.TripExpense.expense_date), exp_eff_expr), else_=Decimal("0.00"))), Decimal("0.00")),
+    ).where(*exp_base).group_by(models.TripExpense.driver_id)
+
+    ds_in_p = _in_period_cond(models.DriverSettlement.settlement_date)
+    ds_agg_q = select(
+        models.DriverSettlement.driver_id,
+        func.coalesce(func.sum(case((models.DriverSettlement.settlement_date < from_date, models.DriverSettlement.additional_payment_amount - models.DriverSettlement.refund_received_amount), else_=Decimal("0.00")) if from_date else Decimal("0.00")), Decimal("0.00")),
+        func.coalesce(func.sum(case((ds_in_p, models.DriverSettlement.additional_payment_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((ds_in_p, models.DriverSettlement.refund_received_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((ds_in_p, 1), else_=0)), 0),
+    ).where(*ds_base).group_by(models.DriverSettlement.driver_id)
+
+    adv_agg = {row[0]: (Decimal(str(row[1] or "0.00")), Decimal(str(row[2] or "0.00"))) for row in (await session.execute(adv_agg_q)).all()}
+    exp_agg = {row[0]: (Decimal(str(row[1] or "0.00")), Decimal(str(row[2] or "0.00"))) for row in (await session.execute(exp_agg_q)).all()}
+    ds_agg = {row[0]: (Decimal(str(row[1] or "0.00")), Decimal(str(row[2] or "0.00")), Decimal(str(row[3] or "0.00")), int(row[4] or 0)) for row in (await session.execute(ds_agg_q)).all()}
 
     items: List[DriverLedgerReportItem] = []
     tot_adv_all = Decimal("0.00")
@@ -1462,42 +1529,10 @@ async def get_driver_ledger_report(
         base_open = Decimal(str(acc.opening_balance if acc else "0.00"))
         signed_open = base_open if (not acc or acc.opening_balance_type == "DR") else -base_open
 
-        prior_net = Decimal("0.00")
-        adv_paid = Decimal("0.00")
-        exp_adj = Decimal("0.00")
-        add_pay = Decimal("0.00")
-        ref_rcv = Decimal("0.00")
-        set_cnt = 0
-
-        for a in advs:
-            if a.driver_id != d.id:
-                continue
-            amt = Decimal(str(a.advance_amount or "0.00"))
-            if from_date and a.advance_date < from_date:
-                prior_net += amt
-            elif (not from_date or a.advance_date >= from_date) and (not to_date or a.advance_date <= to_date):
-                adv_paid += amt
-
-        for e in exps:
-            if e.driver_id != d.id:
-                continue
-            amt = Decimal(str(e.driver_expense_total if (e.is_settlement and Decimal(str(e.driver_expense_total or 0)) > 0) else e.amount or "0.00"))
-            if from_date and e.expense_date < from_date:
-                prior_net -= amt
-            elif (not from_date or e.expense_date >= from_date) and (not to_date or e.expense_date <= to_date):
-                exp_adj += amt
-
-        for s in dss:
-            if s.driver_id != d.id:
-                continue
-            ap = Decimal(str(s.additional_payment_amount or "0.00"))
-            rr = Decimal(str(s.refund_received_amount or "0.00"))
-            if from_date and s.settlement_date < from_date:
-                prior_net += (ap - rr)
-            elif (not from_date or s.settlement_date >= from_date) and (not to_date or s.settlement_date <= to_date):
-                add_pay += ap
-                ref_rcv += rr
-                set_cnt += 1
+        adv_prior, adv_paid = adv_agg.get(d.id, (Decimal("0.00"), Decimal("0.00")))
+        exp_prior, exp_adj = exp_agg.get(d.id, (Decimal("0.00"), Decimal("0.00")))
+        ds_prior, add_pay, ref_rcv, set_cnt = ds_agg.get(d.id, (Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), 0))
+        prior_net = adv_prior - exp_prior + ds_prior
 
         eff_open = signed_open + prior_net
         open_abs = abs(eff_open)
@@ -1582,16 +1617,32 @@ async def get_trip_profitability_report(
     stmt = (
         select(models.LR)
         .options(
-            selectinload(models.LR.origin_location),
-            selectinload(models.LR.destination_location),
-            selectinload(models.LR.billing_customer),
-            selectinload(models.LR.consigner),
-            selectinload(models.LR.hire_challan).selectinload(models.HireChallan.vendor),
-            selectinload(models.LR.own_truck_challan),
+            raiseload("*"),
+            selectinload(models.LR.origin_location).options(raiseload("*")),
+            selectinload(models.LR.destination_location).options(raiseload("*")),
+            selectinload(models.LR.billing_customer).options(raiseload("*")),
+            selectinload(models.LR.consigner).options(raiseload("*")),
+            selectinload(models.LR.hire_challan).options(
+                raiseload("*"),
+                selectinload(models.HireChallan.vendor).options(raiseload("*")),
+                selectinload(models.HireChallan.owner).options(raiseload("*")),
+            ),
+            selectinload(models.LR.own_truck_challan).options(raiseload("*")),
         )
         .where(models.LR.status != "CANCELLED")
         .order_by(desc(models.LR.lr_date), desc(models.LR.id))
     )
+    if challan_number:
+        ch_pat = f"%{challan_number.strip()}%"
+        stmt = (
+            stmt.outerjoin(models.OwnTruckChallan, models.OwnTruckChallan.lr_id == models.LR.id)
+            .outerjoin(models.HireChallan, models.HireChallan.lr_id == models.LR.id)
+            .where(or_(models.OwnTruckChallan.otc_number.ilike(ch_pat), models.HireChallan.challan_number.ilike(ch_pat)))
+        )
+    if vendor_id:
+        if not challan_number:
+            stmt = stmt.outerjoin(models.HireChallan, models.HireChallan.lr_id == models.LR.id)
+        stmt = stmt.where(models.HireChallan.vendor_id == vendor_id)
     if office_id is not None:
         stmt = stmt.where(models.LR.issuing_office_id == office_id)
     if vehicle_number:
@@ -1609,7 +1660,7 @@ async def get_trip_profitability_report(
     if to_date:
         stmt = stmt.where(models.LR.lr_date <= to_date)
 
-    lrs = list((await session.execute(stmt)).scalars().all())
+    lrs = list((await session.execute(stmt)).scalars().unique().all())
     lr_ids = [l.id for l in lrs]
 
     vouchers_map: Dict[int, List[models.Voucher]] = {}
@@ -1617,7 +1668,7 @@ async def get_trip_profitability_report(
     fe_map: Dict[int, Decimal] = {}
     if lr_ids:
         for v in (await session.execute(
-            select(models.Voucher).where(
+            select(models.Voucher).options(raiseload("*")).where(
                 models.Voucher.lr_id.in_(lr_ids),
                 models.Voucher.voucher_type == models.VoucherType.TRANSPORT_INVOICE.value,
                 models.Voucher.is_void == False,
@@ -1627,7 +1678,7 @@ async def get_trip_profitability_report(
 
         for e in (await session.execute(
             select(models.TripExpense)
-            .options(selectinload(models.TripExpense.lines))
+            .options(raiseload("*"), selectinload(models.TripExpense.lines).options(raiseload("*")))
             .where(
                 models.TripExpense.lr_id.in_(lr_ids),
                 models.TripExpense.is_void == False,
@@ -1637,7 +1688,7 @@ async def get_trip_profitability_report(
             exp_map.setdefault(e.lr_id, []).append(e)
 
         for fe in (await session.execute(
-            select(models.FastagExpense).where(
+            select(models.FastagExpense).options(raiseload("*")).where(
                 models.FastagExpense.lr_id.in_(lr_ids),
                 models.FastagExpense.is_void == False,
             )

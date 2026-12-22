@@ -254,8 +254,29 @@ async def ensure_standard_accounts(session: AsyncSession, office_id: Optional[in
     and Tally Prime chart of accounts hierarchy exists:
     Primary Groups -> Groups in Primary -> Subgroups in Group -> Standard Ledgers (Duties & Taxes, etc.)
     """
+    scope = getattr(getattr(session.get_bind(), "url", None), "database", None) or "default"
+    if scope != ":memory:":
+        from app.core.cache import cache_get, cache_set, get_tenant_cache_version
+
+        ver = await get_tenant_cache_version(scope)
+        c_key = f"panther:{scope}:v{ver}:coa_seeded:{office_id if office_id is not None else 'all'}"
+        if await cache_get(c_key):
+            return
+        chk = select(Account.id).where(Account.code == "ACC_VEHICLE_LOAN")
+        if office_id is not None:
+            chk = chk.where(Account.issuing_office_id == office_id)
+        if (await session.execute(chk.limit(1))).scalar_one_or_none() is not None:
+            await cache_set(c_key, True, ttl_seconds=300)
+            return
+
     from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
     await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
+    if scope != ":memory:":
+        from app.core.cache import cache_set, get_tenant_cache_version
+
+        ver = await get_tenant_cache_version(scope)
+        c_key = f"panther:{scope}:v{ver}:coa_seeded:{office_id if office_id is not None else 'all'}"
+        await cache_set(c_key, True, ttl_seconds=300)
 
 async def get_fallback_account_id(
     session: AsyncSession,
@@ -4718,8 +4739,12 @@ async def get_contra_eligible_accounts(
     stmt = (
         select(Account)
         .options(
-            selectinload(Account.group),
-            selectinload(Account.company_bank_account).selectinload(CompanyBankAccount.issuing_office),
+            raiseload("*"),
+            selectinload(Account.group).options(raiseload("*")),
+            selectinload(Account.company_bank_account).options(
+                raiseload("*"),
+                selectinload(CompanyBankAccount.issuing_office).options(raiseload("*")),
+            ),
         )
         .where(
             Account.is_active == True,
@@ -4732,6 +4757,23 @@ async def get_contra_eligible_accounts(
         stmt = stmt.where(Account.issuing_office_id == office_id)
     res = await session.execute(stmt)
     all_accounts = res.scalars().all()
+
+    cand_ids = [a.id for a in all_accounts]
+    bal_map: Dict[int, Tuple[Decimal, Decimal]] = {}
+    if cand_ids:
+        le_batch_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+            )
+            .where(LedgerEntry.account_id.in_(cand_ids), LedgerEntry.is_reversal == False)
+            .group_by(LedgerEntry.account_id)
+        )
+        bal_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")))
+            for r in (await session.execute(le_batch_q)).all()
+        }
 
     eligible: List[ContraAccountItem] = []
     for acc in all_accounts:
@@ -4747,17 +4789,7 @@ async def get_contra_eligible_accounts(
             continue
 
         acc_type = "BANK" if is_bank else "CASH"
-
-        # Calculate live running double-entry balance
-        le_stmt = select(
-            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
-            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
-        ).where(
-            LedgerEntry.account_id == acc.id,
-            LedgerEntry.is_reversal == False,
-        )
-        le_res = await session.execute(le_stmt)
-        tot_dr, tot_cr = le_res.one()
+        tot_dr, tot_cr = bal_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
 
         open_bal = Decimal(str(acc.opening_balance or "0.00"))
         open_dr = open_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
@@ -6604,8 +6636,9 @@ async def list_company_bank_accounts(
     stmt = (
         select(CompanyBankAccount)
         .options(
-            selectinload(CompanyBankAccount.issuing_office),
-            selectinload(CompanyBankAccount.account),
+            raiseload("*"),
+            selectinload(CompanyBankAccount.issuing_office).options(raiseload("*")),
+            selectinload(CompanyBankAccount.account).options(raiseload("*")),
         )
         .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.bank_name.asc())
     )
@@ -6642,11 +6675,37 @@ async def list_company_bank_accounts(
     res = await session.execute(stmt)
     bank_accounts = res.scalars().all()
 
+    bank_acc_ids = [ba.account_id for ba in bank_accounts if ba.account_id]
+    bank_le_map: Dict[int, Tuple[Decimal, Decimal]] = {}
+    if bank_acc_ids:
+        le_q = (
+            select(
+                LedgerEntry.account_id,
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+            )
+            .where(LedgerEntry.account_id.in_(bank_acc_ids), LedgerEntry.is_reversal == False)
+            .group_by(LedgerEntry.account_id)
+        )
+        bank_le_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")))
+            for r in (await session.execute(le_q)).all()
+        }
+
     items: List[schemas.CompanyBankAccountResponse] = []
     for ba in bank_accounts:
-        cur_bal, bal_type, tot_dr, tot_cr = await calculate_bank_account_balance(
-            session, ba.account_id, ba.account
-        )
+        if ba.account_id:
+            acc_obj = ba.account
+            op_bal = Decimal(str(acc_obj.opening_balance if acc_obj else "0.00"))
+            op_t = acc_obj.opening_balance_type if acc_obj else "DR"
+            op_dr = op_bal if op_t == "DR" else Decimal("0.00")
+            op_cr = op_bal if op_t == "CR" else Decimal("0.00")
+            tot_dr, tot_cr = bank_le_map.get(ba.account_id, (Decimal("0.00"), Decimal("0.00")))
+            net_bal = (op_dr + tot_dr) - (op_cr + tot_cr)
+            cur_bal = abs(net_bal)
+            bal_type = "DR" if net_bal >= Decimal("0.00") else "CR"
+        else:
+            cur_bal, bal_type, tot_dr, tot_cr = Decimal("0.00"), "DR", Decimal("0.00"), Decimal("0.00")
 
         items.append(
             schemas.CompanyBankAccountResponse(

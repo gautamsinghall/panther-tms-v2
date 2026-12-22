@@ -18,6 +18,35 @@ interface CacheEntry {
 const _getCache = new Map<string, CacheEntry>();
 const _inflightGets = new Map<string, Promise<any>>();
 const _MAX_CACHE_ENTRIES = 250;
+let _refreshPromise: Promise<string | null> | null = null;
+
+function _invalidateMutationScopes(endpoint: string): void {
+  const clean = endpoint.split("?")[0];
+  const preserveStable = !(
+    clean.includes("/auth/") ||
+    clean.includes("/profile/") ||
+    clean.includes("/settings/") ||
+    clean.includes("/general/") ||
+    clean.includes("/misc/") ||
+    clean.includes("/transport/drivers") ||
+    clean.includes("/transport/company-vehicles") ||
+    clean.includes("/transport/market-vehicles") ||
+    clean.includes("/transport/vehicle-owners")
+  );
+  for (const k of Array.from(_getCache.keys())) {
+    if (
+      preserveStable &&
+      (k.includes("/auth/navigation") ||
+        k.includes("/auth/me") ||
+        k.includes("/profile/branches") ||
+        k.includes("/profile/company") ||
+        k.includes("/settings/series"))
+    ) {
+      continue;
+    }
+    _getCache.delete(k);
+  }
+}
 
 function _resolveDefaultTtlMs(endpoint: string): number {
   if (
@@ -177,8 +206,8 @@ export async function apiClient<T = any>(
       return _cloneResponse(await inflight) as T;
     }
   } else if (reqMethod !== "GET") {
-    // Any mutation invalidates client GET cache for the active tenant/office
-    invalidateApiCache();
+    // Scoped invalidation preserves navigation/branches/series caches on routine operational writes
+    _invalidateMutationScopes(endpoint);
   }
 
   const executeFetch = async (): Promise<T> => {
@@ -198,32 +227,42 @@ export async function apiClient<T = any>(
 
     if (!response.ok) {
       if (response.status === 401) {
-        // Attempt token refresh if refresh_token is present
+        // Deduplicated token refresh so concurrent 401s share one /auth/refresh call
         if (storedAuth?.refreshToken && tenantId && !endpoint.includes("/auth/")) {
           try {
-            const refreshRes = await fetch(`${backendBaseUrl}/api/v1/auth/refresh`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "X-Tenant-ID": tenantId,
-                "X-Company-Code": companyCode || "",
-              },
-              body: JSON.stringify({ refresh_token: storedAuth.refreshToken }),
-            });
-
-            if (refreshRes.ok) {
-              const refreshData = await refreshRes.json();
-              const updatedAuth = {
-                ...storedAuth,
-                accessToken: refreshData.access_token,
-                refreshToken: refreshData.refresh_token || storedAuth.refreshToken,
-              };
-              setStoredAuth(updatedAuth);
-
-              // Retry original request with newly refreshed token
+            if (!_refreshPromise) {
+              _refreshPromise = (async () => {
+                try {
+                  const refreshRes = await fetch(`${backendBaseUrl}/api/v1/auth/refresh`, {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "X-Tenant-ID": tenantId,
+                      "X-Company-Code": companyCode || "",
+                    },
+                    body: JSON.stringify({ refresh_token: storedAuth.refreshToken }),
+                  });
+                  if (!refreshRes.ok) return null;
+                  const refreshData = await refreshRes.json();
+                  const updatedAuth = {
+                    ...storedAuth,
+                    accessToken: refreshData.access_token,
+                    refreshToken: refreshData.refresh_token || storedAuth.refreshToken,
+                  };
+                  setStoredAuth(updatedAuth);
+                  return refreshData.access_token as string;
+                } catch {
+                  return null;
+                } finally {
+                  _refreshPromise = null;
+                }
+              })();
+            }
+            const newToken = await _refreshPromise;
+            if (newToken) {
               const retryHeaders = {
                 ...headers,
-                Authorization: `Bearer ${refreshData.access_token}`,
+                Authorization: `Bearer ${newToken}`,
               };
               const retryRes = await fetch(url, {
                 ...options,

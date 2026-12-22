@@ -15,6 +15,7 @@ from app.auth.dependencies import (
     resolve_write_office_id,
     ensure_record_office_access,
 )
+from app.core.cache import cached_tenant_call
 from app.core.errors import ForbiddenException
 from app.control.models import Tenant
 from app.tenant_db.models import User, Branch
@@ -250,14 +251,22 @@ async def list_accounts(
     _perm: bool = Depends(require_permission("misc", "account", "view")),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    items = await service.get_accounts(session, office_id=office_id)
-    result = []
-    for i in items:
-        resp = schemas.AccountResponse.model_validate(i)
-        resp.group_name = i.group.name if i.group else None
-        resp.subgroup_name = i.subgroup.name if i.subgroup else None
-        result.append(resp)
-    return result
+    async def _load_accs():
+        items = await service.get_accounts(session, office_id=office_id)
+        result = []
+        for i in items:
+            resp = schemas.AccountResponse.model_validate(i)
+            resp.group_name = i.group.name if i.group else None
+            resp.subgroup_name = i.subgroup.name if i.subgroup else None
+            result.append(resp)
+        return result
+
+    return await cached_tenant_call(
+        session,
+        f"misc:accs:{office_id if office_id is not None else 'all'}",
+        60,
+        _load_accs,
+    )
 
 @router.get("/accounts/{item_id}", response_model=schemas.AccountResponse)
 async def get_account(

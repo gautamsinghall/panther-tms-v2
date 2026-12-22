@@ -18,6 +18,7 @@ from app.auth.dependencies import (
     resolve_office_scope,
     ensure_record_office_access,
 )
+from app.core.cache import cached_tenant_call
 from app.core.errors import ForbiddenException
 from app.modules.reports import schemas, service
 from app.workers.tasks import get_redis_client, generate_report_export_job
@@ -83,8 +84,12 @@ async def get_account_dashboard(
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_reports_permission("view", "account_dashboard")),
 ):
-    return await service.get_account_dashboard(
-        session, months=months, office_id=resolve_office_scope(current_office, current_user)
+    off_id = resolve_office_scope(current_office, current_user)
+    return await cached_tenant_call(
+        session,
+        f"rp:dash:{off_id if off_id is not None else 'all'}:{months}",
+        30,
+        lambda: service.get_account_dashboard(session, months=months, office_id=off_id),
     )
 
 
@@ -138,10 +143,11 @@ async def get_trial_balance(
     current_user: User = Depends(require_reports_permission("view", "trial_balance")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_trial_balance(
+    return await cached_tenant_call(
         session,
-        as_of_date=as_of_date,
-        office_id=target_office_id,
+        f"rp:tb:{target_office_id if target_office_id is not None else 'all'}:{as_of_date}",
+        30,
+        lambda: service.get_trial_balance(session, as_of_date=as_of_date, office_id=target_office_id),
     )
 
 
@@ -154,11 +160,11 @@ async def get_profit_and_loss(
     current_user: User = Depends(require_reports_permission("view", "profit_and_loss")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_profit_and_loss(
+    return await cached_tenant_call(
         session,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=target_office_id,
+        f"rp:pnl:{target_office_id if target_office_id is not None else 'all'}:{from_date}:{to_date}",
+        30,
+        lambda: service.get_profit_and_loss(session, from_date=from_date, to_date=to_date, office_id=target_office_id),
     )
 
 
@@ -170,10 +176,11 @@ async def get_balance_sheet(
     current_user: User = Depends(require_reports_permission("view", "balance_sheet")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_balance_sheet(
+    return await cached_tenant_call(
         session,
-        as_of_date=as_of_date,
-        office_id=target_office_id,
+        f"rp:bs:{target_office_id if target_office_id is not None else 'all'}:{as_of_date}",
+        30,
+        lambda: service.get_balance_sheet(session, as_of_date=as_of_date, office_id=target_office_id),
     )
 
 
@@ -186,12 +193,13 @@ async def get_sales_register(
     current_user: User = Depends(require_reports_permission("view", "sales_register")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_sales_register(
+    return await cached_tenant_call(
         session,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=target_office_id,
-        include_unassigned=False,
+        f"rp:sr:{target_office_id if target_office_id is not None else 'all'}:{from_date}:{to_date}",
+        30,
+        lambda: service.get_sales_register(
+            session, from_date=from_date, to_date=to_date, office_id=target_office_id, include_unassigned=False
+        ),
     )
 
 
@@ -204,12 +212,13 @@ async def get_purchase_register(
     current_user: User = Depends(require_reports_permission("view", "purchase_register")),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    return await service.get_purchase_register(
+    return await cached_tenant_call(
         session,
-        from_date=from_date,
-        to_date=to_date,
-        office_id=target_office_id,
-        include_unassigned=False,
+        f"rp:pr:{target_office_id if target_office_id is not None else 'all'}:{from_date}:{to_date}",
+        30,
+        lambda: service.get_purchase_register(
+            session, from_date=from_date, to_date=to_date, office_id=target_office_id, include_unassigned=False
+        ),
     )
 
 

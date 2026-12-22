@@ -134,8 +134,54 @@ async def get_tenant_by_id(tenant_id: str, session: Optional[AsyncSession] = Non
     _verify_tenant_active(tenant, cleaned)
 
     if not session:
+        if len(_tenant_cache) > 500:
+            _tenant_cache.clear()
         _tenant_cache[cleaned] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
 
+    return tenant
+
+
+async def get_tenant_by_id_or_code(identifier: str, session: Optional[AsyncSession] = None) -> Tenant:
+    """Resolve Tenant in a single SQL round-trip whether passed tenant_id or company_code."""
+    cleaned = identifier.strip()
+    c_low = cleaned.lower()
+    c_up = sanitize_company_code(cleaned)
+    now_monotonic = time.monotonic()
+
+    if not session:
+        for k in (c_low, c_up):
+            if k and k in _tenant_cache:
+                cached_tenant, expire_at = _tenant_cache[k]
+                if now_monotonic < expire_at:
+                    _verify_tenant_active(cached_tenant, k)
+                    return cached_tenant
+
+    cond = or_(Tenant.tenant_id == c_low, Tenant.company_code == c_up) if c_up else (Tenant.tenant_id == c_low)
+
+    async def _query(s: AsyncSession) -> Optional[Tenant]:
+        res = await s.execute(
+            select(Tenant)
+            .options(selectinload(Tenant.plan).selectinload(Plan.entitlements))
+            .where(cond)
+        )
+        return res.scalar_one_or_none()
+
+    if session:
+        tenant = await _query(session)
+    else:
+        async with ControlSessionLocal() as s:
+            tenant = await _query(s)
+
+    if not tenant:
+        raise TenantNotFoundException(c_low or cleaned)
+    _verify_tenant_active(tenant, cleaned)
+    if not session:
+        if len(_tenant_cache) > 500:
+            _tenant_cache.clear()
+        if tenant.tenant_id:
+            _tenant_cache[tenant.tenant_id] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
+        if tenant.company_code:
+            _tenant_cache[tenant.company_code] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
     return tenant
 
 async def get_tenant_by_company_code(company_code: str, session: Optional[AsyncSession] = None) -> Tenant:
@@ -172,6 +218,52 @@ async def get_tenant_by_company_code(company_code: str, session: Optional[AsyncS
     _verify_tenant_active(tenant, cleaned)
 
     if not session:
+        if len(_tenant_cache) > 500:
+            _tenant_cache.clear()
         _tenant_cache[cleaned] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
 
+    return tenant
+
+
+async def get_tenant_by_id_or_code(identifier: str, session: Optional[AsyncSession] = None) -> Tenant:
+    """Resolve Tenant in a single SQL round-trip whether passed tenant_id or company_code."""
+    cleaned = identifier.strip()
+    c_low = cleaned.lower()
+    c_up = sanitize_company_code(cleaned)
+    now_monotonic = time.monotonic()
+
+    if not session:
+        for k in (c_low, c_up):
+            if k and k in _tenant_cache:
+                cached_tenant, expire_at = _tenant_cache[k]
+                if now_monotonic < expire_at:
+                    _verify_tenant_active(cached_tenant, k)
+                    return cached_tenant
+
+    cond = or_(Tenant.tenant_id == c_low, Tenant.company_code == c_up) if c_up else (Tenant.tenant_id == c_low)
+
+    async def _query(s: AsyncSession) -> Optional[Tenant]:
+        res = await s.execute(
+            select(Tenant)
+            .options(selectinload(Tenant.plan).selectinload(Plan.entitlements))
+            .where(cond)
+        )
+        return res.scalar_one_or_none()
+
+    if session:
+        tenant = await _query(session)
+    else:
+        async with ControlSessionLocal() as s:
+            tenant = await _query(s)
+
+    if not tenant:
+        raise TenantNotFoundException(c_low or cleaned)
+    _verify_tenant_active(tenant, cleaned)
+    if not session:
+        if len(_tenant_cache) > 500:
+            _tenant_cache.clear()
+        if tenant.tenant_id:
+            _tenant_cache[tenant.tenant_id] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
+        if tenant.company_code:
+            _tenant_cache[tenant.company_code] = (tenant, now_monotonic + TENANT_CACHE_TTL_SECONDS)
     return tenant

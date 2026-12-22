@@ -315,3 +315,105 @@ async def test_trip_context_lite_and_driver_account_provisioning():
         assert "transport_pod_records" not in joined_hc
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_otc_batch_diagnostics_and_driver_ledger_no_n_plus_1():
+    """
+    Verify list_own_truck_challans + compute_otc_closure_diagnostics_batch
+    and get_driver_ledger_report run in O(1) constant queries regardless of OTC/Driver count.
+    """
+    from app.modules.fleet.service import get_driver_ledger_report
+    from app.modules.transport.service import compute_otc_closure_diagnostics_batch, list_own_truck_challans
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    queries: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _track(conn, cursor, stmt, params, ctx, executemany):
+        if stmt.lstrip().upper().startswith("SELECT"):
+            queries.append(stmt.splitlines()[0][:120])
+
+    sm = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with sm() as session:
+        branch = models.Branch(id=1, code="HQ", name="Head Office", is_head_office=True, is_active=True)
+        consigner = models.Consigner(id=1, name="CNG", code="CNG-1", issuing_office_id=1, is_active=True)
+        consignee = models.Consignee(id=1, name="CNE", code="CNE-1", issuing_office_id=1, is_active=True)
+        loc = models.Location(id=1, state="Delhi", city_name="New Delhi", issuing_office_id=1, is_active=True)
+        client = models.BillingClient(id=1, name="Client One", issuing_office_id=1, is_active=True)
+        cv = models.CompanyVehicle(id=1, vehicle_number="DL01XY9999", vehicle_type="32FT", issuing_office_id=1, is_active=True)
+        session.add_all([branch, consigner, consignee, loc, client, cv])
+        await session.flush()
+
+        for i in range(1, 7):
+            drv = models.Driver(id=i, name=f"Driver {i}", phone=f"999999000{i}", issuing_office_id=1, is_active=True)
+            session.add(drv)
+            await session.flush()
+            lr = models.LR(
+                id=i, lr_number=f"LR-OTC-{i}", lr_date=date(2026, 5, i),
+                consigner_id=1, consignee_id=1, origin_location_id=1, destination_location_id=1,
+                billing_customer_id=1, company_vehicle_id=1, driver_id=i,
+                vehicle_source="COMPANY", vehicle_number="DL01XY9999",
+                total_freight_amount=Decimal("25000.00"), issuing_office_id=1,
+            )
+            session.add(lr)
+            await session.flush()
+            otc = models.OwnTruckChallan(
+                id=i, otc_number=f"OTC-2026-{i:04d}", otc_date=date(2026, 5, i),
+                financial_year="2026-2027", issuing_office_id=1, lr_id=i,
+                company_vehicle_id=1, vehicle_number="DL01XY9999", driver_id=i,
+                driver_name=drv.name, status="ISSUED",
+            )
+            session.add(otc)
+            await session.flush()
+            session.add(models.TripAdvance(
+                advance_number=f"ATD-{i:04d}", issuing_office_id=1, lr_id=i,
+                own_truck_challan_id=i, company_vehicle_id=1, driver_id=i,
+                vehicle_number="DL01XY9999", advance_amount=Decimal("4000.00"),
+                settled_amount=Decimal("0.00"), balance_due=Decimal("4000.00"),
+                advance_date=date(2026, 5, i), status="OPEN", is_void=False,
+            ))
+        await session.commit()
+
+    async with sm() as session:
+        queries.clear()
+        otcs = await list_own_truck_challans(session, office_id=1)
+        diags = await compute_otc_closure_diagnostics_batch(session, otcs)
+        assert len(otcs) == 6
+        assert len(diags) == 6
+        assert all(diags[o.id]["total_advances"] == Decimal("4000.00") for o in otcs)
+        # Constant query count (6 selectinload + 4 batch diagnostic queries <= 11 total for all 6 OTCs, NOT 4N+1)
+        assert len(queries) <= 12
+        assert "transport_sim_trips" not in "\n".join(queries)
+
+        queries.clear()
+        dl_rep = await get_driver_ledger_report(session, office_id=1, financial_year="2026-2027")
+        assert dl_rep.total_drivers == 6
+        assert dl_rep.total_advances_paid == Decimal("24000.00")
+        assert len(queries) <= 6
+
+    # 3. Verify batched statements, duties/taxes, and shared balance sheet/dashboard snapshots
+    from app.modules.statements.service import get_os_debtor, get_os_creditor
+    from app.modules.accounts.master_ledger_service import list_duties_and_taxes_ledgers
+    from app.modules.reports.service import get_balance_sheet, get_account_dashboard
+
+    async with sm() as session:
+        queries.clear()
+        os_dr = await get_os_debtor(session, as_of_date=date(2026, 5, 31), office_id=1)
+        os_cr = await get_os_creditor(session, as_of_date=date(2026, 5, 31), office_id=1)
+        assert os_dr.total_outstanding >= Decimal("0.00")
+        assert os_cr.total_outstanding >= Decimal("0.00")
+        assert len(queries) <= 8
+
+        dt_list = await list_duties_and_taxes_ledgers(session, office_id=1)
+        assert isinstance(dt_list, list)
+
+        bs = await get_balance_sheet(session, as_of_date=date(2026, 5, 31), office_id=1)
+        assert bs.is_balanced is True
+        dash = await get_account_dashboard(session, months=2, office_id=1)
+        assert dash.assets == bs.total_assets
+
+    await engine.dispose()

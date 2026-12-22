@@ -65,13 +65,18 @@ export function NotificationsPopover() {
   }, []);
 
   useEffect(() => {
-    loadNotifications();
+    const timer = window.setTimeout(() => {
+      loadNotifications();
+    }, 800);
 
     const handleOfficeChange = () => {
       loadNotifications();
     };
     window.addEventListener("panther_office_changed", handleOfficeChange);
-    return () => window.removeEventListener("panther_office_changed", handleOfficeChange);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("panther_office_changed", handleOfficeChange);
+    };
   }, [loadNotifications]);
 
   useEffect(() => {

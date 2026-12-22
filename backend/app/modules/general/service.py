@@ -738,8 +738,22 @@ async def list_vendors(
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[Vendor]:
-    from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
-    await ensure_unified_creditor_vendors(db, office_id=office_id)
+    scope = getattr(getattr(db.get_bind(), "url", None), "database", None) or "default"
+    should_sync = True
+    c_key = None
+    if scope != ":memory:":
+        from app.core.cache import cache_get, cache_set, get_tenant_cache_version
+
+        ver = await get_tenant_cache_version(scope)
+        c_key = f"panther:{scope}:v{ver}:vend_sync:{office_id if office_id is not None else 'all'}"
+        if await cache_get(c_key):
+            should_sync = False
+    if should_sync:
+        from app.modules.accounts.master_ledger_service import ensure_unified_creditor_vendors
+        await ensure_unified_creditor_vendors(db, office_id=office_id)
+        if c_key:
+            from app.core.cache import cache_set
+            await cache_set(c_key, True, ttl_seconds=300)
     return await _get_all(db, Vendor, office_id=office_id, include_unassigned=include_unassigned)
 
 async def get_vendor(db: AsyncSession, vid: int) -> Vendor:

@@ -163,6 +163,7 @@ export default function TripExpensePage() {
       if (categoryFilter !== "ALL") params.append("category", categoryFilter);
       if (fromDate) params.append("from_date", fromDate);
       if (toDate) params.append("to_date", toDate);
+      params.append("limit", "200");
 
       const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await apiClient<TripExpenseRecord[]>(`/api/v1/fleet/trip-expenses${qs}`, { skipCache });
@@ -253,8 +254,9 @@ export default function TripExpensePage() {
   const openCreateForm = (mode: "SETTLEMENT" | "QUICK" = "SETTLEMENT") => {
     resetForm(mode);
     setIsFormOpen(true);
+    const wasLoaded = lookupsLoadedRef.current;
     fetchLookups();
-    refreshNextSeries();
+    if (wasLoaded) refreshNextSeries();
   };
 
   const loadHcContext = async (hcIdStr: string, excludeExpenseId?: number, populateLines = true) => {

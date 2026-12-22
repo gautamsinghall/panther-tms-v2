@@ -222,17 +222,20 @@ async def log_activity(
         eff_office_name = office_name
         eff_office_code = office_code
 
-        # If office_id is provided, verify branch exists to satisfy DB foreign key constraint and ensure accurate office_name/code
-        if eff_office_id is not None:
+        # Resolve office name/code from already-loaded user office assignments first to avoid extra Branch query
+        if eff_office_id is not None and not (eff_office_name and eff_office_code):
+            if resolved_user and getattr(resolved_user, "office_assignments", None):
+                matched_oa = next((a for a in resolved_user.office_assignments if a.office_id == eff_office_id and a.office), None)
+                if matched_oa and matched_oa.office:
+                    eff_office_name = matched_oa.office.name
+                    eff_office_code = matched_oa.office.code
+        if eff_office_id is not None and not (eff_office_name and eff_office_code):
             try:
-                br_stmt = select(Branch).where(Branch.id == eff_office_id)
-                br_res = await db.execute(br_stmt)
-                branch = br_res.scalar_one_or_none()
-                if branch:
-                    eff_office_name = branch.name
-                    eff_office_code = branch.code
+                br_row = (await db.execute(select(Branch.name, Branch.code).where(Branch.id == eff_office_id))).first()
+                if br_row:
+                    eff_office_name = br_row[0]
+                    eff_office_code = br_row[1]
                 else:
-                    # Branch ID doesn't exist in DB - clear office_id to prevent FK violation
                     eff_office_id = None
             except Exception:
                 pass
@@ -297,7 +300,6 @@ async def log_activity(
                     db.add(activity)
                     await db.flush()
                 await db.commit()
-                await db.refresh(activity)
             except Exception as commit_err:
                 import traceback
                 print(f"Warning: Failed to persist user activity log: {commit_err}\n{traceback.format_exc()}")

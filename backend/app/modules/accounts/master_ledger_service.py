@@ -889,15 +889,18 @@ async def list_duties_and_taxes_ledgers(
     Calculates live debits, credits, and current balances across all voucher postings.
     """
     if office_id is not None or (await session.execute(select(Account.id).limit(1))).scalar_one_or_none() is None:
-        from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
-        # Ensure standard accounts and hierarchy exist for this office
-        await seed_indian_accounting_chart_of_accounts(session, office_id=office_id)
+        from app.modules.accounts.service import ensure_standard_accounts
+        await ensure_standard_accounts(session, office_id=office_id)
 
     stmt = (
         select(Account)
         .options(
-            selectinload(Account.group).selectinload(GroupInPrimary.primary_group),
-            selectinload(Account.subgroup),
+            raiseload("*"),
+            selectinload(Account.group).options(
+                raiseload("*"),
+                selectinload(GroupInPrimary.primary_group).options(raiseload("*")),
+            ),
+            selectinload(Account.subgroup).options(raiseload("*")),
         )
         .join(Account.group)
         .where(
@@ -913,16 +916,14 @@ async def list_duties_and_taxes_ledgers(
     )
     if office_id is not None:
         stmt = stmt.where(Account.issuing_office_id == office_id)
-    accounts = (await session.execute(stmt)).scalars().all()
+    accounts = list((await session.execute(stmt)).scalars().all())
 
-    items: List[schemas.DutiesAndTaxesLedgerListItem] = []
-    for acc in accounts:
-        open_bal = Decimal(str(acc.opening_balance or "0.00"))
-        open_type = acc.opening_balance_type or "CR"
-
-        # Query all LedgerEntry records for this account
-        tx_query = (
+    tax_acc_ids = [a.id for a in accounts]
+    tx_map: Dict[int, Tuple[Decimal, Decimal, int, Any]] = {}
+    if tax_acc_ids:
+        tx_batch_q = (
             select(
+                LedgerEntry.account_id,
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
                 func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
                 func.count(LedgerEntry.id),
@@ -930,17 +931,25 @@ async def list_duties_and_taxes_ledgers(
             )
             .join(LedgerEntry.voucher)
             .where(
-                LedgerEntry.account_id == acc.id,
+                LedgerEntry.account_id.in_(tax_acc_ids),
                 LedgerEntry.is_reversal == False,
                 Voucher.is_void == False,
             )
+            .group_by(LedgerEntry.account_id)
         )
         if office_id:
-            tx_query = tx_query.where(Voucher.issuing_office_id == office_id)
+            tx_batch_q = tx_batch_q.where(Voucher.issuing_office_id == office_id)
+        tx_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")), int(r[3] or 0), r[4])
+            for r in (await session.execute(tx_batch_q)).all()
+        }
 
-        tot_dr, tot_cr, tx_count, max_date = (await session.execute(tx_query)).one()
-        tot_dr = Decimal(str(tot_dr or "0.00"))
-        tot_cr = Decimal(str(tot_cr or "0.00"))
+    items: List[schemas.DutiesAndTaxesLedgerListItem] = []
+    for acc in accounts:
+        open_bal = Decimal(str(acc.opening_balance or "0.00"))
+        open_type = acc.opening_balance_type or "CR"
+
+        tot_dr, tot_cr, tx_count, max_date = tx_map.get(acc.id, (Decimal("0.00"), Decimal("0.00"), 0, None))
 
         if open_type == "CR":
             net_balance = open_bal + tot_cr - tot_dr
@@ -1904,28 +1913,40 @@ async def list_vendor_ledgers(
         for row in le_res.all()
     }
 
-    # Fetch all vouchers relevant to vendors as fallback
-    v_stmt = (
-        select(Voucher)
-        .where(Voucher.is_void == False)
+    # Skip fallback full-table Voucher & HireChallan scans unless any vendor has no ledger entries yet
+    needs_fallback = any(
+        not ((v_acc := acc_map.get(vendor.id)) and v_acc.id in ledger_map)
+        for vendor in vendors
     )
-    if office_id:
-        v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    vouchers: List[Voucher] = []
+    hire_challans: List[HireChallan] = []
+    v_by_vendor_id: Dict[int, List[Voucher]] = {}
+    v_by_party_lower: Dict[str, List[Voucher]] = {}
+    billed_hc_ids: set = set()
+    billed_refs_lower: set = set()
+    if needs_fallback:
+        v_stmt = select(Voucher).options(raiseload("*")).where(Voucher.is_void == False)
+        if office_id:
+            v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        vouchers = list((await session.execute(v_stmt)).scalars().all())
+        for v in vouchers:
+            if v.vendor_id:
+                v_by_vendor_id.setdefault(v.vendor_id, []).append(v)
+            if v.party_name:
+                v_by_party_lower.setdefault(v.party_name.strip().lower(), []).append(v)
+            if v.hire_challan_id:
+                billed_hc_ids.add(v.hire_challan_id)
+            if v.reference_number:
+                billed_refs_lower.add(v.reference_number.strip().lower())
 
-    v_res = await session.execute(v_stmt)
-    vouchers = list(v_res.scalars().all())
-
-    # Fetch confirmed Hire Challans that generate freight payables
-    hc_stmt = (
-        select(HireChallan)
-        .options(selectinload(HireChallan.owner))
-        .where(HireChallan.status != "DRAFT")
-    )
-    if office_id:
-        hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
-
-    hc_res = await session.execute(hc_stmt)
-    hire_challans = list(hc_res.scalars().all())
+        hc_stmt = (
+            select(HireChallan)
+            .options(raiseload("*"), selectinload(HireChallan.owner).options(raiseload("*")))
+            .where(HireChallan.status != "DRAFT")
+        )
+        if office_id:
+            hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+        hire_challans = list((await session.execute(hc_stmt)).scalars().all())
 
     items: List[schemas.VendorLedgerListItem] = []
     for vendor in vendors:
@@ -1947,58 +1968,58 @@ async def list_vendor_ledgers(
             last_date = None
             tx_count = 0
 
-            # Match vouchers
-            for v in vouchers:
-                is_match = (
-                    v.vendor_id == vendor.id
-                    or (v.party_name and v.party_name.strip().lower() == vendor.name.strip().lower())
-                )
-                if is_match:
-                    tx_count += 1
-                    amt = Decimal(str(v.net_amount or "0.00"))
-                    v_tds, _ = _extract_vendor_voucher_tds(v)
-                    if not last_date or (v.voucher_date and v.voucher_date > last_date):
-                        last_date = v.voucher_date
+            seen_v_ids: set = set()
+            v_matches: List[Voucher] = []
+            for cand in v_by_vendor_id.get(vendor.id, []) + v_by_party_lower.get(vendor.name.strip().lower(), []):
+                if cand.id not in seen_v_ids:
+                    seen_v_ids.add(cand.id)
+                    v_matches.append(cand)
 
-                    # Payment, ATH, BTH, Debit Note = Debit (-DR, reduces payable)
-                    if v.voucher_type in [
-                        VoucherType.PAYMENT_VOUCHER.value,
-                        VoucherType.PAYMENT_ATH.value,
-                        VoucherType.PAYMENT_BTH.value,
-                        "ATH_PAYMENT",
-                        "BTH_PAYMENT",
-                        VoucherType.DEBIT_NOTE.value,
-                    ]:
-                        total_debit += amt + v_tds
-                        if v_tds > Decimal("0.00"):
-                            tx_count += 1
-                    # Purchase, Hire Challan, Credit Note = Credit (+CR Gross payable; TDS shown as separate Dr)
-                    elif v.voucher_type in [
-                        VoucherType.NORMAL_PURCHASE.value,
-                        VoucherType.GENERAL_PURCHASE.value,
-                        VoucherType.HIRE_CHALLAN.value,
-                        VoucherType.CREDIT_NOTE.value,
-                    ]:
-                        total_credit += amt + v_tds
-                        if v_tds > Decimal("0.00"):
-                            total_debit += v_tds
-                            tx_count += 1
+            for v in v_matches:
+                tx_count += 1
+                amt = Decimal(str(v.net_amount or "0.00"))
+                v_tds, _ = _extract_vendor_voucher_tds(v)
+                if not last_date or (v.voucher_date and v.voucher_date > last_date):
+                    last_date = v.voucher_date
+
+                # Payment, ATH, BTH, Debit Note = Debit (-DR, reduces payable)
+                if v.voucher_type in [
+                    VoucherType.PAYMENT_VOUCHER.value,
+                    VoucherType.PAYMENT_ATH.value,
+                    VoucherType.PAYMENT_BTH.value,
+                    "ATH_PAYMENT",
+                    "BTH_PAYMENT",
+                    VoucherType.DEBIT_NOTE.value,
+                ]:
+                    total_debit += amt + v_tds
+                    if v_tds > Decimal("0.00"):
+                        tx_count += 1
+                # Purchase, Hire Challan, Credit Note = Credit (+CR Gross payable; TDS shown as separate Dr)
+                elif v.voucher_type in [
+                    VoucherType.NORMAL_PURCHASE.value,
+                    VoucherType.GENERAL_PURCHASE.value,
+                    VoucherType.HIRE_CHALLAN.value,
+                    VoucherType.CREDIT_NOTE.value,
+                ]:
+                    total_credit += amt + v_tds
+                    if v_tds > Decimal("0.00"):
+                        total_debit += v_tds
+                        tx_count += 1
 
             # Match confirmed Hire Challans for this vendor (excluding ones already billed via voucher)
+            v_lower = vendor.name.strip().lower()
             for hc in hire_challans:
                 is_hc_match = (
                     (hc.vendor_id == vendor.id)
-                    or (hc.owner and hc.owner.name.strip().lower() == vendor.name.strip().lower())
-                    or (hc.vendor_ref_no and hc.vendor_ref_no.strip().lower() == vendor.name.strip().lower())
+                    or (hc.owner and hc.owner.name.strip().lower() == v_lower)
+                    or (hc.vendor_ref_no and hc.vendor_ref_no.strip().lower() == v_lower)
                 )
-                already_billed = any(
-                    v.hire_challan_id == hc.id
-                    or (v.reference_number and v.reference_number.strip().lower() == hc.challan_number.strip().lower())
-                    for v in vouchers
+                already_billed = (
+                    (hc.id in billed_hc_ids)
+                    or (hc.challan_number and hc.challan_number.strip().lower() in billed_refs_lower)
                 )
                 if is_hc_match and not already_billed:
                     tx_count += 1
-                    # Gross freight payable + separate TDS deduction entry per Indian Accounting Standards
                     hc_payable = Decimal(str(hc.net_payable_amount or hc.hire_rate or "0.00"))
                     hc_tds = Decimal(str(hc.tds_amount or "0.00"))
                     total_credit += hc_payable + hc_tds

@@ -105,6 +105,8 @@ export default function OwnTruckChallanPage() {
   const [benchmarkNotes, setBenchmarkNotes] = useState("");
   const [remarks, setRemarks] = useState("");
 
+  const [mastersLoaded, setMastersLoaded] = useState(false);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -112,16 +114,8 @@ export default function OwnTruckChallanPage() {
       if (activeFy) qs.set("financial_year", activeFy);
       if (statusFilter && statusFilter !== "ALL") qs.set("status", statusFilter);
 
-      const [otcRes, lrRes, cvRes, drvRes] = await Promise.all([
-        apiClient<OTCRecord[]>(`/api/v1/transport/own-truck-challans?${qs.toString()}`, { skipCache: true }),
-        apiClient<any[]>("/api/v1/transport/lrs").catch(() => []),
-        apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
-        apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
-      ]);
+      const otcRes = await apiClient<OTCRecord[]>(`/api/v1/transport/own-truck-challans?${qs.toString()}`);
       setChallans(Array.isArray(otcRes) ? otcRes : []);
-      setLrs(Array.isArray(lrRes) ? lrRes : []);
-      setCompanyVehicles(Array.isArray(cvRes) ? cvRes : []);
-      setDrivers(Array.isArray(drvRes) ? drvRes : []);
     } catch (err: any) {
       toast.error(err.message || "Failed to load Own Truck Challans.");
     } finally {
@@ -132,6 +126,22 @@ export default function OwnTruckChallanPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Lazy-load LR/vehicle/driver dropdown masters only when drawer opens or ?lr_id= deep-link is active
+  useEffect(() => {
+    const needsMasters = isFormOpen || Boolean(searchParams.get("lr_id"));
+    if (!needsMasters || mastersLoaded) return;
+    setMastersLoaded(true);
+    Promise.all([
+      apiClient<any[]>("/api/v1/transport/lrs?limit=200").catch(() => []),
+      apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
+      apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
+    ]).then(([lrRes, cvRes, drvRes]) => {
+      setLrs(Array.isArray(lrRes) ? lrRes : []);
+      setCompanyVehicles(Array.isArray(cvRes) ? cvRes : []);
+      setDrivers(Array.isArray(drvRes) ? drvRes : []);
+    });
+  }, [isFormOpen, searchParams, mastersLoaded]);
 
   const applyLrSelection = useCallback(
     (selectedLrId: string, lrList = lrs, cvList = companyVehicles, drvList = drivers) => {

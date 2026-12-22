@@ -44,9 +44,12 @@ export function OfficeSwitcher() {
     setIsAdmin(userIsAdmin);
 
     let assigned: OfficeSummary[] = auth.assignedOffices || [];
+    if (assigned.length > 0) {
+      setOffices(assigned);
+    }
 
     try {
-      setIsLoading(true);
+      if (assigned.length === 0) setIsLoading(true);
       if (userIsAdmin) {
         // Admin always has universal access across all active issuing offices
         const branches = await apiClient<any[]>("/api/v1/profile/branches");

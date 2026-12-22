@@ -17,6 +17,7 @@ from app.auth.dependencies import (
     resolve_write_office_id,
     ensure_record_office_access,
 )
+from app.core.cache import cached_tenant_call
 from app.core.errors import ForbiddenException
 from app.control.models import Tenant
 from app.tenant_db.models import User, Branch, BankStatementImport, BankStatementLine, CompanyBankAccount, CompanyVehicle, Voucher
@@ -1115,8 +1116,13 @@ async def get_master_ledger_summary(
     Overview financial metrics for Billing Clients, Vendors, and Drivers categories.
     """
     office_id = resolve_office_scope(current_office, current_user)
-    return await master_ledger_service.get_master_ledger_summary(
-        session, office_id=office_id, include_unassigned=False
+    return await cached_tenant_call(
+        session,
+        f"ac:ml_sum:{office_id if office_id is not None else 'all'}",
+        30,
+        lambda: master_ledger_service.get_master_ledger_summary(
+            session, office_id=office_id, include_unassigned=False
+        ),
     )
 
 
@@ -1176,8 +1182,13 @@ async def list_vendor_ledgers(
     and outstanding payables.
     """
     office_id = resolve_office_scope(current_office, current_user)
-    return await master_ledger_service.list_vendor_ledgers(
-        session, office_id=office_id, include_unassigned=False, search=search
+    return await cached_tenant_call(
+        session,
+        f"ac:ml_vend:{office_id if office_id is not None else 'all'}:{search or ''}",
+        30,
+        lambda: master_ledger_service.list_vendor_ledgers(
+            session, office_id=office_id, include_unassigned=False, search=search
+        ),
     )
 
 
@@ -1220,8 +1231,13 @@ async def list_driver_ledgers(
     and current recoverable / payable balance.
     """
     office_id = resolve_office_scope(current_office, current_user)
-    return await master_ledger_service.list_driver_ledgers(
-        session, office_id=office_id, include_unassigned=False, search=search
+    return await cached_tenant_call(
+        session,
+        f"ac:ml_drv:{office_id if office_id is not None else 'all'}:{search or ''}",
+        30,
+        lambda: master_ledger_service.list_driver_ledgers(
+            session, office_id=office_id, include_unassigned=False, search=search
+        ),
     )
 
 

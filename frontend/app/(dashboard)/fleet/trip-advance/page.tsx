@@ -150,6 +150,7 @@ export default function TripAdvancePage() {
       if (fromDate) params.append("from_date", fromDate);
       if (toDate) params.append("to_date", toDate);
       if (statusFilter === "VOIDED") params.append("include_void", "true");
+      params.append("limit", "200");
 
       const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await apiClient<TripAdvanceRecord[]>(`/api/v1/fleet/trip-advances${qs}`);
@@ -268,8 +269,9 @@ export default function TripAdvancePage() {
   const openCreateForm = () => {
     resetForm();
     setIsFormOpen(true);
+    const wasLoaded = lookupsLoadedRef.current;
     fetchLookups();
-    refreshNextSeries();
+    if (wasLoaded) refreshNextSeries();
   };
 
   const openEditForm = (adv: TripAdvanceRecord) => {
@@ -553,8 +555,9 @@ export default function TripAdvancePage() {
     if (!otcParam) return;
     resetForm();
     setIsFormOpen(true);
+    const wasLoaded = lookupsLoadedRef.current;
     fetchLookups();
-    refreshNextSeries();
+    if (wasLoaded) refreshNextSeries();
   }, [searchParams]);
 
   const handleSelectOTC = (otcIdStr: string) => {

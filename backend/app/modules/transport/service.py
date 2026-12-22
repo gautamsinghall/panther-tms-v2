@@ -145,7 +145,7 @@ async def _generate_sequence(db: AsyncSession, model, prefix: str, column_name: 
 # ===========================================================================
 
 async def get_all_vehicle_owners(db: AsyncSession, office_id: Optional[int] = None) -> List[VehicleOwner]:
-    stmt = select(VehicleOwner).order_by(desc(VehicleOwner.created_at))
+    stmt = select(VehicleOwner).options(raiseload("*")).order_by(desc(VehicleOwner.created_at))
     if office_id is not None:
         stmt = stmt.where(VehicleOwner.issuing_office_id == office_id)
     result = await db.execute(stmt)
@@ -222,7 +222,7 @@ async def delete_vehicle_owner(db: AsyncSession, owner_id: int) -> None:
 # ===========================================================================
 
 async def get_all_drivers(db: AsyncSession, office_id: Optional[int] = None) -> List[Driver]:
-    stmt = select(Driver).order_by(desc(Driver.created_at))
+    stmt = select(Driver).options(raiseload("*")).order_by(desc(Driver.created_at))
     if office_id is not None:
         stmt = stmt.where(Driver.issuing_office_id == office_id)
     result = await db.execute(stmt)
@@ -301,7 +301,7 @@ async def delete_driver(db: AsyncSession, driver_id: int) -> None:
 # ===========================================================================
 
 async def get_all_market_vehicles(db: AsyncSession, office_id: Optional[int] = None) -> List[MarketVehicle]:
-    stmt = select(MarketVehicle).order_by(desc(MarketVehicle.created_at))
+    stmt = select(MarketVehicle).options(raiseload("*")).order_by(desc(MarketVehicle.created_at))
     if office_id is not None:
         stmt = stmt.where(MarketVehicle.issuing_office_id == office_id)
     result = await db.execute(stmt)
@@ -368,7 +368,7 @@ async def delete_market_vehicle(db: AsyncSession, vehicle_id: int) -> None:
 # ===========================================================================
 
 async def get_all_company_vehicles(db: AsyncSession, office_id: Optional[int] = None) -> List[CompanyVehicle]:
-    stmt = select(CompanyVehicle).order_by(desc(CompanyVehicle.created_at))
+    stmt = select(CompanyVehicle).options(raiseload("*")).order_by(desc(CompanyVehicle.created_at))
     if office_id is not None:
         stmt = stmt.where(CompanyVehicle.issuing_office_id == office_id)
     result = await db.execute(stmt)
@@ -555,14 +555,18 @@ async def get_job_by_id(db: AsyncSession, job_id: int) -> Job:
     stmt = (
         select(Job)
         .options(
-            selectinload(Job.consigner),
-            selectinload(Job.consignee),
-            selectinload(Job.origin_location),
-            selectinload(Job.destination_location),
-            selectinload(Job.billing_client),
-            selectinload(Job.issuing_office),
-            selectinload(Job.lrs).selectinload(LR.hire_challan),
-            selectinload(Job.lrs).selectinload(LR.own_truck_challan),
+            raiseload("*"),
+            selectinload(Job.consigner).options(raiseload("*")),
+            selectinload(Job.consignee).options(raiseload("*")),
+            selectinload(Job.origin_location).options(raiseload("*")),
+            selectinload(Job.destination_location).options(raiseload("*")),
+            selectinload(Job.billing_client).options(raiseload("*")),
+            selectinload(Job.issuing_office).options(raiseload("*")),
+            selectinload(Job.lrs).options(
+                raiseload("*"),
+                selectinload(LR.hire_challan).options(raiseload("*")),
+                selectinload(LR.own_truck_challan).options(raiseload("*")),
+            ),
         )
         .where(Job.id == job_id)
     )
@@ -725,15 +729,18 @@ async def get_lr_by_id(db: AsyncSession, lr_id: int) -> LR:
     stmt = (
         select(LR)
         .options(
-            selectinload(LR.job),
-            selectinload(LR.consigner),
-            selectinload(LR.consignee),
-            selectinload(LR.origin_location),
-            selectinload(LR.destination_location),
-            selectinload(LR.issuing_office),
-            selectinload(LR.billing_customer),
-            selectinload(LR.load_type_rel),
-            selectinload(LR.packing_method),
+            raiseload("*"),
+            selectinload(LR.job).options(raiseload("*")),
+            selectinload(LR.consigner).options(raiseload("*")),
+            selectinload(LR.consignee).options(raiseload("*")),
+            selectinload(LR.origin_location).options(raiseload("*")),
+            selectinload(LR.destination_location).options(raiseload("*")),
+            selectinload(LR.issuing_office).options(raiseload("*")),
+            selectinload(LR.billing_customer).options(raiseload("*")),
+            selectinload(LR.load_type_rel).options(raiseload("*")),
+            selectinload(LR.packing_method).options(raiseload("*")),
+            selectinload(LR.hire_challan).options(raiseload("*")),
+            selectinload(LR.own_truck_challan).options(raiseload("*")),
         )
         .where(LR.id == lr_id)
     )
@@ -1421,13 +1428,9 @@ async def _sync_hire_challan_voucher(db: AsyncSession, hc: HireChallan) -> None:
         voucher.driver_id = None
         voucher.account_id = vendor_acc.id
         voucher.cost_center = hc.vehicle_number
-        old_entries = (
-            await db.execute(
-                select(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id, LedgerEntry.is_reversal == False)
-            )
-        ).scalars().all()
-        for oe in old_entries:
-            await db.delete(oe)
+        await db.execute(
+            delete(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id, LedgerEntry.is_reversal == False)
+        )
         await db.flush()
 
     db.add(LedgerEntry(
@@ -1603,78 +1606,57 @@ async def _allocate_otc_number(
     return candidate
 
 
-async def compute_otc_closure_diagnostics(db: AsyncSession, otc: Any) -> Dict[str, Any]:
-    """Compute live advances, expenses, billing, driver settlement state, and closure blockers for an OTC."""
-    from app.tenant_db.models import TripAdvance, TripExpense, DriverSettlement, Voucher, VoucherType
-    adv_conds = [TripAdvance.own_truck_challan_id == otc.id]
-    if otc.lr_id:
-        adv_conds.append((TripAdvance.lr_id == otc.lr_id) & (TripAdvance.own_truck_challan_id.is_(None)))
-    advances = list(
-        (await db.execute(select(TripAdvance).where(or_(*adv_conds), TripAdvance.is_void == False))).scalars().all()
+def _compute_otc_diag_from_rows(
+    otc: Any,
+    advances: List[Tuple[Any, Any, Any]],  # (advance_amount, balance_due, status)
+    expenses: List[Tuple[Any, Any, Any, Any, Any, Any, Any]],  # (amount, driver_expense_total, is_settlement, paid_by, driver_account_id, payment_mode, status)
+    ds_statuses: List[str],
+    ti_amounts: List[Any],
+) -> Dict[str, Any]:
+    total_adv = sum((Decimal(str(a[0] or "0.00")) for a in advances), Decimal("0.00"))
+    open_adv_bal = sum((Decimal(str(a[1] or "0.00")) for a in advances), Decimal("0.00"))
+    unsettled_cnt = sum(
+        1 for a in advances if a[2] in ("OPEN", "PARTIALLY_SETTLED") or Decimal(str(a[1] or "0.00")) > Decimal("0.00")
     )
-    total_adv = sum((Decimal(str(a.advance_amount or "0.00")) for a in advances), Decimal("0.00"))
-    open_adv_bal = sum((Decimal(str(a.balance_due or "0.00")) for a in advances), Decimal("0.00"))
-    unsettled_advs = [a for a in advances if a.status in ("OPEN", "PARTIALLY_SETTLED") or Decimal(str(a.balance_due or "0.00")) > Decimal("0.00")]
 
-    exp_conds = [TripExpense.own_truck_challan_id == otc.id]
-    if otc.lr_id:
-        exp_conds.append((TripExpense.lr_id == otc.lr_id) & (TripExpense.own_truck_challan_id.is_(None)))
-    expenses = list(
-        (await db.execute(select(TripExpense).where(or_(*exp_conds), TripExpense.is_void == False))).scalars().all()
-    )
-    pending_exps = [e for e in expenses if e.status == "PENDING"]
-    approved_exps = [e for e in expenses if e.status != "REJECTED"]
-    total_exp = sum((Decimal(str(e.amount or "0.00")) for e in approved_exps), Decimal("0.00"))
+    pending_cnt = sum(1 for e in expenses if e[6] == "PENDING")
+    approved_exps = [e for e in expenses if e[6] != "REJECTED"]
+    total_exp = sum((Decimal(str(e[0] or "0.00")) for e in approved_exps), Decimal("0.00"))
     driver_paid_exp = sum(
         (
-            Decimal(str(e.driver_expense_total if (e.is_settlement and Decimal(str(e.driver_expense_total or 0)) > 0) else e.amount or "0.00"))
+            Decimal(str(e[1] if (e[2] and Decimal(str(e[1] or 0)) > 0) else e[0] or "0.00"))
             for e in approved_exps
-            if (e.paid_by or ("DRIVER" if (e.driver_account_id and (e.payment_mode or "").upper() in ("CASH", "DRIVER_SETTLEMENT", "PETROCARD")) else "COMPANY")).upper() == "DRIVER"
+            if (e[3] or ("DRIVER" if (e[4] and (e[5] or "").upper() in ("CASH", "DRIVER_SETTLEMENT", "PETROCARD")) else "COMPANY")).upper() == "DRIVER"
         ),
         Decimal("0.00"),
     )
     company_paid_exp = max(Decimal("0.00"), total_exp - driver_paid_exp)
 
-    # Check active DriverSettlement
-    ds_conds = [DriverSettlement.own_truck_challan_id == otc.id]
-    if otc.lr_id:
-        ds_conds.append(DriverSettlement.lr_id == otc.lr_id)
-    ds_rows = list(
-        (await db.execute(select(DriverSettlement).where(or_(*ds_conds), DriverSettlement.is_void == False))).scalars().all()
+    driver_settled = any(st == "SETTLED" for st in ds_statuses) or (
+        len(advances) == 0 and len(approved_exps) > 0 and driver_paid_exp == Decimal("0.00")
     )
-    driver_settled = any(d.status == "SETTLED" for d in ds_rows) or (len(advances) == 0 and len(approved_exps) > 0 and driver_paid_exp == Decimal("0.00"))
 
-    # Revenue / Customer Billing check
     freight_rev = Decimal("0.00")
     is_billed = False
-    if otc.lr_id and otc.lr:
+    if otc.lr_id and getattr(otc, "lr", None):
         is_billed = bool(otc.lr.is_billed)
-        ti_rows = list(
-            (await db.execute(
-                select(Voucher).where(
-                    Voucher.lr_id == otc.lr_id,
-                    Voucher.is_void == False,
-                    Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
-                )
-            )).scalars().all()
-        )
-        if ti_rows:
+        if ti_amounts:
             is_billed = True
-            freight_rev = sum((Decimal(str(v.total_amount or "0.00")) for v in ti_rows), Decimal("0.00"))
+            freight_rev = sum((Decimal(str(amt or "0.00")) for amt in ti_amounts), Decimal("0.00"))
         else:
             freight_rev = Decimal(str(otc.lr.total_freight_amount or otc.lr.freight_amount or "0.00"))
 
     blockers: List[str] = []
     if otc.status == "CANCELLED":
         blockers.append("OTC is cancelled.")
-    if otc.lr_id and otc.lr and otc.lr.status in ("DRAFT", "BOOKED", "RESERVED"):
+    if otc.lr_id and getattr(otc, "lr", None) and otc.lr.status in ("DRAFT", "BOOKED", "RESERVED"):
         blockers.append(f"LR {otc.lr.lr_number} is still in '{otc.lr.status}' status (not dispatched/delivered).")
     if otc.lr_id and not is_billed:
-        blockers.append(f"Customer Billing (Transport Invoice) pending for LR {otc.lr.lr_number if otc.lr else otc.lr_id}.")
-    if unsettled_advs:
-        blockers.append(f"{len(unsettled_advs)} unsettled driver advance(s) totaling ₹{open_adv_bal:.2f}.")
-    if pending_exps:
-        blockers.append(f"{len(pending_exps)} trip expense voucher(s) pending approval.")
+        blockers.append(f"Customer Billing (Transport Invoice) pending for LR {otc.lr.lr_number if getattr(otc, 'lr', None) else otc.lr_id}.")
+    if unsettled_cnt:
+        blockers.append(f"{unsettled_cnt} unsettled driver advance(s) totaling ₹{open_adv_bal:.2f}.")
+    if pending_cnt:
+        blockers.append(f"{pending_cnt} trip expense voucher(s) pending approval.")
     if (total_adv > Decimal("0.00") or driver_paid_exp > Decimal("0.00")) and not driver_settled:
         blockers.append("Driver Settlement Voucher not yet completed.")
 
@@ -1689,6 +1671,120 @@ async def compute_otc_closure_diagnostics(db: AsyncSession, otc: Any) -> Dict[st
         "driver_settled": driver_settled,
         "closure_blockers": blockers,
     }
+
+
+async def compute_otc_closure_diagnostics_batch(db: AsyncSession, otcs: List[Any]) -> Dict[int, Dict[str, Any]]:
+    """Batch-compute closure diagnostics across all OTCs in 4 flat SQL queries (eliminates 4N+1)."""
+    if not otcs:
+        return {}
+    from app.tenant_db.models import TripAdvance, TripExpense, DriverSettlement, Voucher, VoucherType
+
+    otc_ids = [o.id for o in otcs]
+    lr_ids = list({o.lr_id for o in otcs if o.lr_id})
+
+    adv_filter = TripAdvance.own_truck_challan_id.in_(otc_ids)
+    exp_filter = TripExpense.own_truck_challan_id.in_(otc_ids)
+    ds_filter = DriverSettlement.own_truck_challan_id.in_(otc_ids)
+    if lr_ids:
+        adv_filter = or_(adv_filter, (TripAdvance.lr_id.in_(lr_ids)) & (TripAdvance.own_truck_challan_id.is_(None)))
+        exp_filter = or_(exp_filter, (TripExpense.lr_id.in_(lr_ids)) & (TripExpense.own_truck_challan_id.is_(None)))
+        ds_filter = or_(ds_filter, DriverSettlement.lr_id.in_(lr_ids))
+
+    adv_rows = (
+        await db.execute(
+            select(
+                TripAdvance.own_truck_challan_id,
+                TripAdvance.lr_id,
+                TripAdvance.advance_amount,
+                TripAdvance.balance_due,
+                TripAdvance.status,
+            ).where(adv_filter, TripAdvance.is_void == False)
+        )
+    ).all()
+    exp_rows = (
+        await db.execute(
+            select(
+                TripExpense.own_truck_challan_id,
+                TripExpense.lr_id,
+                TripExpense.amount,
+                TripExpense.driver_expense_total,
+                TripExpense.is_settlement,
+                TripExpense.paid_by,
+                TripExpense.driver_account_id,
+                TripExpense.payment_mode,
+                TripExpense.status,
+            ).where(exp_filter, TripExpense.is_void == False)
+        )
+    ).all()
+    ds_rows = (
+        await db.execute(
+            select(
+                DriverSettlement.own_truck_challan_id,
+                DriverSettlement.lr_id,
+                DriverSettlement.status,
+            ).where(ds_filter, DriverSettlement.is_void == False)
+        )
+    ).all()
+    ti_rows = (
+        (
+            await db.execute(
+                select(Voucher.lr_id, Voucher.total_amount).where(
+                    Voucher.lr_id.in_(lr_ids),
+                    Voucher.is_void == False,
+                    Voucher.voucher_type == VoucherType.TRANSPORT_INVOICE.value,
+                )
+            )
+        ).all()
+        if lr_ids
+        else []
+    )
+
+    adv_by_otc: Dict[int, list] = defaultdict(list)
+    adv_unlinked_by_lr: Dict[int, list] = defaultdict(list)
+    for row in adv_rows:
+        item = (row[2], row[3], row[4])
+        if row[0] is not None:
+            adv_by_otc[row[0]].append(item)
+        elif row[1] is not None:
+            adv_unlinked_by_lr[row[1]].append(item)
+
+    exp_by_otc: Dict[int, list] = defaultdict(list)
+    exp_unlinked_by_lr: Dict[int, list] = defaultdict(list)
+    for row in exp_rows:
+        item = row[2:]
+        if row[0] is not None:
+            exp_by_otc[row[0]].append(item)
+        elif row[1] is not None:
+            exp_unlinked_by_lr[row[1]].append(item)
+
+    ds_by_otc: Dict[int, List[str]] = defaultdict(list)
+    ds_by_lr: Dict[int, List[str]] = defaultdict(list)
+    for o_id, l_id, st in ds_rows:
+        if o_id is not None:
+            ds_by_otc[o_id].append(st)
+        if l_id is not None:
+            ds_by_lr[l_id].append(st)
+
+    ti_by_lr: Dict[int, list] = defaultdict(list)
+    for l_id, amt in ti_rows:
+        if l_id is not None:
+            ti_by_lr[l_id].append(amt)
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for otc in otcs:
+        advs = adv_by_otc[otc.id] + (adv_unlinked_by_lr[otc.lr_id] if otc.lr_id else [])
+        exps = exp_by_otc[otc.id] + (exp_unlinked_by_lr[otc.lr_id] if otc.lr_id else [])
+        dss = list(ds_by_otc[otc.id])
+        if otc.lr_id:
+            dss.extend(ds_by_lr[otc.lr_id])
+        tis = ti_by_lr[otc.lr_id] if otc.lr_id else []
+        out[otc.id] = _compute_otc_diag_from_rows(otc, advs, exps, dss, tis)
+    return out
+
+
+async def compute_otc_closure_diagnostics(db: AsyncSession, otc: Any) -> Dict[str, Any]:
+    """Compute live advances, expenses, billing, driver settlement state, and closure blockers for an OTC."""
+    return (await compute_otc_closure_diagnostics_batch(db, [otc])).get(otc.id, {})
 
 
 async def list_own_truck_challans(
@@ -1708,11 +1804,12 @@ async def list_own_truck_challans(
     stmt = (
         select(OwnTruckChallan)
         .options(
-            selectinload(OwnTruckChallan.lr),
-            selectinload(OwnTruckChallan.job),
-            selectinload(OwnTruckChallan.company_vehicle),
-            selectinload(OwnTruckChallan.driver),
-            selectinload(OwnTruckChallan.issuing_office),
+            raiseload("*"),
+            selectinload(OwnTruckChallan.lr).options(raiseload("*")),
+            selectinload(OwnTruckChallan.job).options(raiseload("*")),
+            selectinload(OwnTruckChallan.company_vehicle).options(raiseload("*")),
+            selectinload(OwnTruckChallan.driver).options(raiseload("*")),
+            selectinload(OwnTruckChallan.issuing_office).options(raiseload("*")),
         )
         .order_by(desc(OwnTruckChallan.otc_date), desc(OwnTruckChallan.id))
     )
@@ -1747,11 +1844,12 @@ async def get_own_truck_challan(db: AsyncSession, otc_id: int) -> Any:
     stmt = (
         select(OwnTruckChallan)
         .options(
-            selectinload(OwnTruckChallan.lr),
-            selectinload(OwnTruckChallan.job),
-            selectinload(OwnTruckChallan.company_vehicle),
-            selectinload(OwnTruckChallan.driver),
-            selectinload(OwnTruckChallan.issuing_office),
+            raiseload("*"),
+            selectinload(OwnTruckChallan.lr).options(raiseload("*")),
+            selectinload(OwnTruckChallan.job).options(raiseload("*")),
+            selectinload(OwnTruckChallan.company_vehicle).options(raiseload("*")),
+            selectinload(OwnTruckChallan.driver).options(raiseload("*")),
+            selectinload(OwnTruckChallan.issuing_office).options(raiseload("*")),
         )
         .where(OwnTruckChallan.id == otc_id)
     )
@@ -2710,7 +2808,11 @@ async def get_all_pod_records(
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
 ) -> List[PODRecord]:
-    stmt = select(PODRecord).options(selectinload(PODRecord.lr)).order_by(desc(PODRecord.created_at))
+    stmt = (
+        select(PODRecord)
+        .options(raiseload("*"), selectinload(PODRecord.lr).options(raiseload("*")))
+        .order_by(desc(PODRecord.created_at))
+    )
     if office_id:
         stmt = stmt.join(PODRecord.lr)
         stmt = stmt.where(LR.issuing_office_id == office_id)
@@ -2785,12 +2887,13 @@ async def get_all_loading_slips(
     stmt = (
         select(LoadingSlip)
         .options(
-            selectinload(LoadingSlip.consigner),
-            selectinload(LoadingSlip.origin_location),
-            selectinload(LoadingSlip.destination_location),
-            selectinload(LoadingSlip.lr),
-            selectinload(LoadingSlip.issuing_office),
-            selectinload(LoadingSlip.slip_series),
+            raiseload("*"),
+            selectinload(LoadingSlip.consigner).options(raiseload("*")),
+            selectinload(LoadingSlip.origin_location).options(raiseload("*")),
+            selectinload(LoadingSlip.destination_location).options(raiseload("*")),
+            selectinload(LoadingSlip.lr).options(raiseload("*")),
+            selectinload(LoadingSlip.issuing_office).options(raiseload("*")),
+            selectinload(LoadingSlip.slip_series).options(raiseload("*")),
         )
         .order_by(desc(LoadingSlip.created_at))
     )

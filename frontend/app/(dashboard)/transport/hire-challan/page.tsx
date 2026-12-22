@@ -410,7 +410,7 @@ export default function HireChallansPage() {
 
     try {
       const activeOfficeData = targetOffice !== undefined ? targetOffice : getActiveOffice();
-      const officeParam = activeOfficeData?.id ? `?office_id=${activeOfficeData.id}` : "";
+      const officeParam = activeOfficeData?.id ? `?office_id=${activeOfficeData.id}&limit=200` : "?limit=200";
       const res = await apiClient<HireChallanRecord[]>(`/api/v1/transport/hire-challans${officeParam}`);
       setData(Array.isArray(res) ? res : []);
       setIsError(false);

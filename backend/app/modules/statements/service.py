@@ -362,7 +362,7 @@ async def get_os_debtor(
         res2 = await session.execute(stmt2)
         debtor_accounts = res2.scalars().all()
 
-    # Query ledger balances and vouchers for each debtor account
+    # Query ledger balances and vouchers for all debtor accounts in 2 batched queries (eliminates 2N+1)
     debtor_items: List[OSDebtorItem] = []
     tot_outstanding = Decimal("0.00")
     b0_30 = Decimal("0.00")
@@ -370,41 +370,48 @@ async def get_os_debtor(
     b61_90 = Decimal("0.00")
     b_over90 = Decimal("0.00")
 
-    for acc in debtor_accounts:
-        init_bal = Decimal(str(acc.opening_balance or "0.00"))
-        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
-
-        # Sum ledger entries
+    acc_ids = [a.id for a in debtor_accounts]
+    sum_map: Dict[int, Tuple[Decimal, Decimal]] = {}
+    if acc_ids:
         le_stmt = (
             select(
+                LedgerEntry.account_id,
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
                 func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
             )
             .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
             .where(
-                LedgerEntry.account_id == acc.id,
+                LedgerEntry.account_id.in_(acc_ids),
                 LedgerEntry.entry_date <= effective_date,
                 Voucher.is_void == False,
             )
+            .group_by(LedgerEntry.account_id)
         )
         if office_id is not None:
             le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
-        le_res = await session.execute(le_stmt)
-        dr_sum, cr_sum = le_res.one()
-        total_dr = init_dr + Decimal(str(dr_sum))
-        total_cr = init_cr + Decimal(str(cr_sum))
+        sum_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")))
+            for r in (await session.execute(le_stmt)).all()
+        }
 
-        net_receivable = total_dr - total_cr
-        if net_receivable <= Decimal("0.00"):
-            continue  # No outstanding balance
+    open_debtors: List[Tuple[Account, Decimal]] = []
+    for acc in debtor_accounts:
+        init_bal = Decimal(str(acc.opening_balance or "0.00"))
+        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
+        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
+        dr_sum, cr_sum = sum_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
+        net_receivable = (init_dr + dr_sum) - (init_cr + cr_sum)
+        if net_receivable > Decimal("0.00"):
+            open_debtors.append((acc, net_receivable))
 
-        # Fetch latest debit vouchers to compute aging breakdown
+    v_by_acc: Dict[int, List[Tuple[date, Decimal]]] = {}
+    if open_debtors:
+        open_ids = [a.id for a, _ in open_debtors]
         v_stmt = (
-            select(Voucher)
-            .join(LedgerEntry, LedgerEntry.voucher_id == Voucher.id)
+            select(LedgerEntry.account_id, Voucher.voucher_date, Voucher.net_amount, Voucher.total_amount)
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
             .where(
-                LedgerEntry.account_id == acc.id,
+                LedgerEntry.account_id.in_(open_ids),
                 LedgerEntry.debit_amount > Decimal("0.00"),
                 LedgerEntry.entry_date <= effective_date,
                 Voucher.is_void == False,
@@ -413,22 +420,24 @@ async def get_os_debtor(
         )
         if office_id is not None:
             v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
-        v_res = await session.execute(v_stmt)
-        vouchers = v_res.scalars().all()
+        for aid, v_dt, v_net, v_tot in (await session.execute(v_stmt)).all():
+            v_by_acc.setdefault(aid, []).append((v_dt, Decimal(str(v_net or v_tot or "0.00"))))
 
+    for acc, net_receivable in open_debtors:
+        vouchers = v_by_acc.get(acc.id, [])
         rem_balance = net_receivable
         acc_b0_30 = Decimal("0.00")
         acc_b31_60 = Decimal("0.00")
         acc_b61_90 = Decimal("0.00")
         acc_b_over90 = Decimal("0.00")
-        latest_inv_date = vouchers[0].voucher_date if vouchers else None
+        latest_inv_date = vouchers[0][0] if vouchers else None
         days_overdue = (effective_date - latest_inv_date).days if latest_inv_date else 0
 
-        for v in vouchers:
+        for v_dt, v_raw_amt in vouchers:
             if rem_balance <= 0:
                 break
-            v_amt = min(Decimal(str(v.net_amount or v.total_amount or "0.00")), rem_balance)
-            days = (effective_date - v.voucher_date).days
+            v_amt = min(v_raw_amt, rem_balance)
+            days = (effective_date - v_dt).days
 
             if days <= 30:
                 acc_b0_30 += v_amt
@@ -516,39 +525,48 @@ async def get_os_creditor(
     b61_90 = Decimal("0.00")
     b_over90 = Decimal("0.00")
 
-    for acc in creditor_accounts:
-        init_bal = Decimal(str(acc.opening_balance or "0.00"))
-        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
-
+    cred_ids = [a.id for a in creditor_accounts]
+    sum_map: Dict[int, Tuple[Decimal, Decimal]] = {}
+    if cred_ids:
         le_stmt = (
             select(
+                LedgerEntry.account_id,
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
                 func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
             )
             .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
             .where(
-                LedgerEntry.account_id == acc.id,
+                LedgerEntry.account_id.in_(cred_ids),
                 LedgerEntry.entry_date <= effective_date,
                 Voucher.is_void == False,
             )
+            .group_by(LedgerEntry.account_id)
         )
         if office_id is not None:
             le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
-        le_res = await session.execute(le_stmt)
-        dr_sum, cr_sum = le_res.one()
-        total_dr = init_dr + Decimal(str(dr_sum))
-        total_cr = init_cr + Decimal(str(cr_sum))
+        sum_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")))
+            for r in (await session.execute(le_stmt)).all()
+        }
 
-        net_payable = total_cr - total_dr
-        if net_payable <= Decimal("0.00"):
-            continue
+    open_creditors: List[Tuple[Account, Decimal]] = []
+    for acc in creditor_accounts:
+        init_bal = Decimal(str(acc.opening_balance or "0.00"))
+        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
+        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
+        dr_sum, cr_sum = sum_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
+        net_payable = (init_cr + cr_sum) - (init_dr + dr_sum)
+        if net_payable > Decimal("0.00"):
+            open_creditors.append((acc, net_payable))
 
+    v_by_acc: Dict[int, List[Tuple[date, Decimal]]] = {}
+    if open_creditors:
+        open_ids = [a.id for a, _ in open_creditors]
         v_stmt = (
-            select(Voucher)
-            .join(LedgerEntry, LedgerEntry.voucher_id == Voucher.id)
+            select(LedgerEntry.account_id, Voucher.voucher_date, Voucher.net_amount, Voucher.total_amount)
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
             .where(
-                LedgerEntry.account_id == acc.id,
+                LedgerEntry.account_id.in_(open_ids),
                 LedgerEntry.credit_amount > Decimal("0.00"),
                 LedgerEntry.entry_date <= effective_date,
                 Voucher.is_void == False,
@@ -557,22 +575,24 @@ async def get_os_creditor(
         )
         if office_id is not None:
             v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
-        v_res = await session.execute(v_stmt)
-        vouchers = v_res.scalars().all()
+        for aid, v_dt, v_net, v_tot in (await session.execute(v_stmt)).all():
+            v_by_acc.setdefault(aid, []).append((v_dt, Decimal(str(v_net or v_tot or "0.00"))))
 
+    for acc, net_payable in open_creditors:
+        vouchers = v_by_acc.get(acc.id, [])
         rem_balance = net_payable
         acc_b0_30 = Decimal("0.00")
         acc_b31_60 = Decimal("0.00")
         acc_b61_90 = Decimal("0.00")
         acc_b_over90 = Decimal("0.00")
-        latest_bill_date = vouchers[0].voucher_date if vouchers else None
+        latest_bill_date = vouchers[0][0] if vouchers else None
         days_overdue = (effective_date - latest_bill_date).days if latest_bill_date else 0
 
-        for v in vouchers:
+        for v_dt, v_raw_amt in vouchers:
             if rem_balance <= 0:
                 break
-            v_amt = min(Decimal(str(v.net_amount or v.total_amount or "0.00")), rem_balance)
-            days = (effective_date - v.voucher_date).days
+            v_amt = min(v_raw_amt, rem_balance)
+            days = (effective_date - v_dt).days
 
             if days <= 30:
                 acc_b0_30 += v_amt

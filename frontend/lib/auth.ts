@@ -34,13 +34,17 @@ export interface StoredAuth {
 
 const AUTH_STORAGE_KEY = "panther_tms_auth";
 
-export function isTokenExpired(token: string): boolean {
-  if (!token || typeof token !== "string") return true;
+let _cachedAuthRaw: string | null = null;
+let _cachedAuthObj: StoredAuth | null = null;
+let _cachedAccessExpMs = 0;
+let _cachedRefreshExpMs = 0;
+
+function _getJwtExpMs(token: string): number {
+  if (!token || typeof token !== "string") return 0;
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) return false;
-    const base64Url = parts[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    if (parts.length !== 3) return 0;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const jsonPayload = decodeURIComponent(
       atob(base64)
         .split("")
@@ -48,26 +52,44 @@ export function isTokenExpired(token: string): boolean {
         .join("")
     );
     const payload = JSON.parse(jsonPayload);
-    if (!payload.exp) return false;
-    return Date.now() >= payload.exp * 1000;
+    return payload.exp ? payload.exp * 1000 : 0;
   } catch {
-    return false;
+    return 0;
   }
+}
+
+export function isTokenExpired(token: string): boolean {
+  if (!token || typeof token !== "string") return true;
+  const expMs = _getJwtExpMs(token);
+  return expMs > 0 && Date.now() >= expMs;
 }
 
 export function getStoredAuth(): StoredAuth | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (!raw) return null;
-    const data: StoredAuth = JSON.parse(raw);
-    if (!data || !data.accessToken) {
-      clearStoredAuth();
+    if (!raw) {
+      _cachedAuthRaw = null;
+      _cachedAuthObj = null;
       return null;
     }
-    // If access token is expired, only clear if refresh token is also missing or expired
-    if (isTokenExpired(data.accessToken)) {
-      if (data.refreshToken && !isTokenExpired(data.refreshToken)) {
+    let data: StoredAuth;
+    if (raw === _cachedAuthRaw && _cachedAuthObj) {
+      data = _cachedAuthObj;
+    } else {
+      data = JSON.parse(raw);
+      if (!data || !data.accessToken) {
+        clearStoredAuth();
+        return null;
+      }
+      _cachedAuthRaw = raw;
+      _cachedAuthObj = data;
+      _cachedAccessExpMs = _getJwtExpMs(data.accessToken);
+      _cachedRefreshExpMs = data.refreshToken ? _getJwtExpMs(data.refreshToken) : 0;
+    }
+    const now = Date.now();
+    if (_cachedAccessExpMs > 0 && now >= _cachedAccessExpMs) {
+      if (data.refreshToken && !(_cachedRefreshExpMs > 0 && now >= _cachedRefreshExpMs)) {
         return data; // Return data so apiClient can seamlessly refresh the token
       }
       clearStoredAuth();
@@ -84,7 +106,12 @@ export function getStoredAuth(): StoredAuth | null {
 export function setStoredAuth(data: StoredAuth): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(data));
+    const raw = JSON.stringify(data);
+    localStorage.setItem(AUTH_STORAGE_KEY, raw);
+    _cachedAuthRaw = raw;
+    _cachedAuthObj = data;
+    _cachedAccessExpMs = _getJwtExpMs(data.accessToken);
+    _cachedRefreshExpMs = data.refreshToken ? _getJwtExpMs(data.refreshToken) : 0;
     if (data.tenantId) {
       document.cookie = `panther_tenant_id=${encodeURIComponent(data.tenantId)}; path=/; max-age=2592000; SameSite=Lax`;
     }
@@ -103,6 +130,10 @@ export function setStoredAuth(data: StoredAuth): void {
 
 export function clearStoredAuth(): void {
   if (typeof window === "undefined") return;
+  _cachedAuthRaw = null;
+  _cachedAuthObj = null;
+  _cachedAccessExpMs = 0;
+  _cachedRefreshExpMs = 0;
   try {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     sessionStorage.removeItem("panther_sidebar_entrance_complete");

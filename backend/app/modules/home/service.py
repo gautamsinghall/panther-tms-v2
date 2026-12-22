@@ -181,8 +181,9 @@ async def get_business_overview(
         corr_lr_stmt = (
             select(models.LR)
             .options(
-                selectinload(models.LR.origin_location),
-                selectinload(models.LR.destination_location),
+                raiseload("*"),
+                selectinload(models.LR.origin_location).options(raiseload("*")),
+                selectinload(models.LR.destination_location).options(raiseload("*")),
             )
             .where(*office_filter(models.LR.issuing_office_id))
             .order_by(models.LR.lr_date.desc().nullslast(), models.LR.id.desc())
@@ -535,12 +536,13 @@ async def get_fleet_operations(
         for d in docs
     ]
 
-    # 6. Active Transit Movements
+    # 6. Active Transit Movements (limit to top 6 in SQL + block lazy cascades)
     active_lr_stmt = (
         select(models.LR)
         .options(
-            selectinload(models.LR.origin_location),
-            selectinload(models.LR.destination_location),
+            raiseload("*"),
+            selectinload(models.LR.origin_location).options(raiseload("*")),
+            selectinload(models.LR.destination_location).options(raiseload("*")),
         )
         .where(models.LR.status.in_(IN_TRANSIT_LR_STATUSES))
     )
@@ -549,7 +551,7 @@ async def get_fleet_operations(
             active_lr_stmt = active_lr_stmt.where(or_(models.LR.issuing_office_id == office_id, models.LR.issuing_office_id == None))
         else:
             active_lr_stmt = active_lr_stmt.where(models.LR.issuing_office_id == office_id)
-    active_lr_stmt = active_lr_stmt.order_by(desc(models.LR.lr_date))
+    active_lr_stmt = active_lr_stmt.order_by(desc(models.LR.lr_date)).limit(6)
     active_lr_res = await session.execute(active_lr_stmt)
     active_lrs = active_lr_res.scalars().all()
 

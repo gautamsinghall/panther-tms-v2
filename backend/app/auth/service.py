@@ -127,25 +127,26 @@ async def authenticate_user(
     )
 
 async def get_user_office_context(db: AsyncSession, user: User) -> tuple[list[OfficeSummary], Optional[OfficeSummary]]:
-    from sqlalchemy.orm import selectinload
+    from sqlalchemy.orm import raiseload
     from app.tenant_db.models import Branch, UserOfficeAssignment
-    
+
     offices_list = []
     active_summary = None
 
     is_admin = (user.role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
     if is_admin:
         all_brs = (await db.execute(
-            select(Branch).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.name)
+            select(Branch).options(raiseload("*")).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.name)
         )).scalars().all()
-        # Find if admin has a preferred default office assignment
-        def_assign = (await db.execute(
-            select(UserOfficeAssignment).where(
-                UserOfficeAssignment.user_id == user.id,
-                UserOfficeAssignment.is_default == True
-            )
-        )).scalar_one_or_none()
-        def_id = getattr(def_assign, 'office_id', None) if def_assign else None
+        def_id = next((a.office_id for a in (getattr(user, "office_assignments", None) or []) if a.is_default), None)
+        if def_id is None:
+            def_assign = (await db.execute(
+                select(UserOfficeAssignment.office_id).where(
+                    UserOfficeAssignment.user_id == user.id,
+                    UserOfficeAssignment.is_default == True,
+                ).limit(1)
+            )).scalar_one_or_none()
+            def_id = def_assign
 
         for b in all_brs:
             is_def = (b.id == def_id) if def_id else bool(b.is_head_office)
@@ -162,13 +163,14 @@ async def get_user_office_context(db: AsyncSession, user: User) -> tuple[list[Of
         if offices_list:
             active_summary = next((o for o in offices_list if o.is_default), offices_list[0])
     else:
-        stmt_oa = (
-            select(UserOfficeAssignment)
-            .options(selectinload(UserOfficeAssignment.office))
-            .where(UserOfficeAssignment.user_id == user.id)
-        )
-        oa_res = await db.execute(stmt_oa)
-        user_assignments = list(oa_res.scalars().all())
+        user_assignments = list(getattr(user, "office_assignments", None) or [])
+        if not user_assignments:
+            stmt_oa = (
+                select(UserOfficeAssignment)
+                .options(raiseload("*"), selectinload(UserOfficeAssignment.office).options(raiseload("*")))
+                .where(UserOfficeAssignment.user_id == user.id)
+            )
+            user_assignments = list((await db.execute(stmt_oa)).scalars().all())
 
         for a in user_assignments:
             if a.office and a.office.is_active:

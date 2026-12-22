@@ -3,8 +3,6 @@ import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast-provider";
 import { ThemeProvider } from "@/lib/theme-context";
 
-export const dynamic = "force-dynamic";
-
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,

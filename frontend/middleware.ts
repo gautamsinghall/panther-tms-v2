@@ -102,6 +102,7 @@ export const config = {
      * - favicon.ico (favicon file)
      * - images, css, js
      */
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    "/",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|webp|ico|css|js)$).*)",
   ],
 };

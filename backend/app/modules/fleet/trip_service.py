@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import case, desc, func, or_, select, text
+from sqlalchemy import case, delete, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, raiseload, selectinload
 
@@ -378,17 +378,13 @@ async def _sync_voucher_ledger(
         voucher.company_bank_account_id = company_bank_account_id
         voucher.is_void = False
 
-        # Replace prior active ledger entries
-        old_entries = (
-            await session.execute(
-                select(models.LedgerEntry).where(
-                    models.LedgerEntry.voucher_id == voucher.id,
-                    models.LedgerEntry.is_reversal == False,
-                )
+        # Replace prior active ledger entries in bulk
+        await session.execute(
+            delete(models.LedgerEntry).where(
+                models.LedgerEntry.voucher_id == voucher.id,
+                models.LedgerEntry.is_reversal == False,
             )
-        ).scalars().all()
-        for oe in old_entries:
-            await session.delete(oe)
+        )
         await session.flush()
 
     for acc_id, dr, cr, line_narr in ledger_lines:
@@ -1925,6 +1921,23 @@ async def settle_trip_advance(session: AsyncSession, advance_id: int, data: Trip
 
 async def _reverse_advance_settlements(session: AsyncSession, exp: models.TripExpense) -> None:
     allocations = getattr(exp, "settlement_allocations", None) or []
+    adv_ids = [
+        int(a["advance_id"])
+        for a in allocations
+        if isinstance(a, dict) and a.get("advance_id") and Decimal(str(a.get("amount") or "0.00")) > Decimal("0.00")
+    ]
+    adv_map = (
+        {
+            a.id: a
+            for a in (
+                await session.execute(
+                    select(models.TripAdvance).options(raiseload("*")).where(models.TripAdvance.id.in_(adv_ids))
+                )
+            ).scalars().all()
+        }
+        if adv_ids
+        else {}
+    )
     for alloc in allocations:
         if not isinstance(alloc, dict):
             continue
@@ -1932,7 +1945,7 @@ async def _reverse_advance_settlements(session: AsyncSession, exp: models.TripEx
         applied = Decimal(str(alloc.get("amount") or "0.00"))
         if not adv_id or applied <= Decimal("0.00"):
             continue
-        adv = await session.get(models.TripAdvance, int(adv_id))
+        adv = adv_map.get(int(adv_id))
         if not adv:
             continue
         adv.settled_amount = max(Decimal("0.00"), Decimal(str(adv.settled_amount or "0.00")) - applied)
@@ -2364,16 +2377,23 @@ async def create_trip_expense(
     session.add(expense)
     await session.flush()
 
+    req_line_lr_ids = list({ln.lr_id for ln in data.lines if ln.lr_id})
+    line_lr_map = (
+        {
+            r[0]: r[1]
+            for r in (
+                await session.execute(select(models.LR.id, models.LR.lr_number).where(models.LR.id.in_(req_line_lr_ids)))
+            ).all()
+        }
+        if req_line_lr_ids
+        else {}
+    )
     for ln in data.lines:
         amt_rel = Decimal(str(ln.amount_release or "0.00"))
         exp_amt = Decimal(str(ln.expense_amount if ln.expense_amount is not None else amt_rel))
         ln_km = (ln.closing_km - ln.opening_km) if (ln.opening_km is not None and ln.closing_km is not None) else None
-        ln_lr_num = ln.lr_number
-        eff_ln_lr_id = await _existing_fk(session, models.LR, ln.lr_id)
-        if eff_ln_lr_id and not ln_lr_num:
-            lr_obj = await session.get(models.LR, eff_ln_lr_id)
-            if lr_obj:
-                ln_lr_num = lr_obj.lr_number
+        eff_ln_lr_id = ln.lr_id if ln.lr_id in line_lr_map else None
+        ln_lr_num = ln.lr_number or (line_lr_map.get(eff_ln_lr_id) if eff_ln_lr_id else None)
         session.add(
             models.TripExpenseLine(
                 trip_expense_id=expense.id,
@@ -2410,11 +2430,11 @@ async def create_trip_expense(
 
     if eff_driver_id and await _has_chart_of_accounts(session):
         try:
-            from app.modules.accounts.master_ledger_service import get_driver_ledger_detail
-
-            d_ledger = await get_driver_ledger_detail(session, eff_driver_id, office_id=target_office_id)
-            bal = Decimal(str(d_ledger.closing_balance or "0.00"))
-            expense.driver_outstanding_balance = bal if d_ledger.closing_balance_type == "DR" else -bal
+            drv_acc_obj = await session.get(models.Account, eff_drv_acc_id) if eff_drv_acc_id else None
+            bal, bal_t = await _get_driver_ledger_balance_fast(
+                session, eff_driver_id, eff_driver_name, drv_acc_obj, office_id=target_office_id
+            )
+            expense.driver_outstanding_balance = bal if bal_t == "DR" else -bal
         except Exception:
             pass
 
@@ -2672,21 +2692,28 @@ async def update_trip_expense(
     )
 
     if data.lines is not None:
-        old_lines = list(exp.lines or [])
-        for ol in old_lines:
-            await session.delete(ol)
+        await session.execute(
+            delete(models.TripExpenseLine).where(models.TripExpenseLine.trip_expense_id == exp.id)
+        )
         await session.flush()
 
+        req_line_lr_ids = list({ln.lr_id for ln in data.lines if ln.lr_id})
+        line_lr_map = (
+            {
+                r[0]: r[1]
+                for r in (
+                    await session.execute(select(models.LR.id, models.LR.lr_number).where(models.LR.id.in_(req_line_lr_ids)))
+                ).all()
+            }
+            if req_line_lr_ids
+            else {}
+        )
         for ln in data.lines:
             amt_rel = Decimal(str(ln.amount_release or "0.00"))
             exp_amt = Decimal(str(ln.expense_amount if ln.expense_amount is not None else amt_rel))
             ln_km = (ln.closing_km - ln.opening_km) if (ln.opening_km is not None and ln.closing_km is not None) else None
-            ln_lr_num = ln.lr_number
-            eff_ln_lr_id = await _existing_fk(session, models.LR, ln.lr_id)
-            if eff_ln_lr_id and not ln_lr_num:
-                lr_obj = await session.get(models.LR, eff_ln_lr_id)
-                if lr_obj:
-                    ln_lr_num = lr_obj.lr_number
+            eff_ln_lr_id = ln.lr_id if ln.lr_id in line_lr_map else None
+            ln_lr_num = ln.lr_number or (line_lr_map.get(eff_ln_lr_id) if eff_ln_lr_id else None)
             session.add(
                 models.TripExpenseLine(
                     trip_expense_id=exp.id,
@@ -2822,16 +2849,27 @@ async def _gather_driver_settlement_scope(
     lr_id: Optional[int] = None,
     office_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    otc = await session.get(models.OwnTruckChallan, own_truck_challan_id) if own_truck_challan_id else None
+    otc = (
+        (await session.execute(select(models.OwnTruckChallan).options(raiseload("*")).where(models.OwnTruckChallan.id == own_truck_challan_id))).scalar_one_or_none()
+        if own_truck_challan_id
+        else None
+    )
     eff_lr_id = lr_id or (otc.lr_id if otc else None)
-    lr = await session.get(models.LR, eff_lr_id) if eff_lr_id else None
+    lr = (
+        (await session.execute(select(models.LR).options(raiseload("*")).where(models.LR.id == eff_lr_id))).scalar_one_or_none()
+        if eff_lr_id
+        else None
+    )
     if not otc and eff_lr_id:
         otc = (
             await session.execute(
-                select(models.OwnTruckChallan).where(
+                select(models.OwnTruckChallan)
+                .options(raiseload("*"))
+                .where(
                     models.OwnTruckChallan.lr_id == eff_lr_id,
                     models.OwnTruckChallan.status != "CANCELLED",
-                ).limit(1)
+                )
+                .limit(1)
             )
         ).scalar_one_or_none()
     if otc and otc.driver_id != driver_id:
@@ -2859,7 +2897,7 @@ async def _gather_driver_settlement_scope(
         adv_conds.append(models.TripAdvance.status.in_(["OPEN", "PARTIALLY_SETTLED"]))
 
     advances = list(
-        (await session.execute(select(models.TripAdvance).where(*adv_conds).order_by(models.TripAdvance.advance_date.asc()))).scalars().all()
+        (await session.execute(select(models.TripAdvance).options(raiseload("*")).where(*adv_conds).order_by(models.TripAdvance.advance_date.asc()))).scalars().all()
     )
 
     # Driver-paid Trip Expenses in scope (exclude company-paid petrocard/bank/fastag expenses)
@@ -3177,9 +3215,26 @@ async def void_driver_settlement(session: AsyncSession, settlement_id: int, reas
         if otc and otc.status == "CLOSED":
             raise AppException(status_code=400, error_code="OTC_CLOSED", message="Cannot void Driver Settlement of a CLOSED OTC.")
 
+    ds_adv_ids = [
+        int(alloc["advance_id"])
+        for alloc in (ds.settled_advance_ids or [])
+        if isinstance(alloc, dict) and alloc.get("advance_id")
+    ]
+    ds_adv_map = (
+        {
+            a.id: a
+            for a in (
+                await session.execute(
+                    select(models.TripAdvance).options(raiseload("*")).where(models.TripAdvance.id.in_(ds_adv_ids))
+                )
+            ).scalars().all()
+        }
+        if ds_adv_ids
+        else {}
+    )
     for alloc in (ds.settled_advance_ids or []):
         if isinstance(alloc, dict) and alloc.get("advance_id"):
-            adv = await session.get(models.TripAdvance, int(alloc["advance_id"]))
+            adv = ds_adv_map.get(int(alloc["advance_id"]))
             if adv:
                 amt = Decimal(str(alloc.get("amount") or "0.00"))
                 adv.settled_amount = max(Decimal("0.00"), Decimal(str(adv.settled_amount or "0.00")) - amt)

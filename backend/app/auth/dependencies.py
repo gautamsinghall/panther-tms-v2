@@ -18,6 +18,67 @@ from app.tenant_db.session import get_current_tenant, get_tenant_db
 
 security_scheme = HTTPBearer(auto_error=False)
 
+def _serialize_auth_user(u: User) -> dict:
+    def _ser_role(r: Optional[Role]) -> Optional[dict]:
+        if not r:
+            return None
+        return {
+            "id": r.id, "name": r.name, "description": r.description, "is_active": r.is_active,
+            "permissions": [
+                {"id": p.id, "role_id": p.role_id, "module": p.module, "feature": p.feature, "permission": p.permission, "is_allowed": p.is_allowed}
+                for p in (r.permissions or [])
+            ],
+        }
+    return {
+        "id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role,
+        "custom_role_id": u.custom_role_id, "is_active": u.is_active,
+        "created_at": u.created_at.isoformat() if u.created_at else None,
+        "custom_role": _ser_role(u.custom_role),
+        "office_assignments": [
+            {
+                "id": oa.id, "user_id": oa.user_id, "office_id": oa.office_id,
+                "role_id": oa.role_id, "is_default": oa.is_default,
+                "office": (
+                    {
+                        "id": oa.office.id, "code": oa.office.code, "name": oa.office.name,
+                        "city": oa.office.city, "state": oa.office.state, "gstin": oa.office.gstin,
+                        "is_head_office": oa.office.is_head_office, "is_active": oa.office.is_active,
+                    } if oa.office else None
+                ),
+                "role": _ser_role(oa.role),
+            }
+            for oa in (u.office_assignments or [])
+        ],
+    }
+
+
+def _deserialize_auth_user(d: dict) -> User:
+    def _deser_role(rd: Optional[dict]) -> Optional[Role]:
+        if not rd:
+            return None
+        perms = [RolePermission(**p) for p in rd.get("permissions", [])]
+        return Role(id=rd["id"], name=rd["name"], description=rd.get("description"), is_active=rd.get("is_active", True), permissions=perms)
+
+    created_at = datetime.fromisoformat(d["created_at"]) if d.get("created_at") else None
+    assignments = []
+    for oad in d.get("office_assignments", []):
+        off_d = oad.get("office")
+        off_obj = Branch(**off_d) if off_d else None
+        assignments.append(
+            UserOfficeAssignment(
+                id=oad["id"], user_id=oad["user_id"], office_id=oad["office_id"],
+                role_id=oad.get("role_id"), is_default=oad.get("is_default", False),
+                office=off_obj, role=_deser_role(oad.get("role")),
+            )
+        )
+    return User(
+        id=d["id"], email=d["email"], full_name=d["full_name"], role=d["role"],
+        custom_role_id=d.get("custom_role_id"), is_active=d.get("is_active", True),
+        created_at=created_at, custom_role=_deser_role(d.get("custom_role")),
+        office_assignments=assignments,
+    )
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
     tenant: Tenant = Depends(get_current_tenant),
@@ -67,6 +128,15 @@ async def get_current_user(
     except ValueError:
         raise UnauthorizedException("Invalid subject format.")
 
+    scope = getattr(getattr(db.get_bind(), "url", None), "database", None) or tenant.db_name or "default"
+    cache_key = None
+    if scope != ":memory:":
+        ver = await get_tenant_cache_version(scope)
+        cache_key = f"panther:{scope}:v{ver}:auth_u:{user_id}"
+        cached = await cache_get(cache_key)
+        if cached is not None:
+            return _deserialize_auth_user(cached)
+
     # Eager load ONLY role, permissions, and office assignments (block Branch->company_bank_accounts cascade)
     stmt = (
         select(User)
@@ -102,6 +172,12 @@ async def get_current_user(
             await db.refresh(user)
         else:
             raise UnauthorizedException("User account is inactive.")
+
+    if cache_key:
+        try:
+            await cache_set(cache_key, _serialize_auth_user(user), ttl_seconds=60)
+        except Exception:
+            pass
 
     return user
 

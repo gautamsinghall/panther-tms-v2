@@ -115,7 +115,7 @@ export default function TruckPnLPage() {
     setIsLoading(true);
     try {
       const qs = buildQueryString();
-      const res = await apiClient<TruckPnLData>(`/api/v1/fleet/truck-pnl?${qs}`, { skipCache: true });
+      const res = await apiClient<TruckPnLData>(`/api/v1/fleet/truck-pnl?${qs}`);
       if (res && res.vehicles) setData(res);
     } catch (e: any) {
       toast.error(e.message || "Failed to load Truck-Wise P&L.");
@@ -125,7 +125,10 @@ export default function TruckPnLPage() {
   }, [buildQueryString]);
 
   useEffect(() => {
-    fetchData();
+    const timer = window.setTimeout(() => {
+      fetchData();
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [fetchData]);
 
   const handleExport = async () => {

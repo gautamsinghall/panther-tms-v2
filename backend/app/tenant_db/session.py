@@ -4,7 +4,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_tenant_session_maker
 from app.core.errors import TenantNotFoundException
-from app.core.tenancy import get_tenant_id_from_request, get_tenant_by_id, get_tenant_by_company_code
+from app.core.tenancy import get_tenant_id_from_request, get_tenant_by_id_or_code
 from app.control.models import Tenant
 
 current_tenant_company_code: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
@@ -15,12 +15,8 @@ async def get_current_tenant(request: Request) -> Tenant:
     tenant_identifier = get_tenant_id_from_request(request)
     if not tenant_identifier:
         raise TenantNotFoundException("<missing-tenant-id>")
-    
-    # Try resolving by tenant_id first, fallback to company_code
-    try:
-        tenant = await get_tenant_by_id(tenant_identifier)
-    except Exception:
-        tenant = await get_tenant_by_company_code(tenant_identifier)
+
+    tenant = await get_tenant_by_id_or_code(tenant_identifier)
 
     # Stash in request state for downstream handlers
     request.state.tenant = tenant
@@ -35,7 +31,4 @@ async def get_tenant_db(
 ) -> AsyncGenerator[AsyncSession, None]:
     session_maker = get_tenant_session_maker(tenant.db_name)
     async with session_maker() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+        yield session

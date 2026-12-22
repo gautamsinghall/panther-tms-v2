@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, inspect as sa_inspect
 from sqlalchemy.orm import selectinload
+from app.core.cache import cached_tenant_call
 from app.core.errors import AppException, ForbiddenException, ResourceNotFoundException as NotFoundException
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import (
@@ -107,7 +108,14 @@ async def list_vehicle_owners(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_vehicle_owners(db, office_id=resolve_office_scope(current_office, current_user))
+    off_id = resolve_office_scope(current_office, current_user)
+    return await cached_tenant_call(
+        db,
+        f"tr:vo:{off_id if off_id is not None else 'all'}",
+        60,
+        lambda: service.get_all_vehicle_owners(db, office_id=off_id),
+        schema=VehicleOwnerResponse,
+    )
 
 @router.post("/vehicle-owners", response_model=VehicleOwnerResponse, status_code=status.HTTP_201_CREATED)
 async def create_vehicle_owner(
@@ -187,7 +195,14 @@ async def list_drivers(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_drivers(db, office_id=resolve_office_scope(current_office, current_user))
+    off_id = resolve_office_scope(current_office, current_user)
+    return await cached_tenant_call(
+        db,
+        f"tr:drv:{off_id if off_id is not None else 'all'}",
+        60,
+        lambda: service.get_all_drivers(db, office_id=off_id),
+        schema=DriverResponse,
+    )
 
 @router.post("/drivers", response_model=DriverResponse, status_code=status.HTTP_201_CREATED)
 async def create_driver(
@@ -309,7 +324,14 @@ async def list_market_vehicles(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_market_vehicles(db, office_id=resolve_office_scope(current_office, current_user))
+    off_id = resolve_office_scope(current_office, current_user)
+    return await cached_tenant_call(
+        db,
+        f"tr:mv:{off_id if off_id is not None else 'all'}",
+        60,
+        lambda: service.get_all_market_vehicles(db, office_id=off_id),
+        schema=MarketVehicleResponse,
+    )
 
 @router.get("/market-vehicles/{id}", response_model=MarketVehicleResponse)
 async def get_market_vehicle(
@@ -396,7 +418,14 @@ async def list_company_vehicles(
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    return await service.get_all_company_vehicles(db, office_id=resolve_office_scope(current_office, current_user))
+    off_id = resolve_office_scope(current_office, current_user)
+    return await cached_tenant_call(
+        db,
+        f"tr:cv:{off_id if off_id is not None else 'all'}",
+        60,
+        lambda: service.get_all_company_vehicles(db, office_id=off_id),
+        schema=CompanyVehicleResponse,
+    )
 
 @router.post("/company-vehicles", response_model=CompanyVehicleResponse, status_code=status.HTTP_201_CREATED)
 async def create_company_vehicle(
@@ -1029,31 +1058,37 @@ async def list_lrs(
     _ensure_lr_view_access(current_user, current_office.id if current_office else None)
 
     target_office_id = resolve_office_scope(current_office, current_user)
-    include_unassigned = False
-    lrs = await service.get_all_lrs(
-        db,
-        office_id=target_office_id,
-        include_unassigned=include_unassigned,
-        limit=limit,
-        offset=offset,
-        search=search,
-    )
-    lr_ids = [l.id for l in lrs if l.id]
-    invoice_map: Dict[int, Any] = {}
-    if lr_ids:
-        v_stmt = (
-            select(Voucher.lr_id, Voucher.id, Voucher.voucher_number)
-            .where(
-                Voucher.lr_id.in_(lr_ids),
-                Voucher.is_void == False,
-                Voucher.voucher_type.ilike("%INVOICE%")
-            )
+    async def _load_lrs():
+        lrs = await service.get_all_lrs(
+            db,
+            office_id=target_office_id,
+            include_unassigned=False,
+            limit=limit,
+            offset=offset,
+            search=search,
         )
-        v_res = await db.execute(v_stmt)
-        for row in v_res.all():
-            invoice_map[row[0]] = (row[1], row[2])
+        lr_ids = [l.id for l in lrs if l.id]
+        invoice_map: Dict[int, Any] = {}
+        if lr_ids:
+            v_stmt = (
+                select(Voucher.lr_id, Voucher.id, Voucher.voucher_number)
+                .where(
+                    Voucher.lr_id.in_(lr_ids),
+                    Voucher.is_void == False,
+                    Voucher.voucher_type.ilike("%INVOICE%")
+                )
+            )
+            v_res = await db.execute(v_stmt)
+            for row in v_res.all():
+                invoice_map[row[0]] = (row[1], row[2])
+        return [_build_lr_response(l, invoice_map) for l in lrs]
 
-    return [_build_lr_response(l, invoice_map) for l in lrs]
+    return await cached_tenant_call(
+        db,
+        f"tr:lrs:{target_office_id if target_office_id is not None else 'all'}:{limit}:{offset}:{search or ''}",
+        30,
+        _load_lrs,
+    )
 
 
 
@@ -1625,16 +1660,23 @@ async def list_hire_challans(
             )
 
     target_office_id = resolve_office_scope(current_office, current_user)
-    include_unassigned = False
-    challans = await service.get_all_hire_challans(
+    async def _load_hcs():
+        challans = await service.get_all_hire_challans(
+            db,
+            office_id=target_office_id,
+            include_unassigned=False,
+            vendor_id=vendor_id,
+            limit=limit,
+            offset=offset,
+        )
+        return [_build_hire_challan_response(c) for c in challans]
+
+    return await cached_tenant_call(
         db,
-        office_id=target_office_id,
-        include_unassigned=include_unassigned,
-        vendor_id=vendor_id,
-        limit=limit,
-        offset=offset,
+        f"tr:hcs:{target_office_id if target_office_id is not None else 'all'}:{vendor_id}:{limit}:{offset}",
+        30,
+        _load_hcs,
     )
-    return [_build_hire_challan_response(c) for c in challans]
 
 @router.get("/hire-challans/{id}", response_model=HireChallanResponse)
 async def get_hire_challan(
@@ -1745,8 +1787,7 @@ async def settle_hire_challan(
 # ==============================================================================
 # 7b. Own Truck Challans (OTC) for Company-Owned Vehicles
 # ==============================================================================
-async def _build_otc_response(db: AsyncSession, otc: Any) -> OwnTruckChallanResponse:
-    diag = await service.compute_otc_closure_diagnostics(db, otc)
+def _build_otc_response_from_diag(otc: Any, diag: Dict[str, Any]) -> OwnTruckChallanResponse:
     return OwnTruckChallanResponse(
         id=otc.id,
         otc_number=otc.otc_number,
@@ -1778,19 +1819,24 @@ async def _build_otc_response(db: AsyncSession, otc: Any) -> OwnTruckChallanResp
         closed_at=otc.closed_at,
         closure_remarks=otc.closure_remarks,
         remarks=otc.remarks,
-        total_advances=diag["total_advances"],
-        open_advance_balance=diag["open_advance_balance"],
-        total_trip_expenses=diag["total_trip_expenses"],
-        driver_paid_expenses=diag["driver_paid_expenses"],
-        company_paid_expenses=diag["company_paid_expenses"],
-        freight_revenue=diag["freight_revenue"],
-        is_billed=diag["is_billed"],
-        driver_settled=diag["driver_settled"],
-        closure_blockers=diag["closure_blockers"],
+        total_advances=diag.get("total_advances", Decimal("0.00")),
+        open_advance_balance=diag.get("open_advance_balance", Decimal("0.00")),
+        total_trip_expenses=diag.get("total_trip_expenses", Decimal("0.00")),
+        driver_paid_expenses=diag.get("driver_paid_expenses", Decimal("0.00")),
+        company_paid_expenses=diag.get("company_paid_expenses", Decimal("0.00")),
+        freight_revenue=diag.get("freight_revenue", Decimal("0.00")),
+        is_billed=diag.get("is_billed", False),
+        driver_settled=diag.get("driver_settled", False),
+        closure_blockers=diag.get("closure_blockers", []),
         created_by_user_name=otc.created_by_user_name,
         created_at=otc.created_at,
         updated_at=otc.updated_at,
     )
+
+
+async def _build_otc_response(db: AsyncSession, otc: Any) -> OwnTruckChallanResponse:
+    diag = await service.compute_otc_closure_diagnostics(db, otc)
+    return _build_otc_response_from_diag(otc, diag)
 
 
 def _ensure_otc_permission(current_user: User, perm: str, office_id: Optional[int] = None) -> None:
@@ -1825,18 +1871,28 @@ async def list_own_truck_challans(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     _ensure_otc_permission(current_user, "view", current_office.id if current_office else None)
-    rows = await service.list_own_truck_challans(
+    off_id = resolve_office_scope(current_office, current_user)
+    async def _load_otcs():
+        rows = await service.list_own_truck_challans(
+            db,
+            office_id=off_id,
+            vehicle_number=vehicle_number,
+            driver_id=driver_id,
+            lr_id=lr_id,
+            status_filter=status_filter,
+            financial_year=financial_year,
+            from_date=from_date,
+            to_date=to_date,
+        )
+        diag_map = await service.compute_otc_closure_diagnostics_batch(db, rows)
+        return [_build_otc_response_from_diag(r, diag_map.get(r.id, {})) for r in rows]
+
+    return await cached_tenant_call(
         db,
-        office_id=resolve_office_scope(current_office, current_user),
-        vehicle_number=vehicle_number,
-        driver_id=driver_id,
-        lr_id=lr_id,
-        status_filter=status_filter,
-        financial_year=financial_year,
-        from_date=from_date,
-        to_date=to_date,
+        f"tr:otc:{off_id if off_id is not None else 'all'}:{vehicle_number or ''}:{driver_id}:{lr_id}:{status_filter or ''}:{financial_year or ''}:{from_date}:{to_date}",
+        30,
+        _load_otcs,
     )
-    return [await _build_otc_response(db, r) for r in rows]
 
 
 @router.get("/own-truck-challans/{id}", response_model=OwnTruckChallanResponse)

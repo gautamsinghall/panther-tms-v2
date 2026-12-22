@@ -84,19 +84,15 @@ export default function DriverSettlementPage() {
   const [referenceNo, setReferenceNo] = useState("");
   const [remarks, setRemarks] = useState("");
 
+  const [lookupsFy, setLookupsFy] = useState<string | null>(null);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [dsRes, drvRes, otcRes, bankRes] = await Promise.all([
-        apiClient<DriverSettlementRow[]>(`/api/v1/fleet/driver-settlements?financial_year=${encodeURIComponent(activeFy)}`, { skipCache: true }),
-        apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
-        apiClient<any[]>(`/api/v1/transport/own-truck-challans?financial_year=${encodeURIComponent(activeFy)}`).catch(() => []),
-        apiClient<any[]>("/api/v1/accounts/bank-accounts").catch(() => []),
-      ]);
+      const dsRes = await apiClient<DriverSettlementRow[]>(
+        `/api/v1/fleet/driver-settlements?financial_year=${encodeURIComponent(activeFy)}`
+      );
       setSettlements(Array.isArray(dsRes) ? dsRes : []);
-      setDrivers(Array.isArray(drvRes) ? drvRes : []);
-      setOtcs(Array.isArray(otcRes) ? otcRes : []);
-      setBankAccounts(Array.isArray(bankRes) ? bankRes : []);
     } catch (err: any) {
       toast.error(err.message || "Failed to load driver settlements.");
     } finally {
@@ -107,6 +103,22 @@ export default function DriverSettlementPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Lazy-load drivers/OTCs/bank accounts only when drawer opens or query deep-links trigger it
+  useEffect(() => {
+    const needsLookups = isDrawerOpen || Boolean(searchParams.get("driver_id") || searchParams.get("otc_id"));
+    if (!needsLookups || lookupsFy === activeFy) return;
+    setLookupsFy(activeFy);
+    Promise.all([
+      apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
+      apiClient<any[]>(`/api/v1/transport/own-truck-challans?financial_year=${encodeURIComponent(activeFy)}`).catch(() => []),
+      apiClient<any[]>("/api/v1/accounts/bank-accounts").catch(() => []),
+    ]).then(([drvRes, otcRes, bankRes]) => {
+      setDrivers(Array.isArray(drvRes) ? drvRes : []);
+      setOtcs(Array.isArray(otcRes) ? otcRes : []);
+      setBankAccounts(Array.isArray(bankRes) ? bankRes : []);
+    });
+  }, [isDrawerOpen, activeFy, searchParams, lookupsFy]);
 
   const fetchPreview = useCallback(async (drvId: string, selectedOtcId: string) => {
     if (!drvId) {

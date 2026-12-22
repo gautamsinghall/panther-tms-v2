@@ -431,11 +431,15 @@ async def get_trial_balance(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
     office_id: Optional[int] = None,
+    _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> TrialBalanceResponse:
     effective_date = as_of_date or date.today()
-    accounts, ledger_map = await _load_branch_ledger_and_accounts(
-        session, effective_to=effective_date, from_date=None, office_id=office_id
-    )
+    if _preloaded is not None:
+        accounts, ledger_map = _preloaded
+    else:
+        accounts, ledger_map = await _load_branch_ledger_and_accounts(
+            session, effective_to=effective_date, from_date=None, office_id=office_id
+        )
 
     # Group by canonical PrimaryGroup & GroupInPrimary (consolidates across branches when office_id is None
     # and never drops an account whose PrimaryGroup/Account issuing_office_id differs from Voucher's office).
@@ -568,12 +572,16 @@ async def get_profit_and_loss(
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
     office_id: Optional[int] = None,
+    _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> ProfitLossResponse:
     effective_to = to_date or date.today()
     include_opening = from_date is None
-    accounts, ledger_map = await _load_branch_ledger_and_accounts(
-        session, effective_to=effective_to, from_date=from_date, office_id=office_id
-    )
+    if _preloaded is not None:
+        accounts, ledger_map = _preloaded
+    else:
+        accounts, ledger_map = await _load_branch_ledger_and_accounts(
+            session, effective_to=effective_to, from_date=from_date, office_id=office_id
+        )
 
     direct_income_groups: Dict[str, List[PnLAccountItem]] = {}
     indirect_income_groups: Dict[str, List[PnLAccountItem]] = {}
@@ -652,17 +660,22 @@ async def get_balance_sheet(
     session: AsyncSession,
     as_of_date: Optional[date] = None,
     office_id: Optional[int] = None,
+    _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> BalanceSheetResponse:
     effective_date = as_of_date or date.today()
 
-    # 1. Calculate Net Profit up to effective_date from P&L (inception to date, same opening & branch scope)
-    pnl = await get_profit_and_loss(session, from_date=None, to_date=effective_date, office_id=office_id)
-    net_profit = pnl.net_profit
+    # Load ledger snapshot once and share across P&L and Balance Sheet
+    if _preloaded is not None:
+        accounts, ledger_map = _preloaded
+    else:
+        accounts, ledger_map = await _load_branch_ledger_and_accounts(
+            session, effective_to=effective_date, from_date=None, office_id=office_id
+        )
 
-    # 2. Load all Balance Sheet accounts in this branch (activity OR opening balance)
-    accounts, ledger_map = await _load_branch_ledger_and_accounts(
-        session, effective_to=effective_date, from_date=None, office_id=office_id
+    pnl = await get_profit_and_loss(
+        session, from_date=None, to_date=effective_date, office_id=office_id, _preloaded=(accounts, ledger_map)
     )
+    net_profit = pnl.net_profit
 
     asset_dict: Dict[str, List[BalanceSheetAccountItem]] = {}
     liability_dict: Dict[str, List[BalanceSheetAccountItem]] = {}
@@ -807,8 +820,9 @@ async def get_account_dashboard(
         trend[start] = DashboardMonth(month=start)
     first = next(iter(trend))
     pnl = await get_profit_and_loss(session, first, today, office_id)
-    sheet = await get_balance_sheet(session, today, office_id)
-    tb = await get_trial_balance(session, today, office_id)
+    inception_snapshot = await _load_branch_ledger_and_accounts(session, effective_to=today, from_date=None, office_id=office_id)
+    sheet = await get_balance_sheet(session, today, office_id, _preloaded=inception_snapshot)
+    tb = await get_trial_balance(session, today, office_id, _preloaded=inception_snapshot)
     groups = {g.group_code: g for pg in tb.primary_groups for g in pg.groups}
     banks = [
         BalanceSheetAccountItem(account_id=a.account_id, account_code=a.account_code,
