@@ -21,6 +21,7 @@ from app.tenant_db.models import (
     Branch,
     LR,
     HireChallan,
+    OwnTruckChallan,
     TripExpense,
     TripAdvance,
     VehicleDocument,
@@ -119,6 +120,32 @@ async def get_trip_context_by_hc(
     return await fleet_service.get_trip_context_by_hc(
         session=db,
         hc_id=hc_id,
+        exclude_expense_id=exclude_expense_id,
+        lite=lite,
+    )
+
+
+@router.get(
+    "/trip-context/by-otc/{otc_id}",
+    response_model=TripContextByHCResponse,
+    summary="Resolve LRs, Driver, ATD Advances, FASTag Tolls, and Odometer for an Own Truck Challan (OTC)",
+)
+async def get_trip_context_by_otc(
+    otc_id: int,
+    exclude_expense_id: Optional[int] = Query(None),
+    lite: bool = Query(False),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    otc_row = (
+        await db.execute(select(OwnTruckChallan.id, OwnTruckChallan.issuing_office_id).where(OwnTruckChallan.id == otc_id))
+    ).first()
+    if otc_row:
+        ensure_record_office_access(otc_row.issuing_office_id, current_office, current_user)
+    return await fleet_service.get_trip_context_by_otc(
+        session=db,
+        otc_id=otc_id,
         exclude_expense_id=exclude_expense_id,
         lite=lite,
     )

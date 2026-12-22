@@ -490,6 +490,14 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
     assert atd_v.voucher_type == "PAYMENT_ATD"
     assert atd_v.company_vehicle_id == veh.id
     assert atd_v.financial_year == "2026-2027"
+    assert atd.otc_number == otc.otc_number
+
+    # Verify Trip Expense Step 4 OTC Context loads the ATD advance automatically
+    otc_ctx = await fleet_service.get_trip_context_by_otc(db, otc.id)
+    assert otc_ctx.challan_number == otc.otc_number
+    assert otc_ctx.total_advance_amount == Decimal("15000.00")
+    assert len(otc_ctx.advances) == 1
+    assert otc_ctx.advances[0].id == atd.id
 
     # Guard: Unlinked trip expense (no LR/OTC/HC) must be blocked
     with pytest.raises(AppException) as unlinked_err:

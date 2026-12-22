@@ -79,6 +79,7 @@ async def _generate_job_card_number(session: AsyncSession, office_id: Optional[i
 from app.modules.fleet.trip_service import (
     get_trip_context_by_lr,
     get_trip_context_by_hc,
+    get_trip_context_by_otc,
     create_trip_expense,
     list_trip_expenses,
     get_trip_expense,

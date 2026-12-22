@@ -546,15 +546,18 @@ async def serialize_trip_expense(
             if (
                 a.trip_expense_id == exp.id
                 or (exp.hire_challan_id and a.hire_challan_id == exp.hire_challan_id)
+                or (getattr(exp, "own_truck_challan_id", None) and getattr(a, "own_truck_challan_id", None) == exp.own_truck_challan_id)
                 or a.id in alloc_id_set
             ):
                 seen_ids.add(a.id)
                 matched.append(a)
         linked_advances = _build_linked_advance_items(matched)
-    elif exp.hire_challan_id or alloc_ids:
+    elif exp.hire_challan_id or getattr(exp, "own_truck_challan_id", None) or alloc_ids:
         adv_conds = [models.TripAdvance.trip_expense_id == exp.id]
         if exp.hire_challan_id:
             adv_conds.append(models.TripAdvance.hire_challan_id == exp.hire_challan_id)
+        if getattr(exp, "own_truck_challan_id", None):
+            adv_conds.append(models.TripAdvance.own_truck_challan_id == exp.own_truck_challan_id)
         if alloc_ids:
             adv_conds.append(models.TripAdvance.id.in_(alloc_ids))
 
@@ -1145,6 +1148,196 @@ async def get_trip_context_by_hc(
         existing_settlement_expense_number=existing_set.expense_number if existing_set else None,
     )
     # Persist only when auto-created party ledger accounts dirtied the session.
+    if session.new or session.dirty or session.deleted:
+        await session.commit()
+    return resp
+
+
+async def get_trip_context_by_otc(
+    session: AsyncSession,
+    otc_id: int,
+    exclude_expense_id: Optional[int] = None,
+    lite: bool = False,
+) -> TripContextByHCResponse:
+    """Resolve LRs, Driver, Ledger Balance, Advances, FASTag Tolls, and Odometer for an Own Truck Challan (OTC)."""
+    stmt = (
+        select(models.OwnTruckChallan)
+        .options(
+            raiseload("*"),
+            selectinload(models.OwnTruckChallan.lr).options(
+                raiseload("*"),
+                selectinload(models.LR.origin_location).options(raiseload("*")),
+                selectinload(models.LR.destination_location).options(raiseload("*")),
+            ),
+            selectinload(models.OwnTruckChallan.driver).options(raiseload("*")),
+            selectinload(models.OwnTruckChallan.company_vehicle).options(raiseload("*")),
+        )
+        .where(models.OwnTruckChallan.id == otc_id)
+    )
+    otc = (await session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
+    if not otc:
+        raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Own Truck Challan #{otc_id} not found.")
+
+    lr_map: Dict[int, models.LR] = {}
+    if otc.lr:
+        lr_map[otc.lr.id] = otc.lr
+
+    if not lr_map and otc.vehicle_number:
+        veh_lr_q = (
+            select(models.LR)
+            .options(
+                raiseload("*"),
+                selectinload(models.LR.origin_location).options(raiseload("*")),
+                selectinload(models.LR.destination_location).options(raiseload("*")),
+            )
+            .where(models.LR.vehicle_number == otc.vehicle_number)
+        )
+        if otc.issuing_office_id is not None:
+            veh_lr_q = veh_lr_q.where(models.LR.issuing_office_id == otc.issuing_office_id)
+        veh_lrs = (
+            await session.execute(veh_lr_q.order_by(models.LR.lr_date.desc(), models.LR.id.desc()).limit(10))
+        ).scalars().all()
+        for l in veh_lrs:
+            lr_map[l.id] = l
+
+    lrs_out = [
+        TripContextLROption(
+            id=l.id,
+            lr_number=l.lr_number,
+            lr_date=l.lr_date,
+            origin_city=l.origin_location.city_name if l.origin_location else None,
+            destination_city=l.destination_location.city_name if l.destination_location else None,
+            vehicle_number=l.vehicle_number,
+            driver_name=l.driver_name,
+        )
+        for l in lr_map.values()
+    ]
+
+    has_coa = await _has_chart_of_accounts(session)
+    driver_id, driver_name, driver_account_id = await _resolve_driver_info(
+        session,
+        otc.driver_id,
+        otc.driver_name or (otc.lr.driver_name if otc.lr else None),
+        None,
+        office_id=otc.issuing_office_id,
+    )
+
+    driver_account_name = None
+    driver_account_code = None
+    driver_acc_obj: Optional[models.Account] = None
+    if driver_account_id:
+        driver_acc_obj = (
+            await session.execute(
+                select(models.Account).options(raiseload("*")).where(models.Account.id == driver_account_id)
+            )
+        ).scalar_one_or_none()
+        if driver_acc_obj:
+            driver_account_name = driver_acc_obj.name
+            driver_account_code = driver_acc_obj.code
+
+    driver_bal = Decimal("0.00")
+    driver_bal_type = "NIL"
+    if driver_id and has_coa:
+        try:
+            driver_bal, driver_bal_type = await _get_driver_ledger_balance_fast(
+                session, driver_id, driver_name, driver_acc_obj, office_id=otc.issuing_office_id
+            )
+        except Exception as exc:
+            logger.debug(f"Could not compute driver ledger balance: {exc}")
+
+    # Linked Trip Advances / ATD vouchers (for this OTC or unlinked advances on its primary LR)
+    adv_conds = [models.TripAdvance.own_truck_challan_id == otc.id]
+    if otc.lr_id:
+        adv_conds.append(
+            (models.TripAdvance.lr_id == otc.lr_id)
+            & (models.TripAdvance.own_truck_challan_id.is_(None))
+            & (models.TripAdvance.hire_challan_id.is_(None))
+        )
+    adv_stmt = select(models.TripAdvance).options(raiseload("*")).where(
+        or_(*adv_conds), models.TripAdvance.is_void == False
+    )
+    if otc.issuing_office_id is not None:
+        adv_stmt = adv_stmt.where(models.TripAdvance.issuing_office_id == otc.issuing_office_id)
+    advances = (
+        await session.execute(adv_stmt.order_by(models.TripAdvance.advance_date.asc(), models.TripAdvance.id.asc()))
+    ).scalars().all()
+
+    adv_items = _build_linked_advance_items(list(advances))
+    total_adv = sum((i.advance_amount for i in adv_items), Decimal("0.00"))
+    total_open_adv = sum((i.balance_due for i in adv_items), Decimal("0.00"))
+
+    ft_rows: List[models.FastagTripRecord] = []
+    recorded_fastag = Decimal("0.00")
+    last_odo = otc.opening_odometer_km
+
+    if not lite:
+        ft_conds = [models.FastagTripRecord.vehicle_number == otc.vehicle_number]
+        if otc.lr_id:
+            ft_conds.append(models.FastagTripRecord.lr_id == otc.lr_id)
+        ft_stmt = select(models.FastagTripRecord).options(raiseload("*")).where(or_(*ft_conds))
+        if otc.issuing_office_id is not None:
+            ft_stmt = ft_stmt.where(models.FastagTripRecord.issuing_office_id == otc.issuing_office_id)
+        ft_rows = (
+            await session.execute(ft_stmt.order_by(models.FastagTripRecord.start_date.desc()).limit(10))
+        ).scalars().all()
+
+        ft_exp_conds = [models.TripExpense.own_truck_challan_id == otc.id]
+        if otc.lr_id:
+            ft_exp_conds.append(models.TripExpense.lr_id == otc.lr_id)
+        ft_exp_q = select(func.coalesce(func.sum(models.TripExpense.amount), Decimal("0.00"))).where(
+            or_(*ft_exp_conds),
+            models.TripExpense.payment_mode == "FASTAG",
+            models.TripExpense.is_void == False,
+            models.TripExpense.status != "REJECTED",
+        )
+        if otc.issuing_office_id is not None:
+            ft_exp_q = ft_exp_q.where(models.TripExpense.issuing_office_id == otc.issuing_office_id)
+        if exclude_expense_id:
+            ft_exp_q = ft_exp_q.where(models.TripExpense.id != exclude_expense_id)
+        recorded_fastag = Decimal(str((await session.execute(ft_exp_q)).scalar() or "0.00"))
+
+        if last_odo is None and otc.company_vehicle and getattr(otc.company_vehicle, "current_odometer_km", None):
+            last_odo = otc.company_vehicle.current_odometer_km
+
+    resp = TripContextByHCResponse(
+        hc_id=otc.id,
+        challan_number=otc.otc_number,
+        challan_date=otc.otc_date,
+        issuing_office_id=otc.issuing_office_id,
+        vehicle_number=otc.vehicle_number,
+        from_location=otc.from_location,
+        to_location=otc.to_location,
+        vendor_id=None,
+        vendor_name=None,
+        driver_id=driver_id,
+        driver_name=driver_name,
+        driver_account_id=driver_account_id,
+        driver_account_name=driver_account_name,
+        driver_account_code=driver_account_code,
+        driver_ledger_balance=driver_bal,
+        driver_ledger_balance_type=driver_bal_type,
+        last_odometer_km=last_odo,
+        lrs=lrs_out,
+        advances=adv_items,
+        total_advance_amount=total_adv,
+        total_open_advance_balance=total_open_adv,
+        fastag_trips=[
+            TripContextFastagTrip(
+                id=ft.id,
+                trip_number=ft.trip_number,
+                origin_name=ft.origin_name,
+                destination_name=ft.destination_name,
+                toll_count=ft.toll_count,
+                status=ft.status,
+                last_toll_name=ft.last_toll_name,
+                start_date=ft.start_date,
+            )
+            for ft in ft_rows
+        ],
+        recorded_fastag_toll_amount=recorded_fastag,
+        existing_settlement_expense_id=None,
+        existing_settlement_expense_number=None,
+    )
     if session.new or session.dirty or session.deleted:
         await session.commit()
     return resp
@@ -1791,6 +1984,23 @@ async def _apply_advance_settlements(
                 )
             ).scalars().all()
         )
+    elif getattr(exp, "own_truck_challan_id", None):
+        adv_conds = [models.TripAdvance.own_truck_challan_id == exp.own_truck_challan_id]
+        if exp.lr_id:
+            adv_conds.append(
+                (models.TripAdvance.lr_id == exp.lr_id)
+                & (models.TripAdvance.own_truck_challan_id.is_(None))
+                & (models.TripAdvance.hire_challan_id.is_(None))
+            )
+        adv_rows = list(
+            (
+                await session.execute(
+                    select(models.TripAdvance)
+                    .where(or_(*adv_conds), models.TripAdvance.is_void == False)
+                    .order_by(models.TripAdvance.advance_date.asc(), models.TripAdvance.id.asc())
+                )
+            ).scalars().all()
+        )
 
     total_adv = sum((Decimal(str(a.advance_amount or "0.00")) for a in adv_rows), Decimal("0.00"))
     allocations: List[Dict[str, Any]] = []
@@ -2325,6 +2535,7 @@ async def list_trip_expenses(
     # Batch-fetch all linked TripAdvances in a single query (eliminates N+1)
     exp_ids = [item.id for item in items]
     hc_ids = {item.hire_challan_id for item in items if item.hire_challan_id}
+    otc_ids = {item.own_truck_challan_id for item in items if getattr(item, "own_truck_challan_id", None)}
     alloc_ids = {
         a["advance_id"]
         for item in items
@@ -2334,6 +2545,8 @@ async def list_trip_expenses(
     adv_conds = [models.TripAdvance.trip_expense_id.in_(exp_ids)]
     if hc_ids:
         adv_conds.append(models.TripAdvance.hire_challan_id.in_(list(hc_ids)))
+    if otc_ids:
+        adv_conds.append(models.TripAdvance.own_truck_challan_id.in_(list(otc_ids)))
     if alloc_ids:
         adv_conds.append(models.TripAdvance.id.in_(list(alloc_ids)))
 
@@ -2355,6 +2568,7 @@ async def list_trip_expenses(
                         models.TripAdvance.status,
                         models.TripAdvance.trip_expense_id,
                         models.TripAdvance.hire_challan_id,
+                        models.TripAdvance.own_truck_challan_id,
                     ),
                 )
                 .where(or_(*adv_conds), models.TripAdvance.is_void == False)
@@ -2365,6 +2579,7 @@ async def list_trip_expenses(
 
     adv_by_exp: Dict[int, List[models.TripAdvance]] = {}
     adv_by_hc: Dict[int, List[models.TripAdvance]] = {}
+    adv_by_otc: Dict[int, List[models.TripAdvance]] = {}
     adv_by_id: Dict[int, models.TripAdvance] = {}
     for a in adv_rows:
         adv_by_id[a.id] = a
@@ -2372,6 +2587,8 @@ async def list_trip_expenses(
             adv_by_exp.setdefault(a.trip_expense_id, []).append(a)
         if a.hire_challan_id:
             adv_by_hc.setdefault(a.hire_challan_id, []).append(a)
+        if getattr(a, "own_truck_challan_id", None):
+            adv_by_otc.setdefault(a.own_truck_challan_id, []).append(a)
 
     out: List[TripExpenseResponse] = []
     for item in items:
@@ -2380,12 +2597,15 @@ async def list_trip_expenses(
             isinstance(a, dict) and a.get("advance_id")
             for a in (getattr(item, "settlement_allocations", None) or [])
         )
-        if item.hire_challan_id or item.id in adv_by_exp or has_allocs:
+        item_otc_id = getattr(item, "own_truck_challan_id", None)
+        if item.hire_challan_id or item_otc_id or item.id in adv_by_exp or has_allocs:
             seen: set[int] = set()
             candidates: List[models.TripAdvance] = []
             candidates.extend(adv_by_exp.get(item.id, []))
             if item.hire_challan_id:
                 candidates.extend(adv_by_hc.get(item.hire_challan_id, []))
+            if item_otc_id:
+                candidates.extend(adv_by_otc.get(item_otc_id, []))
             for a in getattr(item, "settlement_allocations", None) or []:
                 if isinstance(a, dict) and a.get("advance_id") and a["advance_id"] in adv_by_id:
                     candidates.append(adv_by_id[a["advance_id"]])

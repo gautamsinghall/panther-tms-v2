@@ -265,13 +265,14 @@ export default function TripExpensePage() {
     }
     try {
       const qs = excludeExpenseId ? `?exclude_expense_id=${excludeExpenseId}` : "";
-      const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${hcIdStr}${qs}`);
+      const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-hc/${hcIdStr}${qs}`, { skipCache: true });
       setHcContext(ctx);
       setSelectedAdvanceIds(ctx.advances.filter((a) => Number(a.balance_due) > 0 || Boolean(excludeExpenseId)).map((a) => a.id));
 
       setFormData((prev) => ({
         ...prev,
         hire_challan_id: hcIdStr,
+        own_truck_challan_id: "",
         lr_id: ctx.lrs?.[0]?.id ? String(ctx.lrs[0].id) : prev.lr_id,
         vendor_id: ctx.vendor_id ? String(ctx.vendor_id) : prev.vendor_id,
         vehicle_number: ctx.vehicle_number || prev.vehicle_number,
@@ -356,6 +357,8 @@ export default function TripExpensePage() {
     setIsFormOpen(true);
     if (exp.hire_challan_id) {
       await loadHcContext(String(exp.hire_challan_id), exp.id, false);
+    } else if ((exp as any).own_truck_challan_id) {
+      await handleSelectOTC(String((exp as any).own_truck_challan_id), exp.id, false);
     } else {
       setHcContext(null);
     }
@@ -407,42 +410,83 @@ export default function TripExpensePage() {
     };
   }, [entryMode, formData.amount, formData.fastag_amount, hcContext, lines, selectedAdvanceIds]);
 
-  const handleSelectOTC = (otcIdStr: string) => {
+  const handleSelectOTC = async (otcIdStr: string, excludeExpenseId?: number, populateLines = true) => {
     if (!otcIdStr) {
+      setHcContext(null);
+      setSelectedAdvanceIds([]);
       setFormData((prev) => ({ ...prev, own_truck_challan_id: "" }));
       return;
     }
-    const otc = otcs.find((o) => String(o.id) === String(otcIdStr));
-    if (!otc) return;
-    const drvId = otc.driver_id ? String(otc.driver_id) : "";
-    const drv = drivers.find((d) => String(d.id) === drvId);
-    const drvAcc = accounts.find((a) => String(a.driver_id) === drvId);
-    setHcContext(null);
-    setFormData((prev) => ({
-      ...prev,
-      own_truck_challan_id: String(otc.id),
-      hire_challan_id: "",
-      lr_id: otc.lr_id ? String(otc.lr_id) : prev.lr_id,
-      vendor_id: "",
-      vehicle_number: otc.vehicle_number || prev.vehicle_number,
-      driver_id: drvId,
-      driver_name: drv?.name || otc.driver_name || "",
-      driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
-    }));
+    try {
+      const qs = excludeExpenseId ? `?exclude_expense_id=${excludeExpenseId}` : "";
+      const ctx = await apiClient<TripContextByHC>(`/api/v1/fleet/trip-context/by-otc/${otcIdStr}${qs}`, { skipCache: true });
+      setHcContext(ctx);
+      setSelectedAdvanceIds(ctx.advances.filter((a) => Number(a.balance_due) > 0 || Boolean(excludeExpenseId)).map((a) => a.id));
+
+      setFormData((prev) => ({
+        ...prev,
+        own_truck_challan_id: otcIdStr,
+        hire_challan_id: "",
+        lr_id: ctx.lrs?.[0]?.id ? String(ctx.lrs[0].id) : prev.lr_id,
+        vendor_id: "",
+        vehicle_number: ctx.vehicle_number || prev.vehicle_number,
+        driver_id: ctx.driver_id ? String(ctx.driver_id) : prev.driver_id,
+        driver_name: ctx.driver_name || prev.driver_name,
+        driver_account_id: ctx.driver_account_id ? String(ctx.driver_account_id) : prev.driver_account_id,
+        from_date: ctx.challan_date || prev.from_date,
+        fastag_amount:
+          prev.fastag_amount && Number(prev.fastag_amount) > 0
+            ? prev.fastag_amount
+            : String(ctx.recorded_fastag_toll_amount || 0),
+      }));
+
+      if (populateLines) {
+        const firstLr = ctx.lrs?.[0];
+        setLines([
+          {
+            lr_id: firstLr ? String(firstLr.id) : "",
+            lr_number: firstLr ? firstLr.lr_number : "",
+            expense_category: "DIESEL",
+            particulars: "Diesel & Route Expense",
+            advance_amount: String(ctx.total_advance_amount || 0),
+            amount_release: "",
+            opening_km: ctx.last_odometer_km ? String(ctx.last_odometer_km) : "",
+            closing_km: "",
+            remarks: "",
+          },
+        ]);
+      }
+    } catch (err: any) {
+      const otc = otcs.find((o) => String(o.id) === String(otcIdStr));
+      if (!otc) {
+        toast.error(err?.message || "Failed to load Own Truck Challan context.");
+        return;
+      }
+      const drvId = otc.driver_id ? String(otc.driver_id) : "";
+      const drv = drivers.find((d) => String(d.id) === drvId);
+      const drvAcc = accounts.find((a) => String(a.driver_id) === drvId);
+      setHcContext(null);
+      setSelectedAdvanceIds([]);
+      setFormData((prev) => ({
+        ...prev,
+        own_truck_challan_id: String(otc.id),
+        hire_challan_id: "",
+        lr_id: otc.lr_id ? String(otc.lr_id) : prev.lr_id,
+        vendor_id: "",
+        vehicle_number: otc.vehicle_number || prev.vehicle_number,
+        driver_id: drvId,
+        driver_name: drv?.name || otc.driver_name || "",
+        driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
+      }));
+    }
   };
 
   useEffect(() => {
     const otcParam = searchParams.get("otc_id");
     if (!otcParam) return;
-    openCreateForm("QUICK");
+    openCreateForm("SETTLEMENT");
+    handleSelectOTC(otcParam, undefined, true);
   }, [searchParams]);
-
-  useEffect(() => {
-    const otcParam = searchParams.get("otc_id");
-    if (otcParam && isFormOpen && otcs.length > 0 && formData.own_truck_challan_id !== otcParam) {
-      handleSelectOTC(otcParam);
-    }
-  }, [searchParams, isFormOpen, otcs]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -586,6 +630,7 @@ export default function TripExpensePage() {
         r.vehicle_number.toLowerCase().includes(q) ||
         (r.driver_name || "").toLowerCase().includes(q) ||
         (r.hc_number || "").toLowerCase().includes(q) ||
+        ((r as any).otc_number || "").toLowerCase().includes(q) ||
         (r.lr_number || "").toLowerCase().includes(q) ||
         (r.vendor_name || "").toLowerCase().includes(q)
     );
@@ -615,7 +660,7 @@ export default function TripExpensePage() {
     const rows = filteredData.map((r) => [
       r.expense_number,
       r.expense_date,
-      r.hc_number || "",
+      r.hc_number || (r as any).otc_number || "",
       r.lr_number || "",
       `"${(r.vendor_name || "").replace(/"/g, '""')}"`,
       r.vehicle_number,
@@ -707,10 +752,19 @@ export default function TripExpensePage() {
     },
     {
       key: "hc_number",
-      header: "HC # / LR #",
+      header: "Challan (HC / OTC) / LR #",
       cell: (row) => (
         <div className="text-xs font-mono">
-          <div className="font-semibold text-slate-900 dark:text-slate-100">{row.hc_number || "—"}</div>
+          {row.hc_number ? (
+            <div className="font-semibold text-slate-900 dark:text-slate-100">{row.hc_number}</div>
+          ) : (row as any).otc_number ? (
+            <div className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300">
+              <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-50 border border-indigo-200">OTC</span>
+              {(row as any).otc_number}
+            </div>
+          ) : (
+            <div className="font-semibold text-slate-400">—</div>
+          )}
           {row.lr_number && <div className="text-[11px] text-slate-500">{row.lr_number}</div>}
         </div>
       ),
@@ -1176,8 +1230,8 @@ export default function TripExpensePage() {
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {entryMode === "SETTLEMENT"
-                      ? "Choose a Hire Challan to automatically load linked LRs, Advances, FASTag tolls, and odometer reading."
-                      : "Specify date, vehicle, driver, and optional HC / LR reference."}
+                      ? "Choose a Hire Challan or Own Truck Challan (OTC) to automatically load linked LRs, Advances, FASTag tolls, and odometer reading."
+                      : "Specify date, vehicle, driver, and optional HC / OTC / LR reference."}
                   </p>
                 </div>
               </div>
@@ -1372,7 +1426,7 @@ export default function TripExpensePage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
                     <Truck className="w-3.5 h-3.5 text-indigo-500" />
-                    HC {hcContext.challan_number}
+                    {formData.own_truck_challan_id ? `OTC ${hcContext.challan_number}` : `HC ${hcContext.challan_number}`}
                   </span>
                   {(hcContext.from_location || hcContext.to_location) && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-medium">
@@ -1512,9 +1566,9 @@ export default function TripExpensePage() {
                             ) : (
                               <tr>
                                 <td colSpan={6} className="p-6 text-center text-slate-500">
-                                  {formData.hire_challan_id
-                                    ? "No Trip Advances found for this Hire Challan."
-                                    : "Select an HC No. above to automatically fetch Trip Advances."}
+                                  {formData.hire_challan_id || formData.own_truck_challan_id
+                                    ? `No Trip Advances found for this ${formData.own_truck_challan_id ? "Own Truck Challan (OTC)" : "Hire Challan"}.`
+                                    : "Select an HC No. or Own Truck Challan (OTC) above to automatically fetch Trip Advances."}
                                 </td>
                               </tr>
                             )}

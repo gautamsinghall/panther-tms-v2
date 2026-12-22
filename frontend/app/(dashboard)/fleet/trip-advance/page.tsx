@@ -918,6 +918,7 @@ export default function TripAdvancePage() {
         r.vehicle_number.toLowerCase().includes(q) ||
         (r.driver_name || "").toLowerCase().includes(q) ||
         (r.hc_number || "").toLowerCase().includes(q) ||
+        ((r as any).otc_number || "").toLowerCase().includes(q) ||
         (r.lr_number || "").toLowerCase().includes(q) ||
         (r.vendor_name || "").toLowerCase().includes(q)
     );
@@ -993,10 +994,19 @@ export default function TripAdvancePage() {
     },
     {
       key: "hc_number",
-      header: "HC # / LR #",
+      header: "Challan (HC / OTC) / LR #",
       cell: (row) => (
         <div className="text-xs font-mono">
-          <div className="font-semibold text-slate-900 dark:text-slate-100">{row.hc_number || "—"}</div>
+          {row.hc_number ? (
+            <div className="font-semibold text-slate-900 dark:text-slate-100">{row.hc_number}</div>
+          ) : (row as any).otc_number ? (
+            <div className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300">
+              <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-50 border border-indigo-200">OTC</span>
+              {(row as any).otc_number}
+            </div>
+          ) : (
+            <div className="font-semibold text-slate-400">—</div>
+          )}
           {row.lr_number && <div className="text-[11px] text-slate-500">{row.lr_number}</div>}
         </div>
       ),
