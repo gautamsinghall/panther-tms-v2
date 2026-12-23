@@ -1638,9 +1638,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/settings/series-master/page.tsx": {
-    "mtime": 1798026088.0605721,
-    "seen": 1798026104.5969727,
-    "ast_hash": "de9df755dc62e44aff61ae7dc7e7ca76",
+    "mtime": 1798026811.1309185,
+    "seen": 1798026827.309258,
+    "ast_hash": "f427fb218d685720894a57016e9e778b",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/settings/users/page.tsx": {

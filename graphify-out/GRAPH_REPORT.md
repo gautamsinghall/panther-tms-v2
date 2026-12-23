@@ -1,7 +1,7 @@
 # Graph Report - panther-tms-v2  (2026-12-23)
 
 ## Corpus Check
-- 469 files · ~840,240 words
+- 469 files · ~840,283 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 7, .example 2, .ini 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `58323df8`
+- Built from commit: `ba759062`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -195,8 +195,8 @@
   frontend/public/images/operators/jio.svg → docs/prd.md
 - `Asset: vi.svg` --references--> `Transport Operations Core Module`  [INFERRED]
   frontend/public/images/operators/vi.svg → docs/prd.md
-- `loadData()` --calls--> `apiClient()`  [EXTRACTED]
-  frontend/app/(dashboard)/company/details/page.tsx → frontend/lib/api-client.ts
+- `compute_canonical_hash()` --uses--> `JobCreate`  [INFERRED]
+  backend/app/modules/ai/draft_store.py → backend/app/modules/transport/schemas.py
 
 ## Import Cycles
 - None detected.
@@ -647,7 +647,7 @@ Nodes (62): ensure_record_office_access(), resolve_write_office_id(), create_bil
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `User` connect `AsyncSession` to `pytest`, `lr_draft_service.py`, `Branch`, `AsyncSession`, `tools.py`, `fleet/router.py`, `LR`, `accounts/router.py`, `resolve_office_scope`, `get_company_setting`, `auth/router.py`, `test_ai_perfect_tms_enhancements.py`, `Vendor`, `dependencies.py`, `control/service.py`, `Tenant`, `accounts/service.py`, `ForbiddenException`, `test_issuing_office_system.py`, `settings/router.py`, `einvoicing/router.py`, `ai/router.py`, `test_ai_real_postgres_redis.py`, `ChatMessage`, `misc/service.py`, `session`, `settings/service.py`, `resolve_office_scope`, `Account`, `transport_reports/service.py`, `query_activity_logs`, `test_purchase_register_voucher_e2e.py`, `User`?**
-  _High betweenness centrality (0.114) - this node is a cross-community bridge._
+  _High betweenness centrality (0.132) - this node is a cross-community bridge._
 - **Are the 225 inferred relationships involving `User` (e.g. with `get_me()` and `get_user_navigation()`) actually correct?**
   _`User` has 225 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing` to the rest of the system?**
@@ -655,7 +655,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `pytest` be split into smaller, more focused modules?**
   _Cohesion score 0.04487072560467056 - nodes in this community are weakly interconnected._
 - **Why does `Branch` connect `tools.py` to `pytest`, `lr_draft_service.py`, `Branch`, `reports/service.py`, `AsyncSession`, `fleet/router.py`, `LR`, `transport/service.py`, `accounts/router.py`, `resolve_office_scope`, `get_company_setting`, `accounts/schemas.py`, `auth/router.py`, `test_ai_perfect_tms_enhancements.py`, `Vendor`, `dependencies.py`, `control/service.py`, `Tenant`, `series_service.py`, `accounts/service.py`, `profile/schemas.py`, `ForbiddenException`, `test_transport_invoice_voucher_e2e.py`, `test_issuing_office_system.py`, `settings/router.py`, `einvoicing/router.py`, `ai/router.py`, `test_ai_real_postgres_redis.py`, `ChatMessage`, `misc/service.py`, `session`, `settings/service.py`, `resolve_office_scope`, `transport_reports/service.py`, `query_activity_logs`, `test_profile_and_notifications_resilience.py`, `get_voucher_by_id`, `get_consignee`, `test_purchase_register_voucher_e2e.py`, `User`?**
-  _High betweenness centrality (0.028) - this node is a cross-community bridge._
+  _High betweenness centrality (0.041) - this node is a cross-community bridge._
 - **Are the 222 inferred relationships involving `Branch` (e.g. with `get_me()` and `get_user_navigation()`) actually correct?**
   _`Branch` has 222 INFERRED edges - model-reasoned connections that need verification._
 - **Should `lr_draft_service.py` be split into smaller, more focused modules?**

@@ -1105,9 +1105,13 @@ export default function SeriesMasterPage() {
             variant="primary"
             size="sm"
             onClick={handleInitializeDefaults}
-            disabled={initializingDefaults}
+            disabled={initializingDefaults || manualCount > 0}
             className="gap-1.5 text-xs shrink-0"
-            title="Import all 17 standard automatic voucher templates for this issuing office"
+            title={
+              manualCount > 0
+                ? "Disabled once a manual series is created"
+                : "Import all 17 standard automatic voucher templates for this issuing office"
+            }
           >
             {initializingDefaults ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1144,7 +1148,12 @@ export default function SeriesMasterPage() {
             variant="primary"
             size="sm"
             onClick={handleInitializeDefaults}
-            disabled={initializingDefaults}
+            disabled={initializingDefaults || manualCount > 0}
+            title={
+              manualCount > 0
+                ? "Disabled once a manual series is created"
+                : "Import all 17 standard automatic voucher templates"
+            }
             className="bg-amber-600 hover:bg-amber-700 text-white shrink-0 font-semibold text-xs rounded-xl"
           >
             <Sparkles className="w-3.5 h-3.5 mr-1" />
