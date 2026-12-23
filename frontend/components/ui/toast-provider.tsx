@@ -110,12 +110,14 @@ export function ToastProvider() {
           <ConfirmModalDialog
             options={confirmState.options}
             onConfirm={() => {
-              confirmState.resolve(true);
+              const res = confirmState.resolve;
               setConfirmState(null);
+              res(true);
             }}
             onCancel={() => {
-              confirmState.resolve(false);
+              const res = confirmState.resolve;
               setConfirmState(null);
+              res(false);
             }}
           />
         )}

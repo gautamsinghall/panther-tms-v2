@@ -1,5 +1,6 @@
 "use client";
-import { toast } from "@/lib/toast";
+import { toast, confirmModal } from "@/lib/toast";
+import { normalizeIndianState } from "@/lib/states";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
@@ -818,30 +819,17 @@ export default function LRBookingPage() {
       : `Company Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
   })), [companyVehicles]);
 
-  const truckOptions = useMemo(() => {
-    const base = [
-      { label: "Select Truck...", value: "" },
-      ...marketVehicles.map((vehicle) => ({
-        label: vehicle.vehicle_number || `Vehicle #${vehicle.id}`,
-        value: vehicle.vehicle_number || "",
-        subLabel: vehicle.vehicle_type
-          ? `Market • ${vehicle.vehicle_type}${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`
-          : `Market Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
-      })),
-      ...companyVehicleOptions,
-    ];
-    if (
-      selectedVehicleNumber &&
-      !base.some((o) => o.value.toUpperCase() === selectedVehicleNumber.toUpperCase())
-    ) {
-      base.splice(1, 0, {
-        label: `${selectedVehicleNumber} (From E-Way Bill)`,
-        value: selectedVehicleNumber,
-        subLabel: "Prefilled from E-Way Bill • Review or add truck",
-      });
-    }
-    return base;
-  }, [marketVehicles, companyVehicleOptions, selectedVehicleNumber]);
+  const truckOptions = useMemo(() => [
+    { label: "Select Truck...", value: "" },
+    ...marketVehicles.map((vehicle) => ({
+      label: vehicle.vehicle_number || `Vehicle #${vehicle.id}`,
+      value: vehicle.vehicle_number || "",
+      subLabel: vehicle.vehicle_type
+        ? `Market • ${vehicle.vehicle_type}${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`
+        : `Market Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
+    })),
+    ...companyVehicleOptions,
+  ], [marketVehicles, companyVehicleOptions]);
 
   const driverOptions = useMemo(() => [
     { label: "Select Driver...", value: "" },
@@ -1153,7 +1141,7 @@ export default function LRBookingPage() {
       lr_number: initialLrNo,
       dispatch_date: matchedJob?.expected_dispatch_date || matchedJob?.job_date || new Date().toISOString().split("T")[0],
       appointment_date: "",
-      billing_customer_id: ewbPrefill?.matchedBillingCustomerId || (matchedJob?.billing_client_id ? String(matchedJob.billing_client_id) : ""),
+      billing_customer_id: matchedJob?.billing_client_id ? String(matchedJob.billing_client_id) : "",
       origin_location_id: ewbPrefill?.matchedOriginLocationId || (matchedJob?.origin_location_id ? String(matchedJob.origin_location_id) : ""),
       destination_location_id: ewbPrefill?.matchedDestinationLocationId || (matchedJob?.destination_location_id ? String(matchedJob.destination_location_id) : ""),
       via: "",
@@ -1167,7 +1155,7 @@ export default function LRBookingPage() {
       vehicle_source: ewbPrefill?.matchedVehicleSource || "MARKET",
       company_vehicle_id: ewbPrefill?.matchedCompanyVehicleId || "",
       market_vehicle_id: ewbPrefill?.matchedMarketVehicleId || "",
-      vehicle_number: ewbPrefill?.vehicle_number || "",
+      vehicle_number: ewbPrefill?.matchedVehicleNumber || "",
       vehicle_type: ewbPrefill?.matchedVehicleType || "",
       eway_bill_number: ewbPrefill?.eway_bill_number || "",
       eway_bill_date: ewbPrefill?.eway_bill_date || "",
@@ -1187,16 +1175,16 @@ export default function LRBookingPage() {
       payment_type: "To Be Billed",
       show_amounts_in_print: false,
       eta: "",
-      driver_id: ewbPrefill?.matchedDriverId || "",
-      driver_name: ewbPrefill?.matchedDriverName || "",
-      driver_phone: ewbPrefill?.matchedDriverPhone || "",
+      driver_id: "",
+      driver_name: "",
+      driver_phone: "",
       driver_license: "",
       invoice_items: [initialInvoiceItem],
       particulars: ewbPrefill?.particulars || matchedJob?.cargo_description || "",
       remarks: ewbPrefill?.remarks || matchedJob?.special_instructions || "",
     };
 
-    setSelectedVehicleNumber(ewbPrefill?.vehicle_number || "");
+    setSelectedVehicleNumber(ewbPrefill?.matchedVehicleNumber || "");
     currentFormValuesRef.current = initialVals;
     setFormInitialValues(initialVals);
 
@@ -1230,45 +1218,136 @@ export default function LRBookingPage() {
 
       const raw = ewbRes.raw || {};
       const normName = (s?: string) => (s || "").trim().toLowerCase();
+      const normGstin = (s?: string) => (s || "").trim().toUpperCase();
       const normReg = (s?: string) => (s || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+      const resolveGstState = (stateCodeVal: any, fallbackState?: string) => {
+        if (stateCodeVal !== undefined && stateCodeVal !== null && String(stateCodeVal).trim() !== "") {
+          const padded = String(stateCodeVal).trim().padStart(2, "0");
+          const mapped = normalizeIndianState(padded);
+          if (mapped) return mapped;
+        }
+        return normalizeIndianState(fallbackState) || fallbackState || "Delhi";
+      };
 
-      // Best-effort party matching (by GSTIN first, then trade name)
-      const fromGstin = normName(raw.fromGstin);
-      const toGstin = normName(raw.toGstin);
-      const fromTrade = normName(ewbRes.from_trade_name || raw.fromTrdName);
-      const toTrade = normName(ewbRes.to_trade_name || raw.toTrdName);
+      // Close input modal before running DB matches and sequential user approvals
+      setIsBookingModePromptOpen(false);
 
-      const matchedConsigner = consigners.find(
-        (c: any) =>
-          (fromGstin && normName(c.gstin) === fromGstin) ||
-          (fromTrade && normName(c.name) === fromTrade)
-      );
-      const matchedConsignee = consignees.find(
-        (c: any) =>
-          (toGstin && normName(c.gstin) === toGstin) ||
-          (toTrade && normName(c.name) === toTrade)
-      );
-      const matchedBilling = billingCustomers.find(
-        (b: any) =>
-          (fromGstin && normName(b.gstin) === fromGstin) ||
-          (toGstin && normName(b.gstin) === toGstin) ||
-          (fromTrade && normName(b.name) === fromTrade) ||
-          (toTrade && normName(b.name) === toTrade)
-      );
+      // Fetch fresh master snapshots so DB matching never relies on stale cache
+      const [freshConsigners, freshConsignees, freshCompVehs, freshMktVehs] = await Promise.all([
+        apiClient<any[]>("/api/v1/general/consigners", { skipCache: true }).catch(() => consigners),
+        apiClient<any[]>("/api/v1/general/consignees", { skipCache: true }).catch(() => consignees),
+        apiClient<any[]>("/api/v1/transport/company-vehicles", { skipCache: true }).catch(() => companyVehicles),
+        apiClient<any[]>("/api/v1/transport/market-vehicles", { skipCache: true }).catch(() => marketVehicles),
+      ]);
+      if (Array.isArray(freshConsigners)) setConsigners(freshConsigners);
+      if (Array.isArray(freshConsignees)) setConsignees(freshConsignees);
+      if (Array.isArray(freshCompVehs)) setCompanyVehicles(freshCompVehs);
+      if (Array.isArray(freshMktVehs)) setMarketVehicles(freshMktVehs);
 
-      // Best-effort location matching from E-Way pincode or place
-      const originQuery = String(ewbRes.from_pincode || ewbRes.from_place || "").trim();
-      const destQuery = String(ewbRes.to_pincode || ewbRes.to_place || "").trim();
+      const askApproval = async (opts: { title: string; description: string; confirmText: string }) => {
+        const res = await confirmModal({
+          title: opts.title,
+          description: opts.description,
+          confirmText: opts.confirmText,
+          cancelText: "No",
+          variant: "warning",
+        });
+        await new Promise((r) => setTimeout(r, 30));
+        return res;
+      };
+
+      // 1. Route Matching via PIN codes (never auto-create without approval)
+      const fromPin = String(ewbRes.from_pincode || "").trim();
+      const toPin = String(ewbRes.to_pincode || "").trim();
+      const fromPlace = String(ewbRes.from_place || "").trim();
+      const toPlace = String(ewbRes.to_place || "").trim();
+      const origSearchTerm = fromPin || fromPlace;
+      const destSearchTerm = toPin || toPlace;
+
+      const pickPinMatchedLocation = (hits: any[], pin: string, place: string) => {
+        if (!Array.isArray(hits) || hits.length === 0) return null;
+        if (pin) {
+          const pinHits = hits.filter((h) => String(h.pincode || "").trim() === pin);
+          if (pinHits.length === 0) return null;
+          if (place) {
+            const exactCity = pinHits.find((h) => normName(h.city_name) === normName(place));
+            if (exactCity) return exactCity;
+          }
+          return pinHits[0];
+        }
+        return hits.find((h) => normName(h.city_name) === normName(place)) || hits[0];
+      };
+
       const [origHits, destHits] = await Promise.all([
-        originQuery.length >= 2
-          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(originQuery)}`).catch(() => [])
+        origSearchTerm.length >= 2
+          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(origSearchTerm)}`, { skipCache: true }).catch(() => [])
           : Promise.resolve([]),
-        destQuery.length >= 2
-          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(destQuery)}`).catch(() => [])
+        destSearchTerm.length >= 2
+          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(destSearchTerm)}`, { skipCache: true }).catch(() => [])
           : Promise.resolve([]),
       ]);
-      const matchedOrig = Array.isArray(origHits) && origHits.length > 0 ? origHits[0] : null;
-      const matchedDest = Array.isArray(destHits) && destHits.length > 0 ? destHits[0] : null;
+
+      let matchedOrig = pickPinMatchedLocation(origHits, fromPin, fromPlace);
+      if (!matchedOrig && (fromPin || fromPlace)) {
+        const origLabel = [fromPlace, fromPin ? `PIN ${fromPin}` : ""].filter(Boolean).join(", ");
+        const approved = await askApproval({
+          title: "Origin Location Not Found",
+          description: `Origin location (${origLabel}) was not found in the database. Would you like to add this Location?`,
+          confirmText: "Yes, Add Location",
+        });
+        if (approved) {
+          try {
+            matchedOrig = await apiClient<any>("/api/v1/general/locations", {
+              method: "POST",
+              body: JSON.stringify({
+                city_name: fromPlace || `PIN ${fromPin}`,
+                state: resolveGstState(raw.fromStateCode ?? raw.actFromStateCode),
+                pincode: fromPin || undefined,
+                country: "India",
+                is_pickup_point: true,
+                is_drop_point: true,
+              }),
+            });
+          } catch (createErr: any) {
+            toast.error(createErr?.message || "Failed to add Origin Location.");
+          }
+        }
+      }
+
+      let matchedDest = pickPinMatchedLocation(destHits, toPin, toPlace);
+      if (
+        !matchedDest &&
+        matchedOrig &&
+        toPin &&
+        String(matchedOrig.pincode || "").trim() === toPin
+      ) {
+        matchedDest = matchedOrig;
+      } else if (!matchedDest && (toPin || toPlace)) {
+        const destLabel = [toPlace, toPin ? `PIN ${toPin}` : ""].filter(Boolean).join(", ");
+        const approved = await askApproval({
+          title: "Destination Location Not Found",
+          description: `Destination location (${destLabel}) was not found in the database. Would you like to add this Location?`,
+          confirmText: "Yes, Add Location",
+        });
+        if (approved) {
+          try {
+            matchedDest = await apiClient<any>("/api/v1/general/locations", {
+              method: "POST",
+              body: JSON.stringify({
+                city_name: toPlace || `PIN ${toPin}`,
+                state: resolveGstState(raw.toStateCode ?? raw.actToStateCode),
+                pincode: toPin || undefined,
+                country: "India",
+                is_pickup_point: true,
+                is_drop_point: true,
+              }),
+            });
+          } catch (createErr: any) {
+            toast.error(createErr?.message || "Failed to add Destination Location.");
+          }
+        }
+      }
+
       if (matchedOrig || matchedDest) {
         setLocations((prev) => {
           const next = [...prev];
@@ -1281,32 +1360,145 @@ export default function LRBookingPage() {
         });
       }
 
-      // Best-effort vehicle & driver lookup
+      // 2. Consignor Matching (by GSTIN or Name) + Approval if Missing
+      const fromGstin = normGstin(raw.fromGstin);
+      const fromTrade = String(ewbRes.from_trade_name || raw.fromTrdName || "").trim();
+      let matchedConsigner = (freshConsigners || []).find(
+        (c: any) =>
+          (fromGstin && normGstin(c.gstin) === fromGstin) ||
+          (fromTrade && normName(c.name) === normName(fromTrade))
+      );
+      if (!matchedConsigner && (fromTrade || fromGstin)) {
+        const displayParty = fromTrade ? `${fromTrade}${fromGstin ? ` (${fromGstin})` : ""}` : fromGstin;
+        const approved = await askApproval({
+          title: "Consignor Not Found",
+          description: `Consignor details (${displayParty}) not found in the database. Would you like to add this Consignor?`,
+          confirmText: "Yes, Add Consignor",
+        });
+        if (approved) {
+          try {
+            const addr = [raw.fromAddr1, raw.fromAddr2].filter(Boolean).join(", ");
+            const stateVal = resolveGstState(raw.fromStateCode ?? raw.actFromStateCode, matchedOrig?.state);
+            const createdConsigner = await apiClient<any>("/api/v1/general/consigners", {
+              method: "POST",
+              body: JSON.stringify({
+                name: fromTrade.length >= 2 ? fromTrade : fromGstin,
+                gstin: fromGstin || undefined,
+                pan: fromGstin.length >= 12 ? fromGstin.slice(2, 12) : undefined,
+                address: addr || undefined,
+                location_id: matchedOrig?.id || undefined,
+                city: fromPlace || matchedOrig?.city_name || undefined,
+                state: stateVal,
+                pincode: fromPin || matchedOrig?.pincode || undefined,
+                country: "India",
+                is_active: true,
+              }),
+            });
+            if (createdConsigner?.id) {
+              matchedConsigner = createdConsigner;
+              setConsigners((prev) => [createdConsigner, ...prev.filter((c) => c.id !== createdConsigner.id)]);
+            }
+          } catch (createErr: any) {
+            toast.error(createErr?.message || "Failed to add Consignor.");
+          }
+        }
+      }
+
+      // 3. Consignee Matching (by GSTIN or Name) + Approval if Missing
+      const toGstin = normGstin(raw.toGstin);
+      const toTrade = String(ewbRes.to_trade_name || raw.toTrdName || "").trim();
+      let matchedConsignee = (freshConsignees || []).find(
+        (c: any) =>
+          (toGstin && normGstin(c.gstin) === toGstin) ||
+          (toTrade && normName(c.name) === normName(toTrade))
+      );
+      if (!matchedConsignee && (toTrade || toGstin)) {
+        const displayParty = toTrade ? `${toTrade}${toGstin ? ` (${toGstin})` : ""}` : toGstin;
+        const approved = await askApproval({
+          title: "Consignee Not Found",
+          description: `Consignee details (${displayParty}) not found in the database. Would you like to add this Consignee?`,
+          confirmText: "Yes, Add Consignee",
+        });
+        if (approved) {
+          try {
+            const addr = [raw.toAddr1, raw.toAddr2].filter(Boolean).join(", ");
+            const stateVal = resolveGstState(raw.toStateCode ?? raw.actToStateCode, matchedDest?.state);
+            const createdConsignee = await apiClient<any>("/api/v1/general/consignees", {
+              method: "POST",
+              body: JSON.stringify({
+                name: toTrade.length >= 2 ? toTrade : toGstin,
+                gstin: toGstin || undefined,
+                pan: toGstin.length >= 12 ? toGstin.slice(2, 12) : undefined,
+                address: addr || undefined,
+                location_id: matchedDest?.id || undefined,
+                city: toPlace || matchedDest?.city_name || undefined,
+                state: stateVal,
+                pincode: toPin || matchedDest?.pincode || undefined,
+                country: "India",
+                is_active: true,
+              }),
+            });
+            if (createdConsignee?.id) {
+              matchedConsignee = createdConsignee;
+              setConsignees((prev) => [createdConsignee, ...prev.filter((c) => c.id !== createdConsignee.id)]);
+            }
+          } catch (createErr: any) {
+            toast.error(createErr?.message || "Failed to add Consignee.");
+          }
+        }
+      }
+
+      // 4. Vehicle Matching (Company Vehicle -> Market Vehicle -> Approval to add under Market Vehicle)
+      // Note: Driver and Billing Client are intentionally NEVER auto-matched or auto-filled.
       const rawVeh = normReg(ewbRes.vehicle_number);
       let matchedVehicleSource = "MARKET";
       let matchedCompanyVehicleId = "";
       let matchedMarketVehicleId = "";
+      let matchedVehicleNumber = "";
       let matchedVehicleType = "";
-      let matchedDriverId = "";
-      let matchedDriverName = "";
-      let matchedDriverPhone = "";
       if (rawVeh) {
-        const compVeh: any = companyVehicles.find((v: any) => normReg(v.vehicle_number) === rawVeh);
+        const compVeh: any = (freshCompVehs || []).find((v: any) => normReg(v.vehicle_number) === rawVeh);
         if (compVeh) {
           matchedVehicleSource = "COMPANY";
           matchedCompanyVehicleId = String(compVeh.id);
+          matchedVehicleNumber = compVeh.vehicle_number || rawVeh;
           matchedVehicleType = compVeh.vehicle_type || "";
-          if (compVeh.default_driver_id) {
-            matchedDriverId = String(compVeh.default_driver_id);
-            const drv: any = drivers.find((d: any) => String(d.id) === matchedDriverId);
-            matchedDriverName = compVeh.default_driver_name || drv?.name || "";
-            matchedDriverPhone = drv?.phone || "";
-          }
         } else {
-          const mktVeh: any = marketVehicles.find((v: any) => normReg(v.vehicle_number) === rawVeh);
+          const mktVeh: any = (freshMktVehs || []).find((v: any) => normReg(v.vehicle_number) === rawVeh);
           if (mktVeh) {
+            matchedVehicleSource = "MARKET";
             matchedMarketVehicleId = String(mktVeh.id);
+            matchedVehicleNumber = mktVeh.vehicle_number || rawVeh;
             matchedVehicleType = mktVeh.vehicle_type || "";
+          } else {
+            const approved = await askApproval({
+              title: "Vehicle Not Found",
+              description: `Vehicle ${rawVeh} details not found in the database. Would you like to add it under Market Vehicle?`,
+              confirmText: "Yes, Add Market Vehicle",
+            });
+            if (approved) {
+              try {
+                const createdVeh = await apiClient<any>("/api/v1/transport/market-vehicles", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    vehicle_number: rawVeh,
+                    vehicle_type: "Commercial Truck",
+                    ownership_type: "Market Vehicle",
+                    capacity_mt: 0,
+                    is_active: true,
+                  }),
+                });
+                if (createdVeh?.id) {
+                  matchedVehicleSource = "MARKET";
+                  matchedMarketVehicleId = String(createdVeh.id);
+                  matchedVehicleNumber = createdVeh.vehicle_number || rawVeh;
+                  matchedVehicleType = createdVeh.vehicle_type || "";
+                  setMarketVehicles((prev) => [createdVeh, ...prev.filter((v) => v.id !== createdVeh.id)]);
+                }
+              } catch (createErr: any) {
+                toast.error(createErr?.message || "Failed to add Market Vehicle.");
+              }
+            }
           }
         }
       }
@@ -1332,21 +1524,17 @@ export default function LRBookingPage() {
         isExpired: Boolean(ewbRes.is_expired),
         expiryDate: ewbRes.eway_bill_expiry || undefined,
       });
-      setIsBookingModePromptOpen(false);
       openCreateDrawer(undefined, {
         ...ewbRes,
         matchedConsignerId: matchedConsigner ? String(matchedConsigner.id) : "",
         matchedConsigneeId: matchedConsignee ? String(matchedConsignee.id) : "",
-        matchedBillingCustomerId: matchedBilling ? String(matchedBilling.id) : "",
         matchedOriginLocationId: matchedOrig ? String(matchedOrig.id) : "",
         matchedDestinationLocationId: matchedDest ? String(matchedDest.id) : "",
         matchedVehicleSource,
         matchedCompanyVehicleId,
         matchedMarketVehicleId,
+        matchedVehicleNumber,
         matchedVehicleType,
-        matchedDriverId,
-        matchedDriverName,
-        matchedDriverPhone,
         mappedWeightMt,
         mappedPackageCount,
       });
