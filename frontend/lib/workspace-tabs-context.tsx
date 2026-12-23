@@ -21,6 +21,7 @@ export type MasterType =
   | "vehicle_owner"
   | "driver"
   | "load_type"
+  | "vehicle_type"
   | "packing_method"
   | "market_vehicle"
   | "company_vehicle";
@@ -82,6 +83,7 @@ const DEFAULT_TITLES: Record<MasterType, string> = {
   vehicle_owner: "Add Vehicle Owner",
   driver: "Add Driver",
   load_type: "Add Load Type",
+  vehicle_type: "Add Vehicle Type",
   packing_method: "Add Packing Method",
   market_vehicle: "Add Market Truck",
   company_vehicle: "Add Company Truck",

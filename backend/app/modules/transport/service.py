@@ -514,6 +514,7 @@ async def get_all_jobs(
     limit: Optional[int] = None,
     offset: int = 0,
     search: Optional[str] = None,
+    job_type: Optional[str] = None,
 ) -> List[Job]:
     stmt = (
         select(Job)
@@ -523,6 +524,8 @@ async def get_all_jobs(
             selectinload(Job.consignee).options(raiseload("*")),
             selectinload(Job.origin_location).options(raiseload("*")),
             selectinload(Job.destination_location).options(raiseload("*")),
+            selectinload(Job.packing_location).options(raiseload("*")),
+            selectinload(Job.pickup_location).options(raiseload("*")),
             selectinload(Job.billing_client).options(raiseload("*")),
             selectinload(Job.issuing_office).options(raiseload("*")),
             selectinload(Job.lrs).options(
@@ -535,6 +538,12 @@ async def get_all_jobs(
     )
     if office_id:
         stmt = stmt.where(Job.issuing_office_id == office_id)
+    if job_type:
+        jt = job_type.strip().upper()
+        if jt == "TRANSPORT":
+            stmt = stmt.where(or_(Job.job_type == "TRANSPORT", Job.job_type.is_(None)))
+        else:
+            stmt = stmt.where(Job.job_type == jt)
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -542,6 +551,7 @@ async def get_all_jobs(
                 Job.job_number.ilike(pattern),
                 Job.billing_party.ilike(pattern),
                 Job.cargo_description.ilike(pattern),
+                Job.module_product.ilike(pattern),
             )
         )
     if limit is not None:
@@ -560,6 +570,8 @@ async def get_job_by_id(db: AsyncSession, job_id: int) -> Job:
             selectinload(Job.consignee).options(raiseload("*")),
             selectinload(Job.origin_location).options(raiseload("*")),
             selectinload(Job.destination_location).options(raiseload("*")),
+            selectinload(Job.packing_location).options(raiseload("*")),
+            selectinload(Job.pickup_location).options(raiseload("*")),
             selectinload(Job.billing_client).options(raiseload("*")),
             selectinload(Job.issuing_office).options(raiseload("*")),
             selectinload(Job.lrs).options(
@@ -583,8 +595,34 @@ async def create_job(db: AsyncSession, data: JobCreate, user_id: Optional[int] =
         br_res = await db.execute(select(Branch.id).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1))
         target_office_id = br_res.scalar_one_or_none()
     job_dict = data.model_dump()
+    job_type = (job_dict.get("job_type") or "TRANSPORT").upper().strip()
+    if job_type not in ("TRANSPORT", "PACKING"):
+        raise AppException(status_code=400, error_code="INVALID_JOB_TYPE", message=f"Unsupported job type '{job_type}'.")
+    job_dict["job_type"] = job_type
     series_id = job_dict.pop("job_series_id", None)
-    job_number = await allocate_or_validate_voucher_number(db, "JOB", manual_number=data.job_number, issuing_office_id=target_office_id, series_id=series_id)
+
+    if job_type == "PACKING":
+        if not job_dict.get("billing_client_id"):
+            raise AppException(status_code=400, error_code="BILLING_CLIENT_REQUIRED", message="Billing Client is required for Packing Jobs.")
+        if series_id:
+            from app.tenant_db.models import SeriesMaster
+            chosen_series = await db.get(SeriesMaster, series_id)
+            if (
+                not chosen_series
+                or not chosen_series.is_active
+                or (chosen_series.document_type or "").upper().strip() != "PACKING_JOB"
+                or (target_office_id is not None and chosen_series.issuing_office_id != target_office_id)
+            ):
+                raise AppException(status_code=400, error_code="INVALID_PACKING_SERIES", message="Selected Packing series does not belong to this issuing office.")
+        job_dict["consigner_id"] = None
+        job_dict["consignee_id"] = None
+        # Packing Job numbers always generate from the configured office-scoped Packing series and cannot be linked to LRs
+        job_number = await allocate_or_validate_voucher_number(db, "PACKING_JOB", manual_number=None, issuing_office_id=target_office_id, series_id=series_id)
+    else:
+        if not job_dict.get("consigner_id") or not job_dict.get("consignee_id"):
+            raise AppException(status_code=400, error_code="CONSIGNER_CONSIGNEE_REQUIRED", message="Consigner and Consignee are required for Transport Jobs.")
+        job_number = await allocate_or_validate_voucher_number(db, "JOB", manual_number=data.job_number, issuing_office_id=target_office_id, series_id=series_id)
+
     job_dict["job_number"] = job_number
     job_dict["status"] = JobStatus.OPEN.value
     job_dict["created_by_user_id"] = user_id
@@ -873,6 +911,8 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
         job = job_res.scalar_one_or_none()
         if not job:
             raise AppException(status_code=404, error_code="NOT_FOUND", message="Selected Job not found.")
+        if (getattr(job, "job_type", "TRANSPORT") or "TRANSPORT").upper() == "PACKING":
+            raise AppException(status_code=400, error_code="PACKING_JOB_NO_LR", message="Packing Jobs cannot be linked to an LR.")
         if job.lrs and len(job.lrs) > 0:
             existing_lrs = [l.lr_number for l in job.lrs if l.lr_number]
             lr_desc = f"LR #{', '.join(existing_lrs)}" if existing_lrs else f"{len(job.lrs)} LR(s)"
@@ -967,6 +1007,8 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
             target_job = job_res.scalar_one_or_none()
             if not target_job:
                 raise AppException(status_code=404, error_code="NOT_FOUND", message="Selected Job not found.")
+            if (getattr(target_job, "job_type", "TRANSPORT") or "TRANSPORT").upper() == "PACKING":
+                raise AppException(status_code=400, error_code="PACKING_JOB_NO_LR", message="Packing Jobs cannot be linked to an LR.")
             other_lrs = [l for l in (target_job.lrs or []) if l.id != lr.id]
             if other_lrs:
                 existing_lrs = [l.lr_number for l in other_lrs if l.lr_number]

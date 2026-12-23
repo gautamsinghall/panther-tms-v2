@@ -7,6 +7,7 @@ import CompanyVehiclesPage, { CompanyVehicleRecord } from "@/app/(dashboard)/tra
 import MarketVehiclesPage, { MarketVehicleRecord } from "@/app/(dashboard)/transport/market-vehicles/page";
 import VehicleOwnersPage from "@/app/(dashboard)/transport/vehicle-owners/page";
 import LoadTypePage from "@/app/(dashboard)/general/load-type/page";
+import VehicleTypePage from "@/app/(dashboard)/general/vehicle-type/page";
 import PackingMethodPage from "@/app/(dashboard)/general/packing-method/page";
 import BillingClientPage from "@/app/(dashboard)/general/billing-client/page";
 import VendorMasterPage from "@/app/(dashboard)/general/vendor/page";
@@ -99,6 +100,23 @@ function MasterFormView({ tab, onClose, onSuccess }: MasterFormViewProps) {
   if (tab.type === "load_type") {
     return (
       <LoadTypePage
+        embedded
+        onCreated={(rec: any) =>
+          onSuccess({
+            ...rec,
+            id: rec.id,
+            label: rec.name,
+            name: rec.name,
+          })
+        }
+        onCancel={onClose}
+      />
+    );
+  }
+
+  if (tab.type === "vehicle_type") {
+    return (
+      <VehicleTypePage
         embedded
         onCreated={(rec: any) =>
           onSuccess({

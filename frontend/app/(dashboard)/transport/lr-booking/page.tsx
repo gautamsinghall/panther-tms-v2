@@ -425,7 +425,7 @@ export default function LRBookingPage() {
     try {
       const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
       const officeParam = office?.id ? `?office_id=${office.id}` : "";
-      const jobsQs = office?.id ? `?office_id=${office.id}&limit=200` : "?limit=200";
+      const jobsQs = office?.id ? `?office_id=${office.id}&job_type=TRANSPORT&limit=200` : "?job_type=TRANSPORT&limit=200";
 
       const [
         consignersRes,

@@ -605,6 +605,8 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
     billing_client = job_d.get("billing_client")
     origin_loc = job_d.get("origin_location")
     dest_loc = job_d.get("destination_location")
+    packing_loc = job_d.get("packing_location")
+    pickup_loc = job_d.get("pickup_location")
 
     hc = None
     otc = None
@@ -631,6 +633,7 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
 
     return JobResponse(
         id=job.id,
+        job_type=getattr(job, "job_type", "TRANSPORT") or "TRANSPORT",
         job_number=job.job_number,
         issuing_office_id=job.issuing_office_id,
         issuing_office_name=issuing_office.name if issuing_office else None,
@@ -645,6 +648,22 @@ def _build_job_response(job: Job, invoice_map: Optional[Dict[int, Any]] = None) 
         cargo_description=job.cargo_description,
         estimated_weight_mt=job.estimated_weight_mt,
         estimated_packages=job.estimated_packages,
+        packing_pcs=getattr(job, "packing_pcs", None),
+        expected_pallets=getattr(job, "expected_pallets", None),
+        module_product=getattr(job, "module_product", None),
+        module_dimensions=getattr(job, "module_dimensions", None),
+        pallet_dimensions=getattr(job, "pallet_dimensions", None),
+        packing_location_id=getattr(job, "packing_location_id", None),
+        packing_address=getattr(job, "packing_address", None),
+        packing_contact_person=getattr(job, "packing_contact_person", None),
+        packing_mobile=getattr(job, "packing_mobile", None),
+        pickup_location_id=getattr(job, "pickup_location_id", None),
+        pickup_address=getattr(job, "pickup_address", None),
+        pickup_contact_person=getattr(job, "pickup_contact_person", None),
+        pickup_mobile=getattr(job, "pickup_mobile", None),
+        vehicle_type=getattr(job, "vehicle_type", None),
+        packing_location_name=packing_loc.city_name if packing_loc else None,
+        pickup_location_name=pickup_loc.city_name if pickup_loc else None,
         status=job.status,
         special_instructions=job.special_instructions,
         created_by_user_id=job.created_by_user_id,
@@ -680,6 +699,7 @@ async def list_jobs(
     limit: Optional[int] = Query(default=None, ge=1),
     offset: int = Query(default=0, ge=0),
     search: Optional[str] = Query(default=None),
+    job_type: Optional[str] = Query(default=None),
     current_user: User = Depends(require_permission("transport", "jobs", "view")),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
@@ -693,6 +713,7 @@ async def list_jobs(
         limit=limit,
         offset=offset,
         search=search,
+        job_type=job_type,
     )
     lr_ids = [l.id for j in jobs for l in (getattr(j, "lrs", []) or []) if l.id]
     invoice_map: Dict[int, Any] = {}

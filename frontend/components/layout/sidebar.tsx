@@ -147,6 +147,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
       { feature: "unit", title: "Unit", href: "/general/unit" },
       { feature: "method_of_packing", title: "Method of Packing", href: "/general/packing-method" },
       { feature: "load_type", title: "Load Type", href: "/general/load-type" },
+      { feature: "vehicle_type", title: "Vehicle Type", href: "/general/vehicle-type" },
     ],
   },
   {
@@ -508,6 +509,7 @@ const SUB_ITEM_ICONS_BY_FEATURE: Record<string, React.ComponentType<{ className?
   unit: Scale,
   method_of_packing: Package,
   load_type: Layers,
+  vehicle_type: Truck,
   jobs: ClipboardList,
   lr_booking: FileText,
   hire_challan: FileSpreadsheet,

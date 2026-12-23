@@ -83,6 +83,16 @@ const STANDARD_VOUCHERS = [
     description: "Operational dispatch movement and freight booking order.",
   },
   {
+    code: "PACKING_JOB",
+    name: "Packing Job (Job Creation)",
+    category: "TRANSPORT",
+    categoryLabel: "Transport Documents",
+    isMandatoryManual: false,
+    defaultPrefix: "PKG-",
+    defaultSuffix: "",
+    description: "Packing consignment job order (independent from LRs).",
+  },
+  {
     code: "LR",
     name: "Lorry Receipt (GR / LR)",
     category: "TRANSPORT",
@@ -628,13 +638,13 @@ export default function SeriesMasterPage() {
       } else if (filterCategory === "AUTOMATIC") {
         if (item.series_mode !== "AUTOMATIC") return false;
       } else if (filterCategory === "TRANSPORT") {
-        if (!["JOB", "LR", "HIRE_CHALLAN", "HC", "LOADING_SLIP", "LS"].includes(doc)) return false;
+        if (!["JOB", "PACKING_JOB", "LR", "HIRE_CHALLAN", "HC", "LOADING_SLIP", "LS"].includes(doc)) return false;
       } else if (filterCategory === "BILLING") {
         if (!["TRANSPORT_INVOICE", "GENERAL_INVOICE", "PROFORMA_INVOICE"].includes(doc))
           return false;
       } else if (filterCategory === "ACCOUNTS") {
         if (
-          ["JOB", "LR", "HIRE_CHALLAN", "HC", "LOADING_SLIP", "LS", "TRANSPORT_INVOICE", "GENERAL_INVOICE", "PROFORMA_INVOICE"].includes(
+          ["JOB", "PACKING_JOB", "LR", "HIRE_CHALLAN", "HC", "LOADING_SLIP", "LS", "TRANSPORT_INVOICE", "GENERAL_INVOICE", "PROFORMA_INVOICE"].includes(
             doc
           )
         )

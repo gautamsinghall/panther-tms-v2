@@ -20,10 +20,11 @@ import { toast } from "@/lib/toast";
 
 export interface JobViewRecord {
   id: number;
+  job_type?: "TRANSPORT" | "PACKING" | string;
   job_number: string;
   job_date: string;
-  consigner_id: number;
-  consignee_id: number;
+  consigner_id?: number | null;
+  consignee_id?: number | null;
   origin_location_id?: number;
   destination_location_id?: number;
   billing_client_id?: number;
@@ -39,6 +40,22 @@ export interface JobViewRecord {
   cargo_description?: string;
   estimated_weight_mt?: string | number;
   estimated_packages?: number;
+  packing_pcs?: number;
+  expected_pallets?: number;
+  module_product?: string;
+  module_dimensions?: string;
+  pallet_dimensions?: string;
+  packing_location_id?: number;
+  packing_location_name?: string;
+  packing_address?: string;
+  packing_contact_person?: string;
+  packing_mobile?: string;
+  pickup_location_id?: number;
+  pickup_location_name?: string;
+  pickup_address?: string;
+  pickup_contact_person?: string;
+  pickup_mobile?: string;
+  vehicle_type?: string;
   status: string;
   special_instructions?: string;
   lr_id?: number;
@@ -623,8 +640,8 @@ export function JobOrderViewModal({
               <span>PDF</span>
             </Button>
 
-            {/* Prioritized Primary Action: View LR if linked, otherwise Book GR/LR */}
-            {job.lr_number ? (
+            {/* Prioritized Primary Action: View LR if linked, otherwise Book GR/LR (Transport Jobs only) */}
+            {job.job_type !== "PACKING" && job.lr_number ? (
               <Button
                 type="button"
                 variant="primary"
@@ -640,7 +657,7 @@ export function JobOrderViewModal({
                 <Truck className="w-3.5 h-3.5" />
                 <span>View LR #{job.lr_number}</span>
               </Button>
-            ) : job.status === "OPEN" && onBookLR ? (
+            ) : job.job_type !== "PACKING" && job.status === "OPEN" && onBookLR ? (
               <Button
                 ref={primaryActionRef}
                 type="button"
@@ -759,7 +776,7 @@ export function JobOrderViewModal({
                   {/* 2. Dark Navy Ribbon + 4 KPI blocks */}
                   <div className="grid grid-cols-12 border-b border-slate-300 divide-x divide-slate-300 text-[11px]">
                     <div className="col-span-2 bg-[#1a365d] text-white font-bold text-xs sm:text-sm tracking-wider flex items-center justify-center p-2 text-center uppercase">
-                      JOB ORDER
+                      {job.job_type === "PACKING" ? "PACKING JOB" : "JOB ORDER"}
                     </div>
                     <div className="col-span-3 bg-[#f1f5f9] p-2 pl-3">
                       <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-600 block">
@@ -799,18 +816,22 @@ export function JobOrderViewModal({
                   <div className="grid grid-cols-12 border-b border-slate-300 divide-x divide-slate-300 text-[11px]">
                     <div className="col-span-5 p-2 pl-3">
                       <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-600 block">
-                        FROM
+                        {job.job_type === "PACKING" ? "PACKING LOCATION" : "FROM"}
                       </span>
                       <span className="text-xs font-semibold text-slate-900 block mt-0.5">
-                        {job.origin_city || "Ghaziabad"}
+                        {job.job_type === "PACKING"
+                          ? job.packing_location_name || "—"
+                          : job.origin_city || "Ghaziabad"}
                       </span>
                     </div>
                     <div className="col-span-5 p-2 pl-3">
                       <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-600 block">
-                        TO
+                        {job.job_type === "PACKING" ? "PICKUP LOCATION" : "TO"}
                       </span>
                       <span className="text-xs font-semibold text-slate-900 block mt-0.5">
-                        {job.destination_city || "Faridabad"}
+                        {job.job_type === "PACKING"
+                          ? job.pickup_location_name || "—"
+                          : job.destination_city || "Faridabad"}
                       </span>
                     </div>
                     <div className="col-span-2 p-2 pr-3 text-right">
@@ -825,6 +846,73 @@ export function JobOrderViewModal({
 
                   {/* 4. Parties & Dispatch Row */}
                   <div className="border-b border-slate-300 text-[11px]">
+                    {job.job_type === "PACKING" ? (
+                      <>
+                        <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">MODULE / PRODUCT</span>
+                            <span className="font-medium text-slate-900 truncate">
+                              {job.module_product || "—"}
+                            </span>
+                          </div>
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">VEHICLE TYPE</span>
+                            <span className="font-medium text-slate-900 truncate">
+                              {job.vehicle_type || "—"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">PCS FOR PACKING</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {job.packing_pcs ?? "—"}
+                            </span>
+                          </div>
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">EXPECTED PALLETS</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {job.expected_pallets ?? "—"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">MODULE DIM (L×W×H)</span>
+                            <span className="font-medium text-slate-900 truncate">
+                              {job.module_dimensions || "—"}
+                            </span>
+                          </div>
+                          <div className="p-2 pl-3 flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">PALLET DIM (L×W×H)</span>
+                            <span className="font-medium text-slate-900 truncate">
+                              {job.pallet_dimensions || "—"}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 divide-x divide-slate-300">
+                          <div className="p-2 pl-3 space-y-0.5">
+                            <span className="font-bold text-slate-800 block">PACKING CONTACT & ADDRESS</span>
+                            <span className="text-slate-900 block">
+                              {[job.packing_contact_person, job.packing_mobile].filter(Boolean).join(" • ") || "—"}
+                            </span>
+                            {job.packing_address && (
+                              <span className="text-slate-600 block">{job.packing_address}</span>
+                            )}
+                          </div>
+                          <div className="p-2 pl-3 space-y-0.5">
+                            <span className="font-bold text-slate-800 block">PICKUP CONTACT & ADDRESS</span>
+                            <span className="text-slate-900 block">
+                              {[job.pickup_contact_person, job.pickup_mobile].filter(Boolean).join(" • ") || "—"}
+                            </span>
+                            {job.pickup_address && (
+                              <span className="text-slate-600 block">{job.pickup_address}</span>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
                     {/* Row 1: Consignor & Consignee */}
                     <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
                       <div className="p-2 pl-3 flex items-center">
@@ -856,6 +944,8 @@ export function JobOrderViewModal({
                         </span>
                       </div>
                     </div>
+                      </>
+                    )}
 
                     {/* Row 3: Linked LR & Vehicle */}
                     {(job.lr_number || job.vehicle_number) && (

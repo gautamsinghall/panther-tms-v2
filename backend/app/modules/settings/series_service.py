@@ -15,6 +15,9 @@ DOC_TYPE_ALIASES = {
     "JOB_ORDER": "JOB",
     "TRIP": "JOB",
     "TRIP_ORDER": "JOB",
+    "PACKING": "PACKING_JOB",
+    "PACKING_JOB": "PACKING_JOB",
+    "PJ": "PACKING_JOB",
     "HC": "HIRE_CHALLAN",
     "HIRE_CHALLAN": "HIRE_CHALLAN",
     "LS": "LOADING_SLIP",
@@ -55,6 +58,20 @@ STANDARD_VOUCHER_METADATA: List[Dict[str, Any]] = [
         "series_mode": "AUTOMATIC",
         "is_mandatory_manual": False,
         "description": "Freight trip booking and load dispatch job order.",
+    },
+    {
+        "document_type": "PACKING_JOB",
+        "code": "PKG",
+        "name": "Packing Job (Job Creation)",
+        "category_code": "TRANSPORT",
+        "category_name": "Transport Documents",
+        "prefix": "PKG-",
+        "suffix": "",
+        "starting_number": 1,
+        "current_number": 0,
+        "series_mode": "MANUAL",
+        "is_mandatory_manual": False,
+        "description": "Packing consignment job order (independent from LRs).",
     },
     {
         "document_type": "LR",
@@ -437,10 +454,11 @@ async def get_real_voucher_usage(
         def _scope(q, col):
             return q.where(col == issuing_office_id) if issuing_office_id is not None else q
 
-        if norm == "JOB":
+        if norm in ("JOB", "PACKING_JOB"):
             from app.tenant_db.models import Job
-            stmt = _scope(select(Job.job_number), Job.issuing_office_id)
-            cnt_stmt = _scope(select(func.count(Job.id)), Job.issuing_office_id)
+            target_jt = "PACKING" if norm == "PACKING_JOB" else "TRANSPORT"
+            stmt = _scope(select(Job.job_number), Job.issuing_office_id).where(Job.job_type == target_jt)
+            cnt_stmt = _scope(select(func.count(Job.id)), Job.issuing_office_id).where(Job.job_type == target_jt)
             if prefix:
                 stmt = stmt.where(Job.job_number.ilike(f"{prefix}%"))
                 cnt_stmt = cnt_stmt.where(Job.job_number.ilike(f"{prefix}%"))
@@ -636,7 +654,7 @@ async def get_all_used_numbers_for_doc(
     used_numbers: Set[str] = set()
 
     try:
-        if norm == "JOB":
+        if norm in ("JOB", "PACKING_JOB"):
             from app.tenant_db.models import Job
             q = select(Job.job_number)
             if issuing_office_id is not None:

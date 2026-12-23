@@ -62,6 +62,7 @@ ALL_NAVIGATION_MODULES = [
             {"feature": "unit", "title": "Unit", "href": "/general/unit"},
             {"feature": "method_of_packing", "title": "Method of Packing", "href": "/general/packing-method"},
             {"feature": "load_type", "title": "Load Type", "href": "/general/load-type"},
+            {"feature": "vehicle_type", "title": "Vehicle Type", "href": "/general/vehicle-type"},
         ],
     },
     {
@@ -344,6 +345,8 @@ def build_user_navigation(
                 if (mod_norm in ("transport", "home") and feat_norm in ("lr_booking", "jobs", "hire_challan", "consignment_360", "overview")) or mod_norm == "home":
                     allowed_features.add(("home", "consignment_360"))
                     allowed_features.add(("transport", "consignment_360"))
+                if (mod_norm == "general" and feat_norm == "load_type") or (mod_norm == "transport" and feat_norm == "jobs"):
+                    allowed_features.add(("general", "vehicle_type"))
                 if mod_norm == "transport" and feat_norm in ("truck_hiring_note", "loading_slip"):
                     allowed_features.add(("transport", "loading_slip"))
                 if mod_norm == "transport" and feat_norm in ("hire_challan", "lr_booking"):

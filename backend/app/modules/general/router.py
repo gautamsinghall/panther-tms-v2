@@ -745,6 +745,71 @@ async def delete_load_type(
 
 
 # ==============================================================================
+# 9b. Vehicle Type Master
+# ==============================================================================
+@router.get("/vehicle-types", response_model=List[schemas.VehicleTypeResponse], summary="List all vehicle types")
+async def list_vehicle_types(
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    return await service.list_vehicle_types(db, office_id=resolve_office_scope(current_office, current_user))
+
+@router.post("/vehicle-types", response_model=schemas.VehicleTypeResponse, status_code=status.HTTP_201_CREATED, summary="Create a vehicle type")
+async def create_vehicle_type(
+    data: schemas.VehicleTypeCreate,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
+    vt = await service.create_vehicle_type(db, data, office_id=office_id)
+    await log_activity(db=db, user=current_user, action="VEHICLE_TYPE_CREATED", module="general", entity_type="VehicleType", entity_id=str(vt.id), entity_identifier=vt.name, office_id=office_id)
+    return vt
+
+@router.get("/vehicle-types/{id}", response_model=schemas.VehicleTypeResponse, summary="Get vehicle type by ID")
+async def get_vehicle_type(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    vt = await service.get_vehicle_type(db, id)
+    if vt.issuing_office_id is not None:
+        ensure_record_office_access(vt.issuing_office_id, current_office, current_user)
+    return vt
+
+@router.put("/vehicle-types/{id}", response_model=schemas.VehicleTypeResponse, summary="Update vehicle type")
+async def update_vehicle_type(
+    id: int,
+    data: schemas.VehicleTypeUpdate,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    existing = await service.get_vehicle_type(db, id)
+    if existing.issuing_office_id is not None:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    vt = await service.update_vehicle_type(db, id, data)
+    await log_activity(db=db, user=current_user, action="VEHICLE_TYPE_UPDATED", module="general", entity_type="VehicleType", entity_id=str(vt.id), entity_identifier=vt.name, office_id=existing.issuing_office_id)
+    return vt
+
+@router.delete("/vehicle-types/{id}", response_model=schemas.VehicleTypeResponse, summary="Deactivate vehicle type")
+async def delete_vehicle_type(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    existing = await service.get_vehicle_type(db, id)
+    if existing.issuing_office_id is not None:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    vt = await service.delete_vehicle_type(db, id)
+    await log_activity(db=db, user=current_user, action="VEHICLE_TYPE_DEACTIVATED", module="general", entity_type="VehicleType", entity_id=str(id), entity_identifier=getattr(vt, "name", str(id)), office_id=existing.issuing_office_id)
+    return vt
+
+
+# ==============================================================================
 # 10. Vendor Master
 # ==============================================================================
 @router.get("/vendors", response_model=List[schemas.VendorResponse], summary="List all vendors")

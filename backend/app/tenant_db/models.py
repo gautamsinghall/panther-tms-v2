@@ -434,6 +434,26 @@ class LoadType(TenantBase):
     )
 
 
+class VehicleType(TenantBase):
+    """Vehicle / Truck Type master (e.g. 32 FT MXL, 20 FT, 22 FT)"""
+    __tablename__ = "general_vehicle_types"
+    __table_args__ = (UniqueConstraint("issuing_office_id", "name", name="uq_general_vehicle_types_office_name"),)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), unique=False, nullable=False, index=True)
+    code = Column(String(50), nullable=True)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+
 class Vendor(TenantBase):
     """Vendor / Supplier / Transporter master"""
     __tablename__ = "general_vendors"
@@ -770,15 +790,16 @@ class CompanyVehicle(TenantBase):
 
 
 class Job(TenantBase):
-    """Transport Job Order preceding LR/GR Booking (PRD §7.3)"""
+    """Transport & Packing Job Order (PRD §7.3)"""
     __tablename__ = "transport_jobs"
     __table_args__ = (UniqueConstraint("issuing_office_id", "job_number", name="uq_transport_jobs_office_num"),)
 
     id = Column(Integer, primary_key=True, index=True)
+    job_type = Column(String(20), default="TRANSPORT", nullable=False, index=True)
     job_number = Column(String(50), unique=False, nullable=False, index=True)
     job_date = Column(Date, default=date.today, nullable=False)
-    consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=False)
-    consignee_id = Column(Integer, ForeignKey("general_consignees.id"), nullable=False)
+    consigner_id = Column(Integer, ForeignKey("general_consigners.id"), nullable=True)
+    consignee_id = Column(Integer, ForeignKey("general_consignees.id"), nullable=True)
     origin_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
     destination_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
     billing_client_id = Column(Integer, ForeignKey("general_billing_clients.id"), nullable=True)
@@ -787,6 +808,22 @@ class Job(TenantBase):
     cargo_description = Column(Text, nullable=True)
     estimated_weight_mt = Column(Numeric(10, 3), default=0, nullable=True)
     estimated_packages = Column(Integer, default=0, nullable=True)
+    # Packing Job fields (unused for TRANSPORT jobs)
+    packing_pcs = Column(Integer, nullable=True)
+    expected_pallets = Column(Integer, nullable=True)
+    module_product = Column(String(255), nullable=True)
+    module_dimensions = Column(String(120), nullable=True)
+    pallet_dimensions = Column(String(120), nullable=True)
+    packing_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
+    packing_address = Column(Text, nullable=True)
+    packing_contact_person = Column(String(150), nullable=True)
+    packing_mobile = Column(String(30), nullable=True)
+    pickup_location_id = Column(Integer, ForeignKey("general_locations.id"), nullable=True)
+    pickup_address = Column(Text, nullable=True)
+    pickup_contact_person = Column(String(150), nullable=True)
+    pickup_mobile = Column(String(30), nullable=True)
+    vehicle_type = Column(String(100), nullable=True)
+
     status = Column(String(50), default=JobStatus.OPEN.value, nullable=False, index=True)
     special_instructions = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, nullable=True)
@@ -804,6 +841,8 @@ class Job(TenantBase):
     consignee = relationship("Consignee", lazy="selectin")
     origin_location = relationship("Location", foreign_keys=[origin_location_id], lazy="selectin")
     destination_location = relationship("Location", foreign_keys=[destination_location_id], lazy="selectin")
+    packing_location = relationship("Location", foreign_keys=[packing_location_id], lazy="selectin")
+    pickup_location = relationship("Location", foreign_keys=[pickup_location_id], lazy="selectin")
     billing_client = relationship("BillingClient", foreign_keys=[billing_client_id], lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
     lrs = relationship("LR", back_populates="job", lazy="selectin")

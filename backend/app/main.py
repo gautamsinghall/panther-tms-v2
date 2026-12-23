@@ -125,6 +125,26 @@ async def lifespan(app: FastAPI):
                                     {"name": lt_name, "code": lt_code, "desc": lt_desc},
                                 )
 
+                        vt_check = await t_conn.execute(text("SELECT COUNT(*) FROM general_vehicle_types;"))
+                        if (vt_check.scalar() or 0) == 0:
+                            default_vehicle_types = [
+                                ("32 FT MXL", "32FT-MXL", "32 Feet Multi-Axle Container"),
+                                ("32 FT SXL", "32FT-SXL", "32 Feet Single-Axle Container"),
+                                ("24 FT", "24FT", "24 Feet Closed / Container Truck"),
+                                ("22 FT", "22FT", "22 Feet Container / Taurus Truck"),
+                                ("20 FT", "20FT", "20 Feet Container / Open Body Truck"),
+                                ("19 FT", "19FT", "19 Feet Eicher / LCV"),
+                                ("17 FT", "17FT", "17 Feet Canter / LCV"),
+                                ("14 FT Canter", "14FT", "14 Feet Light Commercial Vehicle"),
+                                ("40 FT Trailer", "40FT", "40 Feet High / Low Bed Trailer"),
+                                ("Tata Ace / Pickup", "PICKUP", "Small commercial pickup vehicle"),
+                            ]
+                            for vt_name, vt_code, vt_desc in default_vehicle_types:
+                                await t_conn.execute(
+                                    text("INSERT INTO general_vehicle_types (name, code, description, is_active, created_at, updated_at) VALUES (:name, :code, :desc, TRUE, NOW(), NOW()) ON CONFLICT DO NOTHING;"),
+                                    {"name": vt_name, "code": vt_code, "desc": vt_desc},
+                                )
+
                         await t_conn.execute(
                             text("UPDATE users SET is_active = true WHERE lower(email) = lower(:email);"),
                             {"email": settings.DEMO_ADMIN_EMAIL.lower().strip()},
@@ -161,6 +181,23 @@ async def lifespan(app: FastAPI):
                             "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
                             "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",
                             "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS job_type VARCHAR(20) NOT NULL DEFAULT 'TRANSPORT';",
+                            "ALTER TABLE transport_jobs ALTER COLUMN consigner_id DROP NOT NULL;",
+                            "ALTER TABLE transport_jobs ALTER COLUMN consignee_id DROP NOT NULL;",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS packing_pcs INTEGER;",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS expected_pallets INTEGER;",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS module_product VARCHAR(255);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS module_dimensions VARCHAR(120);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pallet_dimensions VARCHAR(120);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS packing_location_id INTEGER REFERENCES general_locations(id);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS packing_address TEXT;",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS packing_contact_person VARCHAR(150);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS packing_mobile VARCHAR(30);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_location_id INTEGER REFERENCES general_locations(id);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_address TEXT;",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_contact_person VARCHAR(150);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_mobile VARCHAR(30);",
+                            "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS vehicle_type VARCHAR(100);",
                         ]
                         perf_indexes = [
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_lr_date ON transport_lrs (lr_date);",
@@ -193,6 +230,7 @@ async def lifespan(app: FastAPI):
                             "CREATE INDEX IF NOT EXISTS ix_transport_otc_office_status_date ON transport_own_truck_challans (issuing_office_id, status, otc_date DESC);",
                             "CREATE INDEX IF NOT EXISTS ix_transport_otc_lr_id ON transport_own_truck_challans (lr_id);",
                             "CREATE INDEX IF NOT EXISTS ix_transport_otc_driver_id ON transport_own_truck_challans (driver_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_transport_jobs_job_type ON transport_jobs (job_type);",
                             "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_otc_id ON accounts_vouchers (own_truck_challan_id);",
                             "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_fy ON accounts_vouchers (financial_year);",
                             "CREATE INDEX IF NOT EXISTS ix_accounts_vouchers_veh_type_void ON accounts_vouchers (company_vehicle_id, voucher_type, is_void);",

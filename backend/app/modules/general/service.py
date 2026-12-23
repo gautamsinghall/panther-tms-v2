@@ -16,6 +16,7 @@ from app.tenant_db.models import (
     Unit,
     MethodOfPacking,
     LoadType,
+    VehicleType,
     Vendor,
     Voucher,
     VoucherType,
@@ -734,6 +735,63 @@ async def update_load_type(db: AsyncSession, lid: int, data) -> LoadType:
 
 async def delete_load_type(db: AsyncSession, lid: int) -> LoadType:
     return await _soft_delete(db, LoadType, lid)
+
+# --- Vehicle Type Service ---
+DEFAULT_VEHICLE_TYPES = [
+    ("32 FT MXL", "32FT-MXL", "32 Feet Multi-Axle Container"),
+    ("32 FT SXL", "32FT-SXL", "32 Feet Single-Axle Container"),
+    ("24 FT", "24FT", "24 Feet Closed / Container Truck"),
+    ("22 FT", "22FT", "22 Feet Container / Taurus Truck"),
+    ("20 FT", "20FT", "20 Feet Container / Open Body Truck"),
+    ("19 FT", "19FT", "19 Feet Eicher / LCV"),
+    ("17 FT", "17FT", "17 Feet Canter / LCV"),
+    ("14 FT Canter", "14FT", "14 Feet Light Commercial Vehicle"),
+    ("40 FT Trailer", "40FT", "40 Feet High / Low Bed Trailer"),
+    ("Tata Ace / Pickup", "PICKUP", "Small commercial pickup vehicle"),
+]
+
+async def list_vehicle_types(db: AsyncSession, office_id: Optional[int] = None) -> List[VehicleType]:
+    cnt = (await db.execute(select(func.count(VehicleType.id)))).scalar() or 0
+    if cnt == 0:
+        for vt_name, vt_code, vt_desc in DEFAULT_VEHICLE_TYPES:
+            db.add(VehicleType(name=vt_name, code=vt_code, description=vt_desc, is_active=True, issuing_office_id=None))
+        await db.commit()
+    stmt = select(VehicleType).order_by(VehicleType.id.asc())
+    if office_id:
+        stmt = stmt.where(or_(VehicleType.issuing_office_id == office_id, VehicleType.issuing_office_id.is_(None)))
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+async def get_vehicle_type(db: AsyncSession, vid: int) -> VehicleType:
+    return await _get_by_id(db, VehicleType, vid)
+
+async def create_vehicle_type(db: AsyncSession, data, office_id: Optional[int] = None) -> VehicleType:
+    clean_name = data.name.strip()
+    stmt = select(VehicleType).where(func.lower(VehicleType.name) == clean_name.lower())
+    if office_id is not None:
+        stmt = stmt.where(or_(VehicleType.issuing_office_id == office_id, VehicleType.issuing_office_id.is_(None)))
+    if (await db.execute(stmt)).scalar_one_or_none():
+        raise AppException(status_code=409, error_code="VEHICLE_TYPE_EXISTS", message="Vehicle type with this name already exists.")
+    data_dict = data.model_dump()
+    data_dict["name"] = clean_name
+    if office_id and not data_dict.get("issuing_office_id"):
+        data_dict["issuing_office_id"] = office_id
+    entity = VehicleType(**data_dict)
+    db.add(entity)
+    await db.commit()
+    await db.refresh(entity)
+    return entity
+
+async def update_vehicle_type(db: AsyncSession, vid: int, data) -> VehicleType:
+    entity = await _get_by_id(db, VehicleType, vid)
+    for k, v in data.model_dump(exclude_unset=True).items():
+        setattr(entity, k, v)
+    await db.commit()
+    await db.refresh(entity)
+    return entity
+
+async def delete_vehicle_type(db: AsyncSession, vid: int) -> VehicleType:
+    return await _soft_delete(db, VehicleType, vid)
 
 # --- Vendor Service ---
 async def list_vendors(

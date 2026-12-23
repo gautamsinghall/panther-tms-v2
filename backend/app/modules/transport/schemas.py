@@ -347,6 +347,7 @@ class CompanyVehicleResponse(CompanyVehicleBase):
 # Job Schemas & State Transitions
 # ---------------------------------------------------------------------------
 class JobBase(BaseModel):
+    job_type: str = "TRANSPORT"
     job_number: Optional[str] = None
     issuing_office_id: Optional[int] = None
     job_date: date = Field(default_factory=date.today)
@@ -360,6 +361,20 @@ class JobBase(BaseModel):
     cargo_description: Optional[str] = None
     estimated_weight_mt: Optional[Decimal] = Decimal("0.000")
     estimated_packages: Optional[int] = 0
+    packing_pcs: Optional[int] = None
+    expected_pallets: Optional[int] = None
+    module_product: Optional[str] = None
+    module_dimensions: Optional[str] = None
+    pallet_dimensions: Optional[str] = None
+    packing_location_id: Optional[int] = None
+    packing_address: Optional[str] = None
+    packing_contact_person: Optional[str] = None
+    packing_mobile: Optional[str] = None
+    pickup_location_id: Optional[int] = None
+    pickup_address: Optional[str] = None
+    pickup_contact_person: Optional[str] = None
+    pickup_mobile: Optional[str] = None
+    vehicle_type: Optional[str] = None
     special_instructions: Optional[str] = None
     job_series_id: Optional[int] = None
 
@@ -379,6 +394,20 @@ class JobUpdate(BaseModel):
     cargo_description: Optional[str] = None
     estimated_weight_mt: Optional[Decimal] = None
     estimated_packages: Optional[int] = None
+    packing_pcs: Optional[int] = None
+    expected_pallets: Optional[int] = None
+    module_product: Optional[str] = None
+    module_dimensions: Optional[str] = None
+    pallet_dimensions: Optional[str] = None
+    packing_location_id: Optional[int] = None
+    packing_address: Optional[str] = None
+    packing_contact_person: Optional[str] = None
+    packing_mobile: Optional[str] = None
+    pickup_location_id: Optional[int] = None
+    pickup_address: Optional[str] = None
+    pickup_contact_person: Optional[str] = None
+    pickup_mobile: Optional[str] = None
+    vehicle_type: Optional[str] = None
     special_instructions: Optional[str] = None
 
 class JobStatusTransitionRequest(BaseModel):
@@ -397,6 +426,8 @@ class JobResponse(JobBase):
     billing_client_name: Optional[str] = None
     origin_city: Optional[str] = None
     destination_city: Optional[str] = None
+    packing_location_name: Optional[str] = None
+    pickup_location_name: Optional[str] = None
     issuing_office_name: Optional[str] = None
     lr_id: Optional[int] = None
     lr_number: Optional[str] = None

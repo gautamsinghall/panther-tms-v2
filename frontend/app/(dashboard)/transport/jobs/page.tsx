@@ -2,7 +2,7 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { Plus, ArrowRight, Truck, FileText, CheckCircle2, Clock, Layers, Sparkles, FileSpreadsheet, Pencil, Printer, ScanSearch, Check, X } from "lucide-react";
+import { Plus, ArrowRight, Truck, FileText, CheckCircle2, Clock, Layers, Sparkles, FileSpreadsheet, Pencil, Printer, ScanSearch, Check, X, Package } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { DataTable } from "@/components/tables/data-table";
@@ -12,7 +12,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, invalidateApiCache } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
@@ -25,10 +25,11 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 interface JobRecord {
   id: number;
+  job_type?: "TRANSPORT" | "PACKING" | string;
   job_number: string;
   job_date: string;
-  consigner_id: number;
-  consignee_id: number;
+  consigner_id?: number | null;
+  consignee_id?: number | null;
   origin_location_id?: number;
   destination_location_id?: number;
   billing_client_id?: number;
@@ -44,6 +45,22 @@ interface JobRecord {
   cargo_description?: string;
   estimated_weight_mt?: string | number;
   estimated_packages?: number;
+  packing_pcs?: number;
+  expected_pallets?: number;
+  module_product?: string;
+  module_dimensions?: string;
+  pallet_dimensions?: string;
+  packing_location_id?: number;
+  packing_location_name?: string;
+  packing_address?: string;
+  packing_contact_person?: string;
+  packing_mobile?: string;
+  pickup_location_id?: number;
+  pickup_location_name?: string;
+  pickup_address?: string;
+  pickup_contact_person?: string;
+  pickup_mobile?: string;
+  vehicle_type?: string;
   status: string;
   special_instructions?: string;
   lr_id?: number;
@@ -77,6 +94,7 @@ export default function JobsPage() {
   const [consigners, setConsigners] = useState<SelectOption[]>([]);
   const [consignees, setConsignees] = useState<SelectOption[]>([]);
   const [locations, setLocations] = useState<SelectOption[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<SelectOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -106,10 +124,13 @@ export default function JobsPage() {
 
   // Drawer / Form state
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [jobMode, setJobMode] = useState<"TRANSPORT" | "PACKING">("TRANSPORT");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formInitialValues, setFormInitialValues] = useState<Record<string, any>>({});
   const [seriesInfo, setSeriesInfo] = useState<any>(null);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
+  const [packingSeriesInfo, setPackingSeriesInfo] = useState<any>(null);
+  const [selectedPackingSeriesId, setSelectedPackingSeriesId] = useState<string>("");
   const formSetFieldValueRef = useRef<((name: string, value: any) => void) | null>(null);
 
   const { openMasterTab } = useWorkspaceTabs();
@@ -197,37 +218,46 @@ export default function JobsPage() {
     mastersLoadedRef.current = true;
     const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
     const officeParam = office?.id ? `?office_id=${office.id}` : "";
-    const [billingClientsRes, consignersRes, consigneesRes, locationsRes, seriesRes] = await Promise.all([
+    const [billingClientsRes, consignersRes, consigneesRes, locationsRes, vehicleTypesRes, seriesRes, packingSeriesRes] = await Promise.all([
       apiClient<SelectOption[]>("/api/v1/general/billing-clients").catch(() => []),
       apiClient<SelectOption[]>("/api/v1/general/consigners").catch(() => []),
       apiClient<SelectOption[]>("/api/v1/general/consignees").catch(() => []),
       apiClient<{ items: SelectOption[] }>("/api/v1/general/locations?page_size=100").catch(() => ({ items: [] })),
+      apiClient<SelectOption[]>("/api/v1/general/vehicle-types").catch(() => []),
       apiClient<any>(`/api/v1/settings/series/check/JOB${officeParam}`).catch(() => null),
+      apiClient<any>(`/api/v1/settings/series/check/PACKING_JOB${officeParam}`).catch(() => null),
     ]);
     setBillingClients(Array.isArray(billingClientsRes) ? billingClientsRes : []);
     setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
     setConsignees(Array.isArray(consigneesRes) ? consigneesRes : []);
     setLocations(locationsRes.items || []);
+    setVehicleTypes(Array.isArray(vehicleTypesRes) ? vehicleTypesRes : []);
     setSeriesInfo(seriesRes);
+    setPackingSeriesInfo(packingSeriesRes);
 
     const initialSeries = seriesRes?.series_options?.[0];
     const initialSeriesId = initialSeries ? String(initialSeries.id) : "default";
     setSelectedSeriesId(initialSeriesId);
     const initialJobNo = initialSeries?.next_number_formatted || seriesRes?.next_number_formatted || "";
 
+    const initialPkgSeries = packingSeriesRes?.series_options?.[0];
+    const initialPkgSeriesId = initialPkgSeries ? String(initialPkgSeries.id) : "";
+    setSelectedPackingSeriesId(initialPkgSeriesId);
+    const initialPkgNo = initialPkgSeries?.next_number_formatted || packingSeriesRes?.next_number_formatted || "";
+
     if (!editingJobRef.current) {
       setFormInitialValues((prev) => ({
         ...prev,
-        job_series_id: initialSeriesId,
-        job_number: initialJobNo,
+        job_series_id: jobMode === "PACKING" ? initialPkgSeriesId : initialSeriesId,
+        job_number: jobMode === "PACKING" ? initialPkgNo : initialJobNo,
         issuing_office_id: office?.id,
       }));
       if (formSetFieldValueRef.current) {
-        formSetFieldValueRef.current("job_series_id", initialSeriesId);
-        formSetFieldValueRef.current("job_number", initialJobNo);
+        formSetFieldValueRef.current("job_series_id", jobMode === "PACKING" ? initialPkgSeriesId : initialSeriesId);
+        formSetFieldValueRef.current("job_number", jobMode === "PACKING" ? initialPkgNo : initialJobNo);
       }
     }
-  }, []);
+  }, [jobMode]);
 
   const loadData = useCallback(async (targetOffice?: any) => {
     setIsLoading(true);
@@ -259,11 +289,18 @@ export default function JobsPage() {
     const handleJobsUpdated = () => {
       loadData();
     };
+    const handleVehicleTypesChanged = () => {
+      apiClient<SelectOption[]>("/api/v1/general/vehicle-types")
+        .then((res) => setVehicleTypes(Array.isArray(res) ? res : []))
+        .catch(() => {});
+    };
     window.addEventListener("panther_office_changed", handleOfficeChange);
     window.addEventListener("panther_jobs_updated", handleJobsUpdated);
+    window.addEventListener("panther_vehicle_types_changed", handleVehicleTypesChanged);
     return () => {
       window.removeEventListener("panther_office_changed", handleOfficeChange);
       window.removeEventListener("panther_jobs_updated", handleJobsUpdated);
+      window.removeEventListener("panther_vehicle_types_changed", handleVehicleTypesChanged);
     };
   }, [loadData]);
 
@@ -295,6 +332,9 @@ export default function JobsPage() {
           item.origin_city?.toLowerCase().includes(term) ||
           item.destination_city?.toLowerCase().includes(term) ||
           item.cargo_description?.toLowerCase().includes(term) ||
+          item.module_product?.toLowerCase().includes(term) ||
+          item.packing_location_name?.toLowerCase().includes(term) ||
+          item.pickup_location_name?.toLowerCase().includes(term) ||
           item.lr_number?.toLowerCase().includes(term) ||
           item.challan_number?.toLowerCase().includes(term) ||
           item.invoice_number?.toLowerCase().includes(term) ||
@@ -315,14 +355,21 @@ export default function JobsPage() {
       minWidth: "125px",
       cell: (row) => (
         <div>
-          <button
-            type="button"
-            onClick={() => setViewingJob(row)}
-            className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
-            title="Click to view Trip Order voucher"
-          >
-            {row.job_number}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setViewingJob(row)}
+              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
+              title="Click to view Job Order"
+            >
+              {row.job_number}
+            </button>
+            {row.job_type === "PACKING" && (
+              <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                Packing
+              </span>
+            )}
+          </div>
           <span className="text-[11px] font-mono text-slate-500 block">
             {formatDate(row.job_date)}
           </span>
@@ -350,6 +397,22 @@ export default function JobsPage() {
       header: "Consignor → Consignee",
       minWidth: "190px",
       cell: (row) => {
+        if (row.job_type === "PACKING") {
+          const pcsText = row.packing_pcs ? `${row.packing_pcs} pcs` : null;
+          const palText = row.expected_pallets ? `${row.expected_pallets} pallets` : null;
+          return (
+            <div className="max-w-[220px]">
+              <span className="font-medium text-slate-900 dark:text-slate-100 block text-xs truncate" title={row.module_product || "Packing Job"}>
+                {row.module_product || "Packing Consignment"}
+              </span>
+              {(pcsText || palText) && (
+                <span className="text-[11px] text-slate-500 block mt-0.5 truncate">
+                  {[pcsText, palText].filter(Boolean).join(" • ")}
+                </span>
+              )}
+            </div>
+          );
+        }
         const client = row.billing_client_name || row.billing_party || "";
         const consigner = row.consigner_name || "";
         const consignee = row.consignee_name || "";
@@ -399,6 +462,15 @@ export default function JobsPage() {
       header: "Origin → Destination",
       minWidth: "160px",
       cell: (row) => {
+        if (row.job_type === "PACKING") {
+          return (
+            <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-200 font-medium whitespace-nowrap">
+              <span>{row.packing_location_name || "—"}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>{row.pickup_location_name || "—"}</span>
+            </div>
+          );
+        }
         const origin = row.origin_city?.trim();
         const dest = row.destination_city?.trim();
         const isSameCity = Boolean(origin && dest && origin.toLowerCase() === dest.toLowerCase());
@@ -430,9 +502,9 @@ export default function JobsPage() {
       cell: (row) => (
         <div>
           <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs">
-            {row.vehicle_number || "—"}
+            {(row.job_type === "PACKING" ? row.vehicle_type : row.vehicle_number) || "—"}
           </span>
-          {row.driver_name && (
+          {row.driver_name && row.job_type !== "PACKING" && (
             <span className="text-[11px] text-slate-500 block truncate max-w-[120px]" title={row.driver_name}>
               {row.driver_name}
             </span>
@@ -475,6 +547,16 @@ export default function JobsPage() {
       header: "Linked Documents",
       minWidth: "165px",
       cell: (row) => {
+        if (row.job_type === "PACKING") {
+          return (
+            <div className="flex items-center gap-1.5 min-w-[145px]">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                <Package className="w-3 h-3 text-amber-600 shrink-0" />
+                Packing (No LR)
+              </span>
+            </div>
+          );
+        }
         const hasLr = Boolean(row.lr_number || row.lr_id || (row.linked_lrs && row.linked_lrs.length > 0));
         const lrDisplay = row.lr_number || (row.linked_lrs && row.linked_lrs[0]);
         const hasChallan = Boolean(row.challan_number || row.challan_id);
@@ -607,7 +689,7 @@ export default function JobsPage() {
       onClick: (row) => {
         router.push(`/transport/lr-booking?job_id=${row.id}`);
       },
-      hidden: (row) => Boolean(row.lr_number),
+      hidden: (row) => row.job_type === "PACKING" || Boolean(row.lr_number),
     },
     {
       label: "View LR",
@@ -619,7 +701,7 @@ export default function JobsPage() {
           router.push(`/transport/lr-booking?search=${encodeURIComponent(row.lr_number)}`);
         }
       },
-      hidden: (row) => !row.lr_number,
+      hidden: (row) => row.job_type === "PACKING" || !row.lr_number,
     },
   ];
 
@@ -641,10 +723,21 @@ export default function JobsPage() {
     formSetFieldValueRef.current?.("consignee_id", String(newConsignee.id));
   };
 
-  const handleLocationCreated = (newLoc: { id: number | string; city_name?: string; label?: string }, field: "origin_location_id" | "destination_location_id") => {
+  const handleLocationCreated = (
+    newLoc: { id: number | string; city_name?: string; label?: string },
+    field: "origin_location_id" | "destination_location_id" | "packing_location_id" | "pickup_location_id"
+  ) => {
     setLocations((prev) => [{ id: Number(newLoc.id), city_name: newLoc.city_name || newLoc.label }, ...prev]);
     setFormInitialValues((prev) => ({ ...prev, [field]: String(newLoc.id) }));
     formSetFieldValueRef.current?.(field, String(newLoc.id));
+  };
+
+  const handleVehicleTypeCreated = (newVt: { id: number | string; name?: string; label?: string }) => {
+    const vtName = newVt.name || newVt.label || "";
+    if (!vtName) return;
+    setVehicleTypes((prev) => [{ id: Number(newVt.id), name: vtName }, ...prev]);
+    setFormInitialValues((prev) => ({ ...prev, vehicle_type: vtName }));
+    formSetFieldValueRef.current?.("vehicle_type", vtName);
   };
 
   const billingClientOptions = billingClients
@@ -669,11 +762,244 @@ export default function JobsPage() {
     }));
 
   const locationOptions = locations
-    .filter((l: any) => l.is_active !== false || String(l.id) === String(editingJob?.origin_location_id) || String(l.id) === String(editingJob?.destination_location_id))
+    .filter(
+      (l: any) =>
+        l.is_active !== false ||
+        String(l.id) === String(editingJob?.origin_location_id) ||
+        String(l.id) === String(editingJob?.destination_location_id) ||
+        String(l.id) === String(editingJob?.packing_location_id) ||
+        String(l.id) === String(editingJob?.pickup_location_id)
+    )
     .map((l) => ({
       label: l.city_name ? [l.city_name, l.state, l.pincode].filter(Boolean).join(", ") : `Location #${l.id}`,
       value: String(l.id),
     }));
+
+  const vehicleTypeOptions = useMemo(() => {
+    const active = vehicleTypes
+      .filter((v: any) => v.is_active !== false || v.name === editingJob?.vehicle_type)
+      .map((v) => ({ label: v.name || `Type #${v.id}`, value: v.name || String(v.id) }));
+    if (editingJob?.vehicle_type && !active.some((o) => o.value === editingJob.vehicle_type)) {
+      active.unshift({ label: editingJob.vehicle_type, value: editingJob.vehicle_type });
+    }
+    return active;
+  }, [vehicleTypes, editingJob]);
+
+  const packingSeriesOptions = useMemo(() => {
+    if (packingSeriesInfo?.series_options && packingSeriesInfo.series_options.length > 0) {
+      return packingSeriesInfo.series_options.map((s: any) => ({
+        value: String(s.id),
+        label: s.display_label || `${s.series_name} (${s.next_number_formatted})`,
+      }));
+    }
+    return [];
+  }, [packingSeriesInfo]);
+
+  const activePackingSeries = useMemo(() => {
+    if (packingSeriesInfo?.series_options && packingSeriesInfo.series_options.length > 0) {
+      if (selectedPackingSeriesId) {
+        const found = packingSeriesInfo.series_options.find(
+          (s: any) => String(s.id) === String(selectedPackingSeriesId)
+        );
+        if (found) return found;
+      }
+      return packingSeriesInfo.series_options[0];
+    }
+    return null;
+  }, [packingSeriesInfo, selectedPackingSeriesId]);
+
+  const activePackingNextNumber =
+    (editingJob?.job_type === "PACKING" ? editingJob.job_number : "") ||
+    activePackingSeries?.next_number_formatted ||
+    "";
+
+  const packingFormSections: FormSectionDef[] = [
+    {
+      id: "packing_job_details",
+      title: "A. Packing Job Details",
+      description: "Series-allocated Packing Job Number, billing client, module & pallet specifications",
+      columns: 2,
+      fields: [
+        {
+          name: "job_series_id",
+          label: "Select Packing Series",
+          type: "select",
+          required: !editingJob,
+          options: packingSeriesOptions,
+          placeholder:
+            packingSeriesOptions.length > 0
+              ? "Select Packing Series"
+              : "No Packing series configured for this branch",
+          disabled: Boolean(editingJob) || packingSeriesOptions.length === 0,
+          disabledReason: editingJob
+            ? "Cannot modify series of an existing packing job"
+            : "Create a Packing Job series in Settings > Series Master first",
+          defaultValue: selectedPackingSeriesId || (packingSeriesOptions[0]?.value ?? ""),
+          onChange: (newVal: string) => {
+            setSelectedPackingSeriesId(newVal);
+            const matched = packingSeriesInfo?.series_options?.find((s: any) => String(s.id) === String(newVal));
+            const nextNum = matched?.next_number_formatted || "";
+            formSetFieldValueRef.current?.("job_number", nextNum);
+          },
+          colSpan: 1,
+        },
+        {
+          name: "job_number",
+          label: "Packing Job Number (Locked)",
+          type: "text",
+          disabled: true,
+          disabledReason: "Packing Job Number is generated automatically from the selected series.",
+          placeholder: activePackingNextNumber || "Select a Packing series",
+          helperText: activePackingNextNumber
+            ? `Allocated Sequence: ${activePackingNextNumber}`
+            : "Configure a Packing Job series in Series Master to generate numbers.",
+          colSpan: 1,
+        },
+        {
+          name: "job_date",
+          label: "Date",
+          type: "date",
+          required: true,
+          defaultValue: new Date().toISOString().split("T")[0],
+        },
+        {
+          name: "billing_client_id",
+          label: "Billing Client",
+          type: "select",
+          required: true,
+          options: billingClientOptions,
+          placeholder: "Select Billing Client",
+          onAddNew: () => openMasterTab({ type: "billing_client", title: "Add Billing Client", onSuccess: handleBillingClientCreated }),
+          addNewLabel: "+ Add New Billing Client",
+          addNewTitle: "Register new corporate billing client in TMS tab",
+        },
+        {
+          name: "packing_pcs",
+          label: "Requested No. of PCS for Packing",
+          type: "number",
+          placeholder: "e.g. 500",
+        },
+        {
+          name: "expected_pallets",
+          label: "Expected No. of Pallets",
+          type: "number",
+          placeholder: "e.g. 20",
+        },
+        {
+          name: "module_product",
+          label: "Module / Product",
+          type: "text",
+          placeholder: "e.g. Solar Modules, Switchgear, Industrial Panels",
+          colSpan: 2,
+        },
+        {
+          name: "module_dimensions",
+          label: "Module / Product Dimensions (L × W × H)",
+          type: "text",
+          placeholder: "e.g. 2278 × 1134 × 30 mm",
+        },
+        {
+          name: "pallet_dimensions",
+          label: "Pallet Dimensions (L × W × H)",
+          type: "text",
+          placeholder: "e.g. 1200 × 1000 × 150 mm",
+        },
+        {
+          name: "special_instructions",
+          label: "Remarks",
+          type: "textarea",
+          placeholder: "Packing instructions, corner protection, strapping notes...",
+          colSpan: 2,
+        },
+      ],
+    },
+    {
+      id: "packing_location_details",
+      title: "B. Packing Location Details",
+      description: "Site where cargo packing will take place",
+      columns: 2,
+      fields: [
+        {
+          name: "packing_location_id",
+          label: "Packing Location",
+          type: "select",
+          options: locationOptions,
+          onSearch: searchLocationOptions,
+          placeholder: "Select Packing Location",
+          onAddNew: () => openMasterTab({ type: "location", title: "Add Location", onSuccess: (rec) => handleLocationCreated(rec, "packing_location_id") }),
+          addNewLabel: "+ Add New Location",
+          addNewTitle: "Create packing location in TMS tab",
+        },
+        {
+          name: "packing_contact_person",
+          label: "Contact Person",
+          type: "text",
+          placeholder: "e.g. Ramesh Kumar",
+        },
+        {
+          name: "packing_mobile",
+          label: "Mobile No.",
+          type: "text",
+          placeholder: "e.g. 9876543210",
+        },
+        {
+          name: "packing_address",
+          label: "Full Address",
+          type: "textarea",
+          placeholder: "Plot / Industrial Area / Landmark / Pincode",
+          colSpan: 2,
+        },
+      ],
+    },
+    {
+      id: "pickup_dispatch_details",
+      title: "C. Pickup & Dispatch Details",
+      description: "Pickup point contact and required truck/vehicle specification",
+      columns: 2,
+      fields: [
+        {
+          name: "pickup_location_id",
+          label: "Pickup Location",
+          type: "select",
+          options: locationOptions,
+          onSearch: searchLocationOptions,
+          placeholder: "Select Pickup Location",
+          onAddNew: () => openMasterTab({ type: "location", title: "Add Location", onSuccess: (rec) => handleLocationCreated(rec, "pickup_location_id") }),
+          addNewLabel: "+ Add New Location",
+          addNewTitle: "Create pickup location in TMS tab",
+        },
+        {
+          name: "vehicle_type",
+          label: "Vehicle Type Required",
+          type: "select",
+          options: vehicleTypeOptions,
+          placeholder: "Select Vehicle Type (e.g. 32 FT MXL, 20 FT)",
+          onAddNew: () => openMasterTab({ type: "vehicle_type", title: "Add Vehicle Type", onSuccess: handleVehicleTypeCreated }),
+          addNewLabel: "+ Add New Vehicle Type",
+          addNewTitle: "Manage or add Vehicle Type in General Master",
+        },
+        {
+          name: "pickup_contact_person",
+          label: "Contact Person",
+          type: "text",
+          placeholder: "e.g. Suresh Verma",
+        },
+        {
+          name: "pickup_mobile",
+          label: "Mobile No.",
+          type: "text",
+          placeholder: "e.g. 9811223344",
+        },
+        {
+          name: "pickup_address",
+          label: "Full Address",
+          type: "textarea",
+          placeholder: "Warehouse / Gate / Pickup street address",
+          colSpan: 2,
+        },
+      ],
+    },
+  ];
 
   const seriesOptions = useMemo(() => {
     if (seriesInfo?.series_options && seriesInfo.series_options.length > 0) {
@@ -850,38 +1176,75 @@ export default function JobsPage() {
   const handleCreate = async (values: Record<string, any>) => {
     setIsSubmitting(true);
     try {
-      const rawSeriesId = values.job_series_id || selectedSeriesId;
-      const parsedSeriesId = rawSeriesId && rawSeriesId !== "default" ? parseInt(rawSeriesId, 10) : undefined;
+      const effectiveMode = editingJob ? (editingJob.job_type === "PACKING" ? "PACKING" : "TRANSPORT") : jobMode;
       const selectedBc = billingClients.find((b) => String(b.id) === String(values.billing_client_id));
-      const payload = {
-        job_series_id: parsedSeriesId,
-        job_number: editingJob ? values.job_number : undefined,
-        job_date: values.job_date || new Date().toISOString().split("T")[0],
-        expected_dispatch_date: values.expected_dispatch_date || undefined,
-        billing_client_id: values.billing_client_id ? parseInt(values.billing_client_id, 10) : undefined,
-        billing_party: selectedBc?.name || undefined,
-        consigner_id: parseInt(values.consigner_id, 10),
-        consignee_id: parseInt(values.consignee_id, 10),
-        origin_location_id: values.origin_location_id ? parseInt(values.origin_location_id, 10) : undefined,
-        destination_location_id: values.destination_location_id ? parseInt(values.destination_location_id, 10) : undefined,
-        cargo_description: values.cargo_description || undefined,
-        estimated_weight_mt: values.estimated_weight_mt !== undefined && values.estimated_weight_mt !== "" ? parseFloat(values.estimated_weight_mt) : 0,
-        estimated_packages: values.estimated_packages !== undefined && values.estimated_packages !== "" ? parseInt(values.estimated_packages, 10) : 0,
-        special_instructions: values.special_instructions || undefined,
-      };
+      let payload: Record<string, any>;
+
+      if (effectiveMode === "PACKING") {
+        const rawPkgSeriesId = values.job_series_id || selectedPackingSeriesId;
+        const parsedPkgSeriesId = rawPkgSeriesId && rawPkgSeriesId !== "default" ? parseInt(rawPkgSeriesId, 10) : undefined;
+        if (!editingJob && (!packingSeriesInfo?.configured || !parsedPkgSeriesId)) {
+          throw new Error("Please create and select a Packing Job series in Settings > Series Master for this issuing office first.");
+        }
+        payload = {
+          job_type: "PACKING",
+          job_series_id: parsedPkgSeriesId,
+          job_number: editingJob ? values.job_number : undefined,
+          job_date: values.job_date || new Date().toISOString().split("T")[0],
+          billing_client_id: values.billing_client_id ? parseInt(values.billing_client_id, 10) : undefined,
+          billing_party: selectedBc?.name || undefined,
+          packing_pcs: values.packing_pcs !== undefined && values.packing_pcs !== "" ? parseInt(values.packing_pcs, 10) : undefined,
+          expected_pallets: values.expected_pallets !== undefined && values.expected_pallets !== "" ? parseInt(values.expected_pallets, 10) : undefined,
+          module_product: values.module_product || undefined,
+          module_dimensions: values.module_dimensions || undefined,
+          pallet_dimensions: values.pallet_dimensions || undefined,
+          special_instructions: values.special_instructions || undefined,
+          packing_location_id: values.packing_location_id ? parseInt(values.packing_location_id, 10) : undefined,
+          packing_address: values.packing_address || undefined,
+          packing_contact_person: values.packing_contact_person || undefined,
+          packing_mobile: values.packing_mobile || undefined,
+          pickup_location_id: values.pickup_location_id ? parseInt(values.pickup_location_id, 10) : undefined,
+          pickup_address: values.pickup_address || undefined,
+          pickup_contact_person: values.pickup_contact_person || undefined,
+          pickup_mobile: values.pickup_mobile || undefined,
+          vehicle_type: values.vehicle_type || undefined,
+        };
+      } else {
+        const rawSeriesId = values.job_series_id || selectedSeriesId;
+        const parsedSeriesId = rawSeriesId && rawSeriesId !== "default" ? parseInt(rawSeriesId, 10) : undefined;
+        payload = {
+          job_type: "TRANSPORT",
+          job_series_id: parsedSeriesId,
+          job_number: editingJob ? values.job_number : undefined,
+          job_date: values.job_date || new Date().toISOString().split("T")[0],
+          expected_dispatch_date: values.expected_dispatch_date || undefined,
+          billing_client_id: values.billing_client_id ? parseInt(values.billing_client_id, 10) : undefined,
+          billing_party: selectedBc?.name || undefined,
+          consigner_id: parseInt(values.consigner_id, 10),
+          consignee_id: parseInt(values.consignee_id, 10),
+          origin_location_id: values.origin_location_id ? parseInt(values.origin_location_id, 10) : undefined,
+          destination_location_id: values.destination_location_id ? parseInt(values.destination_location_id, 10) : undefined,
+          cargo_description: values.cargo_description || undefined,
+          estimated_weight_mt: values.estimated_weight_mt !== undefined && values.estimated_weight_mt !== "" ? parseFloat(values.estimated_weight_mt) : 0,
+          estimated_packages: values.estimated_packages !== undefined && values.estimated_packages !== "" ? parseInt(values.estimated_packages, 10) : 0,
+          special_instructions: values.special_instructions || undefined,
+        };
+      }
 
       if (editingJob) {
         await apiClient(`/api/v1/transport/jobs/${editingJob.id}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        toast.success(`Trip order ${editingJob.job_number} updated successfully.`);
+        toast.success(`${effectiveMode === "PACKING" ? "Packing job" : "Trip order"} ${editingJob.job_number} updated successfully.`);
       } else {
         const created = await apiClient<JobRecord>("/api/v1/transport/jobs", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        toast.success(`Trip order ${created?.job_number || ""} created successfully.`);
+        toast.success(`${effectiveMode === "PACKING" ? "Packing job" : "Trip order"} ${created?.job_number || ""} created successfully.`);
+        invalidateApiCache("/api/v1/settings/series");
+        mastersLoadedRef.current = false;
       }
       setIsDrawerOpen(false);
       setEditingJob(null);
@@ -896,8 +1259,63 @@ export default function JobsPage() {
     }
   };
 
+  const handleSwitchJobMode = (nextMode: "TRANSPORT" | "PACKING") => {
+    if (nextMode === jobMode || editingJob) return;
+    setJobMode(nextMode);
+    const currentOffice = getActiveOffice();
+    const today = new Date().toISOString().split("T")[0];
+    if (nextMode === "PACKING") {
+      const firstPkg = packingSeriesInfo?.series_options?.[0];
+      const pkgSeriesId = firstPkg ? String(firstPkg.id) : "";
+      setSelectedPackingSeriesId(pkgSeriesId);
+      setFormInitialValues({
+        issuing_office_id: currentOffice?.id,
+        job_series_id: pkgSeriesId,
+        job_number: firstPkg?.next_number_formatted || "",
+        job_date: today,
+        billing_client_id: "",
+        packing_pcs: "",
+        expected_pallets: "",
+        module_product: "",
+        module_dimensions: "",
+        pallet_dimensions: "",
+        special_instructions: "",
+        packing_location_id: "",
+        packing_address: "",
+        packing_contact_person: "",
+        packing_mobile: "",
+        pickup_location_id: "",
+        pickup_address: "",
+        pickup_contact_person: "",
+        pickup_mobile: "",
+        vehicle_type: "",
+      });
+    } else {
+      const firstTr = seriesInfo?.series_options?.[0];
+      const trSeriesId = firstTr ? String(firstTr.id) : "default";
+      setSelectedSeriesId(trSeriesId);
+      setFormInitialValues({
+        issuing_office_id: currentOffice?.id,
+        job_series_id: trSeriesId,
+        job_number: firstTr?.next_number_formatted || seriesInfo?.next_number_formatted || "",
+        job_date: today,
+        expected_dispatch_date: today,
+        billing_client_id: "",
+        origin_location_id: "",
+        destination_location_id: "",
+        consigner_id: "",
+        consignee_id: "",
+        cargo_description: "",
+        estimated_weight_mt: "",
+        estimated_packages: "",
+        special_instructions: "",
+      });
+    }
+  };
+
   const openCreateJobDrawer = useCallback(() => {
     setEditingJob(null);
+    setJobMode("TRANSPORT");
     const currentOffice = getActiveOffice();
     setActiveOfficeState(currentOffice);
     const initialSeries = seriesInfo?.series_options?.[0];
@@ -935,6 +1353,8 @@ export default function JobsPage() {
 
   const openEditJobDrawer = (row: JobRecord) => {
     setEditingJob(row);
+    const isPkg = row.job_type === "PACKING";
+    setJobMode(isPkg ? "PACKING" : "TRANSPORT");
 
     // Pre-populate dropdown master lists if row's references are not in active state lists
     if (row.billing_client_id) {
@@ -973,24 +1393,60 @@ export default function JobsPage() {
           city_name: row.destination_city || `Location #${row.destination_location_id}`,
         });
       }
+      if (row.packing_location_id && !updated.some((l) => String(l.id) === String(row.packing_location_id))) {
+        updated.push({
+          id: row.packing_location_id,
+          city_name: row.packing_location_name || `Location #${row.packing_location_id}`,
+        });
+      }
+      if (row.pickup_location_id && !updated.some((l) => String(l.id) === String(row.pickup_location_id))) {
+        updated.push({
+          id: row.pickup_location_id,
+          city_name: row.pickup_location_name || `Location #${row.pickup_location_id}`,
+        });
+      }
       return updated;
     });
 
-    setFormInitialValues({
-      job_series_id: "default",
-      job_number: row.job_number,
-      billing_client_id: row.billing_client_id ? String(row.billing_client_id) : "",
-      origin_location_id: row.origin_location_id ? String(row.origin_location_id) : "",
-      destination_location_id: row.destination_location_id ? String(row.destination_location_id) : "",
-      job_date: row.job_date,
-      expected_dispatch_date: row.expected_dispatch_date || "",
-      consigner_id: String(row.consigner_id),
-      consignee_id: String(row.consignee_id),
-      cargo_description: row.cargo_description || "",
-      estimated_weight_mt: row.estimated_weight_mt !== undefined && row.estimated_weight_mt !== null ? String(row.estimated_weight_mt) : "",
-      estimated_packages: row.estimated_packages !== undefined && row.estimated_packages !== null ? String(row.estimated_packages) : "",
-      special_instructions: row.special_instructions || "",
-    });
+    if (isPkg) {
+      setFormInitialValues({
+        job_series_id: "default",
+        job_number: row.job_number,
+        job_date: row.job_date,
+        billing_client_id: row.billing_client_id ? String(row.billing_client_id) : "",
+        packing_pcs: row.packing_pcs !== undefined && row.packing_pcs !== null ? String(row.packing_pcs) : "",
+        expected_pallets: row.expected_pallets !== undefined && row.expected_pallets !== null ? String(row.expected_pallets) : "",
+        module_product: row.module_product || "",
+        module_dimensions: row.module_dimensions || "",
+        pallet_dimensions: row.pallet_dimensions || "",
+        special_instructions: row.special_instructions || "",
+        packing_location_id: row.packing_location_id ? String(row.packing_location_id) : "",
+        packing_address: row.packing_address || "",
+        packing_contact_person: row.packing_contact_person || "",
+        packing_mobile: row.packing_mobile || "",
+        pickup_location_id: row.pickup_location_id ? String(row.pickup_location_id) : "",
+        pickup_address: row.pickup_address || "",
+        pickup_contact_person: row.pickup_contact_person || "",
+        pickup_mobile: row.pickup_mobile || "",
+        vehicle_type: row.vehicle_type || "",
+      });
+    } else {
+      setFormInitialValues({
+        job_series_id: "default",
+        job_number: row.job_number,
+        billing_client_id: row.billing_client_id ? String(row.billing_client_id) : "",
+        origin_location_id: row.origin_location_id ? String(row.origin_location_id) : "",
+        destination_location_id: row.destination_location_id ? String(row.destination_location_id) : "",
+        job_date: row.job_date,
+        expected_dispatch_date: row.expected_dispatch_date || "",
+        consigner_id: row.consigner_id ? String(row.consigner_id) : "",
+        consignee_id: row.consignee_id ? String(row.consignee_id) : "",
+        cargo_description: row.cargo_description || "",
+        estimated_weight_mt: row.estimated_weight_mt !== undefined && row.estimated_weight_mt !== null ? String(row.estimated_weight_mt) : "",
+        estimated_packages: row.estimated_packages !== undefined && row.estimated_packages !== null ? String(row.estimated_packages) : "",
+        special_instructions: row.special_instructions || "",
+      });
+    }
     setIsDrawerOpen(true);
   };
 
@@ -1097,18 +1553,75 @@ export default function JobsPage() {
         }}
         title={
           editingJob
-            ? `Edit Trip Order: ${editingJob.job_number}`
+            ? `Edit ${editingJob.job_type === "PACKING" ? "Packing Job" : "Trip Order"}: ${editingJob.job_number}`
             : `Create Trip / Job Order${activeOffice?.name ? ` • ${activeOffice.name}` : ""}`
         }
         description={
           editingJob
-            ? "Update cargo specifications, contracting parties, or scheduled dispatch timing."
+            ? "Update job specifications, contracting parties, or location details."
+            : jobMode === "PACKING"
+            ? "Create an independent Packing Job with dedicated series and vehicle requirements."
             : "Specify contracting billing client, dispatch route corridor, and cargo requirements."
         }
       >
+        {!editingJob && (
+          <div className="mb-4 flex items-center gap-2 border-b border-slate-200 dark:border-[#24242C] pb-3">
+            <button
+              type="button"
+              onClick={() => handleSwitchJobMode("TRANSPORT")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                jobMode === "TRANSPORT"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#2E2E36] hover:bg-slate-50"
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              Transport
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchJobMode("PACKING")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                jobMode === "PACKING"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#2E2E36] hover:bg-slate-50"
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              Packing
+            </button>
+          </div>
+        )}
+
+        {jobMode === "PACKING" && !editingJob && packingSeriesOptions.length === 0 && (
+          <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="font-bold">No Packing Series configured for this branch</p>
+              <p className="text-amber-800 mt-0.5">
+                Automatic series are disabled for Packing Jobs. Create a <strong>Packing Job (PACKING_JOB)</strong> series in Series Master for this Issuing Office first.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => router.push("/settings/series-master")}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0 cursor-pointer"
+            >
+              Open Series Master
+            </button>
+          </div>
+        )}
+
         <Form
-          key={editingJob ? `edit-${editingJob.id}` : `create-${activeOffice?.id ?? "all"}`}
-          sections={formSections}
+          key={
+            editingJob
+              ? `edit-${editingJob.id}-${editingJob.job_type || "TRANSPORT"}`
+              : `create-${jobMode}-${activeOffice?.id ?? "all"}`
+          }
+          sections={
+            (editingJob ? editingJob.job_type === "PACKING" : jobMode === "PACKING")
+              ? packingFormSections
+              : formSections
+          }
           initialValues={formInitialValues}
           setFieldValueRef={formSetFieldValueRef}
           onSubmit={handleCreate}
@@ -1116,7 +1629,13 @@ export default function JobsPage() {
             setIsDrawerOpen(false);
             setEditingJob(null);
           }}
-          submitLabel={editingJob ? "Save Changes" : "Create Trip Order"}
+          submitLabel={
+            editingJob
+              ? "Save Changes"
+              : jobMode === "PACKING"
+              ? "Create Packing Job"
+              : "Create Trip Order"
+          }
           isLoading={isSubmitting}
         />
       </EntityDrawer>
