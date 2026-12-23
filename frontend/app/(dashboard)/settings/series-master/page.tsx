@@ -274,10 +274,10 @@ export default function SeriesMasterPage() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Filters
+  // Filters (follows the top master Office dropdown cleanly)
   const [filterOfficeId, setFilterOfficeId] = useState<string>(() => {
     const active = getActiveOffice();
-    return active ? String(active.id) : "ALL";
+    return active && active.id !== 0 ? String(active.id) : "ALL";
   });
   const [filterCategory, setFilterCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -306,7 +306,7 @@ export default function SeriesMasterPage() {
   const [endNum, setEndNum] = useState<number | undefined>(undefined);
   const [currentNum, setCurrentNum] = useState(0);
   const [finYear, setFinYear] = useState("2026-2027");
-  const [seriesMode, setSeriesMode] = useState<"AUTOMATIC" | "MANUAL">("AUTOMATIC");
+  const [seriesMode, setSeriesMode] = useState<"AUTOMATIC" | "MANUAL">("MANUAL");
   const [isDefault, setIsDefault] = useState(true);
   const router = useRouter();
   const isPermitted = useMemo(() => {
@@ -363,7 +363,28 @@ export default function SeriesMasterPage() {
   useEffect(() => {
     setMounted(true);
     loadData();
+    const handleOfficeChanged = () => {
+      const active = getActiveOffice();
+      const nextOffice = active && active.id !== 0 ? String(active.id) : "ALL";
+      setFilterOfficeId(nextOffice);
+      loadData(nextOffice);
+    };
+    window.addEventListener("panther_office_changed", handleOfficeChanged);
+    return () => window.removeEventListener("panther_office_changed", handleOfficeChanged);
   }, []);
+
+  useEffect(() => {
+    if (!editingSeries) {
+      const active = getActiveOffice();
+      const nextId =
+        filterOfficeId !== "ALL"
+          ? Number(filterOfficeId)
+          : active && active.id !== 0
+          ? active.id
+          : undefined;
+      setIssuingOfficeId(nextId);
+    }
+  }, [filterOfficeId, isDrawerOpen, editingSeries]);
 
   // Quick Format Handlers (Pencil button / Modal)
   const handleOpenQuickFormat = (series: SeriesMasterItem) => {
@@ -418,12 +439,17 @@ export default function SeriesMasterPage() {
     setEndNum(undefined);
     setCurrentNum(0);
     setFinYear("2026-2027");
-    setSeriesMode("AUTOMATIC");
+    setSeriesMode("MANUAL");
     setIsDefault(true);
     setIsActive(true);
     setSelectedCatId(undefined);
+    const active = getActiveOffice();
     const defaultOffice =
-      filterOfficeId !== "ALL" ? Number(filterOfficeId) : getActiveOffice()?.id || undefined;
+      filterOfficeId !== "ALL"
+        ? Number(filterOfficeId)
+        : active && active.id !== 0
+        ? active.id
+        : undefined;
     setIssuingOfficeId(defaultOffice);
     setIsDrawerOpen(true);
   };
@@ -453,7 +479,6 @@ export default function SeriesMasterPage() {
       if (!editingSeries) {
         setPrefix(standard.defaultPrefix);
         setSuffix(standard.defaultSuffix);
-        setSeriesMode("AUTOMATIC");
       }
       if (standard.category) {
         const matchingCat = categoryList.find((c) => c.code === standard.category);
@@ -835,6 +860,49 @@ export default function SeriesMasterPage() {
     },
   ];
 
+  const normalizeDocCategory = (doc: string) => {
+    const raw = (doc || "").toUpperCase().trim();
+    const aliases: Record<string, string> = {
+      JOB_ORDER: "JOB",
+      TRIP: "JOB",
+      TRIP_ORDER: "JOB",
+      HC: "HIRE_CHALLAN",
+      LS: "LOADING_SLIP",
+      AR: "ARRIVAL_REPORT",
+      ARRIVAL: "ARRIVAL_REPORT",
+      INVOICE: "TRANSPORT_INVOICE",
+      ATH_PAYMENT: "PAYMENT_ATH",
+      BTH_PAYMENT: "PAYMENT_BTH",
+      JV: "GENERAL_VOUCHER",
+      TADV: "TRIP_ADVANCE",
+      PAYMENT_ATD: "TRIP_ADVANCE",
+      TEXP: "TRIP_EXPENSE",
+      FE: "FASTAG_EXPENSE",
+      FTEXP: "FASTAG_EXPENSE",
+    };
+    return aliases[raw] || raw;
+  };
+
+  const getDeleteBlockReason = (row: SeriesMasterItem): string | null => {
+    if (row.current_number > 0 || Boolean(row.last_used_formatted)) {
+      return "Used series cannot be deleted";
+    }
+    if (row.series_mode === "AUTOMATIC") {
+      const targetCat = normalizeDocCategory(row.document_type);
+      const hasReplacement = seriesList.some(
+        (s) =>
+          s.id !== row.id &&
+          s.is_active &&
+          (s.issuing_office_id ?? null) === (row.issuing_office_id ?? null) &&
+          normalizeDocCategory(s.document_type) === targetCat
+      );
+      if (!hasReplacement) {
+        return "Needs replacement series";
+      }
+    }
+    return null;
+  };
+
   const seriesActions: RowAction<SeriesMasterItem>[] = [
     {
       label: "Configure Full Series",
@@ -853,9 +921,13 @@ export default function SeriesMasterPage() {
       hidden: (row) => Boolean(row.is_default),
     },
     {
-      label: "Delete Range",
+      label: (row) => {
+        const reason = getDeleteBlockReason(row);
+        return reason ? `Delete Range (${reason})` : "Delete Range";
+      },
       icon: <Trash2 className="w-3.5 h-3.5 text-rose-500" />,
       onClick: (row) => handleDeleteSeries(row.id),
+      disabled: (row) => Boolean(getDeleteBlockReason(row)),
       variant: "danger",
     },
   ];
@@ -866,7 +938,12 @@ export default function SeriesMasterPage() {
     suffix || ""
   }`;
   const companyCode = (getStoredAuth()?.companyCode || "").toUpperCase().trim();
-  const selectedOfficeBranch = branchList.find((b) => b.id === issuingOfficeId);
+  const activeHeaderOffice = mounted ? getActiveOffice() : null;
+  const selectedOfficeBranch =
+    branchList.find((b) => b.id === issuingOfficeId) ||
+    (activeHeaderOffice && activeHeaderOffice.id !== 0
+      ? branchList.find((b) => b.id === activeHeaderOffice.id) || activeHeaderOffice
+      : undefined);
   const rawOfficeCode = (selectedOfficeBranch?.code || "").toUpperCase().trim();
   const selectedOfficeCode = rawOfficeCode === "HQ" && companyCode ? companyCode : rawOfficeCode;
 
@@ -990,28 +1067,8 @@ export default function SeriesMasterPage() {
           ))}
         </div>
 
-        {/* Office Selector, Search & Import Defaults */}
+        {/* Search & Import Defaults */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Office Switcher */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-            <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <select
-              value={filterOfficeId}
-              onChange={(e) => {
-                setFilterOfficeId(e.target.value);
-                loadData(e.target.value);
-              }}
-              className="text-xs font-semibold text-slate-800 bg-transparent border-0 focus:outline-none cursor-pointer"
-            >
-              <option value="ALL">All Issuing Offices</option>
-              {branchList.map((b) => (
-                <option key={b.id} value={String(b.id)}>
-                  {b.name} ({b.code || `OFF${b.id}`})
-                </option>
-              ))}
-            </select>
-          </div>
-
           <div className="relative min-w-[180px]">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -1286,27 +1343,24 @@ export default function SeriesMasterPage() {
                   </span>
                 </div>
 
-                {/* Issuing Office */}
+                {/* Issuing Office (greyed out, auto-selected from top master office dropdown) */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-800 mb-1.5">
                     Issuing Office / Branch
                   </label>
-                  <select
-                    value={issuingOfficeId || ""}
-                    onChange={(e) =>
-                      setIssuingOfficeId(e.target.value ? Number(e.target.value) : undefined)
-                    }
-                    className="w-full h-9 px-3 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all"
+                  <div
+                    aria-disabled="true"
+                    className="w-full h-9 px-3 text-xs font-semibold rounded-xl border border-slate-200 bg-slate-100 text-slate-500 flex items-center justify-between cursor-not-allowed select-none opacity-80"
                   >
-                    <option value="">-- All Offices (Global Default) --</option>
-                    {branchList.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.code || `OFF${b.id}`})
-                      </option>
-                    ))}
-                  </select>
+                    <span>
+                      {selectedOfficeBranch
+                        ? `${selectedOfficeBranch.name} (${selectedOfficeBranch.code || `OFF${selectedOfficeBranch.id}`})`
+                        : activeBranchName}
+                    </span>
+                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </div>
                   <span className="text-[11px] text-slate-500 mt-1 block">
-                    Sequence operates strictly within this issuing branch.
+                    Auto-selected from the Issuing Office dropdown in the top header.
                   </span>
                 </div>
 
@@ -1334,25 +1388,27 @@ export default function SeriesMasterPage() {
                 2. Numbering Mode
               </h4>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSeriesMode("AUTOMATIC")}
-                  className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    seriesMode === "AUTOMATIC"
-                      ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-xs text-slate-900">Automatic Sequence</span>
-                    <Sparkles className="w-4 h-4 text-emerald-600" />
-                  </div>
-                  <span className="text-[11px] text-slate-600 block leading-relaxed">
-                    Auto-increments consecutive numbers (1, 2, 3...) upon voucher creation.
-                    Tamper-proof and sequential.
-                  </span>
-                </button>
+              <div className={`grid grid-cols-1 ${editingSeries ? "sm:grid-cols-2" : ""} gap-3`}>
+                {editingSeries && (
+                  <button
+                    type="button"
+                    onClick={() => setSeriesMode("AUTOMATIC")}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      seriesMode === "AUTOMATIC"
+                        ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-bold text-xs text-slate-900">Automatic Sequence</span>
+                      <Sparkles className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <span className="text-[11px] text-slate-600 block leading-relaxed">
+                      Auto-increments consecutive numbers (1, 2, 3...) upon voucher creation.
+                      Tamper-proof and sequential.
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"

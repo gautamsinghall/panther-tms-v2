@@ -240,8 +240,9 @@ async def log_activity(
             except Exception:
                 pass
 
-        # If office is still None and user is an employee, fallback to employee's default office
-        if eff_office_id is None and resolved_user and getattr(resolved_user, "office_assignments", None):
+        # If office is still None and user is an employee (not admin), fallback to employee's default office
+        is_admin_actor = (user_role or "").upper().strip() in ("COMPANY_ADMIN", "ADMIN", "SUPER_ADMIN", "OWNER")
+        if eff_office_id is None and resolved_user and not is_admin_actor and getattr(resolved_user, "office_assignments", None):
             assignments = resolved_user.office_assignments
             def_assignment = next((a for a in assignments if a.is_default and a.office), None) or (assignments[0] if assignments and assignments[0].office else None)
             if def_assignment and def_assignment.office:

@@ -15,6 +15,7 @@ from app.core.security import decode_token
 from app.control.models import Tenant
 from app.tenant_db.models import User, Role, RolePermission, Branch, UserOfficeAssignment
 from app.tenant_db.session import get_current_tenant, get_tenant_db
+from app.services.activity_logger import current_request_user, current_request_office_id
 
 security_scheme = HTTPBearer(auto_error=False)
 
@@ -135,7 +136,9 @@ async def get_current_user(
         cache_key = f"panther:{scope}:v{ver}:auth_u:{user_id}"
         cached = await cache_get(cache_key)
         if cached is not None:
-            return _deserialize_auth_user(cached)
+            deser_user = _deserialize_auth_user(cached)
+            current_request_user.set(deser_user)
+            return deser_user
 
     # Eager load ONLY role, permissions, and office assignments (block Branch->company_bank_accounts cascade)
     stmt = (
@@ -179,6 +182,7 @@ async def get_current_user(
         except Exception:
             pass
 
+    current_request_user.set(user)
     return user
 
 async def get_current_company_admin(
@@ -277,6 +281,7 @@ async def get_current_office(
     if not all_branches:
         request.state.office = None
         request.state.office_id = None
+        current_request_office_id.set(None)
         return None
 
     default_company_office = next((b for b in all_branches if b.is_head_office), all_branches[0])
@@ -293,6 +298,7 @@ async def get_current_office(
                     )
             request.state.office = None
             request.state.office_id = None
+            current_request_office_id.set(None)
             return None
         if target_office_id is not None:
             matched = next((b for b in all_branches if b.id == target_office_id), None)
@@ -304,9 +310,11 @@ async def get_current_office(
                 )
             request.state.office = matched
             request.state.office_id = matched.id
+            current_request_office_id.set(matched.id)
             return matched
         request.state.office = default_company_office
         request.state.office_id = default_company_office.id
+        current_request_office_id.set(default_company_office.id)
         return default_company_office
 
     # For employees: enforce assigned offices
@@ -332,6 +340,7 @@ async def get_current_office(
         chosen = allowed_offices_map[target_office_id]
         request.state.office = chosen
         request.state.office_id = chosen.id
+        current_request_office_id.set(chosen.id)
         return chosen
 
     # Default to user's designated primary office, or first assigned office
@@ -339,6 +348,7 @@ async def get_current_office(
     chosen = default_assignment.office if default_assignment else next(iter(allowed_offices_map.values()))
     request.state.office = chosen
     request.state.office_id = chosen.id
+    current_request_office_id.set(chosen.id)
     return chosen
 
 def is_admin_user(user: Optional[User]) -> bool:

@@ -381,7 +381,13 @@ async def create_series_master(
 ):
     data.issuing_office_id = resolve_write_office_id(current_office, getattr(data, "issuing_office_id", None), current_user)
     series = await service.create_series_master(db, data)
-    await service.log_user_activity(db, current_user, "SERIES_CREATED", "settings", "series_master", str(series["id"]), f"Created series {series['prefix']} ({series['document_type']})")
+    await service.log_user_activity(
+        db, current_user, "SERIES_CREATED", "settings", "series_master", str(series["id"]),
+        f"Created series {series['prefix']} ({series['document_type']})",
+        entity_identifier=series.get("series_name") or series.get("prefix"),
+        office_id=series.get("issuing_office_id"),
+        office_name=series.get("issuing_office_name"),
+    )
     return series
 
 @router.put(
@@ -423,10 +429,12 @@ async def delete_series_master(
     existing = await db.get(SeriesMaster, series_id)
     if existing:
         ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    del_office_id = existing.issuing_office_id if existing else None
     await service.delete_series_master(db, series_id)
     await service.log_user_activity(
         db, current_user, "SERIES_DELETED", "settings", "series_master", str(series_id), f"Deleted series ID {series_id}",
-        entity_identifier=f"Series #{series_id}"
+        entity_identifier=f"Series #{series_id}",
+        office_id=del_office_id,
     )
 
 @router.post(

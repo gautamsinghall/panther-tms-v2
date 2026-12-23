@@ -653,9 +653,57 @@ async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMas
     }
 
 async def delete_series_master(db: AsyncSession, series_id: int) -> None:
+    from app.modules.settings.series_service import (
+        DOC_TYPE_ALIASES,
+        compute_series_display_data,
+        get_real_voucher_usage,
+    )
+
     series = (await db.execute(select(SeriesMaster).where(SeriesMaster.id == series_id))).scalar_one_or_none()
     if not series:
         raise AppException(status_code=404, error_code="SERIES_NOT_FOUND", message="Series master not found.")
+
+    real_usage = await get_real_voucher_usage(
+        db, series.document_type, prefix=series.prefix, issuing_office_id=series.issuing_office_id
+    )
+    disp = compute_series_display_data(series, real_usage=real_usage)
+    if (real_usage.get("count") or 0) > 0 or disp["current_number"] > 0:
+        raise AppException(
+            status_code=400,
+            error_code="SERIES_IN_USE",
+            message="This series has already been used to issue vouchers and cannot be deleted.",
+        )
+
+    raw_doc = (series.document_type or "").upper().strip()
+    norm_doc = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
+    office_filter = (
+        SeriesMaster.issuing_office_id == series.issuing_office_id
+        if series.issuing_office_id is not None
+        else SeriesMaster.issuing_office_id.is_(None)
+    )
+    sibling_rows = (
+        await db.execute(
+            select(SeriesMaster)
+            .where(SeriesMaster.id != series.id, office_filter, SeriesMaster.is_active == True)
+            .order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.asc())
+        )
+    ).scalars().all()
+    same_category_siblings = [
+        r
+        for r in sibling_rows
+        if DOC_TYPE_ALIASES.get((r.document_type or "").upper().strip(), (r.document_type or "").upper().strip()) == norm_doc
+    ]
+
+    if (series.series_mode or "").upper().strip() == "AUTOMATIC" and not same_category_siblings:
+        raise AppException(
+            status_code=400,
+            error_code="AUTOMATIC_SERIES_REPLACEMENT_REQUIRED",
+            message="An automatic series can only be deleted after another series of the same document category is created.",
+        )
+
+    if series.is_default and same_category_siblings and not any(r.is_default for r in same_category_siblings):
+        same_category_siblings[0].is_default = True
+
     await db.delete(series)
     await db.commit()
 

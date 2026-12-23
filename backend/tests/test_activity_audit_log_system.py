@@ -543,3 +543,98 @@ async def test_log_activity_with_complex_json_and_model_preservation(audit_db: A
     assert resp.code == "AMPLUS"
     assert resp.credit_limit == 1000000.0
 
+
+@pytest.mark.asyncio
+async def test_series_activity_logs_isolated_to_target_branch(audit_db: AsyncSession):
+    """
+    When an Admin (or multi-branch user) creates/deletes a Series in Branch 2 while
+    current_request_office_id is set or office_id is passed, the activity log MUST
+    stay isolated to Branch 2 and NEVER leak into Branch 1's activity log.
+    """
+    from app.services.activity_logger import current_request_office_id, current_request_user
+    from app.modules.settings.service import create_series_master, delete_series_master
+    from app.modules.settings.schemas import SeriesMasterCreate
+
+    session = audit_db
+    admin = (await session.execute(select(User).where(User.id == 1))).scalar_one()
+    tok_u = current_request_user.set(admin)
+    tok_o = current_request_office_id.set(2)
+    try:
+        series = await create_series_master(
+            session,
+            SeriesMasterCreate(
+                document_type="LR",
+                issuing_office_id=2,
+                prefix="BOM-LR-",
+                starting_number=1,
+                financial_year="2026-2027",
+                series_mode="AUTOMATIC",
+                is_default=True,
+                is_active=True,
+            ),
+        )
+        await log_activity(
+            db=session,
+            user=admin,
+            action="SERIES_CREATED",
+            module="settings",
+            entity_type="series_master",
+            entity_id=str(series["id"]),
+            entity_identifier=series["prefix"],
+            office_id=series["issuing_office_id"],
+            office_name=series["issuing_office_name"],
+            details=f"Created series {series['prefix']}",
+        )
+
+        # Admin also updates global company setting with office_id=None -> must NOT leak to Branch 1
+        current_request_office_id.set(None)
+        await log_activity(
+            db=session,
+            user=admin,
+            action="ROLE_CREATED",
+            module="settings",
+            entity_identifier="Auditor",
+            office_id=None,
+            details="Global role created",
+        )
+
+        # Add a replacement manual LR booklet before deleting the automatic LR series (rule enforcement)
+        await create_series_master(
+            session,
+            SeriesMasterCreate(
+                document_type="LR",
+                issuing_office_id=2,
+                prefix="BOM-MAN-",
+                starting_number=101,
+                end_number=200,
+                financial_year="2026-2027",
+                series_mode="MANUAL",
+                is_default=False,
+                is_active=True,
+            ),
+        )
+
+        await delete_series_master(session, series["id"])
+        await log_activity(
+            db=session,
+            user=admin,
+            action="SERIES_DELETED",
+            module="settings",
+            entity_type="series_master",
+            entity_id=str(series["id"]),
+            entity_identifier="BOM-LR-",
+            office_id=2,
+        )
+
+        delhi_logs, delhi_cnt = await query_activity_logs(session, current_user=admin, office_id=1)
+        assert delhi_cnt == 0 and len(delhi_logs) == 0
+
+        mumbai_logs, mumbai_cnt = await query_activity_logs(session, current_user=admin, office_id=2)
+        assert mumbai_cnt == 2
+        assert {l.action for l in mumbai_logs} == {"SERIES_CREATED", "SERIES_DELETED"}
+        assert all(l.office_id == 2 and l.office_code == "BOM" for l in mumbai_logs)
+    finally:
+        current_request_user.reset(tok_u)
+        current_request_office_id.reset(tok_o)
+
+

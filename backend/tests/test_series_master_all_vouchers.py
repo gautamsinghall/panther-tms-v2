@@ -216,3 +216,77 @@ async def test_update_series_master_with_category_and_office():
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_delete_series_rules_used_and_automatic_replacement():
+    from app.tenant_db.models import Branch
+    from app.modules.settings.service import create_series_master, delete_series_master
+    from app.modules.settings.schemas import SeriesMasterCreate
+    from app.core.errors import AppException
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TenantBase.metadata.create_all)
+
+        async with async_session() as session:
+            session.add(Branch(id=1, code="DEL", name="DELHI", is_head_office=True, is_active=True))
+            await session.commit()
+
+            auto_lr = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="LR",
+                    issuing_office_id=1,
+                    prefix="AUTO-LR-",
+                    starting_number=1,
+                    financial_year="2026-2027",
+                    series_mode="AUTOMATIC",
+                    is_default=True,
+                    is_active=True,
+                ),
+            )
+
+            # Rule 2: Solo automatic series cannot be deleted without a sibling of same document category
+            with pytest.raises(AppException) as solo_err:
+                await delete_series_master(session, auto_lr["id"])
+            assert solo_err.value.error_code == "AUTOMATIC_SERIES_REPLACEMENT_REQUIRED"
+
+            # Create a manual replacement booklet for LR in the same office
+            manual_lr = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="LR",
+                    issuing_office_id=1,
+                    prefix="MAN-LR-",
+                    starting_number=70001,
+                    end_number=70050,
+                    financial_year="2026-2027",
+                    series_mode="MANUAL",
+                    is_default=False,
+                    is_active=True,
+                ),
+            )
+
+            # Rule 2 satisfied: Unused automatic series can now be deleted and promotes manual_lr to default
+            await delete_series_master(session, auto_lr["id"])
+
+            # Rule 1: Used series cannot be deleted
+            await allocate_or_validate_voucher_number(
+                db=session,
+                document_type="LR",
+                manual_number="70001",
+                financial_year="2026-2027",
+                issuing_office_id=1,
+                series_id=manual_lr["id"],
+            )
+            with pytest.raises(AppException) as used_err:
+                await delete_series_master(session, manual_lr["id"])
+            assert used_err.value.error_code == "SERIES_IN_USE"
+    finally:
+        await engine.dispose()
+
+
+
+
