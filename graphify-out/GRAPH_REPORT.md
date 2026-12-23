@@ -1,7 +1,7 @@
 # Graph Report - panther-tms-v2  (2026-12-23)
 
 ## Corpus Check
-- 468 files · ~838,417 words
+- 468 files · ~838,339 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 7, .example 2, .ini 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `3107e6b4`
+- Built from commit: `31d0da29`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -719,7 +719,7 @@ Nodes (46): create_billing_client(), create_consignee(), create_consigner(), cre
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `User` connect `AsyncSession` to `Branch`, `Voucher`, `tenant_db/models.py`, `tools.py`, `fleet/router.py`, `accounts/router.py`, `resolve_office_scope`, `profile/service.py`, `auth/router.py`, `test_ai_copilot.py`, `Vendor`, `fleet/schemas.py`, `ForbiddenException`, `control/service.py`, `email_service.py`, `AsyncSession`, `accounts/service.py`, `httpx`, `typing`, `get_voucher_by_id`, `settings/router.py`, `VoucherType`, `reports/router.py`, `test_ai_real_postgres_redis.py`, `profile/router.py`, `ai/router.py`, `update_email_settings`, `fleet/service.py`, `test_journal_voucher_e2e.py`, `GroupCompany`, `create_series_master`, `session`, `ChatMessage`, `_load_user`, `misc/service.py`, `settings/service.py`, `clear_chat_session`, `discard_active_lr_draft`, `log_user_activity`, `get_permissions_schema`, `statements/service.py`, `transport_reports/service.py`, `create_user`, `query_activity_logs`, `handle_conversational_job_booking`, `update_consignee`, `User`, `einvoicing/service.py`?**
-  _High betweenness centrality (0.118) - this node is a cross-community bridge._
+  _High betweenness centrality (0.104) - this node is a cross-community bridge._
 - **Are the 275 inferred relationships involving `User` (e.g. with `get_me()` and `get_user_navigation()`) actually correct?**
   _`User` has 275 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing` to the rest of the system?**
@@ -727,7 +727,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `Branch` be split into smaller, more focused modules?**
   _Cohesion score 0.04053691275167785 - nodes in this community are weakly interconnected._
 - **Why does `Branch` connect `Branch` to `Voucher`, `tenant_db/models.py`, `AsyncSession`, `tools.py`, `fleet/router.py`, `test_purchase_register_voucher_e2e.py`, `transport/service.py`, `accounts/router.py`, `resolve_office_scope`, `profile/service.py`, `auth/router.py`, `test_ai_copilot.py`, `Vendor`, `ForbiddenException`, `control/service.py`, `email_service.py`, `AsyncSession`, `series_service.py`, `accounts/service.py`, `profile/schemas.py`, `reports/service.py`, `typing`, `get_voucher_by_id`, `settings/router.py`, `VoucherType`, `reports/router.py`, `test_ai_real_postgres_redis.py`, `profile/router.py`, `ai/router.py`, `update_email_settings`, `test_loading_slip.py`, `test_profile_and_notifications_resilience.py`, `test_journal_voucher_e2e.py`, `create_series_master`, `session`, `ChatMessage`, `_load_user`, `misc/service.py`, `settings/service.py`, `clear_chat_session`, `discard_active_lr_draft`, `log_user_activity`, `transport_reports/service.py`, `statements/service.py`, `create_user`, `query_activity_logs`, `handle_conversational_job_booking`, `e2e_session`, `test_transport_invoice_voucher_e2e.py`, `hier_session`, `TaxCategory`, `User`, `einvoicing/service.py`?**
-  _High betweenness centrality (0.037) - this node is a cross-community bridge._
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Are the 253 inferred relationships involving `Branch` (e.g. with `get_me()` and `get_user_navigation()`) actually correct?**
   _`Branch` has 253 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Voucher` be split into smaller, more focused modules?**

@@ -273,7 +273,6 @@ export default function HireChallansPage() {
   const [ownerId, setOwnerId] = useState<string>("");
   const [vendorId, setVendorId] = useState<string>("");
 
-  const [baseHireRate, setBaseHireRate] = useState<string>("");
   const [tdsCategory, setTdsCategory] = useState<string>("");
   const [tdsRate, setTdsRate] = useState<number>(0);
   const [tdsAmountInput, setTdsAmountInput] = useState<string>("");
@@ -1127,9 +1126,8 @@ export default function HireChallansPage() {
   }, [unloadingExpenses]);
 
   const totalGrossExpenses = useMemo(() => {
-    const base = parseFloat(baseHireRate) || 0;
-    return base + totalLoadingAmount + totalUnloadingAmount;
-  }, [baseHireRate, totalLoadingAmount, totalUnloadingAmount]);
+    return totalLoadingAmount + totalUnloadingAmount;
+  }, [totalLoadingAmount, totalUnloadingAmount]);
 
   const calculatedTdsAmount = useMemo(() => {
     if (tdsAmountInput !== "") {
@@ -1186,7 +1184,6 @@ export default function HireChallansPage() {
     setTdsCategory("");
     setTdsRate(0);
     setTdsAmountInput("");
-    setBaseHireRate("");
     setAdvancePaid("");
     setVendorRefNo("");
     setRemarks("");
@@ -1242,21 +1239,6 @@ export default function HireChallansPage() {
     setAdvancePaid(row.advance_amount ? String(row.advance_amount) : "");
     setVendorRefNo(row.vendor_ref_no || "");
     setRemarks(row.remarks || "");
-
-    const loadSum = (row.loading_expenses || []).reduce(
-      (s: number, r: any) => s + (parseFloat(String(r.inr_amount || r.amount)) || 0),
-      0
-    );
-    const unloadSum = (row.unloading_expenses || []).reduce(
-      (s: number, r: any) => s + (parseFloat(String(r.inr_amount || r.amount)) || 0),
-      0
-    );
-    const grossRate = parseFloat(String(row.hire_rate)) || 0;
-    if (grossRate > (loadSum + unloadSum)) {
-      setBaseHireRate(String(grossRate - (loadSum + unloadSum)));
-    } else {
-      setBaseHireRate("");
-    }
 
     if (row.loading_expenses && row.loading_expenses.length > 0) {
       setLoadingExpenses(row.loading_expenses);
@@ -2501,21 +2483,23 @@ export default function HireChallansPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {/* Base Freight */}
+              {/* Total Freight */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700">
-                  Base Freight (₹)
+                  Total Freight (₹)
                 </label>
                 <input
                   type="number"
                   step="any"
-                  value={baseHireRate}
-                  onChange={(e) => setBaseHireRate(e.target.value)}
+                  value={totalGrossExpenses.toFixed(2)}
+                  disabled
+                  readOnly
+                  tabIndex={-1}
                   placeholder="0.00"
-                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-mono font-medium rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+                  className="w-full h-10 px-3.5 text-xs sm:text-sm font-mono font-semibold rounded-xl border border-slate-200 bg-slate-100 text-slate-600 cursor-not-allowed select-none transition-all shadow-2xs"
                 />
                 <span className="text-[11px] text-slate-400 block">
-                  Fixed lorry freight (optional).
+                  Auto-calculated: Loading Expenses + Unloading Expenses.
                 </span>
               </div>
 

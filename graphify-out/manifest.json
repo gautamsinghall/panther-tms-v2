@@ -1794,9 +1794,9 @@
     "semantic_hash": "fb6082e38d0970c355dd2cbad2835d73"
   },
   "frontend/app/(dashboard)/transport/hire-challan/page.tsx": {
-    "mtime": 1797964279.851352,
-    "seen": 1797964404.9965065,
-    "ast_hash": "3379e01e0fc8d693fd55cbeeb6c68e9b",
+    "mtime": 1798014290.6491363,
+    "seen": 1798014306.7876742,
+    "ast_hash": "c96205a3cea499b211b1f99b1f4aedba",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/transport/jobs/page.tsx": {
