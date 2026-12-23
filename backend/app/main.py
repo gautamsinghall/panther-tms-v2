@@ -198,6 +198,8 @@ async def lifespan(app: FastAPI):
                             "CREATE INDEX IF NOT EXISTS ix_fleet_ta_driver_void_date ON fleet_trip_advances (issuing_office_id, is_void, driver_id, advance_date);",
                             "CREATE INDEX IF NOT EXISTS ix_fleet_ds_office_void_driver ON fleet_driver_settlements (issuing_office_id, is_void, driver_id, settlement_date);",
                             "CREATE INDEX IF NOT EXISTS ix_fleet_rs_company_veh_fy ON fleet_repair_services (company_vehicle_id, financial_year);",
+                            "CREATE INDEX IF NOT EXISTS ix_acc_ob_fy_office ON accounts_opening_balances (financial_year, issuing_office_id);",
+                            "CREATE INDEX IF NOT EXISTS ix_acc_ob_audit_fy_dt ON accounts_opening_balance_audits (financial_year, created_at DESC);",
                         ]
                         for idx_sql in perf_indexes:
                             await idx_conn.execute(text(idx_sql))

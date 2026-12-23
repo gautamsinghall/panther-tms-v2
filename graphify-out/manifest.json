@@ -252,9 +252,9 @@
     "semantic_hash": "a54f8ca3614a7b14512f44c017f61f50"
   },
   "backend/app/main.py": {
-    "mtime": 1797963945.7677195,
-    "seen": 1797964404.995885,
-    "ast_hash": "f8fd63b35f37aac6edd55dba1897fcbf",
+    "mtime": 1798010719.982938,
+    "seen": 1798011624.6829588,
+    "ast_hash": "ddd7fea0626e99d1de9665fb92c35e83",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/__init__.py": {
@@ -264,9 +264,9 @@
     "semantic_hash": "8483392e7b1950ebaef3c70eeeb59371"
   },
   "backend/app/modules/accounts/master_ledger_service.py": {
-    "mtime": 1797964181.0360708,
-    "seen": 1797964404.9958918,
-    "ast_hash": "3bd9e2e5b95836328426bad4a99afb18",
+    "mtime": 1798011195.0243602,
+    "seen": 1798011624.6829667,
+    "ast_hash": "d41f6b7ea8fc9af5c0270a1f55cc2e33",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/models.py": {
@@ -546,9 +546,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/misc/tally_chart_of_accounts.py": {
-    "mtime": 1797671265.538932,
-    "seen": 1797672680.8959472,
-    "ast_hash": "43bbc8eea965d8ff19bae7abc168f8d5",
+    "mtime": 1798010833.665681,
+    "seen": 1798011624.683071,
+    "ast_hash": "ac194e4644bab485a98bd452eec79532",
     "semantic_hash": ""
   },
   "backend/app/modules/profile/__init__.py": {
@@ -606,9 +606,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/reports/service.py": {
-    "mtime": 1797964166.2372134,
-    "seen": 1797964404.9960136,
-    "ast_hash": "c88a5a027862d75e318d3b9b69778905",
+    "mtime": 1798010920.81181,
+    "seen": 1798011624.6830912,
+    "ast_hash": "e083c17a5ddbbef72dbb8ee1482d7aaa",
     "semantic_hash": ""
   },
   "backend/app/modules/settings/__init__.py": {
@@ -660,21 +660,21 @@
     "semantic_hash": "89cec59e3c7a3b72c3a0c52c1be81b0a"
   },
   "backend/app/modules/statements/router.py": {
-    "mtime": 1797964153.6692488,
-    "seen": 1797964404.9960327,
-    "ast_hash": "05b5a89b31cbceb4687b58d983cf5977",
+    "mtime": 1798010881.0913436,
+    "seen": 1798011624.6831129,
+    "ast_hash": "111c87dc2ac70306d25af4ead038b0ea",
     "semantic_hash": ""
   },
   "backend/app/modules/statements/schemas.py": {
-    "mtime": 1789907350.2403772,
-    "seen": 1794640624.0938122,
-    "ast_hash": "077280730c1ab0a30d2c0b98d711b070",
-    "semantic_hash": "077280730c1ab0a30d2c0b98d711b070"
+    "mtime": 1798010757.4289837,
+    "seen": 1798011624.6831148,
+    "ast_hash": "5c4bd036be1ed7bbb20d413a0b15af67",
+    "semantic_hash": ""
   },
   "backend/app/modules/statements/service.py": {
-    "mtime": 1797964153.6427543,
-    "seen": 1797964404.9960365,
-    "ast_hash": "3205a3f7d2b268225889c28f8c6cd93a",
+    "mtime": 1798010920.7531497,
+    "seen": 1798011624.683117,
+    "ast_hash": "bdfff12b9052df27a8130c6d9032fae1",
     "semantic_hash": ""
   },
   "backend/app/modules/transport/__init__.py": {
@@ -768,9 +768,9 @@
     "semantic_hash": "1b2de0d7bd38f5b06fe84d2a70b3b4fc"
   },
   "backend/app/tenant_db/models.py": {
-    "mtime": 1797672488.7646239,
-    "seen": 1797672680.8959882,
-    "ast_hash": "763eb4a5b3e529d5c6ec389452059f73",
+    "mtime": 1798010741.285882,
+    "seen": 1798011624.683151,
+    "ast_hash": "4db4077d445b43f29c6e500b10b75f0d",
     "semantic_hash": ""
   },
   "backend/app/tenant_db/session.py": {
@@ -1662,10 +1662,10 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/statements/opening-balance/page.tsx": {
-    "mtime": 1792350480.3491228,
-    "seen": 1794640624.0939574,
-    "ast_hash": "d690aa2100433aa3d73b0edea9b22558",
-    "semantic_hash": "d690aa2100433aa3d73b0edea9b22558"
+    "mtime": 1798010994.1784246,
+    "seen": 1798011624.683545,
+    "ast_hash": "6600d58e8ba1738e083df19598f9c2b8",
+    "semantic_hash": ""
   },
   "frontend/app/(dashboard)/statements/os-creditor/page.tsx": {
     "mtime": 1795615059.3227484,
@@ -2889,6 +2889,18 @@
     "mtime": 1797927121.890737,
     "seen": 1797927586.0498366,
     "ast_hash": "488a617a149defd884db6852a14d2512",
+    "semantic_hash": ""
+  },
+  "backend/app/modules/statements/opening_balance_service.py": {
+    "mtime": 1798011327.0799365,
+    "seen": 1798011624.6831105,
+    "ast_hash": "5fb7d29e1ac925294ad925e7c82f82a9",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_opening_balance_management_e2e.py": {
+    "mtime": 1798011571.2030332,
+    "seen": 1798011624.6832726,
+    "ast_hash": "2f4bd36f2b58201ad3b5610870be5078",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

@@ -191,14 +191,23 @@ async def get_account_ledger(
             detail="Account belongs to another issuing office",
         )
 
-    initial_bal = Decimal(str(account.opening_balance or "0.00"))
-    initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
-    initial_cr = initial_bal if account.opening_balance_type == "CR" else Decimal("0.00")
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+
+    _, _, has_carried_snapshot, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(from_date or to_date or date.today()), office_id=office_id
+    )
+    initial_bal, initial_type = resolve_account_opening_tuple(
+        account, ob_map, has_carried_snapshot, office_id=account.issuing_office_id
+    )
+    initial_dr = initial_bal if initial_type == "DR" else Decimal("0.00")
+    initial_cr = initial_bal if initial_type == "CR" else Decimal("0.00")
 
     # 2. Adjust opening balance for prior entries if from_date is given
     prior_dr = Decimal("0.00")
     prior_cr = Decimal("0.00")
-    if from_date:
+    eff_from = max(from_date, fy_start) if (has_carried_snapshot and fy_start and from_date) else (fy_start if (has_carried_snapshot and fy_start) else from_date)
+    if from_date and (not has_carried_snapshot or not fy_start or from_date > fy_start):
         prior_stmt = (
             select(
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
@@ -211,6 +220,8 @@ async def get_account_ledger(
                 Voucher.is_void == False,
             )
         )
+        if has_carried_snapshot and fy_start:
+            prior_stmt = prior_stmt.where(LedgerEntry.entry_date >= fy_start)
         if office_id:
             prior_stmt = prior_stmt.where(Voucher.issuing_office_id == office_id)
         prior_res = await session.execute(prior_stmt)
@@ -238,8 +249,8 @@ async def get_account_ledger(
             Voucher.is_void == False,
         )
     )
-    if from_date:
-        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= from_date)
+    if eff_from:
+        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= eff_from)
     if to_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date <= to_date)
     if office_id:
@@ -351,6 +362,7 @@ async def _load_branch_ledger_and_accounts(
     effective_to: date,
     from_date: Optional[date] = None,
     office_id: Optional[int] = None,
+    financial_year: Optional[str] = None,
 ) -> Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]:
     """
     Loads all non-void LedgerEntry sums for the requested branch/period AND all
@@ -358,6 +370,16 @@ async def _load_branch_ledger_and_accounts(
     - Every account with ledger activity in the branch (even if Account.issuing_office_id is NULL/different)
     - Every account owned by the branch with a non-zero opening balance (when from_date is None)
     """
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot
+
+    _, _, has_carried_snapshot, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, financial_year=financial_year or derive_financial_year(from_date or effective_to), office_id=office_id
+    )
+    eff_le_from = from_date
+    if has_carried_snapshot and fy_start:
+        eff_le_from = max(from_date, fy_start) if from_date else fy_start
+
     le_stmt = (
         select(
             LedgerEntry.account_id,
@@ -370,8 +392,8 @@ async def _load_branch_ledger_and_accounts(
             Voucher.is_void == False,
         )
     )
-    if from_date is not None:
-        le_stmt = le_stmt.where(LedgerEntry.entry_date >= from_date)
+    if eff_le_from is not None:
+        le_stmt = le_stmt.where(LedgerEntry.entry_date >= eff_le_from)
     if office_id is not None:
         le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_stmt = le_stmt.group_by(LedgerEntry.account_id)
@@ -382,10 +404,13 @@ async def _load_branch_ledger_and_accounts(
         for row in le_res.all()
     }
 
+    nonzero_fy_ids = [aid for aid, (amt, _) in ob_map.items() if amt != Decimal("0.00")]
     acc_conds = []
     if ledger_map:
         acc_conds.append(Account.id.in_(list(ledger_map.keys())))
-    if from_date is None:
+    if nonzero_fy_ids and from_date is None:
+        acc_conds.append(Account.id.in_(nonzero_fy_ids))
+    if from_date is None and not has_carried_snapshot:
         if office_id is not None:
             acc_conds.append(and_(Account.issuing_office_id == office_id, Account.opening_balance != Decimal("0.00")))
         else:
@@ -414,10 +439,18 @@ def _account_opening_dr_cr(
     acc: Account,
     office_id: Optional[int],
     include_opening: bool = True,
+    fy_open_map: Optional[Dict[int, Tuple[Decimal, str]]] = None,
+    has_carried_snapshot: bool = False,
 ) -> Tuple[Decimal, Decimal, Decimal]:
     owns_opening = include_opening and ((office_id is None) or (acc.issuing_office_id == office_id))
-    open_bal = Decimal(str(acc.opening_balance or "0.00")) if owns_opening else Decimal("0.00")
-    open_type = (acc.opening_balance_type or "DR").strip().upper()
+    if not owns_opening:
+        return Decimal("0.00"), Decimal("0.00"), Decimal("0.00")
+    if fy_open_map is not None:
+        from app.modules.statements.opening_balance_service import resolve_account_opening_tuple
+        open_bal, open_type = resolve_account_opening_tuple(acc, fy_open_map, has_carried_snapshot, office_id=office_id)
+    else:
+        open_bal = Decimal(str(acc.opening_balance or "0.00"))
+        open_type = (acc.opening_balance_type or "DR").strip().upper()
     init_dr = open_bal if open_type == "DR" else Decimal("0.00")
     init_cr = open_bal if open_type == "CR" else Decimal("0.00")
     return open_bal, init_dr, init_cr
@@ -433,7 +466,13 @@ async def get_trial_balance(
     office_id: Optional[int] = None,
     _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> TrialBalanceResponse:
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot
+
     effective_date = as_of_date or date.today()
+    _, _, tb_has_carried, _, tb_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+    )
     if _preloaded is not None:
         accounts, ledger_map = _preloaded
     else:
@@ -446,7 +485,9 @@ async def get_trial_balance(
     pg_buckets: Dict[str, Dict[str, Any]] = {}
 
     for acc in accounts:
-        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=True)
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(
+            acc, office_id=office_id, include_opening=True, fy_open_map=tb_ob_map, has_carried_snapshot=tb_has_carried
+        )
         txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
 
         total_dr = init_dr + txn_dr
@@ -574,8 +615,14 @@ async def get_profit_and_loss(
     office_id: Optional[int] = None,
     _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> ProfitLossResponse:
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot
+
     effective_to = to_date or date.today()
     include_opening = from_date is None
+    _, _, pnl_has_carried, _, pnl_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(from_date or effective_to), office_id=office_id
+    )
     if _preloaded is not None:
         accounts, ledger_map = _preloaded
     else:
@@ -595,7 +642,9 @@ async def get_profit_and_loss(
         if pg_class not in ("INCOME", "EXPENSE"):
             continue
 
-        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=include_opening)
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(
+            acc, office_id=office_id, include_opening=include_opening, fy_open_map=pnl_ob_map, has_carried_snapshot=pnl_has_carried
+        )
         txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
         grp_code = (grp.code if grp else "").upper()
         grp_name = grp.name if grp else ("Direct Income" if pg_class == "INCOME" else "Direct Expenses")
@@ -662,7 +711,13 @@ async def get_balance_sheet(
     office_id: Optional[int] = None,
     _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> BalanceSheetResponse:
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot
+
     effective_date = as_of_date or date.today()
+    _, _, bs_has_carried, _, bs_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+    )
 
     # Load ledger snapshot once and share across P&L and Balance Sheet
     if _preloaded is not None:
@@ -688,7 +743,9 @@ async def get_balance_sheet(
         if pg_class in ("INCOME", "EXPENSE"):
             continue
 
-        open_bal, init_dr, init_cr = _account_opening_dr_cr(acc, office_id=office_id, include_opening=True)
+        open_bal, init_dr, init_cr = _account_opening_dr_cr(
+            acc, office_id=office_id, include_opening=True, fy_open_map=bs_ob_map, has_carried_snapshot=bs_has_carried
+        )
         txn_dr, txn_cr = ledger_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
 
         tot_dr = init_dr + txn_dr
@@ -1208,6 +1265,12 @@ async def get_bank_reconciliation(
         )
 
     # 2. Get Ledger Transactions on this Bank Account
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+
+    _, _, br_has_carried, br_fy_start, br_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+    )
     le_stmt = (
         select(LedgerEntry)
         .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
@@ -1219,14 +1282,18 @@ async def get_bank_reconciliation(
         )
         .order_by(LedgerEntry.entry_date.asc(), LedgerEntry.id.asc())
     )
+    if br_has_carried and br_fy_start:
+        le_stmt = le_stmt.where(LedgerEntry.entry_date >= br_fy_start)
     if office_id is not None:
         le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_res = await session.execute(le_stmt)
     entries = le_res.scalars().all()
 
-    init_bal = Decimal(str(bank_account.opening_balance or "0.00"))
-    init_dr = init_bal if bank_account.opening_balance_type == "DR" else Decimal("0.00")
-    init_cr = init_bal if bank_account.opening_balance_type == "CR" else Decimal("0.00")
+    init_bal, init_t = resolve_account_opening_tuple(
+        bank_account, br_ob_map, br_has_carried, office_id=bank_account.issuing_office_id
+    )
+    init_dr = init_bal if init_t == "DR" else Decimal("0.00")
+    init_cr = init_bal if init_t == "CR" else Decimal("0.00")
 
     total_debit = init_dr
     total_credit = init_cr

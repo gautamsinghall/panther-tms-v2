@@ -29,7 +29,12 @@ from app.tenant_db.models import (
     VehicleOwner,
     EmployeeMaster,
 )
+from app.core.fy import derive_financial_year
 from app.modules.accounts import schemas
+from app.modules.statements.opening_balance_service import (
+    get_fy_opening_snapshot,
+    resolve_account_opening_tuple,
+)
 
 
 # ------------------------------------------------------------------------------
@@ -918,6 +923,8 @@ async def list_duties_and_taxes_ledgers(
         stmt = stmt.where(Account.issuing_office_id == office_id)
     accounts = list((await session.execute(stmt)).scalars().all())
 
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(session, None, office_id=office_id)
+
     tax_acc_ids = [a.id for a in accounts]
     tx_map: Dict[int, Tuple[Decimal, Decimal, int, Any]] = {}
     if tax_acc_ids:
@@ -939,6 +946,8 @@ async def list_duties_and_taxes_ledgers(
         )
         if office_id:
             tx_batch_q = tx_batch_q.where(Voucher.issuing_office_id == office_id)
+        if has_carried and fy_start:
+            tx_batch_q = tx_batch_q.where(LedgerEntry.entry_date >= fy_start)
         tx_map = {
             r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")), int(r[3] or 0), r[4])
             for r in (await session.execute(tx_batch_q)).all()
@@ -946,8 +955,7 @@ async def list_duties_and_taxes_ledgers(
 
     items: List[schemas.DutiesAndTaxesLedgerListItem] = []
     for acc in accounts:
-        open_bal = Decimal(str(acc.opening_balance or "0.00"))
-        open_type = acc.opening_balance_type or "CR"
+        open_bal, open_type = resolve_account_opening_tuple(acc, ob_map, has_carried)
 
         tot_dr, tot_cr, tx_count, max_date = tx_map.get(acc.id, (Decimal("0.00"), Decimal("0.00"), 0, None))
 
@@ -1059,17 +1067,26 @@ async def get_generic_account_ledger_detail(
         if not (include_unassigned and acc.issuing_office_id is None):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: account belongs to another issuing office.")
 
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+
+    _, _, g_has_carried, g_fy_start, g_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(from_date or to_date or date.today()), office_id=office_id
+    )
     grp = acc.group
     subgrp = acc.subgroup
     pg = grp.primary_group if grp else None
 
-    init_open = Decimal(str(acc.opening_balance or "0.00"))
-    init_open_type = acc.opening_balance_type or ("CR" if (pg and pg.nature == "CREDIT") else "DR")
+    init_open, init_open_type = resolve_account_opening_tuple(
+        acc, g_ob_map, g_has_carried, office_id=acc.issuing_office_id
+    )
+    if not init_open_type:
+        init_open_type = "CR" if (pg and pg.nature == "CREDIT") else "DR"
 
     init_dr = init_open if init_open_type == "DR" else Decimal("0.00")
     init_cr = init_open if init_open_type == "CR" else Decimal("0.00")
 
-    if from_date:
+    if from_date and (not g_has_carried or not g_fy_start or from_date > g_fy_start):
         prior_stmt = (
             select(
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
@@ -1083,6 +1100,8 @@ async def get_generic_account_ledger_detail(
                 LedgerEntry.entry_date < from_date,
             )
         )
+        if g_has_carried and g_fy_start:
+            prior_stmt = prior_stmt.where(LedgerEntry.entry_date >= g_fy_start)
         if office_id:
             prior_stmt = prior_stmt.where(Voucher.issuing_office_id == office_id)
         p_dr, p_cr = (await session.execute(prior_stmt)).one()
@@ -1124,8 +1143,9 @@ async def get_generic_account_ledger_detail(
             Voucher.is_void == False,
         )
     )
-    if from_date:
-        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= from_date)
+    g_eff_from = max(from_date, g_fy_start) if (g_has_carried and g_fy_start and from_date) else (g_fy_start if (g_has_carried and g_fy_start) else from_date)
+    if g_eff_from:
+        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= g_eff_from)
     if to_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date <= to_date)
     if office_id:
@@ -1321,6 +1341,8 @@ async def list_billing_client_ledgers(
     res = await session.execute(stmt)
     clients = list(res.scalars().all())
 
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(session, None, office_id=office_id)
+
     # Fetch vouchers with scalar fields only and outerjoin LR for quick aggregation
     v_stmt = (
         select(
@@ -1337,6 +1359,8 @@ async def list_billing_client_ledgers(
     )
     if office_id:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
 
     v_res = await session.execute(v_stmt)
     v_rows = v_res.all()
@@ -1371,8 +1395,7 @@ async def list_billing_client_ledgers(
     items: List[schemas.BillingClientLedgerListItem] = []
     for client in clients:
         c_acc = acc_map.get(client.id)
-        open_bal = Decimal(str(c_acc.opening_balance if c_acc else "0.00"))
-        open_type = c_acc.opening_balance_type if c_acc else "DR"
+        open_bal, open_type = resolve_account_opening_tuple(c_acc, ob_map, has_carried) if c_acc else (Decimal("0.00"), "DR")
 
         # Match vouchers via indexed lookups
         seen_vids = set()
@@ -1493,9 +1516,12 @@ async def get_billing_client_ledger_detail(
         session, "BILLING_CLIENT", client.id, client.name, client.code, office_id=client.issuing_office_id or office_id
     )
 
-    initial_bal = Decimal(str(account.opening_balance or "0.00"))
-    initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
-    initial_cr = initial_bal if account.opening_balance_type == "CR" else Decimal("0.00")
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, derive_financial_year(from_date or to_date), office_id=account.issuing_office_id or office_id
+    )
+    initial_bal, _init_t = resolve_account_opening_tuple(account, ob_map, has_carried)
+    initial_dr = initial_bal if _init_t == "DR" else Decimal("0.00")
+    initial_cr = initial_bal if _init_t == "CR" else Decimal("0.00")
 
     # Fetch all vouchers relevant to client
     v_stmt = (
@@ -1517,6 +1543,8 @@ async def get_billing_client_ledger_detail(
     )
     if office_id:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
 
     v_res = await session.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
@@ -1880,6 +1908,8 @@ async def list_vendor_ledgers(
     res = await session.execute(stmt)
     vendors = list(res.scalars().all())
 
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(session, None, office_id=office_id)
+
     # Map accounts
     acc_stmt = select(Account).where(Account.vendor_id.is_not(None))
     if office_id is not None:
@@ -1901,6 +1931,8 @@ async def list_vendor_ledgers(
     )
     if office_id:
         le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        le_stmt = le_stmt.where(LedgerEntry.entry_date >= fy_start)
     le_stmt = le_stmt.group_by(LedgerEntry.account_id)
     le_res = await session.execute(le_stmt)
     ledger_map = {
@@ -1928,6 +1960,8 @@ async def list_vendor_ledgers(
         v_stmt = select(Voucher).options(raiseload("*")).where(Voucher.is_void == False)
         if office_id:
             v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+        if has_carried and fy_start:
+            v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
         vouchers = list((await session.execute(v_stmt)).scalars().all())
         for v in vouchers:
             if v.vendor_id:
@@ -1946,13 +1980,14 @@ async def list_vendor_ledgers(
         )
         if office_id:
             hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+        if has_carried and fy_start:
+            hc_stmt = hc_stmt.where(HireChallan.challan_date >= fy_start)
         hire_challans = list((await session.execute(hc_stmt)).scalars().all())
 
     items: List[schemas.VendorLedgerListItem] = []
     for vendor in vendors:
         v_acc = acc_map.get(vendor.id)
-        open_bal = Decimal(str(v_acc.opening_balance if v_acc else "0.00"))
-        open_type = v_acc.opening_balance_type if v_acc else "CR"
+        open_bal, open_type = resolve_account_opening_tuple(v_acc, ob_map, has_carried) if v_acc else (Decimal("0.00"), "CR")
         init_dr = open_bal if open_type == "DR" else Decimal("0.00")
         init_cr = open_bal if open_type == "CR" else Decimal("0.00")
 
@@ -2102,9 +2137,12 @@ async def get_vendor_ledger_detail(
         session, "VENDOR", vendor.id, vendor.name, f"VEND-{vendor.id:04d}", office_id=vendor.issuing_office_id or office_id
     )
 
-    initial_bal = Decimal(str(account.opening_balance or "0.00"))
-    initial_cr = initial_bal if account.opening_balance_type == "CR" else Decimal("0.00")
-    initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, derive_financial_year(from_date or to_date), office_id=account.issuing_office_id or office_id
+    )
+    initial_bal, _init_t = resolve_account_opening_tuple(account, ob_map, has_carried)
+    initial_cr = initial_bal if _init_t == "CR" else Decimal("0.00")
+    initial_dr = initial_bal if _init_t == "DR" else Decimal("0.00")
 
     # Gather matching vouchers
     v_stmt = (
@@ -2120,6 +2158,8 @@ async def get_vendor_ledger_detail(
     )
     if office_id:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
 
     v_res = await session.execute(v_stmt)
     all_vouchers = list(v_res.scalars().all())
@@ -2139,6 +2179,8 @@ async def get_vendor_ledger_detail(
     )
     if office_id:
         hc_stmt = hc_stmt.where(HireChallan.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        hc_stmt = hc_stmt.where(HireChallan.challan_date >= fy_start)
 
     hc_res = await session.execute(hc_stmt)
     hire_challans = list(hc_res.scalars().all())
@@ -2408,6 +2450,8 @@ async def list_driver_ledgers(
     drivers = list(res.scalars().all())
 
     # Fetch trip advances with scalar fields and pre-index (exclude voided)
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(session, None, office_id=office_id)
+
     adv_stmt = select(
         TripAdvance.id,
         TripAdvance.driver_id,
@@ -2419,6 +2463,8 @@ async def list_driver_ledgers(
     ).where(TripAdvance.is_void == False)
     if office_id is not None:
         adv_stmt = adv_stmt.where(TripAdvance.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        adv_stmt = adv_stmt.where(TripAdvance.advance_date >= fy_start)
     adv_res = await session.execute(adv_stmt)
     adv_rows = adv_res.all()
     adv_by_id = defaultdict(list)
@@ -2448,6 +2494,8 @@ async def list_driver_ledgers(
     ).where(DriverSettlement.is_void == False)
     if office_id is not None:
         ds_stmt = ds_stmt.where(DriverSettlement.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        ds_stmt = ds_stmt.where(DriverSettlement.settlement_date >= fy_start)
     ds_rows = (await session.execute(ds_stmt)).all()
     ds_by_driver = defaultdict(list)
     ds_settled_adv_ids = set()
@@ -2477,6 +2525,8 @@ async def list_driver_ledgers(
     )
     if office_id is not None:
         exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        exp_stmt = exp_stmt.where(TripExpense.expense_date >= fy_start)
     exp_res = await session.execute(exp_stmt)
     exp_rows = exp_res.all()
     exp_by_id = defaultdict(list)
@@ -2519,6 +2569,8 @@ async def list_driver_ledgers(
     )
     if office_id is not None:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
     v_res = await session.execute(v_stmt)
     v_rows = v_res.all()
     v_by_id = defaultdict(list)
@@ -2546,8 +2598,7 @@ async def list_driver_ledgers(
     items: List[schemas.DriverLedgerListItem] = []
     for driver in drivers:
         d_acc = acc_map.get(driver.id)
-        open_bal = Decimal(str(d_acc.opening_balance if d_acc else "0.00"))
-        open_type = d_acc.opening_balance_type if d_acc else "DR"
+        open_bal, open_type = resolve_account_opening_tuple(d_acc, ob_map, has_carried) if d_acc else (Decimal("0.00"), "DR")
 
         total_advances = Decimal("0.00")   # Debits (Money given to driver)
         total_expenses = Decimal("0.00")   # Credits (Expenses settled by driver)
@@ -2691,9 +2742,12 @@ async def get_driver_ledger_detail(
         session, "DRIVER", driver.id, driver.name, f"DRV-{driver.id:04d}", office_id=driver.issuing_office_id or office_id
     )
 
-    initial_bal = Decimal(str(account.opening_balance or "0.00"))
-    initial_dr = initial_bal if account.opening_balance_type == "DR" else Decimal("0.00")
-    initial_cr = initial_bal if account.opening_balance_type == "CR" else Decimal("0.00")
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, derive_financial_year(from_date or to_date), office_id=account.issuing_office_id or office_id
+    )
+    initial_bal, _init_t = resolve_account_opening_tuple(account, ob_map, has_carried)
+    initial_dr = initial_bal if _init_t == "DR" else Decimal("0.00")
+    initial_cr = initial_bal if _init_t == "CR" else Decimal("0.00")
 
     # Fetch Trip Advances (exclude voided)
     adv_stmt = select(TripAdvance).options(selectinload(TripAdvance.lr)).where(
@@ -2705,6 +2759,8 @@ async def get_driver_ledger_detail(
     )
     if office_id is not None:
         adv_stmt = adv_stmt.where(TripAdvance.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        adv_stmt = adv_stmt.where(TripAdvance.advance_date >= fy_start)
     adv_res = await session.execute(adv_stmt)
     advances = list(adv_res.scalars().all())
 
@@ -2716,6 +2772,8 @@ async def get_driver_ledger_detail(
     )
     if office_id is not None:
         ds_stmt = ds_stmt.where(DriverSettlement.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        ds_stmt = ds_stmt.where(DriverSettlement.settlement_date >= fy_start)
     settlements = list((await session.execute(ds_stmt)).scalars().all())
     ds_settled_adv_ids = set()
     for ds in settlements:
@@ -2735,6 +2793,8 @@ async def get_driver_ledger_detail(
     )
     if office_id is not None:
         exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        exp_stmt = exp_stmt.where(TripExpense.expense_date >= fy_start)
     exp_res = await session.execute(exp_stmt)
     expenses = list(exp_res.scalars().all())
 
@@ -2755,6 +2815,8 @@ async def get_driver_ledger_detail(
     )
     if office_id is not None:
         v_stmt = v_stmt.where(Voucher.issuing_office_id == office_id)
+    if has_carried and fy_start:
+        v_stmt = v_stmt.where(Voucher.voucher_date >= fy_start)
     v_res = await session.execute(v_stmt)
     vouchers = list(v_res.scalars().all())
 
@@ -3243,6 +3305,11 @@ async def list_company_bank_account_ledgers(
     res = await session.execute(stmt)
     accounts = res.scalars().all()
 
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, derive_financial_year(from_date or to_date), office_id=office_id
+    )
+    eff_from_date = max(from_date, fy_start) if (has_carried and from_date and fy_start) else (fy_start if has_carried else from_date)
+
     # Locate canonical Cash-in-hand ledger account
     cash_q = select(Account).where(
         or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
@@ -3292,8 +3359,8 @@ async def list_company_bank_account_ledgers(
         )
         if office_id is not None:
             le_batch_q = le_batch_q.where(Voucher.issuing_office_id == office_id)
-        if from_date:
-            le_batch_q = le_batch_q.where(LedgerEntry.entry_date >= from_date)
+        if eff_from_date:
+            le_batch_q = le_batch_q.where(LedgerEntry.entry_date >= eff_from_date)
         if to_date:
             le_batch_q = le_batch_q.where(LedgerEntry.entry_date <= to_date)
         le_batch_q = le_batch_q.group_by(LedgerEntry.account_id)
@@ -3302,7 +3369,7 @@ async def list_company_bank_account_ledgers(
 
     # Batch query prior entries if from_date (1 query instead of N)
     prior_batch_data = {}
-    if from_date and all_target_acc_ids:
+    if from_date and all_target_acc_ids and (not has_carried or not fy_start or from_date > fy_start):
         prior_batch_q = (
             select(
                 LedgerEntry.account_id,
@@ -3317,6 +3384,8 @@ async def list_company_bank_account_ledgers(
                 LedgerEntry.entry_date < from_date,
             )
         )
+        if has_carried and fy_start:
+            prior_batch_q = prior_batch_q.where(LedgerEntry.entry_date >= fy_start)
         if office_id is not None:
             prior_batch_q = prior_batch_q.where(Voucher.issuing_office_id == office_id)
         prior_batch_q = prior_batch_q.group_by(LedgerEntry.account_id)
@@ -3334,9 +3403,13 @@ async def list_company_bank_account_ledgers(
         last_dates = [le_batch_data.get(tid, (Decimal("0.00"), Decimal("0.00"), 0, None))[3] for tid in target_account_ids if le_batch_data.get(tid, (Decimal("0.00"), Decimal("0.00"), 0, None))[3]]
         last_dt = max(last_dates) if last_dates else None
 
-        open_bal = Decimal(str(ba.opening_balance or "0.00"))
-        open_dr = open_bal if ba.opening_balance_type == "DR" else Decimal("0.00")
-        open_cr = open_bal if ba.opening_balance_type == "CR" else Decimal("0.00")
+        if ba.account:
+            open_bal, open_t = resolve_account_opening_tuple(ba.account, ob_map, has_carried)
+        else:
+            open_bal = Decimal(str(ba.opening_balance or "0.00"))
+            open_t = ba.opening_balance_type or "DR"
+        open_dr = open_bal if open_t == "DR" else Decimal("0.00")
+        open_cr = open_bal if open_t == "CR" else Decimal("0.00")
 
         # If date range given, prior transactions adjust opening balance
         if from_date:
@@ -3352,7 +3425,7 @@ async def list_company_bank_account_ledgers(
             open_dr = open_bal if open_type == "DR" else Decimal("0.00")
             open_cr = open_bal if open_type == "CR" else Decimal("0.00")
         else:
-            open_type = ba.opening_balance_type
+            open_type = open_t
 
         net = (open_dr + tot_dr) - (open_cr + tot_cr)
         if net >= Decimal("0.00"):
@@ -3411,15 +3484,15 @@ async def list_company_bank_account_ledgers(
         )
         if office_id is not None:
             le_cash_q = le_cash_q.where(Voucher.issuing_office_id == office_id)
-        if from_date:
-            le_cash_q = le_cash_q.where(LedgerEntry.entry_date >= from_date)
+        if eff_from_date:
+            le_cash_q = le_cash_q.where(LedgerEntry.entry_date >= eff_from_date)
         if to_date:
             le_cash_q = le_cash_q.where(LedgerEntry.entry_date <= to_date)
 
         c_dr, c_cr, c_cnt, c_last_dt = (await session.execute(le_cash_q)).one()
-        c_open = Decimal(str(cash_acc.opening_balance or "0.00"))
-        c_open_dr = c_open if cash_acc.opening_balance_type == "DR" else Decimal("0.00")
-        c_open_cr = c_open if cash_acc.opening_balance_type == "CR" else Decimal("0.00")
+        c_open, c_open_t = resolve_account_opening_tuple(cash_acc, ob_map, has_carried)
+        c_open_dr = c_open if c_open_t == "DR" else Decimal("0.00")
+        c_open_cr = c_open if c_open_t == "CR" else Decimal("0.00")
 
         c_net = (c_open_dr + c_dr) - (c_open_cr + c_cr)
         if c_net >= Decimal("0.00"):
@@ -3442,7 +3515,7 @@ async def list_company_bank_account_ledgers(
                 issuing_office_name="All Offices",
                 issuing_office_code="ALL",
                 opening_balance=c_open,
-                opening_balance_type=cash_acc.opening_balance_type or "DR",
+                opening_balance_type=c_open_t,
                 total_debit=c_dr,
                 total_credit=c_cr,
                 current_balance=c_cur,
@@ -3591,8 +3664,9 @@ async def get_company_bank_account_ledger_detail(
     )
     if ba_office_id is not None:
         tx_stmt = tx_stmt.where(Voucher.issuing_office_id == ba_office_id)
-    if from_date:
-        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= from_date)
+    g_eff_from = max(from_date, g_fy_start) if (g_has_carried and g_fy_start and from_date) else (g_fy_start if (g_has_carried and g_fy_start) else from_date)
+    if g_eff_from:
+        tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= g_eff_from)
     if to_date:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date <= to_date)
 

@@ -708,6 +708,8 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_EQUIPMENT_ASSET", "name": "Office Equipment & Hardware", "group": "FA", "subgroup": "FA_OFFICE_EQUIP", "opening_balance_type": "DR"},
     {"code": "ACC_ACCUMULATED_DEP", "name": "Accumulated Depreciation Account", "group": "FA", "subgroup": "FA_HEAVY_VEHICLES", "opening_balance_type": "CR"},
     {"code": "ACC_CAPITAL", "name": "Owners / Share Capital Account", "group": "CAPITAL_GRP", "subgroup": "CAP_PROPRIETOR", "opening_balance_type": "CR"},
+    {"code": "ACC_RETAINED_EARNINGS", "name": "Retained Earnings / Reserves & Surplus", "group": "RESERVES_SURPLUS", "subgroup": None, "opening_balance_type": "CR"},
+    {"code": "ACC_STOCK_INVENTORY", "name": "Closing Stock & Fleet Inventory", "group": "STOCK", "subgroup": "STOCK_TYRES", "opening_balance_type": "DR"},
 
     # --- Current Liabilities, Vehicle Financing & Provisions ---
     {"code": "ACC_VEHICLE_LOAN", "name": "Vehicle Loan Account", "group": "SECURED_LOANS", "subgroup": "LOAN_VEHICLE_FINANCE", "opening_balance_type": "CR"},

@@ -335,7 +335,13 @@ async def get_os_debtor(
     as_of_date: Optional[date] = None,
     office_id: Optional[int] = None,
 ) -> OSDebtorResponse:
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+
     effective_date = as_of_date or date.today()
+    _, _, has_carried_snapshot, fy_start, ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+    )
 
     # Find debtor accounts (Group code 'DEBTORS' or accounts with consignee/consigner)
     stmt = (
@@ -387,6 +393,8 @@ async def get_os_debtor(
             )
             .group_by(LedgerEntry.account_id)
         )
+        if has_carried_snapshot and fy_start:
+            le_stmt = le_stmt.where(LedgerEntry.entry_date >= fy_start)
         if office_id is not None:
             le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
         sum_map = {
@@ -396,9 +404,9 @@ async def get_os_debtor(
 
     open_debtors: List[Tuple[Account, Decimal]] = []
     for acc in debtor_accounts:
-        init_bal = Decimal(str(acc.opening_balance or "0.00"))
-        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
+        init_bal, init_t = resolve_account_opening_tuple(acc, ob_map, has_carried_snapshot, office_id=office_id)
+        init_dr = init_bal if init_t == "DR" else Decimal("0.00")
+        init_cr = init_bal if init_t == "CR" else Decimal("0.00")
         dr_sum, cr_sum = sum_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
         net_receivable = (init_dr + dr_sum) - (init_cr + cr_sum)
         if net_receivable > Decimal("0.00"):
@@ -496,7 +504,13 @@ async def get_os_creditor(
     as_of_date: Optional[date] = None,
     office_id: Optional[int] = None,
 ) -> OSCreditorResponse:
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+
     effective_date = as_of_date or date.today()
+    _, _, cr_has_carried, cr_fy_start, cr_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+    )
 
     stmt = (
         select(Account)
@@ -542,6 +556,8 @@ async def get_os_creditor(
             )
             .group_by(LedgerEntry.account_id)
         )
+        if cr_has_carried and cr_fy_start:
+            le_stmt = le_stmt.where(LedgerEntry.entry_date >= cr_fy_start)
         if office_id is not None:
             le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
         sum_map = {
@@ -551,9 +567,9 @@ async def get_os_creditor(
 
     open_creditors: List[Tuple[Account, Decimal]] = []
     for acc in creditor_accounts:
-        init_bal = Decimal(str(acc.opening_balance or "0.00"))
-        init_dr = init_bal if acc.opening_balance_type == "DR" else Decimal("0.00")
-        init_cr = init_bal if acc.opening_balance_type == "CR" else Decimal("0.00")
+        init_bal, init_t = resolve_account_opening_tuple(acc, cr_ob_map, cr_has_carried, office_id=office_id)
+        init_dr = init_bal if init_t == "DR" else Decimal("0.00")
+        init_cr = init_bal if init_t == "CR" else Decimal("0.00")
         dr_sum, cr_sum = sum_map.get(acc.id, (Decimal("0.00"), Decimal("0.00")))
         net_payable = (init_cr + cr_sum) - (init_dr + dr_sum)
         if net_payable > Decimal("0.00"):
@@ -828,52 +844,17 @@ async def get_tds_return(
 
 async def get_opening_balance_details(
     session: AsyncSession,
+    financial_year: Optional[str] = None,
+    category: Optional[str] = None,
+    include_zero: bool = True,
     office_id: Optional[int] = None,
 ) -> OpeningBalanceResponse:
-    stmt = (
-        select(Account)
-        .options(
-            selectinload(Account.group).selectinload(GroupInPrimary.primary_group)
-        )
-        .where(Account.is_active == True)
-        .order_by(Account.code.asc())
-    )
-    if office_id is not None:
-        stmt = stmt.where(Account.issuing_office_id == office_id)
-    res = await session.execute(stmt)
-    accounts = res.scalars().all()
+    from app.modules.statements import opening_balance_service
 
-    items: List[OpeningBalanceAccount] = []
-    tot_dr = Decimal("0.00")
-    tot_cr = Decimal("0.00")
-
-    for acc in accounts:
-        open_bal = Decimal(str(acc.opening_balance or "0.00"))
-        if acc.opening_balance_type == "DR":
-            tot_dr += open_bal
-        else:
-            tot_cr += open_bal
-
-        items.append(
-            OpeningBalanceAccount(
-                account_id=acc.id,
-                account_code=acc.code,
-                account_name=acc.name,
-                group_name=acc.group.name if acc.group else "Unassigned",
-                primary_group_name=acc.group.primary_group.name if acc.group and acc.group.primary_group else "Unassigned",
-                opening_balance=open_bal,
-                opening_balance_type=acc.opening_balance_type,
-            )
-        )
-
-    difference = abs(tot_dr - tot_cr)
-    is_balanced = difference == Decimal("0.00")
-
-    return OpeningBalanceResponse(
-        accounts=items,
-        total_debit=tot_dr,
-        total_credit=tot_cr,
-        difference=difference,
-        is_balanced=is_balanced,
-        account_count=len(items),
+    return await opening_balance_service.get_opening_balance_details(
+        session,
+        financial_year=financial_year,
+        category=category,
+        include_zero=include_zero,
+        office_id=office_id,
     )

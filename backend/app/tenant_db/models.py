@@ -2779,3 +2779,80 @@ class MasterAlias(TenantBase):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
+class FinancialYearConfig(TenantBase):
+    """Per-branch Financial Year accounting framework, carry-forward lineage, and close-lock state."""
+    __tablename__ = "accounts_financial_years"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "financial_year", name="uq_fy_cfg_office_fy"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=False, index=True)
+    accounting_framework = Column(String(40), default="ICAI_AS", nullable=False)  # ICAI_AS, COMPANIES_AS_SCH_III_DIV_I, IND_AS_SCH_III_DIV_II
+    entity_type = Column(String(40), default="PROPRIETORSHIP", nullable=False)  # PROPRIETORSHIP, PARTNERSHIP_LLP, COMPANY_NON_INDAS, COMPANY_INDAS
+    is_closed = Column(Boolean, default=False, nullable=False, index=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    closed_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    carry_forward_from_fy = Column(String(20), nullable=True)
+    carried_forward_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class AccountOpeningBalance(TenantBase):
+    """FY-scoped opening balance per ledger account (prevents closed historical FY mutation)."""
+    __tablename__ = "accounts_opening_balances"
+    __table_args__ = (
+        UniqueConstraint("account_id", "financial_year", name="uq_acc_opening_bal_fy"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=False, index=True)
+    financial_year = Column(String(20), nullable=False, index=True)
+    opening_balance = Column(Numeric(14, 2), default=0.00, nullable=False)
+    opening_balance_type = Column(String(10), default="DR", nullable=False)  # DR or CR
+    source = Column(String(30), default="MANUAL", nullable=False)  # MANUAL, BULK_SAVE, MIGRATION, CARRY_FORWARD
+    entry_mode = Column(String(30), default="FY_OPENING", nullable=False)  # FY_OPENING, MID_YEAR_MIGRATION
+    as_of_date = Column(Date, nullable=True)
+    notes = Column(Text, nullable=True)
+    updated_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    account = relationship("Account", foreign_keys=[account_id])
+
+
+class OpeningBalanceAuditLog(TenantBase):
+    """Immutable audit trail for every opening balance edit, migration import, carry-forward, and FY lock."""
+    __tablename__ = "accounts_opening_balance_audits"
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    financial_year = Column(String(20), nullable=False, index=True)
+    account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True, index=True)
+    account_code = Column(String(50), nullable=True)
+    account_name = Column(String(200), nullable=True)
+    previous_balance = Column(Numeric(14, 2), default=0.00, nullable=False)
+    previous_type = Column(String(10), default="DR", nullable=False)
+    new_balance = Column(Numeric(14, 2), default=0.00, nullable=False)
+    new_type = Column(String(10), default="DR", nullable=False)
+    action = Column(String(40), nullable=False, index=True)  # BULK_SAVE, MIGRATION_IMPORT, CARRY_FORWARD, FY_CLOSE, FY_REOPEN, FRAMEWORK_CHANGE
+    accounting_framework = Column(String(40), nullable=True)
+    reason = Column(Text, nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    user_name = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+
