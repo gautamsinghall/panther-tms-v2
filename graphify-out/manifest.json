@@ -1638,9 +1638,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/settings/series-master/page.tsx": {
-    "mtime": 1798024741.4324262,
-    "seen": 1798024769.287688,
-    "ast_hash": "80a02c7e5da534618091963672c2d8b3",
+    "mtime": 1798026088.0605721,
+    "seen": 1798026104.5969727,
+    "ast_hash": "de9df755dc62e44aff61ae7dc7e7ca76",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/settings/users/page.tsx": {
@@ -2214,9 +2214,9 @@
     "semantic_hash": "309077ad8ed12cb3b432a2234caa2694"
   },
   "frontend/lib/api-client.ts": {
-    "mtime": 1798017669.305677,
-    "seen": 1798017692.3189864,
-    "ast_hash": "1a0d6bf33077011306ca43cbd0380f85",
+    "mtime": 1798026080.631981,
+    "seen": 1798026104.5970886,
+    "ast_hash": "be60d419bde82ef97a76d4a51683fdf0",
     "semantic_hash": ""
   },
   "frontend/lib/auth.ts": {

@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, invalidateApiCache } from "@/lib/api-client";
 import { getActiveOffice, getAssignedOffices, getStoredAuth, getStoredNavigation } from "@/lib/auth";
 
 interface SeriesMasterItem {
@@ -325,7 +325,7 @@ export default function SeriesMasterPage() {
   const [selectedCatId, setSelectedCatId] = useState<number | undefined>(undefined);
   const [isActive, setIsActive] = useState(true);
 
-  const loadData = async (targetOffice?: string) => {
+  const loadData = async (targetOffice?: string, skipCache = false) => {
     if (!isPermitted) {
       setIsLoading(false);
       return;
@@ -339,7 +339,7 @@ export default function SeriesMasterPage() {
           ? `/api/v1/settings/series?office_id=${officeParam}`
           : "/api/v1/settings/series";
       const [seriesRes, catRes, branchesRes] = await Promise.all([
-        apiClient<SeriesMasterItem[]>(seriesUrl),
+        apiClient<SeriesMasterItem[]>(seriesUrl, skipCache ? { skipCache: true } : undefined),
         apiClient<SeriesCategoryItem[]>("/api/v1/settings/series-categories"),
         apiClient<any[]>("/api/v1/profile/branches").catch(() => []),
       ]);
@@ -528,19 +528,26 @@ export default function SeriesMasterPage() {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        setSuccessMessage(`Series configuration for ${docType} updated successfully.`);
+        const okMsg = `Series configuration for ${docType} updated successfully.`;
+        toast.success(okMsg);
+        setSuccessMessage(okMsg);
       } else {
         await apiClient("/api/v1/settings/series", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        setSuccessMessage(`New series range for ${docType} created successfully.`);
+        const okMsg = `New series range for ${docType} created successfully.`;
+        toast.success(okMsg);
+        setSuccessMessage(okMsg);
       }
 
       setIsDrawerOpen(false);
-      await loadData();
+      invalidateApiCache("/api/v1/settings/series");
+      await loadData(undefined, true);
     } catch (err: any) {
-      setError(err.message || "Failed to save series configuration.");
+      const msg = err.message || "Failed to save series configuration.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -552,11 +559,15 @@ export default function SeriesMasterPage() {
       await apiClient(`/api/v1/settings/series/${seriesId}/set-default`, {
         method: "POST",
       });
+      toast.success("Series activated as default sequence.");
       setSuccessMessage("Series activated as default sequence.");
-      await loadData();
+      invalidateApiCache("/api/v1/settings/series");
+      await loadData(undefined, true);
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: any) {
-      setError(err.message || "Failed to set default series.");
+      const msg = err.message || "Failed to set default series.";
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -569,15 +580,21 @@ export default function SeriesMasterPage() {
     });
     if (!ok) return;
     setError(null);
+    setSuccessMessage(null);
     try {
       await apiClient(`/api/v1/settings/series/${seriesId}`, {
         method: "DELETE",
       });
+      setSeriesList((prev) => prev.filter((s) => s.id !== seriesId));
+      invalidateApiCache("/api/v1/settings/series");
+      toast.success("Series range deleted successfully.");
       setSuccessMessage("Series range deleted successfully.");
-      await loadData();
+      await loadData(undefined, true);
       setTimeout(() => setSuccessMessage(null), 3000);
     } catch (err: any) {
-      setError(err.message || "Failed to delete series.");
+      const msg = err.message || "Failed to delete series.";
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -590,8 +607,11 @@ export default function SeriesMasterPage() {
       const res = await apiClient<any>(`/api/v1/settings/series/import-template${officeParam}`, {
         method: "POST",
       });
-      setSuccessMessage(res.message || "All standard voucher series verified and configured.");
-      await loadData();
+      const okMsg = res.message || "All standard voucher series verified and configured.";
+      toast.success(okMsg);
+      setSuccessMessage(okMsg);
+      invalidateApiCache("/api/v1/settings/series");
+      await loadData(undefined, true);
     } catch (err: any) {
       setError(err.message || "Failed to initialize standard series.");
     } finally {

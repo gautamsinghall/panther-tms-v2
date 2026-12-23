@@ -79,6 +79,21 @@ function _cloneResponse<T>(val: T): T {
   return val;
 }
 
+async function _parseSuccessResponse<T>(res: Response): Promise<T> {
+  if (res.status === 204 || res.status === 205) {
+    return null as T;
+  }
+  const raw = await res.text();
+  if (!raw || !raw.trim()) {
+    return null as T;
+  }
+  const contentType = res.headers.get("content-type");
+  if (contentType && contentType.includes("application/json")) {
+    return JSON.parse(raw) as T;
+  }
+  return raw as unknown as T;
+}
+
 export function invalidateApiCache(prefix?: string): void {
   if (!prefix) {
     _getCache.clear();
@@ -272,11 +287,7 @@ export async function apiClient<T = any>(
               });
 
               if (retryRes.ok) {
-                const retryContentType = retryRes.headers.get("content-type");
-                if (retryContentType && retryContentType.includes("application/json")) {
-                  return (await retryRes.json()) as T;
-                }
-                return (await retryRes.text()) as unknown as T;
+                return await _parseSuccessResponse<T>(retryRes);
               }
             }
           } catch {
@@ -337,12 +348,7 @@ export async function apiClient<T = any>(
       throw error;
     }
 
-    const contentType = response.headers.get("content-type");
-    if (contentType && contentType.includes("application/json")) {
-      return (await response.json()) as T;
-    }
-
-    return (await response.text()) as unknown as T;
+    return await _parseSuccessResponse<T>(response);
   };
 
   if (reqMethod === "GET") {
