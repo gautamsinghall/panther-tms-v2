@@ -132,6 +132,36 @@ async def lifespan(app: FastAPI):
 
                     async with t_engine.begin() as idx_conn:
                         await idx_conn.execute(text("SELECT pg_advisory_xact_lock(84729106);"))
+                        # 1. Additive schema columns MUST run before CREATE INDEX statements referencing them
+                        additive_cols = [
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS market_vehicle_id INTEGER REFERENCES transport_market_vehicles(id);",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS is_closed BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;",
+                            "ALTER TABLE transport_hire_challans ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",
+                            "ALTER TABLE transport_hire_challans ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
+                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS is_void BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS paid_by VARCHAR(30);",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS is_void BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS status VARCHAR(50) NOT NULL DEFAULT 'APPROVED';",
+                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
+                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",
+                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS is_void BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
+                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",
+                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                        ]
                         perf_indexes = [
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_lr_date ON transport_lrs (lr_date);",
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_job_id ON transport_lrs (job_id);",
@@ -153,28 +183,6 @@ async def lifespan(app: FastAPI):
                             "CREATE INDEX IF NOT EXISTS ix_fleet_te_office_void_date ON fleet_trip_expenses (issuing_office_id, is_void, expense_date DESC, id DESC);",
                             "CREATE INDEX IF NOT EXISTS ix_fleet_ta_advance_date ON fleet_trip_advances (advance_date);",
                             "CREATE INDEX IF NOT EXISTS ix_fleet_ta_office_void_date ON fleet_trip_advances (issuing_office_id, is_void, advance_date DESC, id DESC);",
-                            # Additive columns for Own Truck Challan, Driver Settlement & FY tracking
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS market_vehicle_id INTEGER REFERENCES transport_market_vehicles(id);",
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS is_closed BOOLEAN NOT NULL DEFAULT FALSE;",
-                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;",
-                            "ALTER TABLE transport_hire_challans ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",
-                            "ALTER TABLE transport_hire_challans ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
-                            "ALTER TABLE accounts_vouchers ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
-                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
-                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS paid_by VARCHAR(30);",
-                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
-                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
-                            "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
-                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",
-                            "ALTER TABLE fleet_repair_services ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
-                            # Performance indexes for commit cbb2cde columns & hot report/ledger queries
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_company_vehicle_id ON transport_lrs (company_vehicle_id);",
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_driver_id ON transport_lrs (driver_id);",
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_fy ON transport_lrs (financial_year);",
@@ -201,8 +209,12 @@ async def lifespan(app: FastAPI):
                             "CREATE INDEX IF NOT EXISTS ix_acc_ob_fy_office ON accounts_opening_balances (financial_year, issuing_office_id);",
                             "CREATE INDEX IF NOT EXISTS ix_acc_ob_audit_fy_dt ON accounts_opening_balance_audits (financial_year, created_at DESC);",
                         ]
-                        for idx_sql in perf_indexes:
-                            await idx_conn.execute(text(idx_sql))
+                        for ddl_sql in additive_cols + perf_indexes:
+                            try:
+                                async with idx_conn.begin_nested():
+                                    await idx_conn.execute(text(ddl_sql))
+                            except Exception as ddl_err:
+                                logger.warning("Tenant %s DDL skipped (%s): %s", t_db, ddl_sql[:60], ddl_err)
                 except Exception as t_err:
                     logger.exception("Notice: Tenant %s setup: %s", t_db, t_err)
 

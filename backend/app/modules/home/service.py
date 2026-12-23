@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 from sqlalchemy import select, func, or_, and_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, raiseload
 
 import app.tenant_db.models as models
 from app.modules.home.schemas import (

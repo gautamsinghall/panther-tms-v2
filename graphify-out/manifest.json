@@ -252,9 +252,9 @@
     "semantic_hash": "a54f8ca3614a7b14512f44c017f61f50"
   },
   "backend/app/main.py": {
-    "mtime": 1798010719.982938,
-    "seen": 1798011624.6829588,
-    "ast_hash": "ddd7fea0626e99d1de9665fb92c35e83",
+    "mtime": 1798014740.626237,
+    "seen": 1798014759.187659,
+    "ast_hash": "8565adcb23eca3e6d370f809c783471d",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/__init__.py": {
@@ -510,9 +510,9 @@
     "semantic_hash": "6bf38c79258c1bb8dde359f1ded58a5b"
   },
   "backend/app/modules/home/service.py": {
-    "mtime": 1797964207.339062,
-    "seen": 1797964404.9959812,
-    "ast_hash": "6e302d075521188eb6f9b02f817a73d5",
+    "mtime": 1798014740.579221,
+    "seen": 1798014759.1877155,
+    "ast_hash": "6f4a04052aaeee2db0beed27a151e6b0",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/__init__.py": {
