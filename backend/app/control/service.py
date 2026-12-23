@@ -4,7 +4,7 @@ import secrets
 import string
 from pathlib import Path
 from typing import List, Optional
-from sqlalchemy import and_, func, insert, select, text, or_, tuple_
+from sqlalchemy import and_, func, insert, select, text, or_, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.core.config import settings
 from app.core.errors import AppException
@@ -36,11 +36,7 @@ async def seed_default_locations(
             await session.execute(text("SELECT pg_advisory_xact_lock(91827365)"))
     if await _default_locations_seeded(session):
         return
-    if office_id is None:
-        hq_id = (await session.execute(
-            select(Branch.id).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1)
-        )).scalar_one_or_none()
-        office_id = hq_id
+    # Preloaded locations remain shared across all branches unless an explicit office scope is given.
     existing = await session.execute(select(Location.id).limit(1))
     merge_existing = existing.scalar_one_or_none() is not None
     batch = []
@@ -100,6 +96,7 @@ async def _insert_missing_default_locations(session: AsyncSession, batch: list[d
         if key in existing:
             for location in existing[key]:
                 location.state = row["state"]
+                location.issuing_office_id = None
         elif key not in seen:
             missing.append(row)
             seen.add(key)
@@ -108,13 +105,42 @@ async def _insert_missing_default_locations(session: AsyncSession, batch: list[d
 
 
 async def normalize_tenant_locations(session: AsyncSession) -> None:
-    lock = await session.execute(text("SELECT pg_try_advisory_xact_lock(91827365)"))
-    if not lock.scalar():
-        return
+    bind = session.get_bind()
+    is_pg = bind is not None and bind.dialect.name == "postgresql"
+    if is_pg:
+        lock = await session.execute(text("SELECT pg_try_advisory_xact_lock(91827365)"))
+        if not lock.scalar():
+            return
     if not await _default_locations_seeded(session):
         await seed_default_locations(session, acquire_lock=False)
         return
-    await session.execute(text("UPDATE general_locations SET state = initcap(state) WHERE state <> 'NA' AND state = upper(state)"))
+    seeded_office_id = (
+        await session.execute(
+            select(Location.issuing_office_id)
+            .where(
+                or_(
+                    and_(Location.city_name == "Kothimir", Location.pincode == "504273"),
+                    and_(Location.city_name == "NDC Barkatpura", Location.pincode == "500927"),
+                ),
+                Location.issuing_office_id.is_not(None),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if seeded_office_id is not None:
+        await session.execute(
+            update(Location)
+            .where(
+                Location.issuing_office_id == seeded_office_id,
+                Location.country == "India",
+                Location.pincode.is_not(None),
+                Location.location_code.is_(None),
+                Location.address.is_(None),
+            )
+            .values(issuing_office_id=None)
+        )
+    if is_pg:
+        await session.execute(text("UPDATE general_locations SET state = initcap(state) WHERE state <> 'NA' AND state = upper(state)"))
     await session.commit()
 
 DEFAULT_PLANS = [
@@ -489,7 +515,7 @@ async def initialize_tenant_schema_and_admin(
             logger.warning(f"Could not initialize default chart of accounts for {db_name}: {e}")
 
         await session.commit()
-        await seed_default_locations(session, office_id=hq_branch.id)
+        await seed_default_locations(session)
     await engine.dispose()
 
 

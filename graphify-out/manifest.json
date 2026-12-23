@@ -84,9 +84,9 @@
     "semantic_hash": "6ca6e8ae7d4576d1a387b9435304a3ab"
   },
   "backend/app/control/service.py": {
-    "mtime": 1797579914.7745914,
-    "seen": 1797672680.8958492,
-    "ast_hash": "a391b4b8737ead5ff9e43846e36e665e",
+    "mtime": 1798025396.407522,
+    "seen": 1798025425.0086327,
+    "ast_hash": "ad67cbde5159c5300486b4a8691c6661",
     "semantic_hash": ""
   },
   "backend/app/control/update_demo_plan.py": {
@@ -318,9 +318,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/ai/job_draft_service.py": {
-    "mtime": 1796827175.1702924,
-    "seen": 1796827456.8858116,
-    "ast_hash": "17d0ddc44d5c2d699fbdf083ec2acd8e",
+    "mtime": 1798025396.6088727,
+    "seen": 1798025425.0086794,
+    "ast_hash": "0661526a7a7a26beef60ae5d95961df8",
     "semantic_hash": ""
   },
   "backend/app/modules/ai/knowledge.py": {
@@ -330,9 +330,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/ai/lr_draft_service.py": {
-    "mtime": 1796827175.20484,
-    "seen": 1796827456.8858135,
-    "ast_hash": "eb613ff9274fdaf0c1df495fc667c297",
+    "mtime": 1798025396.6852257,
+    "seen": 1798025425.0086815,
+    "ast_hash": "edee66a93e8aaa86cc6566722846c071",
     "semantic_hash": ""
   },
   "backend/app/modules/ai/output_guards.py": {
@@ -468,9 +468,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/general/router.py": {
-    "mtime": 1797964207.4388103,
-    "seen": 1797964404.9959671,
-    "ast_hash": "24ca3672ebabfc24841f1b8f3f30484e",
+    "mtime": 1798025396.5436318,
+    "seen": 1798025425.0087075,
+    "ast_hash": "9cfcb0ad9282fb2540664a18b4dd0a6c",
     "semantic_hash": ""
   },
   "backend/app/modules/general/schemas.py": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/general/service.py": {
-    "mtime": 1797964153.7317152,
-    "seen": 1797964404.995971,
-    "ast_hash": "e83d7ec13c235c8c429d547c5c21de75",
+    "mtime": 1798025396.4739797,
+    "seen": 1798025425.00871,
+    "ast_hash": "eb2ef86ab8e35245faa32ce19883c630",
     "semantic_hash": ""
   },
   "backend/app/modules/home/__init__.py": {
@@ -2901,6 +2901,12 @@
     "mtime": 1798011571.2030332,
     "seen": 1798011624.6832726,
     "ast_hash": "2f4bd36f2b58201ad3b5610870be5078",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_preloaded_locations_global.py": {
+    "mtime": 1798025407.6111097,
+    "seen": 1798025425.0088344,
+    "ast_hash": "adda07d59e2ce5f1b1dad0f8a4a0dac9",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

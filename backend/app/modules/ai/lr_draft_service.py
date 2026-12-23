@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional, Dict, Any, List, Tuple
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select, or_, and_, func
+from sqlalchemy import select, or_, and_, func, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.control.models import Tenant
@@ -1064,14 +1064,18 @@ async def resolve_or_create_location(
     clean_city = strip_field_label(clean_city, "origin").strip()
     query = select(Location).where(Location.is_active == True)
     if office_id:
-        query = query.where(Location.issuing_office_id == office_id)
+        query = query.where(
+            or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None))
+        )
     query = query.where(
         or_(
             Location.city_name.ilike(clean_city),
             Location.location_code.ilike(clean_city),
         )
-    ).limit(5)
-    result = await db.execute(query)
+    )
+    if office_id:
+        query = query.order_by(case((Location.issuing_office_id == office_id, 0), else_=1), Location.id.asc())
+    result = await db.execute(query.limit(5))
     matches = list(result.scalars().all())
 
     for m in matches:

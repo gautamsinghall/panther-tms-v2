@@ -239,7 +239,10 @@ async def list_locations_page(
 ) -> tuple[List[Location], int]:
     filters = []
     if office_id:
-        filters.append(Location.issuing_office_id == office_id)
+        if include_unassigned:
+            filters.append(or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None)))
+        else:
+            filters.append(Location.issuing_office_id == office_id)
     if active is not None:
         filters.append(Location.is_active == active)
     if search:

@@ -14,7 +14,7 @@ from decimal import Decimal
 from datetime import datetime, timezone, date
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, case
 
 from app.tenant_db.models import (
     User,
@@ -135,7 +135,9 @@ async def resolve_or_create_job_location(
     clean = city_name.strip()
     loc_stmt = select(Location).where(func.lower(Location.city_name) == clean.lower())
     if office_id:
-        loc_stmt = loc_stmt.where(Location.issuing_office_id == office_id)
+        loc_stmt = loc_stmt.where(
+            or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None))
+        ).order_by(case((Location.issuing_office_id == office_id, 0), else_=1), Location.id.asc())
     res = await db.execute(loc_stmt.limit(1))
     loc = res.scalar_one_or_none()
     if loc:

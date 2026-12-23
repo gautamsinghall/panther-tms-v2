@@ -335,7 +335,7 @@ async def list_locations(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
-    include_unassigned = False
+    include_unassigned = True
     items, total = await service.list_locations_page(
         db, office_id=target_office_id, include_unassigned=include_unassigned,
         page=page, page_size=page_size, search=search, active=active,
@@ -364,7 +364,7 @@ async def search_locations(
     ]
     search_office_id = resolve_office_scope(current_office, current_user)
     if search_office_id is not None:
-        filters.append(Location.issuing_office_id == search_office_id)
+        filters.append(or_(Location.issuing_office_id == search_office_id, Location.issuing_office_id.is_(None)))
     result = await db.execute(
         select(Location)
         .where(*filters)
@@ -405,7 +405,8 @@ async def get_location(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     loc = await service.get_location(db, id)
-    ensure_record_office_access(loc.issuing_office_id, current_office, current_user)
+    if loc.issuing_office_id is not None:
+        ensure_record_office_access(loc.issuing_office_id, current_office, current_user)
     return loc
 
 @router.put("/locations/{id}", response_model=schemas.LocationResponse, summary="Update location")
@@ -417,7 +418,8 @@ async def update_location(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     existing = await service.get_location(db, id)
-    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    if existing.issuing_office_id is not None:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     loc = await service.update_location(db, id, data)
     await log_activity(
         db=db,
@@ -439,7 +441,8 @@ async def delete_location(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     existing = await service.get_location(db, id)
-    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    if existing.issuing_office_id is not None:
+        ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     loc = await service.delete_location(db, id)
     await log_activity(
         db=db,
