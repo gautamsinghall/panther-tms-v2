@@ -296,6 +296,12 @@ export default function LRBookingPage() {
   const [selectedJob, setSelectedJob] = useState<LinkedJobData | null>(null);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [isVehicleTypePromptOpen, setIsVehicleTypePromptOpen] = useState(false);
+  const [isBookingModePromptOpen, setIsBookingModePromptOpen] = useState(false);
+  const [bookingModeStep, setBookingModeStep] = useState<"choose" | "ewb">("choose");
+  const [ewbLookupInput, setEwbLookupInput] = useState("");
+  const [isFetchingEwb, setIsFetchingEwb] = useState(false);
+  const [ewbFetchError, setEwbFetchError] = useState<string | null>(null);
+  const [ewbPrefillInfo, setEwbPrefillInfo] = useState<{ ewbNumber: string; isExpired?: boolean; expiryDate?: string } | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const { openMasterTab } = useWorkspaceTabs();
 
@@ -812,17 +818,30 @@ export default function LRBookingPage() {
       : `Company Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
   })), [companyVehicles]);
 
-  const truckOptions = useMemo(() => [
-    { label: "Select Truck...", value: "" },
-    ...marketVehicles.map((vehicle) => ({
-      label: vehicle.vehicle_number || `Vehicle #${vehicle.id}`,
-      value: vehicle.vehicle_number || "",
-      subLabel: vehicle.vehicle_type
-        ? `Market • ${vehicle.vehicle_type}${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`
-        : `Market Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
-    })),
-    ...companyVehicleOptions,
-  ], [marketVehicles, companyVehicleOptions]);
+  const truckOptions = useMemo(() => {
+    const base = [
+      { label: "Select Truck...", value: "" },
+      ...marketVehicles.map((vehicle) => ({
+        label: vehicle.vehicle_number || `Vehicle #${vehicle.id}`,
+        value: vehicle.vehicle_number || "",
+        subLabel: vehicle.vehicle_type
+          ? `Market • ${vehicle.vehicle_type}${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`
+          : `Market Vehicle${vehicle.capacity_mt ? ` (${vehicle.capacity_mt} MT)` : ""}`,
+      })),
+      ...companyVehicleOptions,
+    ];
+    if (
+      selectedVehicleNumber &&
+      !base.some((o) => o.value.toUpperCase() === selectedVehicleNumber.toUpperCase())
+    ) {
+      base.splice(1, 0, {
+        label: `${selectedVehicleNumber} (From E-Way Bill)`,
+        value: selectedVehicleNumber,
+        subLabel: "Prefilled from E-Way Bill • Review or add truck",
+      });
+    }
+    return base;
+  }, [marketVehicles, companyVehicleOptions, selectedVehicleNumber]);
 
   const driverOptions = useMemo(() => [
     { label: "Select Driver...", value: "" },
@@ -1036,12 +1055,15 @@ export default function LRBookingPage() {
     setIsDrawerOpen(true);
   };
 
-  const openCreateDrawer = useCallback((initialJobId?: string | number) => {
+  const openCreateDrawer = useCallback((initialJobId?: string | number, ewbPrefill?: any) => {
     setIsStatusDrawerOpen(false);
     setStatusLrRecord(null);
     setDrawerError(null);
     setEditingLrId(null);
     setEditingLrRecord(null);
+    if (!ewbPrefill) {
+      setEwbPrefillInfo(null);
+    }
 
     const autoSeries = seriesInfo?.series_options?.[0];
     const defaultSeries = manualSeriesData?.ranges?.find((r) => r.is_default) || manualSeriesData?.ranges?.[0];
@@ -1097,15 +1119,24 @@ export default function LRBookingPage() {
       }
     }
 
-    const initialConsignerId = matchedJob?.consigner_id ? String(matchedJob.consigner_id) : "";
-    const initialConsigneeId = matchedJob?.consignee_id ? String(matchedJob.consignee_id) : "";
+    const initialConsignerId = ewbPrefill?.matchedConsignerId || (matchedJob?.consigner_id ? String(matchedJob.consigner_id) : "");
+    const initialConsigneeId = ewbPrefill?.matchedConsigneeId || (matchedJob?.consignee_id ? String(matchedJob.consignee_id) : "");
     setSelectedConsignerId(initialConsignerId);
     setSelectedConsigneeId(initialConsigneeId);
 
     const initialLrNo = autoSeries?.next_number_formatted || (seriesInfo?.configured ? seriesInfo?.next_number_formatted : "") || (defaultSeries?.available_options?.[0]?.value || "");
 
     const initialInvoiceItem = createEmptyInvoiceItem();
-    if (matchedJob?.cargo_description) {
+    if (ewbPrefill) {
+      initialInvoiceItem.eway_bill_number = ewbPrefill.eway_bill_number || "";
+      initialInvoiceItem.eway_bill_date = ewbPrefill.eway_bill_date || "";
+      initialInvoiceItem.eway_bill_expiry = ewbPrefill.eway_bill_expiry || "";
+      initialInvoiceItem.invoice_no = ewbPrefill.invoice_no || "";
+      initialInvoiceItem.invoice_date = ewbPrefill.invoice_date || "";
+      initialInvoiceItem.invoice_value = ewbPrefill.invoice_value ? String(ewbPrefill.invoice_value) : "";
+      initialInvoiceItem.particulars = ewbPrefill.particulars || "";
+      initialInvoiceItem.remarks = ewbPrefill.remarks || "";
+    } else if (matchedJob?.cargo_description) {
       initialInvoiceItem.particulars = matchedJob.cargo_description;
     }
 
@@ -1122,9 +1153,9 @@ export default function LRBookingPage() {
       lr_number: initialLrNo,
       dispatch_date: matchedJob?.expected_dispatch_date || matchedJob?.job_date || new Date().toISOString().split("T")[0],
       appointment_date: "",
-      billing_customer_id: matchedJob?.billing_client_id ? String(matchedJob.billing_client_id) : "",
-      origin_location_id: matchedJob?.origin_location_id ? String(matchedJob.origin_location_id) : "",
-      destination_location_id: matchedJob?.destination_location_id ? String(matchedJob.destination_location_id) : "",
+      billing_customer_id: ewbPrefill?.matchedBillingCustomerId || (matchedJob?.billing_client_id ? String(matchedJob.billing_client_id) : ""),
+      origin_location_id: ewbPrefill?.matchedOriginLocationId || (matchedJob?.origin_location_id ? String(matchedJob.origin_location_id) : ""),
+      destination_location_id: ewbPrefill?.matchedDestinationLocationId || (matchedJob?.destination_location_id ? String(matchedJob.destination_location_id) : ""),
       via: "",
       consigner_id: initialConsignerId,
       consignee_id: initialConsigneeId,
@@ -1133,19 +1164,22 @@ export default function LRBookingPage() {
       loading_charges: "",
       unloading_charges: "",
       other_charges: "",
-      vehicle_number: "", // Intentionally blank: Jobs do not specify a vehicle
-      vehicle_type: "",
-      eway_bill_number: "",
-      eway_bill_date: "",
-      eway_bill_expiry: "",
-      invoice_no: "",
-      invoice_date: "",
-      invoice_value: "",
+      vehicle_source: ewbPrefill?.matchedVehicleSource || "MARKET",
+      company_vehicle_id: ewbPrefill?.matchedCompanyVehicleId || "",
+      market_vehicle_id: ewbPrefill?.matchedMarketVehicleId || "",
+      vehicle_number: ewbPrefill?.vehicle_number || "",
+      vehicle_type: ewbPrefill?.matchedVehicleType || "",
+      eway_bill_number: ewbPrefill?.eway_bill_number || "",
+      eway_bill_date: ewbPrefill?.eway_bill_date || "",
+      eway_bill_expiry: ewbPrefill?.eway_bill_expiry || "",
+      invoice_no: ewbPrefill?.invoice_no || "",
+      invoice_date: ewbPrefill?.invoice_date || "",
+      invoice_value: ewbPrefill?.invoice_value ? String(ewbPrefill.invoice_value) : "",
       cha_job_number: "",
-      package_count: matchedJob?.estimated_packages ?? 0,
+      package_count: ewbPrefill?.mappedPackageCount ?? (matchedJob?.estimated_packages ?? 0),
       packing_method_id: "",
-      actual_weight_mt: matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000",
-      chargeable_weight_mt: matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000",
+      actual_weight_mt: ewbPrefill?.mappedWeightMt ?? (matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000"),
+      chargeable_weight_mt: ewbPrefill?.mappedWeightMt ?? (matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000"),
       bill_of_entry: "",
       container_no: "",
       seal_no: "",
@@ -1153,21 +1187,181 @@ export default function LRBookingPage() {
       payment_type: "To Be Billed",
       show_amounts_in_print: false,
       eta: "",
-      driver_id: "",
-      driver_name: "",
-      driver_phone: "",
+      driver_id: ewbPrefill?.matchedDriverId || "",
+      driver_name: ewbPrefill?.matchedDriverName || "",
+      driver_phone: ewbPrefill?.matchedDriverPhone || "",
       driver_license: "",
       invoice_items: [initialInvoiceItem],
-      particulars: matchedJob?.cargo_description || "",
-      remarks: matchedJob?.special_instructions || "",
+      particulars: ewbPrefill?.particulars || matchedJob?.cargo_description || "",
+      remarks: ewbPrefill?.remarks || matchedJob?.special_instructions || "",
     };
 
-    setSelectedVehicleNumber("");
+    setSelectedVehicleNumber(ewbPrefill?.vehicle_number || "");
     currentFormValuesRef.current = initialVals;
     setFormInitialValues(initialVals);
 
     setIsDrawerOpen(true);
-  }, [manualSeriesData, seriesInfo, jobs, activeOfficeDisplay, activeOffice]);
+  }, [manualSeriesData, seriesInfo, jobs, activeOfficeDisplay, activeOffice, loadTypes]);
+
+  const openBookingModePrompt = useCallback(() => {
+    setBookingModeStep("choose");
+    setEwbLookupInput("");
+    setEwbFetchError(null);
+    setIsBookingModePromptOpen(true);
+  }, []);
+
+  const handleFetchEwbAndOpenLr = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanEwb = ewbLookupInput.replace(/[^0-9]/g, "");
+    if (!cleanEwb || cleanEwb.length !== 12) {
+      setEwbFetchError("Please enter a valid 12-digit E-Way Bill Number.");
+      return;
+    }
+
+    setIsFetchingEwb(true);
+    setEwbFetchError(null);
+    try {
+      const ewbRes = await apiClient<any>(
+        `/api/v1/transport/eway-bill/fetch?ewb_number=${encodeURIComponent(cleanEwb)}`
+      );
+      if (!ewbRes || ewbRes.success === false) {
+        throw new Error(ewbRes?.message || "Failed to retrieve details for this E-Way Bill Number.");
+      }
+
+      const raw = ewbRes.raw || {};
+      const normName = (s?: string) => (s || "").trim().toLowerCase();
+      const normReg = (s?: string) => (s || "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+
+      // Best-effort party matching (by GSTIN first, then trade name)
+      const fromGstin = normName(raw.fromGstin);
+      const toGstin = normName(raw.toGstin);
+      const fromTrade = normName(ewbRes.from_trade_name || raw.fromTrdName);
+      const toTrade = normName(ewbRes.to_trade_name || raw.toTrdName);
+
+      const matchedConsigner = consigners.find(
+        (c: any) =>
+          (fromGstin && normName(c.gstin) === fromGstin) ||
+          (fromTrade && normName(c.name) === fromTrade)
+      );
+      const matchedConsignee = consignees.find(
+        (c: any) =>
+          (toGstin && normName(c.gstin) === toGstin) ||
+          (toTrade && normName(c.name) === toTrade)
+      );
+      const matchedBilling = billingCustomers.find(
+        (b: any) =>
+          (fromGstin && normName(b.gstin) === fromGstin) ||
+          (toGstin && normName(b.gstin) === toGstin) ||
+          (fromTrade && normName(b.name) === fromTrade) ||
+          (toTrade && normName(b.name) === toTrade)
+      );
+
+      // Best-effort location matching from E-Way pincode or place
+      const originQuery = String(ewbRes.from_pincode || ewbRes.from_place || "").trim();
+      const destQuery = String(ewbRes.to_pincode || ewbRes.to_place || "").trim();
+      const [origHits, destHits] = await Promise.all([
+        originQuery.length >= 2
+          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(originQuery)}`).catch(() => [])
+          : Promise.resolve([]),
+        destQuery.length >= 2
+          ? apiClient<any[]>(`/api/v1/general/locations/search?q=${encodeURIComponent(destQuery)}`).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      const matchedOrig = Array.isArray(origHits) && origHits.length > 0 ? origHits[0] : null;
+      const matchedDest = Array.isArray(destHits) && destHits.length > 0 ? destHits[0] : null;
+      if (matchedOrig || matchedDest) {
+        setLocations((prev) => {
+          const next = [...prev];
+          for (const loc of [matchedOrig, matchedDest]) {
+            if (loc && !next.some((l) => String(l.id) === String(loc.id))) {
+              next.push(loc);
+            }
+          }
+          return next;
+        });
+      }
+
+      // Best-effort vehicle & driver lookup
+      const rawVeh = normReg(ewbRes.vehicle_number);
+      let matchedVehicleSource = "MARKET";
+      let matchedCompanyVehicleId = "";
+      let matchedMarketVehicleId = "";
+      let matchedVehicleType = "";
+      let matchedDriverId = "";
+      let matchedDriverName = "";
+      let matchedDriverPhone = "";
+      if (rawVeh) {
+        const compVeh: any = companyVehicles.find((v: any) => normReg(v.vehicle_number) === rawVeh);
+        if (compVeh) {
+          matchedVehicleSource = "COMPANY";
+          matchedCompanyVehicleId = String(compVeh.id);
+          matchedVehicleType = compVeh.vehicle_type || "";
+          if (compVeh.default_driver_id) {
+            matchedDriverId = String(compVeh.default_driver_id);
+            const drv: any = drivers.find((d: any) => String(d.id) === matchedDriverId);
+            matchedDriverName = compVeh.default_driver_name || drv?.name || "";
+            matchedDriverPhone = drv?.phone || "";
+          }
+        } else {
+          const mktVeh: any = marketVehicles.find((v: any) => normReg(v.vehicle_number) === rawVeh);
+          if (mktVeh) {
+            matchedMarketVehicleId = String(mktVeh.id);
+            matchedVehicleType = mktVeh.vehicle_type || "";
+          }
+        }
+      }
+
+      // Quantity / Weight mapping based on GST UQC unit
+      const firstItem = Array.isArray(raw.itemList) && raw.itemList.length > 0 ? raw.itemList[0] : {};
+      const qtyUnit = String(firstItem?.qtyUnit || "").toUpperCase().trim();
+      const rawQty = ewbRes.actual_weight !== null && ewbRes.actual_weight !== undefined ? Number(ewbRes.actual_weight) : NaN;
+      let mappedWeightMt: string | undefined;
+      let mappedPackageCount: number | undefined;
+      if (!isNaN(rawQty) && rawQty > 0) {
+        if (qtyUnit === "KGS" || qtyUnit === "KG") {
+          mappedWeightMt = (rawQty / 1000).toFixed(3);
+        } else if (["MTS", "MT", "TON", "TONS", "TONNES", ""].includes(qtyUnit)) {
+          mappedWeightMt = rawQty.toFixed(3);
+        } else {
+          mappedPackageCount = Math.round(rawQty);
+        }
+      }
+
+      setEwbPrefillInfo({
+        ewbNumber: ewbRes.eway_bill_number || cleanEwb,
+        isExpired: Boolean(ewbRes.is_expired),
+        expiryDate: ewbRes.eway_bill_expiry || undefined,
+      });
+      setIsBookingModePromptOpen(false);
+      openCreateDrawer(undefined, {
+        ...ewbRes,
+        matchedConsignerId: matchedConsigner ? String(matchedConsigner.id) : "",
+        matchedConsigneeId: matchedConsignee ? String(matchedConsignee.id) : "",
+        matchedBillingCustomerId: matchedBilling ? String(matchedBilling.id) : "",
+        matchedOriginLocationId: matchedOrig ? String(matchedOrig.id) : "",
+        matchedDestinationLocationId: matchedDest ? String(matchedDest.id) : "",
+        matchedVehicleSource,
+        matchedCompanyVehicleId,
+        matchedMarketVehicleId,
+        matchedVehicleType,
+        matchedDriverId,
+        matchedDriverName,
+        matchedDriverPhone,
+        mappedWeightMt,
+        mappedPackageCount,
+      });
+
+      if (ewbRes.is_expired) {
+        toast.warning(`E-Way Bill #${cleanEwb} expired on ${ewbRes.eway_bill_expiry}. Details prefilled for review.`);
+      } else {
+        toast.success(`Fetched details for E-Way Bill #${cleanEwb}. Review and complete any missing fields.`);
+      }
+    } catch (err: any) {
+      setEwbFetchError(err?.message || "Unable to fetch E-Way Bill details. Verify the number or try Manual booking.");
+    } finally {
+      setIsFetchingEwb(false);
+    }
+  };
 
   const handledJobIdsRef = useRef<Set<string>>(new Set());
   const handledEditIdsRef = useRef<Set<string>>(new Set());
@@ -1177,6 +1371,7 @@ export default function LRBookingPage() {
     setEditingLrId(null);
     setEditingLrRecord(null);
     setDrawerError(null);
+    setEwbPrefillInfo(null);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       if (url.searchParams.has("job_id") || url.searchParams.has("id") || url.searchParams.has("edit")) {
@@ -2792,6 +2987,133 @@ export default function LRBookingPage() {
 
   return (
     <div className="space-y-6">
+      {isBookingModePromptOpen && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in-0 duration-150">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#12131A] border border-slate-200 dark:border-[#22232E] animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                  {bookingModeStep === "ewb" ? <Sparkles className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    {bookingModeStep === "choose" ? "New LR Booking" : "Fetch from E-Way Bill"}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {bookingModeStep === "choose"
+                      ? "Choose how you would like to create this Lorry Receipt"
+                      : "Enter the 12-digit GST E-Way Bill Number to auto-populate LR fields"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBookingModePromptOpen(false)}
+                className="text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 px-2 py-1 rounded cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            {bookingModeStep === "choose" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEwbFetchError(null);
+                    setBookingModeStep("ewb");
+                  }}
+                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-indigo-500/25 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 text-indigo-950 dark:text-indigo-200 transition-all cursor-pointer text-left group"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="font-bold text-sm">E-Way Bill</span>
+                    <Sparkles className="w-4 h-4 text-indigo-600 group-hover:text-white shrink-0" />
+                  </div>
+                  <span className="text-xs opacity-80 leading-relaxed">
+                    Enter E-Way Bill Number to automatically fetch invoice, cargo, route, and vehicle details.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBookingModePromptOpen(false);
+                    openCreateDrawer();
+                  }}
+                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-50/70 dark:bg-[#1A1D2B] hover:bg-slate-900 hover:text-white hover:border-slate-900 dark:hover:bg-indigo-600 dark:hover:border-indigo-600 text-slate-900 dark:text-slate-200 transition-all cursor-pointer text-left group"
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="font-bold text-sm">Manual</span>
+                    <Edit className="w-4 h-4 text-slate-600 group-hover:text-white shrink-0" />
+                  </div>
+                  <span className="text-xs opacity-80 leading-relaxed">
+                    Open the standard LR Booking form and enter all consignment details manually.
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleFetchEwbAndOpenLr} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                    E-Way Bill Number (12 Digits) <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={16}
+                    value={ewbLookupInput}
+                    onChange={(e) => {
+                      setEwbLookupInput(e.target.value);
+                      if (ewbFetchError) setEwbFetchError(null);
+                    }}
+                    placeholder="e.g. 241001928374"
+                    className="w-full h-10 px-3 text-sm font-mono font-semibold rounded-xl border border-slate-300 dark:border-[#2E3142] bg-white dark:bg-[#1A1B24] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-600"
+                  />
+                </div>
+
+                {ewbFetchError && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{ewbFetchError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setEwbFetchError(null);
+                      setBookingModeStep("choose");
+                    }}
+                    disabled={isFetchingEwb}
+                  >
+                    Back
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setIsBookingModePromptOpen(false);
+                        openCreateDrawer();
+                      }}
+                      disabled={isFetchingEwb}
+                    >
+                      Switch to Manual
+                    </Button>
+                    <Button type="submit" variant="primary" isLoading={isFetchingEwb} className="gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {isFetchingEwb ? "Fetching..." : "Fetch & Populate LR"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
       {isVehicleTypePromptOpen && typeof document !== "undefined" && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in-0 duration-150">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#12131A] border border-slate-200 dark:border-[#22232E] animate-in zoom-in-95 duration-150">
@@ -2845,7 +3167,7 @@ export default function LRBookingPage() {
         primaryAction={{
           label: "New LR Booking",
           icon: <Plus className="w-4 h-4" />,
-          onClick: openCreateDrawer,
+          onClick: openBookingModePrompt,
         }}
         secondaryActions={[
           {
@@ -2950,7 +3272,7 @@ export default function LRBookingPage() {
         emptySubtext="Create an LR booking from a confirmed transport trip or book directly to generate consignment notes."
         emptyAction={{
           label: "New LR Booking",
-          onClick: openCreateDrawer,
+          onClick: openBookingModePrompt,
         }}
       />
 
@@ -3026,6 +3348,37 @@ export default function LRBookingPage() {
           </div>
         )}
 
+        {/* E-Way Bill Prefill Notice Banner */}
+        {!editingLrRecord && ewbPrefillInfo && (
+          <div
+            className={`mb-4 p-3.5 rounded-xl border text-xs flex items-start justify-between gap-3 ${
+              ewbPrefillInfo.isExpired
+                ? "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-200"
+                : "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200"
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <div>
+                <p className="font-bold">
+                  Details populated from E-Way Bill #{ewbPrefillInfo.ewbNumber}
+                  {ewbPrefillInfo.isExpired && ewbPrefillInfo.expiryDate ? ` (Expired on ${ewbPrefillInfo.expiryDate})` : ""}
+                </p>
+                <p className="mt-0.5 opacity-85">
+                  Review or edit fetched details below and complete any remaining fields manually before saving.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEwbPrefillInfo(null)}
+              className="text-xs font-semibold opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* In-drawer Error Alert */}
         {drawerError && (
           <div
@@ -3053,7 +3406,11 @@ export default function LRBookingPage() {
         )}
 
         <Form
-          key={editingLrId ? `edit-${editingLrId}` : `create-${activeOffice?.id ?? "all"}`}
+          key={
+            editingLrId
+              ? `edit-${editingLrId}`
+              : `create-${activeOffice?.id ?? "all"}-${ewbPrefillInfo?.ewbNumber || "manual"}`
+          }
           sections={formSections}
           initialValues={formInitialValues}
           setFieldValueRef={formSetFieldValueRef}

@@ -3161,6 +3161,8 @@ async def fetch_live_eway_bill(
     ewb_clean = str(ewb_no).strip().replace(" ", "").replace("-", "")
     if not ewb_clean:
         raise AppException(status_code=400, error_code="INVALID_EWB", message="E-Way Bill number is required.")
+    if not ewb_clean.isdigit() or len(ewb_clean) != 12:
+        raise AppException(status_code=400, error_code="INVALID_EWB", message="E-Way Bill number must be a valid 12-digit number.")
 
     # Retrieve company settings from tenant DB
     company = await get_company_setting(db, office_id=office_id)
@@ -3264,10 +3266,13 @@ async def fetch_live_eway_bill(
             message=raw_json.get("message") or raw_json.get("error_message") or "E-Way Bill details not found."
         )
 
-    # Check for failure status
+    # Check for failure or cancelled status
     if raw_json.get("success") is False or raw_json.get("status_cd") == "0":
         msg = raw_json.get("message") or raw_json.get("status_desc") or "Failed to fetch E-Way Bill details."
         raise AppException(status_code=400, error_code="EWB_FETCH_FAILED", message=msg)
+
+    if str(data.get("status") or "").upper().strip() in ("CNL", "CANCELLED"):
+        raise AppException(status_code=400, error_code="EWB_CANCELLED", message="This E-Way Bill has been cancelled and cannot be used.")
 
     # Extract items
     item_list = data.get("itemList") or []
@@ -3316,11 +3321,21 @@ async def fetch_live_eway_bill(
 
     remarks = " | ".join(remarks_list)
 
+    ewb_date_fmt = format_ewb_date(data.get("ewayBillDate"))
+    ewb_expiry_fmt = format_ewb_date(data.get("validUpto"))
+    is_expired = False
+    if ewb_expiry_fmt:
+        try:
+            is_expired = date.fromisoformat(ewb_expiry_fmt) < date.today()
+        except Exception:
+            is_expired = False
+
     return {
         "success": True,
         "eway_bill_number": str(data.get("ewayBillNo") or ewb_clean),
-        "eway_bill_date": format_ewb_date(data.get("ewayBillDate")),
-        "eway_bill_expiry": format_ewb_date(data.get("validUpto")),
+        "eway_bill_date": ewb_date_fmt,
+        "eway_bill_expiry": ewb_expiry_fmt,
+        "is_expired": is_expired,
         "invoice_no": str(data.get("docNo") or ""),
         "invoice_date": format_ewb_date(data.get("docDate")),
         "invoice_value": float(data.get("totInvValue") or data.get("totalValue") or 0.0),
