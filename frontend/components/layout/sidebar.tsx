@@ -876,8 +876,24 @@ export function Sidebar() {
       }
     }
     loadNavigation();
+    const handleNavUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<any[]>).detail;
+      if (Array.isArray(detail) && detail.length > 0) {
+        setNavGroups(normalizeNavGroups(detail));
+        setIsLoadingNav(false);
+      }
+    };
+    const handleScopeOrAuthChanged = () => {
+      loadNavigation();
+    };
+    window.addEventListener("panther_navigation_updated", handleNavUpdated);
+    window.addEventListener("panther_office_changed", handleScopeOrAuthChanged);
+    window.addEventListener("panther_auth_changed", handleScopeOrAuthChanged);
     return () => {
       isMounted = false;
+      window.removeEventListener("panther_navigation_updated", handleNavUpdated);
+      window.removeEventListener("panther_office_changed", handleScopeOrAuthChanged);
+      window.removeEventListener("panther_auth_changed", handleScopeOrAuthChanged);
     };
   }, []);
 

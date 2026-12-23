@@ -180,3 +180,39 @@ async def test_initialize_all_standard_series():
 
     await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_update_series_master_with_category_and_office():
+    from app.tenant_db.models import Branch
+    from app.modules.settings.service import update_series_master
+    from app.modules.settings.schemas import SeriesMasterUpdate
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=True)
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TenantBase.metadata.create_all)
+
+        async with async_session() as session:
+            branch = Branch(id=1, code="DEL", name="DELHI", is_head_office=True, is_active=True)
+            session.add(branch)
+            await session.commit()
+
+            created = await initialize_all_standard_series(session, financial_year="2026-2027", exclude_manual=False, office_id=1)
+            lr_item = next(i for i in created if i["document_type"] == "LR")
+
+            updated = await update_series_master(
+                session,
+                lr_item["id"],
+                SeriesMasterUpdate(prefix="PLPL", suffix="/26-27", starting_number=70001),
+            )
+            assert updated["prefix"] == "PLPL"
+            assert updated["suffix"] == "/26-27"
+            assert updated["category_name"] == "Transport Documents"
+            assert updated["issuing_office_name"] == "DELHI"
+            assert updated["next_number_formatted"] == "PLPL70001/26-27"
+    finally:
+        await engine.dispose()
+
+

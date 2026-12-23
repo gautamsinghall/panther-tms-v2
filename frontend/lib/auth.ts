@@ -122,6 +122,7 @@ export function setStoredAuth(data: StoredAuth): void {
       document.cookie = `panther_office_id=${encodeURIComponent(String(data.activeOffice.id))}; path=/; max-age=2592000; SameSite=Lax`;
     } else {
       document.cookie = "panther_office_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    window.dispatchEvent(new CustomEvent("panther_auth_changed"));
     }
   } catch (err) {
     console.error("Failed to store auth", err);
@@ -152,6 +153,7 @@ export function clearStoredAuth(): void {
     document.cookie = "panther_tenant_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     document.cookie = "panther_company_code=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
     document.cookie = "panther_office_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    window.dispatchEvent(new CustomEvent("panther_auth_changed"));
   } catch (err) {
     console.error("Failed to clear auth", err);
   }
@@ -490,5 +492,8 @@ export async function login(
   };
 
   setStoredAuth(authData);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("panther_auth_changed", { detail: authData }));
+  }
   return authData;
 }

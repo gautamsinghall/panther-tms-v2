@@ -95,6 +95,7 @@ export function invalidateApiCache(prefix?: string): void {
 
 if (typeof window !== "undefined") {
   window.addEventListener("panther_office_changed", () => invalidateApiCache());
+  window.addEventListener("panther_auth_changed", () => invalidateApiCache());
 }
 
 export async function apiClient<T = any>(
@@ -147,7 +148,8 @@ export async function apiClient<T = any>(
   }
 
   const reqMethod = (options.method || "GET").toUpperCase();
-  const cacheKey = `${tenantId || "anon"}::${officeId ?? "all"}::${url}`;
+  const userId = storedAuth?.user?.id ?? "anon";
+  const cacheKey = `${tenantId || "anon"}::${userId}::${officeId ?? "all"}::${url}`;
 
   // ALL ISSUING OFFICES VIEW-ONLY MODE GUARD
   const normalizedOfficeHdr = String(headers["X-Office-ID"] ?? "").trim().toLowerCase();

@@ -507,21 +507,20 @@ async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> di
         is_active=data.is_active,
     )
     db.add(series)
+    await db.flush()
+    created_id = series.id
     await db.commit()
-    await db.refresh(series)
+    series = (await db.execute(
+        select(SeriesMaster)
+        .options(
+            selectinload(SeriesMaster.category),
+            selectinload(SeriesMaster.issuing_office),
+        )
+        .where(SeriesMaster.id == created_id)
+    )).scalar_one()
 
-    cat_name = None
-    if series.category_id:
-        c = (await db.execute(select(SeriesCategory).where(SeriesCategory.id == series.category_id))).scalar_one_or_none()
-        if c:
-            cat_name = c.name
-
-    office_name = None
-    if series.issuing_office_id:
-        from app.tenant_db.models import Branch
-        b = await db.get(Branch, series.issuing_office_id)
-        if b:
-            office_name = b.name
+    cat_name = series.category.name if series.category else None
+    office_name = series.issuing_office.name if series.issuing_office else None
 
     real_usage = await get_real_voucher_usage(db, series.document_type, prefix=series.prefix, issuing_office_id=series.issuing_office_id)
     disp = compute_series_display_data(series, real_usage=real_usage)
@@ -618,7 +617,14 @@ async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMas
         series.is_active = data.is_active
 
     await db.commit()
-    await db.refresh(series)
+    series = (await db.execute(
+        select(SeriesMaster)
+        .options(
+            selectinload(SeriesMaster.category),
+            selectinload(SeriesMaster.issuing_office),
+        )
+        .where(SeriesMaster.id == series_id)
+    )).scalar_one()
     real_usage = await get_real_voucher_usage(db, series.document_type, prefix=series.prefix, issuing_office_id=series.issuing_office_id)
     disp = compute_series_display_data(series, real_usage=real_usage)
     return {

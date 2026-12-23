@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Download,
@@ -94,12 +94,36 @@ export default function UserActivityLogPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Office context from header/global auth
-  const [globalOffice, setGlobalOffice] = useState<OfficeSummary | null>(null);
-  const [isCompanyAdmin, setIsCompanyAdmin] = useState(true);
+  // Office context from header/global auth (resolved synchronously to prevent initial office_id=all 403 race)
+  const initialScope = useMemo(() => {
+    const auth = typeof window !== "undefined" ? getStoredAuth() : null;
+    const role = (auth?.user?.role || "").toUpperCase();
+    const adminRole = role.includes("ADMIN") || role === "OWNER";
+    const active = typeof window !== "undefined" ? getActiveOffice() : null;
+    if (!auth) {
+      return { adminRole: false, officeId: "", globalOff: null as OfficeSummary | null, ready: false };
+    }
+    if (!adminRole) {
+      const assignedId =
+        active?.id && active.id !== 0
+          ? String(active.id)
+          : auth.assignedOffices?.[0]?.id
+          ? String(auth.assignedOffices[0].id)
+          : "";
+      return { adminRole: false, officeId: assignedId, globalOff: active, ready: Boolean(assignedId) };
+    }
+    const adminOfficeId = active?.id && active.id !== 0 ? String(active.id) : "all";
+    return { adminRole: true, officeId: adminOfficeId, globalOff: active, ready: true };
+  }, []);
+
+  const [globalOffice, setGlobalOffice] = useState<OfficeSummary | null>(initialScope.globalOff);
+  const [isCompanyAdmin, setIsCompanyAdmin] = useState<boolean>(initialScope.adminRole);
+  const [scopeReady, setScopeReady] = useState<boolean>(initialScope.ready);
 
   // Filter States
-  const [selectedOfficeId, setSelectedOfficeId] = useState<string>("all");
+  const [selectedOfficeId, setSelectedOfficeId] = useState<string>(initialScope.officeId);
+  const activityReqRef = useRef(0);
+  const statsReqRef = useRef(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [moduleFilter, setModuleFilter] = useState("");
@@ -138,32 +162,46 @@ export default function UserActivityLogPage() {
 
   // Sync role and active office on mount & listen to changes
   useEffect(() => {
-    const initAuth = () => {
+    const resolveScopeFromAuth = async () => {
       const auth = getStoredAuth();
-      const currentRole = (auth?.user?.role || "").toUpperCase();
+      if (!auth) return;
+      const currentRole = (auth.user?.role || "").toUpperCase();
       const adminRole = currentRole.includes("ADMIN") || currentRole === "OWNER";
       setIsCompanyAdmin(adminRole);
 
       const active = getActiveOffice();
       setGlobalOffice(active);
 
-      // If non-admin, lock filter to active office id
       if (!adminRole) {
         if (active?.id && active.id !== 0) {
           setSelectedOfficeId(String(active.id));
-        } else if (auth?.assignedOffices && auth.assignedOffices.length > 0) {
+          setScopeReady(true);
+        } else if (auth.assignedOffices && auth.assignedOffices.length > 0) {
           setSelectedOfficeId(String(auth.assignedOffices[0].id));
+          setScopeReady(true);
+        } else {
+          // Cold start before OfficeSwitcher finishes: resolve assigned office via /auth/me before loading activity
+          const me = await apiClient<any>("/api/v1/auth/me").catch(() => null);
+          const fallbackOff = me?.active_office?.id && me.active_office.id !== 0
+            ? String(me.active_office.id)
+            : me?.assigned_offices?.[0]?.id
+            ? String(me.assigned_offices[0].id)
+            : "";
+          if (fallbackOff) {
+            setSelectedOfficeId(fallbackOff);
+            setScopeReady(true);
+          }
         }
       } else if (active?.id && active.id !== 0) {
-        // Company admin switched global office to specific branch
         setSelectedOfficeId(String(active.id));
+        setScopeReady(true);
       } else {
-        // All offices consolidated
         setSelectedOfficeId("all");
+        setScopeReady(true);
       }
     };
 
-    initAuth();
+    resolveScopeFromAuth();
 
     const handleOfficeChanged = (e: Event) => {
       const customEvent = e as CustomEvent<OfficeSummary>;
@@ -172,60 +210,80 @@ export default function UserActivityLogPage() {
         const auth = getStoredAuth();
         const currentRole = (auth?.user?.role || "").toUpperCase();
         const isAdmin = currentRole.includes("ADMIN") || currentRole === "OWNER";
+        setIsCompanyAdmin(isAdmin);
         if (!isAdmin) {
           if (customEvent.detail.id && customEvent.detail.id !== 0) {
             setSelectedOfficeId(String(customEvent.detail.id));
+            setScopeReady(true);
           } else if (auth?.assignedOffices && auth.assignedOffices.length > 0) {
             setSelectedOfficeId(String(auth.assignedOffices[0].id));
+            setScopeReady(true);
           }
         } else if (customEvent.detail.id && customEvent.detail.id !== 0) {
           setSelectedOfficeId(String(customEvent.detail.id));
+          setScopeReady(true);
         } else {
           setSelectedOfficeId("all");
+          setScopeReady(true);
         }
       }
     };
 
     window.addEventListener("panther_office_changed", handleOfficeChanged);
-    return () => window.removeEventListener("panther_office_changed", handleOfficeChanged);
+    window.addEventListener("panther_auth_changed", resolveScopeFromAuth);
+    return () => {
+      window.removeEventListener("panther_office_changed", handleOfficeChanged);
+      window.removeEventListener("panther_auth_changed", resolveScopeFromAuth);
+    };
   }, []);
 
   // Fetch filter metadata & stats
-  const fetchMetadata = async () => {
+  const fetchMetadata = useCallback(async () => {
+    if (!scopeReady) return;
     try {
       const meta = await apiClient<FilterOptions>("/api/v1/settings/activity/filters");
       if (meta) {
         setFilterMeta(meta);
         setIsCompanyAdmin(meta.is_admin);
+        if (!meta.is_admin && (!selectedOfficeId || selectedOfficeId === "all") && meta.offices?.length > 0) {
+          setSelectedOfficeId(String(meta.offices[0].id));
+        }
       }
     } catch {
       // Non-blocking fallback
     }
-  };
+  }, [scopeReady, selectedOfficeId]);
 
-  const fetchStats = async () => {
+  const fetchStats = useCallback(async () => {
+    if (!scopeReady) return;
+    if (!isCompanyAdmin && (!selectedOfficeId || selectedOfficeId === "all")) return;
+    const reqId = ++statsReqRef.current;
     try {
-      const effOffice = selectedOfficeId || "all";
+      const effOffice = isCompanyAdmin ? (selectedOfficeId || "all") : selectedOfficeId;
       const params = new URLSearchParams();
       params.set("office_id", effOffice);
       const st = await apiClient<ActivityStats>(
         `/api/v1/settings/activity/stats?${params.toString()}`,
         { officeId: effOffice }
       );
-      if (st) setStats(st);
+      if (reqId === statsReqRef.current && st) setStats(st);
     } catch {
       // Non-blocking fallback
     }
-  };
+  }, [scopeReady, isCompanyAdmin, selectedOfficeId]);
 
   // Primary data fetcher
   const fetchActivity = useCallback(async (isSilent = false) => {
+    if (!scopeReady) return;
+    if (!isCompanyAdmin && (!selectedOfficeId || selectedOfficeId === "all")) return;
+
+    const reqId = ++activityReqRef.current;
     if (!isSilent) setIsLoading(true);
     else setIsRefreshing(true);
     setError(null);
 
     try {
-      const effOffice = selectedOfficeId || "all";
+      const effOffice = isCompanyAdmin ? (selectedOfficeId || "all") : selectedOfficeId;
       const params = new URLSearchParams({ limit: "500" });
       params.set("office_id", effOffice);
 
@@ -240,25 +298,30 @@ export default function UserActivityLogPage() {
         `/api/v1/settings/activity?${params.toString()}`,
         { officeId: effOffice }
       );
+      if (reqId !== activityReqRef.current) return;
       setData(Array.isArray(logs) ? logs : []);
       setTotalRecords(Array.isArray(logs) ? logs.length : 0);
+      setError(null);
     } catch (err: any) {
+      if (reqId !== activityReqRef.current) return;
       setError(err.message || "Failed to retrieve activity audit trail.");
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (reqId === activityReqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }, [selectedOfficeId, debouncedSearch, moduleFilter, userFilter, actionFilter, dateFrom, dateTo]);
+  }, [scopeReady, isCompanyAdmin, selectedOfficeId, debouncedSearch, moduleFilter, userFilter, actionFilter, dateFrom, dateTo]);
 
   // Initial and reactive fetch
   useEffect(() => {
     fetchMetadata();
-  }, []);
+  }, [fetchMetadata]);
 
   useEffect(() => {
     fetchActivity();
     fetchStats();
-  }, [fetchActivity]);
+  }, [fetchActivity, fetchStats]);
 
   // Auto-refresh interval (every 20s when toggled)
   useEffect(() => {
@@ -268,7 +331,7 @@ export default function UserActivityLogPage() {
       fetchStats();
     }, 20000);
     return () => clearInterval(interval);
-  }, [autoRefresh, fetchActivity]);
+  }, [autoRefresh, fetchActivity, fetchStats]);
 
   // Humanize codes for clean UI presentation
   const humanizeCode = (val?: string | null) =>
@@ -363,7 +426,7 @@ export default function UserActivityLogPage() {
   // Count active filters
   const activeFiltersCount = useMemo(() => {
     let count = 0;
-    if (selectedOfficeId && selectedOfficeId !== "all") count++;
+    if (isCompanyAdmin && selectedOfficeId && selectedOfficeId !== "all") count++;
     if (debouncedSearch) count++;
     if (moduleFilter) count++;
     if (userFilter) count++;
