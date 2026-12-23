@@ -109,7 +109,6 @@ export default function TripExpensePage() {
   const [voidReason, setVoidReason] = useState("Cancelled / Incorrect entry");
 
   // Master Lookups
-  const [hcs, setHcs] = useState<any[]>([]);
   const [otcs, setOtcs] = useState<any[]>([]);
   const [lrs, setLrs] = useState<any[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
@@ -182,11 +181,9 @@ export default function TripExpensePage() {
     if (lookupsLoadedRef.current) return;
     lookupsLoadedRef.current = true;
     const activeOff = getActiveOffice();
-    const hcQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
-    const [hcRes, otcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, serRes] = await Promise.all([
-      apiClient<any[]>(`/api/v1/transport/hire-challans${hcQs}`).catch(() => []),
+    const [otcRes, lrRes, vendRes, drvRes, cvRes, mvRes, accRes, serRes] = await Promise.all([
       apiClient<any[]>("/api/v1/transport/own-truck-challans").catch(() => []),
       apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
       apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
@@ -196,7 +193,6 @@ export default function TripExpensePage() {
       apiClient<any[]>("/api/v1/misc/accounts").catch(() => []),
       apiClient<any>(`/api/v1/settings/series/check/TRIP_EXPENSE${officeParam}`).catch(() => null),
     ]);
-    setHcs(Array.isArray(hcRes) ? hcRes : []);
     setOtcs(Array.isArray(otcRes) ? otcRes : []);
     setLrs(Array.isArray(lrRes) ? lrRes : []);
     setVendors(Array.isArray(vendRes) ? vendRes : []);
@@ -1014,7 +1010,7 @@ export default function TripExpensePage() {
       <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search Exp #, HC #, LR #, vehicle, driver, vendor..."
+        searchPlaceholder="Search Exp #, OTC #, LR #, vehicle, driver, vendor..."
         filters={[
           {
             id: "category",
@@ -1232,8 +1228,8 @@ export default function TripExpensePage() {
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {entryMode === "SETTLEMENT"
-                      ? "Choose a Hire Challan or Own Truck Challan (OTC) to automatically load linked LRs, Advances, FASTag tolls, and odometer reading."
-                      : "Specify date, vehicle, driver, and optional HC / OTC / LR reference."}
+                      ? "Choose an Own Truck Challan (OTC) to automatically load linked LRs, Advances, FASTag tolls, and odometer reading."
+                      : "Specify date, vehicle, driver, and optional OTC / LR reference."}
                   </p>
                 </div>
               </div>
@@ -1280,27 +1276,8 @@ export default function TripExpensePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  HC No. {entryMode === "SETTLEMENT" ? "(Auto-loads Advances & LRs)" : "(Optional)"}
-                </label>
-                <SearchableSelect
-                  portal
-                  value={formData.hire_challan_id}
-                  onChange={(val) => loadHcContext(String(val), editingItem?.id, true)}
-                  options={[
-                    { value: "", label: "— Select HC —" },
-                    ...hcs.map((h) => ({
-                      value: String(h.id),
-                      label: `${h.challan_number} · ${h.vehicle_number}`,
-                    })),
-                  ]}
-                  placeholder="Select Hire Challan..."
-                />
-              </div>
-
-              <div>
                 <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 block mb-1.5">
-                  Own Truck Challan (OTC)
+                  Own Truck Challan (OTC) {entryMode === "SETTLEMENT" ? "(Auto-loads Advances & LRs)" : "(Optional)"}
                 </label>
                 <SearchableSelect
                   portal
@@ -1568,9 +1545,9 @@ export default function TripExpensePage() {
                             ) : (
                               <tr>
                                 <td colSpan={6} className="p-6 text-center text-slate-500">
-                                  {formData.hire_challan_id || formData.own_truck_challan_id
+                                  {formData.own_truck_challan_id || formData.hire_challan_id
                                     ? `No Trip Advances found for this ${formData.own_truck_challan_id ? "Own Truck Challan (OTC)" : "Hire Challan"}.`
-                                    : "Select an HC No. or Own Truck Challan (OTC) above to automatically fetch Trip Advances."}
+                                    : "Select an Own Truck Challan (OTC) above to automatically fetch Trip Advances."}
                                 </td>
                               </tr>
                             )}

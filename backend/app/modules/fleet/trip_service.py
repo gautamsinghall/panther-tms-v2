@@ -63,11 +63,48 @@ async def _allocate_trip_number(
     fallback_prefix: str,
     model_cls: Any,
     number_col: Any,
+    financial_year: Optional[str] = None,
 ) -> str:
     """
     Use SeriesMaster when configured for the issuing office; otherwise fall back
     to sequential PREFIX-YYYY-NNNN numbering so unit tests and unconfigured tenants work seamlessly.
     """
+    try:
+        from app.modules.settings.series_service import (
+            DOC_TYPE_ALIASES,
+            allocate_or_validate_voucher_number,
+        )
+
+        raw_doc = document_type.upper().strip()
+        norm_type = DOC_TYPE_ALIASES.get(raw_doc, raw_doc)
+        series_q = select(models.SeriesMaster).where(
+            models.SeriesMaster.document_type.in_([norm_type, raw_doc]),
+            models.SeriesMaster.is_active == True,
+        )
+        if series_id:
+            series_q = series_q.where(models.SeriesMaster.id == series_id)
+        elif issuing_office_id:
+            series_q = series_q.where(
+                models.SeriesMaster.issuing_office_id == issuing_office_id
+            ).order_by(
+                models.SeriesMaster.is_default.desc(),
+                models.SeriesMaster.id.desc(),
+            )
+        has_series = (await session.execute(series_q.limit(1))).scalar_one_or_none()
+        if has_series:
+            return await allocate_or_validate_voucher_number(
+                session,
+                norm_type,
+                manual_number=manual_number,
+                financial_year=financial_year or derive_financial_year(),
+                issuing_office_id=issuing_office_id,
+                series_id=series_id,
+            )
+    except AppException:
+        raise
+    except Exception as exc:
+        logger.debug(f"Series lookup fallback for {document_type}: {exc}")
+
     if manual_number and manual_number.strip():
         clean = manual_number.strip()
         existing = (await session.execute(select(model_cls.id).where(number_col == clean))).scalar_one_or_none()
@@ -78,33 +115,6 @@ async def _allocate_trip_number(
                 message=f"Voucher number '{clean}' already exists.",
             )
         return clean
-
-    try:
-        series_q = select(models.SeriesMaster).where(
-            models.SeriesMaster.document_type == document_type,
-            models.SeriesMaster.is_active == True,
-        )
-        if series_id:
-            series_q = series_q.where(models.SeriesMaster.id == series_id)
-        elif issuing_office_id:
-            series_q = series_q.where(
-                models.SeriesMaster.issuing_office_id == issuing_office_id
-            )
-        has_series = (await session.execute(series_q.limit(1))).scalar_one_or_none()
-        if has_series:
-            from app.modules.settings.series_service import allocate_or_validate_voucher_number
-
-            return await allocate_or_validate_voucher_number(
-                session,
-                document_type,
-                manual_number=manual_number,
-                issuing_office_id=issuing_office_id,
-                series_id=series_id,
-            )
-    except AppException:
-        raise
-    except Exception as exc:
-        logger.debug(f"Series lookup fallback for {document_type}: {exc}")
 
     today = date.today()
     prefix = f"{fallback_prefix}-{today.year}-"
@@ -1538,18 +1548,18 @@ async def create_trip_advance(
         or (getattr(data, "voucher_type", None) or "").upper() == "PAYMENT_ATD"
         or otc is not None
     )
-    adv_doc_type = "PAYMENT_ATD" if is_atd else "TRIP_ADVANCE"
-    adv_fallback_prefix = "ATD" if adv_doc_type == "PAYMENT_ATD" else "ADV"
+    adv_voucher_doc_type = "PAYMENT_ATD" if is_atd else "TRIP_ADVANCE"
 
     adv_no = await _allocate_trip_number(
         session,
-        document_type=adv_doc_type,
+        document_type="TRIP_ADVANCE",
         manual_number=data.advance_number,
         issuing_office_id=target_office_id,
         series_id=eff_series_id,
-        fallback_prefix=adv_fallback_prefix,
+        fallback_prefix="ADV",
         model_cls=models.TripAdvance,
         number_col=models.TripAdvance.advance_number,
+        financial_year=eff_fy,
     )
 
     narration = (
@@ -1612,7 +1622,7 @@ async def create_trip_advance(
     if ledger_entries_input:
         party_name = eff_driver_name or (hc.vendor.name if hc and hc.vendor else eff_vehicle)
         party_type = "DRIVER" if eff_driver_id else ("VENDOR" if eff_vendor_id else "OTHER")
-        voucher_type_val = models.VoucherType.PAYMENT_ATD.value if adv_doc_type == "PAYMENT_ATD" else models.VoucherType.TRIP_ADVANCE.value
+        voucher_type_val = models.VoucherType.PAYMENT_ATD.value if adv_voucher_doc_type == "PAYMENT_ATD" else models.VoucherType.TRIP_ADVANCE.value
         voucher = await _sync_voucher_ledger(
             session=session,
             existing_voucher_id=None,

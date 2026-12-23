@@ -480,7 +480,20 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
     # Benchmark must NOT create any accounting voucher or vendor payable!
     assert voucher_count_after_otc == voucher_count_before
 
-    # 5. ATD (Advance to Driver Payment Voucher) = Rs 15,000
+    # 5. ATD (Advance to Driver Payment Voucher) = Rs 15,000 — must follow SeriesMaster prefix & postfix
+    from app.tenant_db.models import SeriesMaster
+    from app.modules.settings.series_service import check_series_status
+    adv_series = (
+        await db.execute(
+            select(SeriesMaster).where(
+                SeriesMaster.document_type == "TRIP_ADVANCE",
+                SeriesMaster.issuing_office_id == 1,
+            )
+        )
+    ).scalar_one()
+    adv_series.suffix = "/26-27"
+    await db.flush()
+
     atd = await fleet_service.create_trip_advance(
         db,
         TripAdvanceCreate(
@@ -499,6 +512,9 @@ async def test_own_company_vehicle_full_workflow_and_reports(e2e_session: AsyncS
         ),
         office_id=1,
     )
+    assert atd.advance_number == "DEL-ADV-0001/26-27"
+    atd_status = await check_series_status(db, "PAYMENT_ATD", issuing_office_id=1)
+    assert atd_status["next_number_formatted"] == "DEL-ADV-0002/26-27"
     atd_v = await db.get(Voucher, atd.voucher_id)
     assert atd_v is not None
     assert atd_v.voucher_type == "PAYMENT_ATD"

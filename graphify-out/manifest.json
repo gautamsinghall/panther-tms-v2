@@ -636,9 +636,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/settings/series_service.py": {
-    "mtime": 1797579914.7893286,
-    "seen": 1797672680.8959634,
-    "ast_hash": "7345885a4326a4bc3bdf92516a01ba18",
+    "mtime": 1798013526.9950607,
+    "seen": 1798013586.6477733,
+    "ast_hash": "4a546ab0b077269d62a28ff49218465b",
     "semantic_hash": ""
   },
   "backend/app/modules/settings/service.py": {
@@ -1380,9 +1380,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-advance/page.tsx": {
-    "mtime": 1797964300.1878793,
-    "seen": 1797964404.9963458,
-    "ast_hash": "0459f45d22772166a66f4dbeac97635b",
+    "mtime": 1798014039.140166,
+    "seen": 1798014075.5914316,
+    "ast_hash": "761114976fbc51ae55cb86d72ac296df",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense-register/page.tsx": {
@@ -1392,9 +1392,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense/page.tsx": {
-    "mtime": 1797964300.2299309,
-    "seen": 1797964404.99635,
-    "ast_hash": "4cfcbbafb204a2f263d9da7801ffedf2",
+    "mtime": 1798014054.20741,
+    "seen": 1798014075.5914342,
+    "ast_hash": "0bdfae47c8e448ba7b58c1cb43d2c320",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/truck-pnl/page.tsx": {
@@ -2730,9 +2730,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/trip_service.py": {
-    "mtime": 1797964052.1010573,
-    "seen": 1797964404.99596,
-    "ast_hash": "241bdbce4a34401d7263138240c1947a",
+    "mtime": 1798013527.0191345,
+    "seen": 1798013586.6477377,
+    "ast_hash": "11364b528210671db9b48f3bf00623fd",
     "semantic_hash": ""
   },
   "backend/tests/test_arrival_reports_vendor_vouchers.py": {
@@ -2844,9 +2844,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_market_and_own_vehicle_e2e.py": {
-    "mtime": 1797954940.2848997,
-    "seen": 1797954991.5861254,
-    "ast_hash": "f52139724a77dbc685d07c9947ac19a2",
+    "mtime": 1798013544.2657764,
+    "seen": 1798013586.647861,
+    "ast_hash": "6e613ee9fd53ee76e58a86643ae8a048",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/driver-ledger/page.tsx": {
