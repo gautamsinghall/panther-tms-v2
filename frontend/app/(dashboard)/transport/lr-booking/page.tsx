@@ -3228,7 +3228,7 @@ export default function LRBookingPage() {
                     setIsBookingModePromptOpen(false);
                     openCreateDrawer();
                   }}
-                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-50/70 dark:bg-[#1A1D2B] hover:bg-slate-900 hover:text-white hover:border-slate-900 dark:hover:bg-indigo-600 dark:hover:border-indigo-600 text-slate-900 dark:text-slate-200 transition-all cursor-pointer text-left group"
+                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-100/50 dark:bg-[#1A1D2B] hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:!border-indigo-600 text-slate-900 dark:text-slate-200 transition-all cursor-pointer text-left group"
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="font-bold text-sm">Manual</span>
