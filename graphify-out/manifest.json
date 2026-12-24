@@ -1776,9 +1776,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/transport/company-vehicles/page.tsx": {
-    "mtime": 1798110579.5539167,
-    "seen": 1798110600.5801356,
-    "ast_hash": "b693de6e956e720a8d54658df67c73a1",
+    "mtime": 1798111607.6168387,
+    "seen": 1798111621.6964025,
+    "ast_hash": "bd66103f12a4cdcecdf6f955cca42f63",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/transport/drivers/page.tsx": {
@@ -1812,9 +1812,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/transport/market-vehicles/page.tsx": {
-    "mtime": 1798110579.5759356,
-    "seen": 1798110600.5801456,
-    "ast_hash": "ea471343c99a5f64a352be96b3ff00e6",
+    "mtime": 1798111607.8476043,
+    "seen": 1798111621.6964133,
+    "ast_hash": "2bc21a35d5aa19f715a3d027f542b068",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/transport/page.tsx": {

@@ -487,8 +487,8 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
     if (!formValues.vehicle_class) {
       errors.vehicle_class = "Vehicle Class is required.";
     }
-    if (!formValues.capacity_mt || parseFloat(String(formValues.capacity_mt)) <= 0) {
-      errors.capacity_mt = "Valid payload capacity (MT) is required (> 0).";
+    if (formValues.capacity_mt && parseFloat(String(formValues.capacity_mt)) < 0) {
+      errors.capacity_mt = "Payload capacity (MT) cannot be negative.";
     }
     if (formValues.gvw_kg && formValues.unladen_weight_kg) {
       const gvw = parseFloat(String(formValues.gvw_kg));
@@ -510,7 +510,7 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateForm()) {
-      toast.warning("Please complete required vehicle fields (Registration Number, Body Spec, and Capacity);.");
+      toast.warning("Please complete required vehicle fields (Registration Number, Body Spec, and Vehicle Class).");
       return;
     }
 
@@ -1230,7 +1230,7 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                 {/* Payload Capacity (MT) */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
-                    Payload Capacity (MT) <span className="text-rose-500">*</span>
+                    Payload Capacity (MT)
                   </label>
                   <div className="relative">
                     <input
