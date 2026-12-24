@@ -413,7 +413,7 @@ export default function EmployeeImprestPage() {
       <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search staff by name, department, phone, ledger account..."
+        searchPlaceholder="Search staff by name, department, phone, ledger..."
         filters={[
           {
             id: "status",
@@ -467,6 +467,13 @@ export default function EmployeeImprestPage() {
         columns={columns}
         isLoading={isLoading}
         onRetry={loadData}
+        searchable={false}
+        hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL" || balanceFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setStatusFilter("ALL");
+          setBalanceFilter("ALL");
+        }}
         emptyMessage="No employees found"
         emptySubtext="Ensure staff profiles are registered in Employee Master first."
       />

@@ -776,7 +776,7 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
           <FilterBar
             searchValue={searchTerm}
             onSearchChange={setSearchTerm}
-            searchPlaceholder="Search by client name, code, contact, GSTIN, PAN, city..."
+            searchPlaceholder="Search client name, code, GSTIN, PAN, city..."
             filters={[
               {
                 id: "status",
@@ -818,6 +818,12 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
             errorMessage={errorMessage}
             onRetry={loadData}
             searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+              setGstFilter("ALL");
+            }}
             emptyMessage="No billing clients yet"
             emptySubtext="Add your first corporate billing client to begin creating jobs, bookings, and freight invoices."
             emptyAction={{

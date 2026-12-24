@@ -52,9 +52,13 @@ async def get_business_overview(
     session: AsyncSession,
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
+    fy: Optional[str] = None,
 ) -> BusinessOverviewData:
     try:
-        # Build reusable office filter clause
+        from app.core.fy import fy_date_bounds
+        fy_start, fy_end = fy_date_bounds(fy)
+
+        # Build reusable office & FY filter clauses
         def office_filter(col):
             if office_id is None:
                 return []
@@ -62,10 +66,29 @@ async def get_business_overview(
                 return [or_(col == office_id, col.is_(None))]
             return [col == office_id]
 
+        def lr_filters():
+            filters = list(office_filter(models.LR.issuing_office_id))
+            if fy_start and fy_end:
+                filters.extend([models.LR.lr_date >= fy_start, models.LR.lr_date <= fy_end])
+            return filters
+
+        def invoice_voucher_filters():
+            filters = [
+                models.Voucher.is_void == False,
+                models.Voucher.voucher_type.in_([
+                    models.VoucherType.TRANSPORT_INVOICE.value,
+                    models.VoucherType.GENERAL_INVOICE.value,
+                ]),
+                *office_filter(models.Voucher.issuing_office_id),
+            ]
+            if fy_start and fy_end:
+                filters.extend([models.Voucher.voucher_date >= fy_start, models.Voucher.voucher_date <= fy_end])
+            return filters
+
         # 1. Aggregate LR counts by status using SQL (no full-table scan)
         lr_status_stmt = (
             select(models.LR.status, func.count(models.LR.id).label("cnt"))
-            .where(*office_filter(models.LR.issuing_office_id))
+            .where(*lr_filters())
             .group_by(models.LR.status)
         )
         lr_status_res = await session.execute(lr_status_stmt)
@@ -84,85 +107,118 @@ async def get_business_overview(
         in_transit_count = status_counts["IN_TRANSIT"]
         delivered_count = sum(v for k, v in status_counts_raw.items() if k in delivered_statuses)
 
-        # 2. Revenue from vouchers (SQL SUM)
+        # 2. Actual Invoiced Sales (vouchers) vs Booked LR Freight (kept strictly distinct)
         v_stmt = (
-            select(func.sum(func.coalesce(models.Voucher.net_amount, models.Voucher.total_amount)))
-            .where(
-                models.Voucher.is_void == False,
-                models.Voucher.voucher_type.in_([
-                    models.VoucherType.TRANSPORT_INVOICE.value,
-                    models.VoucherType.GENERAL_INVOICE.value,
-                ]),
-                *office_filter(models.Voucher.issuing_office_id),
+            select(
+                func.coalesce(func.sum(func.coalesce(models.Voucher.net_amount, models.Voucher.total_amount)), 0),
+                func.count(models.Voucher.id),
             )
+            .where(*invoice_voucher_filters())
         )
         v_res = await session.execute(v_stmt)
-        billed_revenue = Decimal(str(v_res.scalar() or "0.00"))
+        v_row = v_res.first()
+        billed_revenue = Decimal(str((v_row[0] if v_row else None) or "0.00"))
+        invoice_count = int((v_row[1] if v_row else 0) or 0)
 
         v_cnt_stmt = (
             select(func.count(models.Voucher.id))
             .where(
                 models.Voucher.is_void == False,
                 *office_filter(models.Voucher.issuing_office_id),
+                *([models.Voucher.voucher_date >= fy_start, models.Voucher.voucher_date <= fy_end] if fy_start and fy_end else []),
             )
         )
         v_cnt_res = await session.execute(v_cnt_stmt)
         total_vouchers = v_cnt_res.scalar() or 0
 
-        if billed_revenue == Decimal("0.00"):
-            lr_rev_stmt = (
-                select(func.sum(models.LR.total_freight_amount))
-                .where(*office_filter(models.LR.issuing_office_id))
+        lr_rev_stmt = (
+            select(func.coalesce(func.sum(models.LR.total_freight_amount), 0))
+            .where(
+                models.LR.status != "CANCELLED",
+                *lr_filters(),
             )
-            lr_rev_res = await session.execute(lr_rev_stmt)
-            billed_revenue = Decimal(str(lr_rev_res.scalar() or "0.00"))
+        )
+        lr_rev_res = await session.execute(lr_rev_stmt)
+        booked_freight_value = Decimal(str(lr_rev_res.scalar() or "0.00"))
 
-        # 3. Monthly trends — aggregate by YYYY-MM using SQL date_trunc
-        monthly_trends: List[MonthlyTrendPoint] = []
-        try:
-            month_trunc = func.date_trunc("month", models.LR.lr_date)
-            lr_monthly_stmt = (
-                select(
-                    month_trunc.label("month_dt"),
-                    func.count(models.LR.id).label("trips"),
-                    func.coalesce(func.sum(models.LR.total_freight_amount), 0).label("revenue"),
-                )
-                .where(
-                    models.LR.lr_date.isnot(None),
-                    *office_filter(models.LR.issuing_office_id),
-                )
-                .group_by(month_trunc)
-                .order_by(month_trunc.desc())
-                .limit(6)
+        # 3. Trends (Monthly, Weekly, Daily) separating invoiced sales from booked LR freight
+        lr_dates_res = await session.execute(
+            select(models.LR.lr_date, models.LR.total_freight_amount)
+            .where(
+                models.LR.lr_date.isnot(None),
+                models.LR.status != "CANCELLED",
+                *lr_filters(),
             )
-            lr_monthly_res = await session.execute(lr_monthly_stmt)
-            monthly_rows = list(reversed(lr_monthly_res.fetchall()))
-            for row in monthly_rows:
-                if not row.month_dt:
+        )
+        lr_date_rows = lr_dates_res.all()
+
+        inv_dates_res = await session.execute(
+            select(
+                models.Voucher.voucher_date,
+                func.coalesce(models.Voucher.net_amount, models.Voucher.total_amount),
+            )
+            .where(
+                models.Voucher.voucher_date.isnot(None),
+                *invoice_voucher_filters(),
+            )
+        )
+        inv_date_rows = inv_dates_res.all()
+
+        def _build_buckets(granularity: str) -> List[MonthlyTrendPoint]:
+            buckets: Dict[str, Dict] = {}
+
+            def _bucket_key_label(d: date):
+                if granularity == "daily":
+                    return d.isoformat(), d.strftime("%d %b")
+                if granularity == "weekly":
+                    iso_y, iso_w, _ = d.isocalendar()
+                    monday = d - timedelta(days=d.weekday())
+                    return f"{iso_y}-W{iso_w:02d}", f"Wk {monday.strftime('%d %b')}"
+                return d.strftime("%Y-%m"), d.strftime("%b %Y")
+
+            for d_val, amt in lr_date_rows:
+                if not d_val:
                     continue
-                period_str = (
-                    row.month_dt.strftime("%b %Y")
-                    if hasattr(row.month_dt, "strftime")
-                    else str(row.month_dt)[:7]
+                dt = d_val.date() if isinstance(d_val, datetime) else d_val
+                k, lbl = _bucket_key_label(dt)
+                entry = buckets.setdefault(k, {"label": lbl, "rev": Decimal("0.00"), "booked": Decimal("0.00"), "trips": 0, "inv": 0})
+                entry["trips"] += 1
+                entry["booked"] += Decimal(str(amt or "0.00"))
+
+            for d_val, amt in inv_date_rows:
+                if not d_val:
+                    continue
+                dt = d_val.date() if isinstance(d_val, datetime) else d_val
+                k, lbl = _bucket_key_label(dt)
+                entry = buckets.setdefault(k, {"label": lbl, "rev": Decimal("0.00"), "booked": Decimal("0.00"), "trips": 0, "inv": 0})
+                entry["inv"] += 1
+                entry["rev"] += Decimal(str(amt or "0.00"))
+
+            limit = 14 if granularity == "daily" else (8 if granularity == "weekly" else 6)
+            sorted_keys = sorted(buckets.keys())[-limit:]
+            return [
+                MonthlyTrendPoint(
+                    period=buckets[k]["label"],
+                    revenue=buckets[k]["rev"],
+                    booked_freight=buckets[k]["booked"],
+                    trips=buckets[k]["trips"],
+                    invoices=buckets[k]["inv"],
                 )
-                monthly_trends.append(
-                    MonthlyTrendPoint(
-                        period=period_str,
-                        revenue=Decimal(str(row.revenue or "0.00")),
-                        trips=row.trips or 0,
-                        invoices=0,
-                    )
-                )
-        except Exception as m_err:
-            logger.warning("Error fetching monthly trends via SQL date_trunc: %s", m_err)
+                for k in sorted_keys
+            ]
+
+        monthly_trends = _build_buckets("monthly")
+        weekly_trends = _build_buckets("weekly")
+        daily_trends = _build_buckets("daily")
 
         if not monthly_trends:
             monthly_trends.append(
                 MonthlyTrendPoint(
                     period=date.today().strftime("%b %Y"),
                     revenue=billed_revenue,
+                    booked_freight=booked_freight_value,
                     trips=total_movements,
-                    invoices=0,
+                    invoices=invoice_count,
                 )
             )
 
@@ -185,7 +241,7 @@ async def get_business_overview(
                 selectinload(models.LR.origin_location).options(raiseload("*")),
                 selectinload(models.LR.destination_location).options(raiseload("*")),
             )
-            .where(*office_filter(models.LR.issuing_office_id))
+            .where(*lr_filters())
             .order_by(models.LR.lr_date.desc().nullslast(), models.LR.id.desc())
             .limit(200)
         )
@@ -222,7 +278,7 @@ async def get_business_overview(
                 selectinload(models.LR.origin_location),
                 selectinload(models.LR.destination_location),
             )
-            .where(*office_filter(models.LR.issuing_office_id))
+            .where(*lr_filters())
             .order_by(models.LR.lr_date.desc().nullslast(), models.LR.id.desc())
             .limit(6)
         )
@@ -249,8 +305,12 @@ async def get_business_overview(
             in_transit_count=in_transit_count,
             delivered_count=delivered_count,
             net_billed_revenue=billed_revenue,
+            booked_freight_value=booked_freight_value,
+            invoice_count=invoice_count,
             total_vouchers_reconciled=total_vouchers,
             monthly_trends=monthly_trends,
+            weekly_trends=weekly_trends,
+            daily_trends=daily_trends,
             pipeline_stages=pipeline_stages,
             top_corridors=top_corridors,
             recent_operations=recent_ops,
@@ -263,15 +323,20 @@ async def get_business_overview(
             in_transit_count=0,
             delivered_count=0,
             net_billed_revenue=Decimal("0.00"),
+            booked_freight_value=Decimal("0.00"),
+            invoice_count=0,
             total_vouchers_reconciled=0,
             monthly_trends=[
                 MonthlyTrendPoint(
                     period=date.today().strftime("%b %Y"),
                     revenue=Decimal("0.00"),
+                    booked_freight=Decimal("0.00"),
                     trips=0,
                     invoices=0,
                 )
             ],
+            weekly_trends=[],
+            daily_trends=[],
             pipeline_stages=[],
             top_corridors=[],
             recent_operations=[],
@@ -288,8 +353,12 @@ async def get_financial_analysis(
     session: AsyncSession,
     office_id: Optional[int] = None,
     include_unassigned: bool = False,
+    fy: Optional[str] = None,
 ) -> FinancialAnalysisData:
-    # 1. Total Billed Revenue from Transport Invoices
+    from app.core.fy import fy_date_bounds
+    fy_start, fy_end = fy_date_bounds(fy)
+
+    # 1. Total Billed Revenue strictly from posted Transport/General Invoices (never conflate with unbilled LR freight)
     v_stmt = select(models.Voucher).where(
         models.Voucher.is_void == False,
         models.Voucher.voucher_type.in_([
@@ -302,20 +371,23 @@ async def get_financial_analysis(
             v_stmt = v_stmt.where(or_(models.Voucher.issuing_office_id == office_id, models.Voucher.issuing_office_id == None))
         else:
             v_stmt = v_stmt.where(models.Voucher.issuing_office_id == office_id)
+    if fy_start and fy_end:
+        v_stmt = v_stmt.where(models.Voucher.voucher_date >= fy_start, models.Voucher.voucher_date <= fy_end)
     v_res = await session.execute(v_stmt)
     invs = v_res.scalars().all()
-    billed_rev = sum(Decimal(str(v.net_amount or v.total_amount or "0.00")) for v in invs)
+    billed_rev = sum((Decimal(str(v.net_amount or v.total_amount or "0.00")) for v in invs), Decimal("0.00"))
+    invoice_count = len(invs)
 
-    # Fallback to LR freights if no vouchers yet
-    if billed_rev == Decimal("0.00"):
-        lr_stmt = select(func.sum(models.LR.total_freight_amount))
-        if office_id is not None:
-            if include_unassigned:
-                lr_stmt = lr_stmt.where(or_(models.LR.issuing_office_id == office_id, models.LR.issuing_office_id == None))
-            else:
-                lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
-        lr_res = await session.execute(lr_stmt)
-        billed_rev = lr_res.scalar() or Decimal("0.00")
+    lr_stmt = select(func.coalesce(func.sum(models.LR.total_freight_amount), 0)).where(models.LR.status != "CANCELLED")
+    if office_id is not None:
+        if include_unassigned:
+            lr_stmt = lr_stmt.where(or_(models.LR.issuing_office_id == office_id, models.LR.issuing_office_id == None))
+        else:
+            lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
+    if fy_start and fy_end:
+        lr_stmt = lr_stmt.where(models.LR.lr_date >= fy_start, models.LR.lr_date <= fy_end)
+    lr_res = await session.execute(lr_stmt)
+    booked_lr_freight = Decimal(str(lr_res.scalar() or "0.00"))
 
     # 2. Trip Expenses Breakdown
     from app.modules.fleet.service import _sum_expense_buckets
@@ -432,6 +504,8 @@ async def get_financial_analysis(
 
     return FinancialAnalysisData(
         total_billed_revenue=billed_rev,
+        booked_lr_freight=booked_lr_freight,
+        invoice_count=invoice_count,
         total_operating_expenses=total_operating_expenses,
         net_operating_profit=net_profit,
         operating_margin_pct=margin_pct,

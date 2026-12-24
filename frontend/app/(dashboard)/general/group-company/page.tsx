@@ -1081,6 +1081,11 @@ function GroupCompanyPageContent() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+        }}
         emptyMessage="No group companies registered"
         emptySubtext="Create a group company and assign billing clients to view their combined ledger."
         emptyAction={{ label: "Add Group Company", onClick: openCreate }}

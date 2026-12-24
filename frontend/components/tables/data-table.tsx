@@ -55,6 +55,8 @@ export interface DataTableProps<T> {
   };
   emptyKind?: Extract<DataStateKind, "not-configured" | "not-selected" | "no-records">;
   emptyState?: React.ReactNode;
+  hasActiveFilters?: boolean;
+  onResetFilters?: () => void;
   tableClassName?: string;
   defaultDensity?: TableDensity;
   toolbarExtra?: React.ReactNode;
@@ -97,6 +99,8 @@ export function DataTable<T extends Record<string, any>>({
   emptyAction,
   emptyKind = "no-records",
   emptyState,
+  hasActiveFilters = false,
+  onResetFilters,
   tableClassName,
   defaultDensity = "comfortable",
   toolbarExtra,
@@ -508,7 +512,9 @@ export function DataTable<T extends Record<string, any>>({
                   <button
                     type="button"
                     onClick={() => setIsColMenuOpen(!isColMenuOpen)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer"
+                    aria-expanded={isColMenuOpen}
+                    aria-haspopup="menu"
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>Columns</span>
@@ -566,8 +572,9 @@ export function DataTable<T extends Record<string, any>>({
               <button
                 type="button"
                 onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 title={`Current: ${density}. Click to switch.`}
+                aria-label={`Table density: ${density}. Activate to switch.`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
                 <span className="hidden sm:inline capitalize">{density}</span>
@@ -630,7 +637,7 @@ export function DataTable<T extends Record<string, any>>({
         <div ref={tableContainerRef} className="overflow-x-auto [webkit-overflow-scrolling:touch] custom-scrollbar">
           <table className={cn("w-full text-left border-separate border-spacing-0", tableClassName)}>
             {/* Sticky Header */}
-            <thead className="sticky top-0 z-10 bg-slate-50/90 border-b border-slate-200/80 backdrop-blur-xs">
+            <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-[#17171B]/95 border-b border-slate-200/80 dark:border-[#2B2C37] backdrop-blur-xs">
               <tr>
                 {/* Select All Checkbox Column */}
                 {selectable && (
@@ -663,7 +670,7 @@ export function DataTable<T extends Record<string, any>>({
                         col.align === "right" || col.isNumeric ? "text-right" : "",
                         col.align === "center" ? "text-center" : "",
                         col.sortable ? "cursor-pointer hover:text-slate-900 dark:hover:text-white" : "",
-                        isActionsCol && "sm:sticky sm:right-0 sm:z-20 bg-slate-50 dark:bg-[#17171B]"
+                        isActionsCol && canScrollHorizontally && "sm:sticky sm:right-0 sm:z-20 bg-slate-50 dark:bg-[#17171B] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)]"
                       )}
                       onClick={() => col.sortable && handleSort(colKey)}
                     >
@@ -695,7 +702,8 @@ export function DataTable<T extends Record<string, any>>({
                 {actions.length > 0 && (
                   <th
                     className={cn(
-                      "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 sm:sticky sm:right-0 bg-slate-50 dark:bg-[#17171B] sm:z-20 border-b border-slate-200/80 dark:border-[#2B2C37]",
+                      "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#17171B] border-b border-slate-200/80 dark:border-[#2B2C37]",
+                      canScrollHorizontally && "sm:sticky sm:right-0 sm:z-20 border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)]",
                       cellPaddingClass,
                       actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right"
                     )}
@@ -707,11 +715,11 @@ export function DataTable<T extends Record<string, any>>({
             </thead>
 
             {/* Table Body */}
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-[#22232E]">
               {/* 1. Loading Skeleton State */}
               {isLoading &&
                 Array.from({ length: 5 }).map((_, idx) => (
-                  <tr key={`skel-${idx}`} className="bg-white">
+                  <tr key={`skel-${idx}`} className="bg-white dark:bg-[#111219]">
                     {selectable && (
                       <td className={cn("text-center border-b border-slate-100 dark:border-[#22232E]", checkboxPaddingClass)}>
                         <Skeleton className="w-4 h-4 rounded mx-auto" />
@@ -729,7 +737,7 @@ export function DataTable<T extends Record<string, any>>({
                           className={cn(
                             cellPaddingClass,
                             "border-b border-slate-100 dark:border-[#22232E]",
-                            isActionsCol && "sm:sticky sm:right-0 bg-white dark:bg-[#17171B] sm:z-10"
+                            isActionsCol && canScrollHorizontally && "sm:sticky sm:right-0 bg-white dark:bg-[#17171B] sm:z-10 border-l border-slate-200/80 dark:border-[#2B2C37]"
                           )}
                         >
                           <Skeleton className="h-4 w-3/4 rounded" />
@@ -737,7 +745,7 @@ export function DataTable<T extends Record<string, any>>({
                       );
                     })}
                     {actions.length > 0 && (
-                      <td className={cn(cellPaddingClass, "sm:sticky sm:right-0 bg-white dark:bg-[#17171B] sm:z-10 border-b border-slate-100 dark:border-[#22232E]", actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right")}>
+                      <td className={cn(cellPaddingClass, "bg-white dark:bg-[#17171B] border-b border-slate-100 dark:border-[#22232E]", canScrollHorizontally && "sm:sticky sm:right-0 sm:z-10 border-l border-slate-200/80 dark:border-[#2B2C37]", actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right")}>
                         <Skeleton className={cn("h-4 rounded", actionLayout === "inline" ? "w-16 mx-auto" : "w-6 ml-auto")} />
                       </td>
                     )}
@@ -766,38 +774,52 @@ export function DataTable<T extends Record<string, any>>({
               )}
 
               {/* 3. Empty State */}
-              {!isLoading && !isError && paginatedData.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={activeColumns.length + (selectable ? 1 : 0) + (actions.length > 0 ? 1 : 0)}
-                    className="py-16 text-center"
-                  >
-                    <div
-                      className="sticky left-0 flex justify-center"
-                      style={{ width: tableViewportWidth ? `${tableViewportWidth}px` : "100%" }}
+              {!isLoading && !isError && paginatedData.length === 0 && (() => {
+                const isFilteredNoMatch = Boolean(searchTerm.trim() || hasActiveFilters);
+                const handleClearAllFilters = () => {
+                  if (searchTerm.trim()) setSearchTerm("");
+                  onResetFilters?.();
+                };
+                return (
+                  <tr>
+                    <td
+                      colSpan={activeColumns.length + (selectable ? 1 : 0) + (actions.length > 0 ? 1 : 0)}
+                      className="py-16 text-center"
                     >
-                      {emptyState && !searchTerm.trim() ? (
-                        emptyState
-                      ) : (
-                        <DataState
-                          kind={searchTerm.trim() ? "no-results" : emptyKind}
-                          title={searchTerm.trim() ? "No search results" : emptyMessage}
-                          description={
-                            searchTerm.trim()
-                              ? `No records match “${searchTerm.trim()}”. Clear the search or try another term.`
-                              : emptySubtext || "Records will appear here after they are created."
-                          }
-                          action={
-                            searchTerm.trim()
-                              ? { label: "Clear search", onClick: () => setSearchTerm("") }
-                              : emptyAction
-                          }
-                        />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )}
+                      <div
+                        className="sticky left-0 flex justify-center"
+                        style={{ width: tableViewportWidth ? `${tableViewportWidth}px` : "100%" }}
+                      >
+                        {isFilteredNoMatch ? (
+                          <DataState
+                            kind="no-results"
+                            title="No matching records found"
+                            description={
+                              searchTerm.trim()
+                                ? `No records match “${searchTerm.trim()}”. Clear the search or reset active filters.`
+                                : "No records match the current search or filters. Clear filters to view all records."
+                            }
+                            action={
+                              searchTerm.trim() || onResetFilters
+                                ? { label: searchTerm.trim() && !hasActiveFilters ? "Clear search" : "Clear filters", onClick: handleClearAllFilters }
+                                : undefined
+                            }
+                          />
+                        ) : emptyState ? (
+                          emptyState
+                        ) : (
+                          <DataState
+                            kind={emptyKind}
+                            title={emptyMessage}
+                            description={emptySubtext || "Records will appear here after they are created."}
+                            action={emptyAction}
+                          />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })()}
 
               {/* 4. Normal Data Rows */}
               {!isLoading &&
@@ -810,20 +832,20 @@ export function DataTable<T extends Record<string, any>>({
                     <tr
                       key={rowId}
                       className={cn(
-                        "transition-colors",
+                        "group transition-colors",
                         isSelected
-                          ? "bg-indigo-50/70 hover:bg-indigo-100/70"
-                          : "hover:bg-slate-50/80"
+                          ? "bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/45"
+                          : "hover:bg-slate-50/80 dark:hover:bg-[#1B1D27]"
                       )}
                     >
                       {/* Checkbox Column */}
                       {selectable && (
-                        <td className={cn("w-9 text-center", checkboxPaddingClass)}>
+                        <td className={cn("w-9 text-center border-b border-slate-100 dark:border-[#22232E]", checkboxPaddingClass)}>
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelectRow(rowId)}
-                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            className="rounded border-slate-300 dark:border-[#3D3E4E] text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                             aria-label={`Select row ${rowId}`}
                           />
                         </td>
@@ -842,12 +864,12 @@ export function DataTable<T extends Record<string, any>>({
                             key={colKey}
                             style={{ width: col.width, minWidth: isActionsCol ? (col.minWidth || "80px") : (col.minWidth || col.width) }}
                             className={cn(
-                              "text-xs sm:text-[13px] text-slate-800 dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E]",
+                              "text-xs sm:text-[13px] text-slate-800 dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E] align-top",
                               cellPaddingClass,
                               col.align === "right" || col.isNumeric ? "text-right tabular-nums" : "",
                               col.align === "center" ? "text-center" : "",
-                              isActionsCol &&
-                                "sm:sticky sm:right-0 sm:z-10 bg-white dark:bg-[#17171B] group-hover:bg-slate-50/90 dark:group-hover:bg-[#20222E]"
+                              isActionsCol && canScrollHorizontally &&
+                                "sm:sticky sm:right-0 sm:z-10 bg-white dark:bg-[#17171B] group-hover:bg-slate-50/90 dark:group-hover:bg-[#20222E] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)]"
                             )}
                           >
                             {col.cell ? col.cell(row, rIndex) : col.render ? col.render(row, rIndex) : (row[colKey] ?? "-")}
@@ -860,7 +882,8 @@ export function DataTable<T extends Record<string, any>>({
                         <td
                           className={cn(
                             cellPaddingClass,
-                            "sm:sticky sm:right-0 bg-white dark:bg-[#17171B] group-hover:bg-slate-50/90 dark:group-hover:bg-[#20222E] sm:z-10 border-b border-slate-100 dark:border-[#22232E]",
+                            "bg-white dark:bg-[#111219] group-hover:bg-slate-50/90 dark:group-hover:bg-[#1B1D27] border-b border-slate-100 dark:border-[#22232E] align-top",
+                            canScrollHorizontally && "sm:sticky sm:right-0 sm:z-10 dark:bg-[#17171B] dark:group-hover:bg-[#20222E] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)]",
                             actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right"
                           )}
                         >
@@ -967,6 +990,7 @@ export function DataTable<T extends Record<string, any>>({
               <div className="flex items-center gap-1.5 shrink-0">
                 <span className="hidden xs:inline">Rows:</span>
                 <select
+                  aria-label="Rows per page"
                   value={pageSize}
                   onChange={(e) => {
                     setPageSize(Number(e.target.value));

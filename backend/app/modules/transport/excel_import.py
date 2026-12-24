@@ -3,7 +3,7 @@ import re
 import csv
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, Set
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -31,6 +31,9 @@ from app.modules.settings.series_service import (
     get_real_voucher_usage,
     compute_series_display_data,
     format_series_number,
+    canonical_series_token,
+    is_voucher_used,
+    build_used_lookup,
 )
 
 # ---------------------------------------------------------------------------
@@ -1861,8 +1864,10 @@ async def import_lrs_from_excel(
 
     # Tracking sets for deduplication & collision prevention
     seen_excel_lr_numbers: Dict[str, int] = {}
+    seen_excel_lr_tokens: Dict[Tuple[str, int, str], int] = {}
     seen_excel_signatures: Dict[str, int] = {}
     used_lr_numbers: Set[str] = set()
+    used_lr_tokens: Set[Tuple[str, int, str]] = set()
     used_job_numbers: Set[str] = set()
 
     # Pre-populate used numbers from database
@@ -1875,7 +1880,11 @@ async def import_lrs_from_excel(
         existing_lrs_q = await db.execute(ex_lr_stmt)
         for (eno,) in existing_lrs_q.all():
             if eno:
-                used_lr_numbers.add(str(eno).strip().lower())
+                clean_eno = str(eno).strip()
+                used_lr_numbers.add(clean_eno.lower())
+                tok = canonical_series_token(clean_eno, lr_series_prefix, lr_series_suffix)
+                if tok is not None:
+                    used_lr_tokens.add(tok)
         existing_jobs_q = await db.execute(ex_job_stmt)
         for (jno,) in existing_jobs_q.all():
             if jno:
@@ -1930,19 +1939,22 @@ async def import_lrs_from_excel(
         # -------------------------------------------------------------------
         if effective_lr_no:
             lower_lr = effective_lr_no.lower()
-            if lower_lr in seen_excel_lr_numbers:
-                first_row = seen_excel_lr_numbers[lower_lr]
+            lr_tok = canonical_series_token(effective_lr_no, lr_series_prefix, lr_series_suffix)
+            dup_row = seen_excel_lr_numbers.get(lower_lr) or (seen_excel_lr_tokens.get(lr_tok) if lr_tok is not None else None)
+            if dup_row:
                 skipped_duplicates.append({
                     "row": row_num,
                     "lr_number": effective_lr_no,
                     "vehicle_number": raw_vehicle,
                     "route": f"{raw_origin} → {raw_dest}",
                     "lr_date": lr_date.isoformat(),
-                    "reason": f"Duplicate LR Number '{effective_lr_no}' repeated within Excel file (first seen on Row {first_row}).",
+                    "reason": f"Duplicate LR Number '{effective_lr_no}' repeated within Excel file (first seen on Row {dup_row}).",
                     "duplicate_type": "EXCEL_FILE_DUPLICATE"
                 })
                 continue
             seen_excel_lr_numbers[lower_lr] = row_num
+            if lr_tok is not None:
+                seen_excel_lr_tokens[lr_tok] = row_num
 
         row_signature = (
             f"{raw_client.lower()}|{raw_consigner.lower()}|{raw_consignee.lower()}|{raw_origin.lower()}|"
@@ -1969,18 +1981,27 @@ async def import_lrs_from_excel(
             check_nums = [effective_lr_no.lower()]
             if raw_lr_no and raw_lr_no.lower() not in check_nums:
                 check_nums.append(raw_lr_no.lower())
+            tok = canonical_series_token(effective_lr_no, lr_series_prefix, lr_series_suffix)
+            if tok is not None:
+                alt_padded = format_series_number(lr_series_prefix, tok[1], lr_series_suffix).lower()
+                alt_unpadded = f"{lr_series_prefix}{tok[1]}{lr_series_suffix}".lower()
+                for alt in (alt_padded, alt_unpadded):
+                    if alt not in check_nums:
+                        check_nums.append(alt)
             existing_lr_res = await db.execute(
                 select(LR.id, LR.lr_number, LR.status).where(func.lower(LR.lr_number).in_(check_nums))
             )
             existing_lr = existing_lr_res.first()
-            if existing_lr:
+            if existing_lr or is_voucher_used(effective_lr_no, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
+                existing_label = existing_lr.lr_number if existing_lr else effective_lr_no
+                existing_status = existing_lr.status if existing_lr else "EXISTING"
                 skipped_duplicates.append({
                     "row": row_num,
                     "lr_number": effective_lr_no,
                     "vehicle_number": raw_vehicle,
                     "route": f"{raw_origin} → {raw_dest}",
                     "lr_date": lr_date.isoformat(),
-                    "reason": f"LR Number '{effective_lr_no}' already exists in database (LR #{existing_lr.lr_number}, Status: {existing_lr.status}).",
+                    "reason": f"LR Number '{effective_lr_no}' already exists in database (LR #{existing_label}, Status: {existing_status}).",
                     "duplicate_type": "DATABASE_DUPLICATE"
                 })
                 continue
@@ -2182,6 +2203,12 @@ async def import_lrs_from_excel(
             if effective_lr_no:
                 allocated_lr_number = effective_lr_no
                 used_lr_numbers.add(allocated_lr_number.lower())
+                tok = canonical_series_token(allocated_lr_number, lr_series_prefix, lr_series_suffix)
+                if tok is not None:
+                    used_lr_tokens.add(tok)
+                    if lr_series and tok[1] > (lr_series.current_number or 0):
+                        lr_series.current_number = tok[1]
+                        db.add(lr_series)
             elif apply_series_prefix_suffix:
                 try:
                     allocated_lr_number = await allocate_or_validate_voucher_number(
@@ -2190,13 +2217,18 @@ async def import_lrs_from_excel(
                         manual_number=None,
                         issuing_office_id=resolved_office_id,
                     )
-                    while allocated_lr_number.lower() in used_lr_numbers:
-                        # Collision with previous row in same batch: generate next
+                    if is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
                         real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
                         disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
-                        n_seq = disp["next_number"] + len(used_lr_numbers)
+                        n_seq = disp["next_number"]
                         allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix)
+                        while is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
+                            n_seq += 1
+                            allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix)
                     used_lr_numbers.add(allocated_lr_number.lower())
+                    tok = canonical_series_token(allocated_lr_number, lr_series_prefix, lr_series_suffix)
+                    if tok is not None:
+                        used_lr_tokens.add(tok)
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
                         real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
@@ -2204,11 +2236,14 @@ async def import_lrs_from_excel(
                         next_seq = disp["next_number"]
                         prefix_to_use = lr_series_prefix or (f"{branch_code}-LR-2026-" if branch_code else "LR-2026-")
                         fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix)
-                        while fmt_num.lower() in used_lr_numbers:
+                        while is_voucher_used(fmt_num, used_lr_numbers, used_lr_tokens, prefix_to_use, lr_series_suffix):
                             next_seq += 1
                             fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix)
                         allocated_lr_number = fmt_num
                         used_lr_numbers.add(allocated_lr_number.lower())
+                        tok = canonical_series_token(allocated_lr_number, prefix_to_use, lr_series_suffix)
+                        if tok is not None:
+                            used_lr_tokens.add(tok)
                         if lr_series:
                             lr_series.current_number = next_seq
                             db.add(lr_series)
@@ -2219,10 +2254,13 @@ async def import_lrs_from_excel(
                 real_usage = await get_real_voucher_usage(db, "LR", issuing_office_id=resolved_office_id)
                 disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
                 next_seq = disp["next_number"]
-                while str(next_seq).lower() in used_lr_numbers:
+                while str(next_seq).lower() in used_lr_numbers or is_voucher_used(str(next_seq), used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
                     next_seq += 1
                 allocated_lr_number = str(next_seq)
                 used_lr_numbers.add(allocated_lr_number.lower())
+                tok = canonical_series_token(allocated_lr_number, lr_series_prefix, lr_series_suffix)
+                if tok is not None:
+                    used_lr_tokens.add(tok)
                 if lr_series:
                     lr_series.current_number = next_seq
                     db.add(lr_series)

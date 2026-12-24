@@ -1,5 +1,5 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user, get_current_office, resolve_office_scope
@@ -43,20 +43,23 @@ async def _cached_home_call(db: AsyncSession, name: str, office_id: Optional[int
     summary="Get real-data Business Overview dashboard metrics & revenue trends",
 )
 async def get_business_overview(
+    fy: Optional[str] = Query(None, description="Optional Financial Year filter, e.g. 2026-2027"),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
+    fy_key = fy or "all"
     return await _cached_home_call(
         db,
-        "business_overview",
+        f"business_overview:{fy_key}",
         target_office_id,
         30,
         lambda: home_service.get_business_overview(
             session=db,
             office_id=target_office_id,
             include_unassigned=False,
+            fy=fy,
         ),
     )
 
@@ -67,20 +70,23 @@ async def get_business_overview(
     summary="Get real-data Financial Analysis dashboard: operating margins, cost breakdown, receivables/payables",
 )
 async def get_financial_analysis(
+    fy: Optional[str] = Query(None, description="Optional Financial Year filter, e.g. 2026-2027"),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     target_office_id = resolve_office_scope(current_office, current_user)
+    fy_key = fy or "all"
     return await _cached_home_call(
         db,
-        "financial_analysis",
+        f"financial_analysis:{fy_key}",
         target_office_id,
         30,
         lambda: home_service.get_financial_analysis(
             session=db,
             office_id=target_office_id,
             include_unassigned=False,
+            fy=fy,
         ),
     )
 

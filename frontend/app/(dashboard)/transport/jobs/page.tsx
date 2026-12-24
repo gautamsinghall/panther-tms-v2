@@ -9,6 +9,7 @@ import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { Form } from "@/components/forms/form";
 import { StatusBadge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
@@ -352,25 +353,25 @@ export default function JobsPage() {
       key: "job_number",
       header: "Job Number",
       sortable: true,
-      minWidth: "125px",
+      minWidth: "120px",
       cell: (row) => (
         <div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={() => setViewingJob(row)}
-              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
+              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors text-xs text-left cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-sm"
               title="Click to view Job Order"
             >
               {row.job_number}
             </button>
             {row.job_type === "PACKING" && (
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+              <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 whitespace-nowrap">
                 Packing
               </span>
             )}
           </div>
-          <span className="text-[11px] font-mono text-slate-500 block">
+          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 block whitespace-nowrap">
             {formatDate(row.job_date)}
           </span>
         </div>
@@ -380,15 +381,15 @@ export default function JobsPage() {
       key: "billing_party",
       header: "Billing Client",
       sortable: true,
-      minWidth: "170px",
+      minWidth: "180px",
       cell: (row) => (
-        <div className="max-w-[210px]">
-          <span
-            className="font-semibold text-slate-900 dark:text-slate-100 block text-xs truncate"
-            title={row.billing_client_name || row.billing_party || "-"}
-          >
-            {row.billing_client_name || row.billing_party || "-"}
-          </span>
+        <div className="min-w-[160px] max-w-[240px]">
+          <FullValueText
+            text={row.billing_client_name || row.billing_party}
+            maxLines={2}
+            popoverTitle="Billing Client"
+            className="font-semibold text-slate-900 dark:text-slate-100 text-xs leading-snug"
+          />
         </div>
       ),
     },
@@ -401,12 +402,15 @@ export default function JobsPage() {
           const pcsText = row.packing_pcs ? `${row.packing_pcs} pcs` : null;
           const palText = row.expected_pallets ? `${row.expected_pallets} pallets` : null;
           return (
-            <div className="max-w-[220px]">
-              <span className="font-medium text-slate-900 dark:text-slate-100 block text-xs truncate" title={row.module_product || "Packing Job"}>
-                {row.module_product || "Packing Consignment"}
-              </span>
+            <div className="min-w-[165px] max-w-[230px]">
+              <FullValueText
+                text={row.module_product || "Packing Consignment"}
+                maxLines={2}
+                popoverTitle="Packing Product"
+                className="font-medium text-slate-900 dark:text-slate-100 text-xs leading-snug"
+              />
               {(pcsText || palText) && (
-                <span className="text-[11px] text-slate-500 block mt-0.5 truncate">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
                   {[pcsText, palText].filter(Boolean).join(" • ")}
                 </span>
               )}
@@ -434,10 +438,13 @@ export default function JobsPage() {
 
         if (isSameConsignerConsignee) {
           return (
-            <div className="max-w-[220px]">
-              <span className="font-medium text-slate-900 dark:text-slate-100 block text-xs truncate" title={consigner}>
-                {consigner || `Party #${row.consigner_id}`}
-              </span>
+            <div className="min-w-[165px] max-w-[230px]">
+              <FullValueText
+                text={consigner || `Party #${row.consigner_id}`}
+                maxLines={2}
+                popoverTitle="Consignor & Consignee"
+                className="font-medium text-slate-900 dark:text-slate-100 text-xs leading-snug"
+              />
               <span className="text-[11px] text-slate-400 italic block">
                 (Consignor & Consignee same)
               </span>
@@ -446,13 +453,22 @@ export default function JobsPage() {
         }
 
         return (
-          <div className="max-w-[220px]">
-            <span className="font-medium text-slate-900 dark:text-slate-100 block text-xs truncate" title={consigner}>
-              {consigner || `Consignor #${row.consigner_id}`}
-            </span>
-            <span className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate" title={consignee}>
-              <span className="text-slate-400">To:</span> {consignee || `Consignee #${row.consignee_id}`}
-            </span>
+          <div className="min-w-[165px] max-w-[230px] space-y-0.5">
+            <FullValueText
+              text={consigner || `Consignor #${row.consigner_id}`}
+              maxLines={1}
+              popoverTitle="Consignor"
+              className="font-medium text-slate-900 dark:text-slate-100 text-xs"
+            />
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 min-w-0">
+              <span className="text-slate-400 shrink-0">To:</span>
+              <FullValueText
+                text={consignee || `Consignee #${row.consignee_id}`}
+                maxLines={1}
+                popoverTitle="Consignee"
+                className="text-[11px] text-slate-500 dark:text-slate-400"
+              />
+            </div>
           </div>
         );
       },
@@ -460,7 +476,7 @@ export default function JobsPage() {
     {
       key: "route",
       header: "Origin → Destination",
-      minWidth: "160px",
+      minWidth: "155px",
       cell: (row) => {
         if (row.job_type === "PACKING") {
           return (
@@ -501,13 +517,16 @@ export default function JobsPage() {
       minWidth: "110px",
       cell: (row) => (
         <div>
-          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs">
+          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs whitespace-nowrap">
             {(row.job_type === "PACKING" ? row.vehicle_type : row.vehicle_number) || "—"}
           </span>
           {row.driver_name && row.job_type !== "PACKING" && (
-            <span className="text-[11px] text-slate-500 block truncate max-w-[120px]" title={row.driver_name}>
-              {row.driver_name}
-            </span>
+            <FullValueText
+              text={row.driver_name}
+              maxLines={1}
+              popoverTitle="Driver"
+              className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[130px]"
+            />
           )}
         </div>
       ),
@@ -516,18 +535,18 @@ export default function JobsPage() {
       key: "cargo",
       header: "Est. Weight",
       isNumeric: true,
-      minWidth: "105px",
+      minWidth: "95px",
       cell: (row) => {
         const wt = row.estimated_weight_mt ? parseFloat(String(row.estimated_weight_mt)) : 0;
         const pkgs = row.estimated_packages ? Number(row.estimated_packages) : 0;
 
         return (
-          <div>
+          <div className="whitespace-nowrap">
             <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs tabular-nums">
               {wt > 0 ? `${wt.toFixed(2)} MT` : "—"}
             </span>
             {pkgs > 0 && (
-              <span className="text-[11px] text-slate-500 font-mono block">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block">
                 {pkgs} pkgs
               </span>
             )}
@@ -539,18 +558,18 @@ export default function JobsPage() {
       key: "status",
       header: "Trip Status",
       align: "center",
-      minWidth: "110px",
+      minWidth: "105px",
       cell: (row) => <StatusBadge status={row.status} />,
     },
     {
       key: "linkage",
       header: "Linked Documents",
-      minWidth: "165px",
+      minWidth: "225px",
       cell: (row) => {
         if (row.job_type === "PACKING") {
           return (
-            <div className="flex items-center gap-1.5 min-w-[145px]">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
                 <Package className="w-3 h-3 text-amber-600 shrink-0" />
                 Packing (No LR)
               </span>
@@ -563,7 +582,7 @@ export default function JobsPage() {
         const hasInvoice = Boolean(row.is_invoiced || row.invoice_number);
 
         return (
-          <div className="flex flex-col gap-1 items-start min-w-[145px]">
+          <div className="flex flex-col gap-1 items-start min-w-[200px]">
             {/* Primary Document: LR + 360 trace icon */}
             <div className="flex items-center gap-1.5 w-full">
               {hasLr ? (
@@ -573,7 +592,7 @@ export default function JobsPage() {
                     e.stopPropagation();
                     handleOpenLrPrint(row.lr_id, row.lr_number);
                   }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   title="Click to open LR print preview"
                 >
                   <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -586,7 +605,7 @@ export default function JobsPage() {
                     e.stopPropagation();
                     router.push(`/transport/lr-booking?job_id=${row.id}`);
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                   title="No LR linked. Click to book LR for this trip"
                 >
                   <Plus className="w-3 h-3 text-amber-600 shrink-0" />
@@ -601,8 +620,9 @@ export default function JobsPage() {
                   e.stopPropagation();
                   router.push(`/transport/consignment-360?q=${encodeURIComponent(row.job_number)}`);
                 }}
-                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer"
+                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 title="Open 360° Traceability Lifecycle"
+                aria-label={`Open 360 traceability for ${row.job_number}`}
               >
                 <ScanSearch className="w-3.5 h-3.5" />
               </button>
@@ -617,7 +637,7 @@ export default function JobsPage() {
                     e.stopPropagation();
                     handleOpenChallanPrint(row.challan_id, row.challan_number);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
                   title={row.challan_number ? `Click to open Hire Challan #${row.challan_number} print preview` : "Click to open Hire Challan print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -632,7 +652,7 @@ export default function JobsPage() {
                     e.stopPropagation();
                     handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.lr_id);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer whitespace-nowrap"
                   title={row.invoice_number ? `Click to open Freight Invoice #${row.invoice_number} print preview` : "Click to open Freight Invoice print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
@@ -641,7 +661,7 @@ export default function JobsPage() {
               )}
 
               {!hasChallan && !hasInvoice && (
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
                   {hasLr ? "Pending dispatch" : "Draft trip"}
                 </span>
               )}
@@ -1501,7 +1521,7 @@ export default function JobsPage() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search job number, billing client, consignor, consignee, route..."
+        searchPlaceholder="Search job #, client, consignor, route, LR..."
         filters={[
           {
             id: "status",
@@ -1537,6 +1557,11 @@ export default function JobsPage() {
         searchable={false}
         selectable={false}
         tableId="transport-jobs-table"
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+        }}
         emptyMessage="No jobs found"
         emptySubtext="Create a new transport job order to initiate dispatch and vehicle scheduling."
         emptyAction={{

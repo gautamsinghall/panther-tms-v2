@@ -84,8 +84,8 @@ export function StatusBadge({ status, variant, customLabel, className, ...props 
       "success",
     ].includes(normalized)
   ) {
-    bgClass = "bg-emerald-50 border-emerald-200/70";
-    textClass = "text-emerald-800";
+    bgClass = "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/70 dark:border-emerald-800/60";
+    textClass = "text-emerald-800 dark:text-emerald-300";
     dotClass = "bg-emerald-500";
   }
   // 2. Live Active Transit: In Transit, In Progress, Dispatched, Moving, En Route
@@ -99,8 +99,8 @@ export function StatusBadge({ status, variant, customLabel, className, ...props 
       "tracking",
     ].includes(normalized)
   ) {
-    bgClass = "bg-blue-50 border-blue-200/80";
-    textClass = "text-blue-800";
+    bgClass = "bg-blue-50 dark:bg-blue-950/40 border-blue-200/80 dark:border-blue-800/60";
+    textClass = "text-blue-800 dark:text-blue-300";
     dotClass = "bg-blue-500";
     isLive = true;
   }
@@ -120,8 +120,8 @@ export function StatusBadge({ status, variant, customLabel, className, ...props 
       "warning",
     ].includes(normalized)
   ) {
-    bgClass = "bg-amber-50 border-amber-200/70";
-    textClass = "text-amber-800";
+    bgClass = "bg-amber-50 dark:bg-amber-950/40 border-amber-200/70 dark:border-amber-800/60";
+    textClass = "text-amber-800 dark:text-amber-300";
     dotClass = "bg-amber-500";
   }
   // 4. Danger: Overdue, Cancelled, Rejected, Failed, Suspended, Inactive, Void
@@ -138,24 +138,24 @@ export function StatusBadge({ status, variant, customLabel, className, ...props 
       "danger",
     ].includes(normalized)
   ) {
-    bgClass = "bg-rose-50 border-rose-200/70";
-    textClass = "text-rose-800";
+    bgClass = "bg-rose-50 dark:bg-rose-950/40 border-rose-200/70 dark:border-rose-800/60";
+    textClass = "text-rose-800 dark:text-rose-300";
     dotClass = "bg-rose-500";
   }
   // 5. Info / System
   else if (
     ["info", "scheduled", "processing", "generating"].includes(normalized)
   ) {
-    bgClass = "bg-indigo-50 border-indigo-200/70";
-    textClass = "text-indigo-800";
+    bgClass = "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200/70 dark:border-indigo-800/60";
+    textClass = "text-indigo-800 dark:text-indigo-300";
     dotClass = "bg-indigo-500";
     isLive = normalized === "processing" || normalized === "generating";
   }
   // 6. Primary
   else if (["primary"].includes(normalized)) {
-    bgClass = "bg-indigo-50 border-indigo-200/70";
-    textClass = "text-indigo-700";
-    dotClass = "bg-indigo-600";
+    bgClass = "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200/70 dark:border-indigo-800/60";
+    textClass = "text-indigo-700 dark:text-indigo-300";
+    dotClass = "bg-indigo-600 dark:bg-indigo-400";
   }
 
   // Format label to clean Title Case with spaces

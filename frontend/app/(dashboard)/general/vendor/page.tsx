@@ -827,7 +827,7 @@ export default function VendorMasterPage(props: any = {}) {
           <FilterBar
             searchValue={searchTerm}
             onSearchChange={setSearchTerm}
-            searchPlaceholder="Search vendors by name, phone, GSTIN, PAN, city, state..."
+            searchPlaceholder="Search vendor, phone, GSTIN, PAN, city..."
             filters={[
               {
                 id: "status",
@@ -875,6 +875,13 @@ export default function VendorMasterPage(props: any = {}) {
             errorMessage={errorMessage}
             onRetry={loadData}
             actions={actions}
+            searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+              setGstFilter("ALL");
+            }}
             emptyMessage="No vendors registered yet"
             emptySubtext="Get started by adding your first vendor, transporter, or supplier account."
             emptyAction={{

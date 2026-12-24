@@ -54,7 +54,7 @@ import { SegmentTabs } from "@/components/ui/tabs";
 import { AreaTrendChart, BarMetricChart, DonutDistributionChart } from "@/components/charts";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { getWorkspaceUrl, getStoredAuth } from "@/lib/auth";
+import { getWorkspaceUrl, getStoredAuth, useActiveFinancialYear, getFinancialYearOptions } from "@/lib/auth";
 import type { NavGroup } from "@/components/layout/sidebar";
 import { DataState } from "@/components/ui/data-state";
 
@@ -70,6 +70,7 @@ interface MetricKpiProps {
   subtext: string;
   barsColor: string;
   barHeights: number[];
+  href?: string;
 }
 
 function MetricKpiCard({
@@ -82,9 +83,13 @@ function MetricKpiCard({
   subtext,
   barsColor,
   barHeights,
+  href,
 }: MetricKpiProps) {
-  return (
-    <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 2xl:p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] hover:shadow-[0_4px_20px_rgba(23,36,67,0.06)] transition-all flex flex-col justify-between">
+  const cardBody = (
+    <div className={cn(
+      "bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 2xl:p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] hover:shadow-[0_4px_20px_rgba(23,36,67,0.06)] transition-all flex flex-col justify-between h-full",
+      href && "hover:border-indigo-300 dark:hover:border-indigo-700/70"
+    )}>
       <div>
         {/* Top Row: Icon + Sparkline */}
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -106,8 +111,9 @@ function MetricKpiCard({
 
         {/* Text Container: Full width available without horizontal competition */}
         <div className="min-w-0">
-          <div className="text-xs font-semibold text-slate-500 dark:text-[#898991] tracking-tight leading-snug line-clamp-2">
-            {title}
+          <div className="text-xs font-semibold text-slate-500 dark:text-[#898991] tracking-tight leading-snug line-clamp-2 flex items-center justify-between gap-1">
+            <span>{title}</span>
+            {href && <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500 shrink-0" />}
           </div>
           <div className="text-lg sm:text-xl 2xl:text-2xl font-bold text-slate-900 dark:text-white mt-1 tracking-tight font-sans break-words tabular-nums">
             {value}
@@ -127,12 +133,24 @@ function MetricKpiCard({
           <span>{trendDir === "up" ? "↗" : trendDir === "down" ? "↘" : "—"}</span>
           <span>{trend}</span>
         </span>
-        <span className="text-[11px] text-slate-500 dark:text-[#898991] font-medium line-clamp-1 leading-snug break-normal">
+        <span className="text-[11px] text-slate-500 dark:text-[#898991] font-medium line-clamp-1 leading-snug break-normal" title={subtext}>
           {subtext}
         </span>
       </div>
     </div>
   );
+
+  if (href) {
+    return (
+      <Link
+        href={href}
+        className="block group rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0B0B0D]"
+      >
+        {cardBody}
+      </Link>
+    );
+  }
+  return cardBody;
 }
 
 function FunnelRow({
@@ -142,6 +160,7 @@ function FunnelRow({
   fillBg,
   count,
   pct,
+  href,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -149,8 +168,9 @@ function FunnelRow({
   fillBg: string;
   count: number;
   pct: number;
+  href?: string;
 }) {
-  return (
+  const content = (
     <div className="flex items-center justify-between gap-2 sm:gap-3 text-xs group cursor-pointer hover:bg-slate-50/70 dark:hover:bg-[#222228] p-2 rounded-xl transition-colors">
       <div className="flex items-center gap-2 w-24 sm:w-28 shrink-0">
         <span className="shrink-0">{icon}</span>
@@ -170,11 +190,26 @@ function FunnelRow({
       </div>
     </div>
   );
+
+  if (href) {
+    return (
+      <Link
+        href={href}
+        className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+      >
+        {content}
+      </Link>
+    );
+  }
+  return content;
 }
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [chartPeriod, setChartPeriod] = useState<"Daily" | "Weekly" | "Monthly">("Monthly");
+  const [chartMetric, setChartMetric] = useState<"revenue" | "booked_freight" | "trips">("revenue");
+  const [activeFy, setActiveFy] = useActiveFinancialYear();
+  const fyOptions = getFinancialYearOptions(5);
   const [isLoading, setIsLoading] = useState(true);
   const [loadErrors, setLoadErrors] = useState<ActiveTab[]>([]);
 
@@ -183,14 +218,11 @@ export default function DashboardPage() {
     in_transit_count: 0,
     delivered_count: 0,
     net_billed_revenue: 0,
-    monthly_trends: [
-      { period: "Apr 2026", revenue: 0, trips: 0 },
-      { period: "May 2026", revenue: 0, trips: 0 },
-      { period: "Jun 2026", revenue: 0, trips: 0 },
-      { period: "Jul 2026", revenue: 0, trips: 0 },
-      { period: "Aug 2026", revenue: 0, trips: 0 },
-      { period: "Sep 2026", revenue: 0, trips: 0 },
-    ],
+    booked_freight_value: 0,
+    invoice_count: 0,
+    monthly_trends: [],
+    weekly_trends: [],
+    daily_trends: [],
     funnel_breakdown: [],
     top_corridors: [],
     recent_consignments: [],
@@ -236,19 +268,28 @@ export default function DashboardPage() {
   const [operationsData, setOperationsData] = useState<any>(defaultOperationsData);
   const [ownFleetData, setOwnFleetData] = useState<any>(defaultOwnFleetData);
 
-  const defaultMonthlyTrends = [
-    { period: "Apr 2026", revenue: 0 },
-    { period: "May 2026", revenue: 0 },
-    { period: "Jun 2026", revenue: 0 },
-    { period: "Jul 2026", revenue: 0 },
-    { period: "Aug 2026", revenue: 0 },
-    { period: "Sep 2026", revenue: 0 },
-  ];
+  const rawTrends =
+    chartPeriod === "Daily"
+      ? businessData?.daily_trends
+      : chartPeriod === "Weekly"
+      ? businessData?.weekly_trends
+      : businessData?.monthly_trends;
 
-  const chartData =
-    businessData?.monthly_trends && businessData.monthly_trends.length > 0
-      ? businessData.monthly_trends
-      : defaultMonthlyTrends;
+  const chartData = useMemo(() => {
+    const src = Array.isArray(rawTrends) && rawTrends.length > 0 ? rawTrends : [];
+    return src.map((pt: any) => ({
+      period: pt.period || "N/A",
+      revenue: Number(pt.revenue || 0),
+      booked_freight: Number(pt.booked_freight || 0),
+      trips: Number(pt.trips || 0),
+      invoices: Number(pt.invoices || 0),
+    }));
+  }, [rawTrends]);
+
+  const maxChartVal = useMemo(() => {
+    if (chartData.length === 0) return 0;
+    return Math.max(...chartData.map((d: any) => Number(d[chartMetric] || 0)), 0);
+  }, [chartData, chartMetric]);
 
   // Real data-driven navigation permissions to gate quick actions and direct links
   const [navGroups, setNavGroups] = useState<NavGroup[] | null>(null);
@@ -309,9 +350,12 @@ export default function DashboardPage() {
   const loadTabData = useCallback(async (tab: ActiveTab, force = false) => {
     if (!force && loadedTabsRef.current.has(tab)) return;
     setIsLoading(true);
+    const fyQuery = activeFy && activeFy !== "ALL" && (tab === "overview" || tab === "finance")
+      ? `?fy=${encodeURIComponent(activeFy)}`
+      : "";
     const endpointMap: Record<ActiveTab, string> = {
-      overview: "/api/v1/home/business-overview",
-      finance: "/api/v1/home/financial-analysis",
+      overview: `/api/v1/home/business-overview${fyQuery}`,
+      finance: `/api/v1/home/financial-analysis${fyQuery}`,
       operations: "/api/v1/home/fleet-operations",
       own_fleet: "/api/v1/home/own-fleet",
     };
@@ -328,7 +372,7 @@ export default function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [activeFy]);
 
   const loadDashboardData = useCallback(async () => {
     loadedTabsRef.current.clear();
@@ -338,6 +382,14 @@ export default function DashboardPage() {
   useEffect(() => {
     loadTabData(activeTab);
   }, [activeTab, loadTabData]);
+
+  useEffect(() => {
+    loadedTabsRef.current.delete("overview");
+    loadedTabsRef.current.delete("finance");
+    if (activeTab === "overview" || activeTab === "finance") {
+      loadTabData(activeTab, true);
+    }
+  }, [activeFy]);
 
   useEffect(() => {
     const handleOfficeChange = () => {
@@ -355,6 +407,8 @@ export default function DashboardPage() {
   const inTransitCount = Number(businessData?.in_transit_count || 0);
   const deliveredCount = Number(businessData?.delivered_count || 0);
   const netRevenue = Number(businessData?.net_billed_revenue || 0);
+  const bookedFreight = Number(businessData?.booked_freight_value || 0);
+  const invoiceCount = Number(businessData?.invoice_count || 0);
 
   const monthlyTrendsList: any[] = businessData?.monthly_trends || [];
   const latestMonth = monthlyTrendsList.length > 0 ? monthlyTrendsList[monthlyTrendsList.length - 1] : null;
@@ -434,11 +488,11 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       {/* 1. Breadcrumb navigation */}
-      <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+      <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
         <Home className="w-3.5 h-3.5 text-slate-400" />
-        <Link href="/" className="hover:text-slate-800 transition-colors">Home</Link>
+        <Link href="/" className="hover:text-slate-800 dark:hover:text-slate-200 transition-colors">Home</Link>
         <ChevronRight className="w-3 h-3 text-slate-400" />
-        <span className="text-slate-700 font-semibold">Overview</span>
+        <span className="text-slate-700 dark:text-slate-200 font-semibold">Overview</span>
       </div>
 
       {/* 2. Top Header Title & Actions */}
@@ -446,14 +500,14 @@ export default function DashboardPage() {
         {/* Title and Telemetry Badge */}
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 font-heading">
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-white font-heading">
               Command Cockpit
             </h1>
             <div className={cn(
               "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold shadow-2xs select-none",
               isLoading
-                ? "bg-slate-50 border-slate-200 text-slate-600"
-                : "bg-emerald-50 border-emerald-200/80 text-emerald-700"
+                ? "bg-slate-50 dark:bg-[#17171B] border-slate-200 dark:border-[#303036] text-slate-600 dark:text-slate-300"
+                : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300"
             )}>
               <span className="relative flex h-2 w-2">
                 <span className={cn(
@@ -466,10 +520,9 @@ export default function DashboardPage() {
                 )} />
               </span>
               <span>{isLoading ? "Syncing Telemetry..." : "Live Dispatch Telemetry"}</span>
-              <ChevronDown className="w-3 h-3 text-emerald-600/70" />
             </div>
           </div>
-          <p className="text-xs sm:text-[13px] text-slate-500 max-w-3xl leading-normal">
+          <p className="text-xs sm:text-[13px] text-slate-500 dark:text-[#898991] max-w-3xl leading-normal">
             Unified enterprise logistics telemetry, financial performance, freight corridor velocity, and asset intelligence.
           </p>
         </div>
@@ -477,10 +530,20 @@ export default function DashboardPage() {
         {/* Right Action Controls */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
           {/* FY Filter */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-medium shadow-2xs hover:bg-slate-50 transition-colors cursor-pointer select-none">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span>FY 2026-27</span>
-            <ChevronDown className="w-3 h-3 text-slate-400" />
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] text-slate-700 dark:text-slate-200 text-xs font-medium shadow-2xs hover:bg-slate-50 dark:hover:bg-[#202026] transition-colors">
+            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              aria-label="Filter dashboard by Financial Year"
+              value={activeFy}
+              onChange={(e) => setActiveFy(e.target.value)}
+              className="bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none cursor-pointer pr-1"
+            >
+              {fyOptions.map((fy) => (
+                <option key={fy} value={fy} className="bg-white dark:bg-[#17171B]">
+                  FY {fy}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Book GR/LR */}
@@ -522,7 +585,7 @@ export default function DashboardPage() {
       </div>
 
       {isLoading && (
-        <div className="rounded-2xl border border-slate-200 bg-white">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#17171B]">
           <DataState kind="loading" title="Loading dashboard" description="Retrieving the latest records for this issuing office." />
         </div>
       )}
@@ -536,11 +599,11 @@ export default function DashboardPage() {
           className={cn(
             "flex items-center gap-2 pb-2.5 -mb-px transition-colors cursor-pointer shrink-0",
             activeTab === "overview"
-              ? "border-b-2 border-indigo-600 text-indigo-700 font-bold"
-              : "text-slate-500 hover:text-slate-800 border-b-2 border-transparent"
+              ? "border-b-2 border-indigo-600 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border-b-2 border-transparent"
           )}
         >
-          <BarChart3 className="w-4 h-4 text-indigo-600" />
+          <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           <span>Business Overview</span>
         </button>
 
@@ -550,8 +613,8 @@ export default function DashboardPage() {
           className={cn(
             "flex items-center gap-2 pb-2.5 -mb-px transition-colors cursor-pointer shrink-0",
             activeTab === "finance"
-              ? "border-b-2 border-indigo-600 text-indigo-700 font-bold"
-              : "text-slate-500 hover:text-slate-800 border-b-2 border-transparent"
+              ? "border-b-2 border-indigo-600 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border-b-2 border-transparent"
           )}
         >
           <span className="font-bold text-xs">₹</span>
@@ -564,11 +627,11 @@ export default function DashboardPage() {
           className={cn(
             "flex items-center gap-2 pb-2.5 -mb-px transition-colors cursor-pointer shrink-0",
             activeTab === "operations"
-              ? "border-b-2 border-indigo-600 text-indigo-700 font-bold"
-              : "text-slate-500 hover:text-slate-800 border-b-2 border-transparent"
+              ? "border-b-2 border-indigo-600 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border-b-2 border-transparent"
           )}
         >
-          <Truck className="w-4 h-4 text-slate-500" />
+          <Truck className="w-4 h-4" />
           <span>Fleet & Operations</span>
         </button>
 
@@ -578,11 +641,11 @@ export default function DashboardPage() {
           className={cn(
             "flex items-center gap-2 pb-2.5 -mb-px transition-colors cursor-pointer shrink-0",
             activeTab === "own_fleet"
-              ? "border-b-2 border-indigo-600 text-indigo-700 font-bold"
-              : "text-slate-500 hover:text-slate-800 border-b-2 border-transparent"
+              ? "border-b-2 border-indigo-600 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold"
+              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 border-b-2 border-transparent"
           )}
         >
-          <Package className="w-4 h-4 text-slate-500" />
+          <Package className="w-4 h-4" />
           <span>Own Fleet</span>
         </button>
       </div>
@@ -596,73 +659,87 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <MetricKpiCard
               icon={<Package className="w-5 h-5 text-blue-600" />}
-              iconBg="bg-blue-50 border border-blue-100/90 text-blue-600"
+              iconBg="bg-blue-50 dark:bg-blue-950/50 border border-blue-100/90 dark:border-blue-800/60 text-blue-600 dark:text-blue-400"
               title="Total Consignments"
               value={totalMovements.toLocaleString()}
               trend={consignmentsTrend}
               trendDir={consignmentsTrendDir}
-              subtext={totalMovements > 0 ? "Active & historical bookings" : "No bookings recorded"}
-              barsColor="bg-blue-300"
+              subtext={totalMovements > 0 ? "Active & historical LR bookings" : "No bookings recorded"}
+              barsColor="bg-blue-300 dark:bg-blue-500/70"
               barHeights={consignmentSparklines}
+              href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking") : undefined}
             />
             <MetricKpiCard
               icon={<Truck className="w-5 h-5 text-emerald-600" />}
-              iconBg="bg-emerald-50 border border-emerald-100/90 text-emerald-600"
+              iconBg="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100/90 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400"
               title="In Transit Corridors"
               value={inTransitCount.toLocaleString()}
               trend={inTransitTrend}
               trendDir={inTransitTrendDir}
               subtext={inTransitCount > 0 ? `${inTransitCount} en-route shipments` : "No en-route freight shipments"}
-              barsColor="bg-emerald-300"
+              barsColor="bg-emerald-300 dark:bg-emerald-500/70"
               barHeights={inTransitSparklines}
+              href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=IN_TRANSIT") : undefined}
             />
             <MetricKpiCard
               icon={<Clock className="w-5 h-5 text-amber-600" />}
-              iconBg="bg-amber-50 border border-amber-100/90 text-amber-600"
+              iconBg="bg-amber-50 dark:bg-amber-950/50 border border-amber-100/90 dark:border-amber-800/60 text-amber-600 dark:text-amber-400"
               title="Delivered / POD"
               value={deliveredCount.toLocaleString()}
               trend={deliveredTrend}
               trendDir={deliveredTrendDir}
               subtext={totalMovements > 0 ? `${deliveredCount} of ${totalMovements} consignments` : "No delivered consignments"}
-              barsColor="bg-amber-300"
+              barsColor="bg-amber-300 dark:bg-amber-500/70"
               barHeights={deliveredSparklines}
+              href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=DELIVERED") : undefined}
             />
             <MetricKpiCard
               icon={<Receipt className="w-5 h-5 text-purple-600" />}
-              iconBg="bg-purple-50 border border-purple-100/90 text-purple-600"
+              iconBg="bg-purple-50 dark:bg-purple-950/50 border border-purple-100/90 dark:border-purple-800/60 text-purple-600 dark:text-purple-400"
               title="Billed Freight Sales"
               value={formatCurrency(netRevenue)}
               trend={revenueTrend}
               trendDir={revenueTrendDir}
-              subtext={netRevenue > 0 ? "Total invoiced transport freight" : "No invoiced freight"}
-              barsColor="bg-purple-300"
+              subtext={
+                invoiceCount > 0
+                  ? `${invoiceCount} posted ${invoiceCount === 1 ? "invoice" : "invoices"} · Booked LR: ${formatCurrency(bookedFreight)}`
+                  : bookedFreight > 0
+                  ? `0 invoices · Booked LR: ${formatCurrency(bookedFreight)}`
+                  : "No posted invoices"
+              }
+              barsColor="bg-purple-300 dark:bg-purple-500/70"
               barHeights={revenueSparklines}
+              href={canAccessRoute("/accounts/transport-invoice") ? getWorkspaceUrl("/accounts/transport-invoice") : undefined}
             />
           </div>
 
           {/* Row 2: Revenue Trend Chart & Dispatch Funnel Pipeline */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left: Revenue & Booking Trajectory (~63% width) */}
-            <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] flex flex-col justify-between">
+            <div className="lg:col-span-8 bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] flex flex-col justify-between">
               {/* Header */}
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-800/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                     <BarChart3 className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                       Revenue & Booking Trajectory
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Billed freight progression across recent operating cycles
+                    <p className="text-xs text-slate-500 dark:text-[#898991] mt-0.5">
+                      {chartMetric === "revenue"
+                        ? "Invoiced freight sales progression across operating cycles"
+                        : chartMetric === "booked_freight"
+                        ? "Booked LR freight value progression (pre-invoice)"
+                        : "Consignment booking volume across operating cycles"}
                     </p>
                   </div>
                 </div>
 
-                {/* Right controls: Daily/Weekly/Monthly + Freight Revenue Dropdown */}
+                {/* Right controls: Daily/Weekly/Monthly + Metric Dropdown */}
                 <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
-                  <div className="bg-slate-100/90 border border-slate-200/60 p-1 rounded-xl flex items-center gap-1">
+                  <div className="bg-slate-100/90 dark:bg-[#101013] border border-slate-200/60 dark:border-[#303036] p-1 rounded-xl flex items-center gap-1">
                     {(["Daily", "Weekly", "Monthly"] as const).map((p) => (
                       <button
                         key={p}
@@ -672,7 +749,7 @@ export default function DashboardPage() {
                           "px-2.5 py-1 text-xs rounded-lg transition-all cursor-pointer",
                           chartPeriod === p
                             ? "bg-gradient-to-b from-indigo-500 to-indigo-600 border border-indigo-700/40 text-white font-semibold shadow-2xs"
-                            : "text-slate-600 hover:text-slate-900 font-medium"
+                            : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium"
                         )}
                       >
                         {p}
@@ -680,62 +757,90 @@ export default function DashboardPage() {
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-indigo-700 bg-white text-xs font-semibold shadow-2xs cursor-pointer hover:bg-slate-50">
-                    <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Freight Revenue</span>
-                    <ChevronDown className="w-3 h-3 text-slate-400" />
-                  </div>
+                  <select
+                    aria-label="Chart metric"
+                    value={chartMetric}
+                    onChange={(e) => setChartMetric(e.target.value as any)}
+                    className="h-8 px-3 rounded-xl border border-slate-200 dark:border-[#303036] text-indigo-700 dark:text-indigo-300 bg-white dark:bg-[#101013] text-xs font-semibold shadow-2xs cursor-pointer hover:bg-slate-50 dark:hover:bg-[#1D1E26] outline-none"
+                  >
+                    <option value="revenue">Billed Freight Sales</option>
+                    <option value="booked_freight">Booked LR Freight</option>
+                    <option value="trips">Consignments</option>
+                  </select>
                 </div>
               </div>
 
-              {/* Chart Canvas with Callout Tooltip */}
-              <div className="relative pt-4 pb-1 w-full h-[250px]">
-                {/* Floating Tooltip Callout on Sep 2026 matching reference */}
-                <div className="absolute right-8 top-12 bg-white rounded-xl border border-slate-200 px-3.5 py-1.5 shadow-[0_4px_16px_rgba(23,36,67,0.08)] pointer-events-none z-10 hidden sm:block">
-                  <div className="text-[10px] text-slate-400 font-medium">Sep 2026</div>
-                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 mt-0.5 font-mono">
-                    <span className="w-2 h-2 rounded-full bg-indigo-600" />
-                    <span>₹0.00</span>
-                  </div>
-                </div>
-
+              {/* Chart Canvas */}
+              <div className="relative pt-3 pb-1 w-full h-[250px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={chartData}
-                    margin={{ top: 15, right: 25, left: -20, bottom: 5 }}
+                    margin={{ top: 15, right: 20, left: 4, bottom: 5 }}
                   >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle, #F1F5F9)" vertical={false} />
                     <XAxis
                       dataKey="period"
-                      tick={{ fontSize: 11, fill: "#64748B" }}
-                      axisLine={{ stroke: "#E2E8F0" }}
+                      tick={{ fontSize: 11, fill: "var(--color-text-muted, #64748B)" }}
+                      axisLine={{ stroke: "var(--color-border, #E2E8F0)" }}
                       tickLine={false}
                     />
                     <YAxis
-                      domain={[0, 4]}
-                      ticks={[0, 1, 2, 3, 4]}
-                      tick={{ fontSize: 11, fill: "#64748B", fontFamily: "monospace" }}
+                      width={58}
+                      domain={
+                        maxChartVal <= 0
+                          ? chartMetric === "trips"
+                            ? [0, 10]
+                            : [0, 10000]
+                          : [0, "auto"]
+                      }
+                      ticks={
+                        maxChartVal <= 0
+                          ? chartMetric === "trips"
+                            ? [0, 2, 4, 6, 8, 10]
+                            : [0, 2500, 5000, 7500, 10000]
+                          : undefined
+                      }
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: "var(--color-text-muted, #64748B)", fontFamily: "monospace" }}
                       axisLine={false}
                       tickLine={false}
-                      tickFormatter={(val) => `₹${val}`}
+                      tickFormatter={(val) => {
+                        const n = Number(val || 0);
+                        if (chartMetric === "trips") return `${n}`;
+                        if (n >= 10000000) return `₹${(n / 10000000).toFixed(1)}Cr`;
+                        if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
+                        if (n >= 1000) {
+                          const k = n / 1000;
+                          return `₹${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+                        }
+                        return `₹${n}`;
+                      }}
                     />
                     <RechartsTooltip
                       contentStyle={{
-                        backgroundColor: "#FFFFFF",
-                        border: "1px solid #E2E8F0",
+                        backgroundColor: "var(--color-surface, #FFFFFF)",
+                        border: "1px solid var(--color-border, #E2E8F0)",
                         borderRadius: "12px",
-                        boxShadow: "0 4px 12px rgba(0,0,0,0.06)",
+                        color: "var(--color-text-primary, #101828)",
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
                         fontSize: "12px",
                       }}
-                      formatter={(v: any) => [`₹${Number(v).toFixed(2)}`, "Revenue"]}
+                      itemStyle={{ color: "var(--color-text-primary, #101828)" }}
+                      labelStyle={{ color: "var(--color-text-secondary, #64748B)", fontWeight: 600 }}
+                      formatter={(v: any) => {
+                        const num = Number(v || 0);
+                        if (chartMetric === "trips") return [`${num} LRs`, "Consignments"];
+                        const label = chartMetric === "revenue" ? "Billed Freight Sales" : "Booked LR Freight";
+                        return [formatCurrency(num), label];
+                      }}
                     />
                     <Line
                       type="monotone"
-                      dataKey="revenue"
-                      stroke="#6366F1"
+                      dataKey={chartMetric}
+                      stroke={chartMetric === "booked_freight" ? "#0EA5E9" : chartMetric === "trips" ? "#10B981" : "#6366F1"}
                       strokeWidth={2.5}
-                      dot={{ r: 3.5, fill: "#6366F1", stroke: "#FFFFFF", strokeWidth: 2 }}
-                      activeDot={{ r: 6, fill: "#6366F1", stroke: "#C7D2FE", strokeWidth: 4 }}
+                      dot={{ r: 3.5, fill: chartMetric === "booked_freight" ? "#0EA5E9" : chartMetric === "trips" ? "#10B981" : "#6366F1", stroke: "#FFFFFF", strokeWidth: 2 }}
+                      activeDot={{ r: 6, fill: chartMetric === "booked_freight" ? "#0EA5E9" : chartMetric === "trips" ? "#10B981" : "#6366F1", stroke: "#C7D2FE", strokeWidth: 4 }}
                     />
                   </LineChart>
                 </ResponsiveContainer>
@@ -743,18 +848,18 @@ export default function DashboardPage() {
             </div>
 
             {/* Right: Dispatch Funnel Pipeline (~37% width) */}
-            <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] flex flex-col justify-between">
+            <div className="lg:col-span-4 bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-[0_2px_12px_rgba(23,36,67,0.03)] flex flex-col justify-between">
               {/* Header */}
               <div className="flex items-center justify-between pb-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-100 dark:border-amber-800/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                     <Filter className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold text-slate-900">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                       Dispatch Funnel Pipeline
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-500 dark:text-[#898991] mt-0.5">
                       Live state from order booking to POD clearance
                     </p>
                   </div>
@@ -763,8 +868,9 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   title="Refresh pipeline"
-                  onClick={() => window.location.reload()}
-                  className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer shadow-2xs"
+                  aria-label="Refresh pipeline"
+                  onClick={() => loadTabData("overview", true)}
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-[#303036] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#222228] transition-colors cursor-pointer shadow-2xs"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                 </button>
@@ -779,6 +885,7 @@ export default function DashboardPage() {
                   fillBg="bg-slate-300 dark:bg-slate-600"
                   count={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "DRAFT")?.count || 0}
                   pct={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "DRAFT")?.percentage || 0}
+                  href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=DRAFT") : undefined}
                 />
                 <FunnelRow
                   icon={<BookOpen className="w-3.5 h-3.5 text-blue-500" />}
@@ -787,6 +894,7 @@ export default function DashboardPage() {
                   fillBg="bg-blue-400 dark:bg-blue-500"
                   count={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "BOOKED")?.count || 0}
                   pct={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "BOOKED")?.percentage || 0}
+                  href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=BOOKED") : undefined}
                 />
                 <FunnelRow
                   icon={<Truck className="w-3.5 h-3.5 text-amber-500" />}
@@ -795,6 +903,7 @@ export default function DashboardPage() {
                   fillBg="bg-amber-400 dark:bg-amber-500"
                   count={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "IN TRANSIT")?.count ?? inTransitCount}
                   pct={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "IN TRANSIT")?.percentage || 0}
+                  href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=IN_TRANSIT") : undefined}
                 />
                 <FunnelRow
                   icon={<CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
@@ -803,6 +912,7 @@ export default function DashboardPage() {
                   fillBg="bg-emerald-400 dark:bg-emerald-500"
                   count={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "DELIVERED")?.count || 0}
                   pct={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "DELIVERED")?.percentage || 0}
+                  href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=DELIVERED") : undefined}
                 />
                 <FunnelRow
                   icon={<ShieldCheck className="w-3.5 h-3.5 text-purple-500" />}
@@ -811,6 +921,7 @@ export default function DashboardPage() {
                   fillBg="bg-purple-400 dark:bg-purple-500"
                   count={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "POD VERIFIED")?.count || 0}
                   pct={businessData?.pipeline_stages?.find((s: any) => s.stage?.toUpperCase() === "POD VERIFIED")?.percentage || 0}
+                  href={canAccessRoute("/transport/lr-booking") ? getWorkspaceUrl("/transport/lr-booking?status=POD_VERIFIED") : undefined}
                 />
               </div>
             </div>
@@ -977,6 +1088,8 @@ export default function DashboardPage() {
       {/* ========================================================================= */}
       {!isLoading && activeTab === "finance" && (() => {
         const billedRevFin = Number(financeData?.total_billed_revenue || 0);
+        const bookedLrFin = Number(financeData?.booked_lr_freight || 0);
+        const invCountFin = Number(financeData?.invoice_count || 0);
         const operatingExpFin = Number(financeData?.total_operating_expenses || 0);
         const netProfitFin = Number(financeData?.net_operating_profit || 0);
         const marginPctFin = Number(financeData?.operating_margin_pct || 0);
@@ -1022,9 +1135,15 @@ export default function DashboardPage() {
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <KpiCard
-                title="Billed Freight Revenue"
+                title="Billed Freight Sales"
                 value={formatCurrency(billedRevFin)}
-                subtext={billedRevFin > 0 ? "Gross operating transport sales" : "No transport sales billed"}
+                subtext={
+                  invCountFin > 0
+                    ? `${invCountFin} posted invoices · Booked LR: ${formatCurrency(bookedLrFin)}`
+                    : bookedLrFin > 0
+                    ? `0 posted invoices · Booked LR: ${formatCurrency(bookedLrFin)}`
+                    : "No transport invoices posted"
+                }
                 icon={<Receipt className="w-4 h-4" />}
                 trend={revTrend}
               />
@@ -1068,11 +1187,11 @@ export default function DashboardPage() {
                       height={260}
                     />
                   ) : (
-                    <div className="h-[260px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-100 rounded-xl bg-slate-50/40">
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 mb-2">
+                    <div className="h-[260px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-100 dark:border-[#303036] rounded-xl bg-slate-50/40 dark:bg-[#131317]">
+                      <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#202026] flex items-center justify-center text-slate-400 mb-2">
                         <Fuel className="w-5 h-5" />
                       </div>
-                      <div className="text-xs font-bold text-slate-700">No Operating Expenses Recorded</div>
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">No Operating Expenses Recorded</div>
                       <div className="text-[11px] text-slate-400 mt-1 max-w-sm">
                         Direct fleet costs (diesel, toll, maintenance, and driver disbursements) will appear here as vouchers are created.
                       </div>
@@ -1089,26 +1208,26 @@ export default function DashboardPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="p-4 rounded-lg bg-slate-50/70 border border-slate-200/80 shadow-2xs">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                  <div className="p-4 rounded-lg bg-slate-50/70 dark:bg-[#131317] border border-slate-200/80 dark:border-[#303036] shadow-2xs">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-[#898991] uppercase tracking-wider block">
                       Sundry Debtors (Receivables)
                     </span>
-                    <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                    <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white mt-1 tabular-nums">
                       {formatCurrency(tradeDebtors)}
                     </div>
-                    <span className="text-[11px] text-slate-500 mt-1 block">
+                    <span className="text-[11px] text-slate-500 dark:text-[#898991] mt-1 block">
                       Outstanding client freight bills awaiting settlement
                     </span>
                   </div>
 
-                  <div className="p-4 rounded-lg bg-slate-50/70 border border-slate-200/80 shadow-2xs">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                  <div className="p-4 rounded-lg bg-slate-50/70 dark:bg-[#131317] border border-slate-200/80 dark:border-[#303036] shadow-2xs">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-[#898991] uppercase tracking-wider block">
                       Sundry Creditors (Payables)
                     </span>
-                    <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                    <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white mt-1 tabular-nums">
                       {formatCurrency(tradeCreditors)}
                     </div>
-                    <span className="text-[11px] text-slate-500 mt-1 block">
+                    <span className="text-[11px] text-slate-500 dark:text-[#898991] mt-1 block">
                       Outstanding market vehicle & vendor dues
                     </span>
                   </div>
@@ -1178,15 +1297,15 @@ export default function DashboardPage() {
                 />
                 <div className="mt-4 space-y-2">
                   {operationsData?.fleet_status_breakdown?.map((s: any) => (
-                    <div key={s.status} className="flex items-center justify-between text-xs p-1.5 rounded-md hover:bg-slate-50 transition-colors">
+                    <div key={s.status} className="flex items-center justify-between text-xs p-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-[#222228] transition-colors">
                       <div className="flex items-center gap-2">
                         <div
                           className="w-2.5 h-2.5 rounded-full shadow-xs"
                           style={{ backgroundColor: s.color || "#4F46E5" }}
                         />
-                        <span className="text-slate-700 font-medium">{s.status}</span>
+                        <span className="text-slate-700 dark:text-slate-300 font-medium">{s.status}</span>
                       </div>
-                      <span className="font-mono font-semibold text-slate-900">{s.count} Trucks</span>
+                      <span className="font-mono font-semibold text-slate-900 dark:text-white">{s.count} Trucks</span>
                     </div>
                   ))}
                 </div>
@@ -1221,27 +1340,27 @@ export default function DashboardPage() {
                         <th className="py-2.5 px-3 text-right">Days Left</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100 dark:divide-[#26262D]">
                       {operationsData?.expiring_documents?.map((doc: any) => (
-                        <tr key={doc.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">
+                        <tr key={doc.id} className="hover:bg-slate-50/70 dark:hover:bg-[#222228] transition-colors">
+                          <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 dark:text-white">
                             {doc.vehicle_number}
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-800">
+                          <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
                             {doc.doc_type}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500">
+                          <td className="py-2.5 px-3 font-mono text-slate-500 dark:text-slate-400">
                             {doc.document_number}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-700 tabular-nums">
+                          <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                             {formatDate(doc.valid_till)}
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <span
                               className={`font-mono font-bold px-2 py-0.5 rounded text-[11px] border ${
                                 doc.days_left <= 7
-                                  ? "bg-rose-50 border-rose-200 text-rose-700"
-                                  : "bg-amber-50 border-amber-200 text-amber-700"
+                                  ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300"
+                                  : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300"
                               }`}
                             >
                               {doc.days_left > 0 ? `${doc.days_left} days` : "Expired"}
@@ -1251,7 +1370,7 @@ export default function DashboardPage() {
                       ))}
                       {(!operationsData?.expiring_documents || operationsData.expiring_documents.length === 0) && (
                         <tr>
-                          <td colSpan={5} className="py-6 text-center text-slate-500 font-medium">
+                          <td colSpan={5} className="py-6 text-center text-slate-500 dark:text-slate-400 font-medium">
                             All vehicle compliance certificates are current and valid.
                           </td>
                         </tr>
@@ -1327,21 +1446,21 @@ export default function DashboardPage() {
                       <th className="py-2.5 px-3 text-center">Operational Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-[#26262D]">
                     {(!ownFleetData?.vehicles || ownFleetData.vehicles.length === 0) ? (
                       <tr>
-                        <td colSpan={7} className="py-12 text-center text-slate-500">
+                        <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
                           <div className="flex flex-col items-center justify-center max-w-sm mx-auto">
-                            <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-2.5 shadow-2xs">
+                            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#202026] border border-slate-200 dark:border-[#303036] flex items-center justify-center text-slate-400 mb-2.5 shadow-2xs">
                               <Truck className="w-5 h-5 text-slate-400" />
                             </div>
-                            <div className="text-xs font-bold text-slate-700">No company owned vehicles registered</div>
+                            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">No company owned vehicles registered</div>
                             <div className="text-[11px] text-slate-400 mt-1">
                               Registered fleet assets, live odometers, engine diagnostics, and PM schedules will automatically populate here.
                             </div>
                             <Link
                               href={getWorkspaceUrl("/transport/company-vehicles")}
-                              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 transition-colors"
+                              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               <span>Add Company Vehicle</span>
@@ -1351,31 +1470,31 @@ export default function DashboardPage() {
                       </tr>
                     ) : (
                       ownFleetData.vehicles.map((veh: any) => (
-                        <tr key={veh.vehicle_number} className="hover:bg-slate-50/70 transition-colors">
+                        <tr key={veh.vehicle_number} className="hover:bg-slate-50/70 dark:hover:bg-[#222228] transition-colors">
                           <td className="py-2.5 px-3">
                             <VehiclePlate vehicleNumber={veh.vehicle_number} />
                           </td>
-                          <td className="py-2.5 px-3 font-medium text-slate-900">
+                          <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100">
                             {veh.model}
                           </td>
-                          <td className="py-2.5 px-3 font-mono font-semibold text-right text-slate-900 tabular-nums">
+                          <td className="py-2.5 px-3 font-mono font-semibold text-right text-slate-900 dark:text-white tabular-nums">
                             {(veh.odometer_km || 0).toLocaleString()} KM
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border ${
                                 veh.engine_health === "GOOD"
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                  : "bg-amber-50 border-amber-200 text-amber-700"
+                                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-700 dark:text-amber-300"
                               }`}
                             >
                               {veh.engine_health || "GOOD"}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500 tabular-nums">
+                          <td className="py-2.5 px-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             At {(veh.next_service_km || 10000).toLocaleString()} KM
                           </td>
-                          <td className="py-2.5 px-3 text-slate-700">
+                          <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                             {veh.default_driver || "Unassigned"}
                           </td>
                           <td className="py-2.5 px-3 text-center">
@@ -1404,35 +1523,35 @@ export default function DashboardPage() {
       {/* ========================================================================= */}
       {/* HR ATTENDANCE INTEGRATION TILE */}
       {/* ========================================================================= */}
-      <Card className="border-dashed border-slate-300 bg-slate-50/50">
+      <Card className="border-dashed border-slate-300 dark:border-[#303036] bg-slate-50/50 dark:bg-[#131317]">
         <CardHeader className="pb-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 shadow-2xs">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-[#202026] border border-slate-200 dark:border-[#303036] flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-2xs">
                 <Users className="w-4 h-4" />
               </div>
               <div>
                 <CardTitle className="text-sm font-semibold flex items-center gap-2">
                   HR Attendance Integration
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wider">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 uppercase tracking-wider">
                     NOT CONFIGURED
                   </span>
                 </CardTitle>
-                <CardDescription className="text-xs mt-0.5 text-slate-500">
+                <CardDescription className="text-xs mt-0.5 text-slate-500 dark:text-[#898991]">
                   Attendance data is unavailable until a provider is selected.
                 </CardDescription>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 font-mono">
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-[#898991] font-mono">
               <span className="w-2 h-2 rounded-full bg-amber-500" />
               Status: Not configured
             </span>
           </div>
         </CardHeader>
         <CardContent className="pt-2">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-3.5 rounded-lg bg-white border border-slate-200 shadow-2xs">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-3.5 rounded-lg bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] shadow-2xs">
             <div className="space-y-1">
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 No attendance or biometric provider has been connected. No attendance status is shown until verified records are available.
               </p>
             </div>

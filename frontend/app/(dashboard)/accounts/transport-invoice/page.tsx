@@ -31,6 +31,7 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ColumnDef, RowAction } from "@/types/table";
 import { TransportInvoicePrintModal } from "@/components/modals/transport-invoice-print-modal";
@@ -967,7 +968,7 @@ function TransportInvoiceContent() {
             </button>
             {(row.lr_number || row.lr_id) && (
               <span
-                className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 tabular-nums"
+                className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 tabular-nums whitespace-nowrap"
                 title={`Linked Consignment LR #${row.lr_number || row.lr_id}`}
               >
                 LR #{row.lr_number || row.lr_id}
@@ -1049,12 +1050,14 @@ function TransportInvoiceContent() {
                 IRN Active
               </Badge>
               {row.irn && (
-                <span
-                  className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate block w-full text-center cursor-help"
-                  title={`Full IRN: ${row.irn}`}
-                >
-                  {row.irn.substring(0, 8)}...{row.irn.substring(row.irn.length - 4)}
-                </span>
+                <div className="mt-0.5 w-full">
+                  <FullValueText
+                    text={row.irn}
+                    maxLines={1}
+                    popoverTitle="IRN Hash"
+                    className="text-[10px] font-mono text-slate-500 dark:text-slate-400 text-center"
+                  />
+                </div>
               )}
             </div>
           );
@@ -1077,18 +1080,18 @@ function TransportInvoiceContent() {
       key: "party_name",
       header: "Billing Customer",
       sortable: true,
-      minWidth: "175px",
+      minWidth: "185px",
       cell: (row) => {
         const clientName =
           row.billing_client?.name || (row as any).billing_client_name || row.party_name || "General Client";
         return (
-          <div className="max-w-[210px]">
-            <span
-              className="font-semibold text-slate-900 dark:text-slate-100 block text-xs truncate"
-              title={clientName}
-            >
-              {clientName}
-            </span>
+          <div className="min-w-[165px] max-w-[240px]">
+            <FullValueText
+              text={clientName}
+              maxLines={2}
+              popoverTitle="Billing Customer"
+              className="font-semibold text-slate-900 dark:text-slate-100 text-xs leading-snug"
+            />
             {row.party_gstin && (
               <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase font-medium tracking-wide block truncate mt-0.5">
                 GST: {row.party_gstin}
@@ -1426,7 +1429,7 @@ function TransportInvoiceContent() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search invoice number, customer, LR, GSTIN, IRN..."
+        searchPlaceholder="Search invoice #, customer, LR, GSTIN, IRN..."
         filters={[
           {
             id: "status",
@@ -1470,6 +1473,12 @@ function TransportInvoiceContent() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || paymentStatusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+          setPaymentStatusFilter("ALL");
+        }}
         emptyMessage="No transport invoices found"
         emptySubtext="Select a delivered or completed Lorry Receipt to generate a formal freight invoice."
         emptyAction={{

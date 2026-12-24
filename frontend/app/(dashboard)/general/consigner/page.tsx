@@ -566,6 +566,11 @@ export default function ConsignerPage({ embedded = false, onCreated, onCancel }:
             onRetry={loadData}
             actions={actions}
             searchable={false} // FilterBar handles search seamlessly
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+            }}
             emptyMessage="No consigners yet"
             emptySubtext="Add your first dispatching shipper party to begin creating jobs, bookings, and freight invoices."
             emptyAction={{

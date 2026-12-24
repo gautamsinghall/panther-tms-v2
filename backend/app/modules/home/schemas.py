@@ -10,6 +10,7 @@ from pydantic import BaseModel
 class MonthlyTrendPoint(BaseModel):
     period: Optional[str] = "N/A"  # e.g. "Apr 2026", "May 2026"
     revenue: Decimal = Decimal("0.00")
+    booked_freight: Decimal = Decimal("0.00")
     trips: int = 0
     invoices: int = 0
 
@@ -45,8 +46,12 @@ class BusinessOverviewData(BaseModel):
     in_transit_count: int = 0
     delivered_count: int = 0
     net_billed_revenue: Decimal = Decimal("0.00")
+    booked_freight_value: Decimal = Decimal("0.00")
+    invoice_count: int = 0
     total_vouchers_reconciled: int = 0
     monthly_trends: List[MonthlyTrendPoint] = []
+    weekly_trends: List[MonthlyTrendPoint] = []
+    daily_trends: List[MonthlyTrendPoint] = []
     pipeline_stages: List[PipelineStageCount] = []
     top_corridors: List[CorridorVolume] = []
     recent_operations: List[RecentOperationItem] = []
@@ -72,6 +77,8 @@ class MonthlyPnLPoint(BaseModel):
 
 class FinancialAnalysisData(BaseModel):
     total_billed_revenue: Decimal
+    booked_lr_freight: Decimal = Decimal("0.00")
+    invoice_count: int = 0
     total_operating_expenses: Decimal
     net_operating_profit: Decimal
     operating_margin_pct: Decimal

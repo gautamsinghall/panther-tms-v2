@@ -54,20 +54,20 @@ export function DataState({ kind, title, description, action, compact = false, c
 
   const tone =
     kind === "error"
-      ? "bg-rose-50 border-rose-100 text-rose-600"
+      ? "bg-rose-50 dark:bg-rose-950/40 border-rose-100 dark:border-rose-800/60 text-rose-600 dark:text-rose-400"
       : kind === "not-configured"
-      ? "bg-amber-50 border-amber-100 text-amber-700"
+      ? "bg-amber-50 dark:bg-amber-950/40 border-amber-100 dark:border-amber-800/60 text-amber-700 dark:text-amber-300"
       : kind === "success"
-      ? "bg-emerald-50 border-emerald-100 text-emerald-700"
-      : "bg-slate-50 border-slate-200/80 text-slate-500";
+      ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-100 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300"
+      : "bg-slate-50 dark:bg-[#1B1C24] border-slate-200/80 dark:border-[#303036] text-slate-500 dark:text-slate-400";
 
   return (
     <div className={cn("mx-auto max-w-sm text-center", compact ? "space-y-2 py-4" : "space-y-3 py-8", className)}>
       <div className={cn("mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border shadow-2xs", tone)}>
         <Icon className={cn("h-6 w-6", kind === "loading" && "animate-spin")} />
       </div>
-      <h4 className="text-sm font-bold text-slate-900">{title || defaults[kind].title}</h4>
-      <p className="text-xs leading-normal text-slate-500">{description || defaults[kind].description}</p>
+      <h4 className="text-sm font-bold text-slate-900 dark:text-white">{title || defaults[kind].title}</h4>
+      <p className="text-xs leading-normal text-slate-500 dark:text-slate-400">{description || defaults[kind].description}</p>
       {action && (
         <Button
           type="button"

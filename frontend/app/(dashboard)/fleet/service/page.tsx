@@ -108,7 +108,7 @@ export default function RepairServicePage() {
       key: "job_card_number",
       header: "Job Card #",
       sortable: true,
-      cell: (row) => <span className="font-mono font-semibold text-[#172033]">{row.job_card_number}</span>,
+      cell: (row) => <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{row.job_card_number}</span>,
     },
     {
       key: "vehicle_number",
@@ -116,7 +116,7 @@ export default function RepairServicePage() {
       cell: (row) => (
         <div>
           <VehiclePlate vehicleNumber={row.vehicle_number} />
-          <div className="text-xs text-[#667085] mt-0.5">{row.odometer_km.toLocaleString()} KM</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{row.odometer_km.toLocaleString()} KM</div>
         </div>
       ),
     },
@@ -125,8 +125,8 @@ export default function RepairServicePage() {
       header: "Service Classification",
       cell: (row) => (
         <div>
-          <div className="font-medium text-xs text-[#172033]">{row.service_type.replace("_", " ")}</div>
-          <div className="text-[11px] text-[#667085]">{row.workshop_name}</div>
+          <div className="font-medium text-xs text-slate-900 dark:text-slate-100">{row.service_type.replace("_", " ")}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.workshop_name}</div>
         </div>
       ),
     },
@@ -143,8 +143,8 @@ export default function RepairServicePage() {
       sortable: true,
       cell: (row) => (
         <div>
-          <span className="font-mono font-semibold text-[#172033]">{formatCurrency(row.total_cost)}</span>
-          <div className="text-[11px] text-[#667085]">
+          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(row.total_cost)}</span>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
             Parts: {formatCurrency(row.parts_cost)} | Labor: {formatCurrency(row.labor_cost)}
           </div>
         </div>

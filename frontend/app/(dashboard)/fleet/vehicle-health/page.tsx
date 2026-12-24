@@ -8,6 +8,7 @@ import { ColumnDef } from "@/types/table";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { StatusBadge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
@@ -63,10 +64,17 @@ export default function VehicleHealthPage() {
       header: "Vehicle Plate",
       sortable: true,
       cell: (row) => (
-        <div>
+        <div className="min-w-[140px] max-w-[220px]">
           <VehiclePlate vehicleNumber={row.vehicle_number} />
           {row.current_location && (
-            <div className="text-[11px] text-[#667085] mt-1">{row.current_location}</div>
+            <div className="mt-1">
+              <FullValueText
+                text={row.current_location}
+                maxLines={2}
+                popoverTitle="Current Location"
+                className="text-[11px] text-slate-500 dark:text-slate-400"
+              />
+            </div>
           )}
         </div>
       ),
@@ -77,7 +85,7 @@ export default function VehicleHealthPage() {
       align: "right",
       isNumeric: true,
       sortable: true,
-      cell: (row) => <span className="font-mono font-bold text-[#101828]">{row.odometer_km.toLocaleString()} KM</span>,
+      cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{row.odometer_km.toLocaleString()} KM</span>,
     },
     {
       key: "engine_health",
@@ -86,9 +94,9 @@ export default function VehicleHealthPage() {
         const isGood = row.engine_health === "GOOD";
         return (
           <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded ${
-            isGood ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+            isGood ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300" : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300"
           }`}>
-            {isGood ? <CheckCircle className="w-3.5 h-3.5 text-emerald-600" /> : <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />}
+            {isGood ? <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />}
             {row.engine_health}
           </span>
         );
@@ -98,7 +106,7 @@ export default function VehicleHealthPage() {
       key: "battery_status",
       header: "Electrical / Battery",
       cell: (row) => (
-        <span className="inline-flex items-center gap-1 text-xs font-mono text-[#344054]">
+        <span className="inline-flex items-center gap-1 text-xs font-mono text-slate-700 dark:text-slate-300">
           <Zap className="w-3 h-3 text-amber-500" />
           {row.battery_status}
         </span>
@@ -111,11 +119,11 @@ export default function VehicleHealthPage() {
         const isDue = row.odometer_km >= row.next_service_km;
         return (
           <div className="text-xs font-mono">
-            <span className={isDue ? "text-rose-600 font-bold" : "text-[#101828]"}>
+            <span className={isDue ? "text-rose-600 dark:text-rose-400 font-bold" : "text-slate-900 dark:text-slate-100"}>
               At {row.next_service_km.toLocaleString()} KM
             </span>
             {row.next_service_due_date && (
-              <div className="text-[11px] text-[#667085]">{formatDate(row.next_service_due_date)}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">{formatDate(row.next_service_due_date)}</div>
             )}
           </div>
         );

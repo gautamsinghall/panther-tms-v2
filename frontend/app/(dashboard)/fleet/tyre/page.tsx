@@ -102,8 +102,8 @@ export default function TyreManagementPage() {
       sortable: true,
       cell: (row) => (
         <div>
-          <span className="font-mono font-semibold text-[#172033]">{row.serial_number}</span>
-          <div className="text-xs text-[#667085]">{row.brand} ({row.size})</div>
+          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{row.serial_number}</span>
+          <div className="text-xs text-slate-500 dark:text-slate-400">{row.brand} ({row.size})</div>
         </div>
       ),
     },
@@ -115,9 +115,9 @@ export default function TyreManagementPage() {
           {row.vehicle_number ? (
             <VehiclePlate vehicleNumber={row.vehicle_number} />
           ) : (
-            <span className="text-xs text-[#667085]">Depot Inventory</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Depot Inventory</span>
           )}
-          <div className="text-xs text-[#344054] mt-0.5">{row.axle_position || "Spare"}</div>
+          <div className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">{row.axle_position || "Spare"}</div>
         </div>
       ),
     },
@@ -129,7 +129,7 @@ export default function TyreManagementPage() {
       cell: (row) => {
         const isCritical = row.current_tread_depth_mm <= 4.0;
         return (
-          <span className={`font-mono font-bold ${isCritical ? "text-rose-600" : "text-emerald-600"}`}>
+          <span className={`font-mono font-bold ${isCritical ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
             {row.current_tread_depth_mm} mm
           </span>
         );
@@ -140,14 +140,14 @@ export default function TyreManagementPage() {
       header: "Total KM Run",
       align: "right",
       isNumeric: true,
-      cell: (row) => <span className="font-mono text-[#172033]">{row.total_km_run.toLocaleString()} KM</span>,
+      cell: (row) => <span className="font-mono text-slate-900 dark:text-slate-100">{row.total_km_run.toLocaleString()} KM</span>,
     },
     {
       key: "purchase_cost",
       header: "Cost (₹)",
       align: "right",
       isNumeric: true,
-      cell: (row) => <span className="font-mono text-xs text-[#667085]">{formatCurrency(row.purchase_cost)}</span>,
+      cell: (row) => <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{formatCurrency(row.purchase_cost)}</span>,
     },
     {
       key: "status",

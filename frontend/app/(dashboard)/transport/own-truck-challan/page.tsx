@@ -529,6 +529,10 @@ export default function OwnTruckChallanPage() {
             ],
           },
         ]}
+        onClear={() => {
+          setSearchQuery("");
+          setStatusFilter("ALL");
+        }}
       />
 
       <DataTable
@@ -536,6 +540,12 @@ export default function OwnTruckChallanPage() {
         data={filtered}
         actions={actions}
         isLoading={isLoading}
+        searchable={false}
+        hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setStatusFilter("ALL");
+        }}
       />
 
       {/* Create / Edit OTC Drawer */}

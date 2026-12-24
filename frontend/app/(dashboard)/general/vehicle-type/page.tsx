@@ -332,6 +332,11 @@ export default function VehicleTypePage({ embedded = false, onCreated, onCancel 
             onRetry={loadData}
             actions={actions}
             searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+            }}
             emptyMessage="No Vehicle Types found"
             emptySubtext="Add vehicle types like 32 FT MXL, 20 FT, 22 FT to populate Job Creation dropdowns."
             emptyAction={{

@@ -387,6 +387,59 @@ def replace_hq_series_name(series_name: Optional[str], company_code: Optional[st
     return series_name
 
 
+def canonical_series_token(
+    voucher: str, prefix: str = "", suffix: str = ""
+) -> Optional[Tuple[str, int, str]]:
+    """
+    Normalize padded/unpadded identifiers sharing the same prefix and suffix
+    (e.g. 'DEMOLOGISTICS-LR-89' and 'DEMOLOGISTICS-LR-0089' -> ('demologistics-lr-', 89, ''))
+    so collision checks catch zero-padding and casing differences without mutating existing data.
+    """
+    if not voucher:
+        return None
+    core = str(voucher).strip()
+    p = prefix or ""
+    s = suffix or ""
+    if p:
+        if not core.lower().startswith(p.lower()):
+            return None
+        core = core[len(p):]
+    if s:
+        if not core.lower().endswith(s.lower()):
+            return None
+        core = core[:-len(s)]
+    if core and core.isdigit():
+        return (p.lower(), int(core), s.lower())
+    return None
+
+
+def build_used_lookup(
+    used_numbers: Set[str], prefix: str = "", suffix: str = ""
+) -> Tuple[Set[str], Set[Tuple[str, int, str]]]:
+    used_lower = {str(u).strip().lower() for u in used_numbers if u}
+    used_tokens: Set[Tuple[str, int, str]] = set()
+    for u in used_numbers:
+        tok = canonical_series_token(str(u), prefix, suffix)
+        if tok is not None:
+            used_tokens.add(tok)
+    return used_lower, used_tokens
+
+
+def is_voucher_used(
+    candidate: str,
+    used_lower: Set[str],
+    used_tokens: Set[Tuple[str, int, str]],
+    prefix: str = "",
+    suffix: str = "",
+) -> bool:
+    if not candidate:
+        return False
+    if str(candidate).strip().lower() in used_lower:
+        return True
+    tok = canonical_series_token(str(candidate), prefix, suffix)
+    return tok is not None and tok in used_tokens
+
+
 def format_series_number(prefix: str, num: int, suffix: Optional[str] = "") -> str:
     s = suffix or ""
     return f"{prefix}{num:04d}{s}"
@@ -809,6 +862,7 @@ async def get_manual_series_ranges(
         prefix = s.prefix or ""
         suffix = s.suffix or ""
         total_in_range = end - start + 1
+        used_lower, used_tokens = build_used_lookup(used_numbers_set, prefix, suffix)
 
         available_options = []
         used_count_in_range = 0
@@ -816,8 +870,7 @@ async def get_manual_series_ranges(
         # Scan batch range
         for num in range(start, end + 1):
             formatted = format_series_number(prefix, num, suffix)
-            alt_plain = f"{prefix}{num}{suffix}"
-            if formatted in used_numbers_set or alt_plain in used_numbers_set:
+            if is_voucher_used(formatted, used_lower, used_tokens, prefix, suffix):
                 used_count_in_range += 1
             else:
                 if len(available_options) < 500:
@@ -1034,9 +1087,10 @@ async def allocate_or_validate_voucher_number(
                 if suffix and not final_number.lower().endswith(suffix.lower()):
                     final_number = f"{final_number}{suffix}"
 
-                # Check if this voucher number is already used anywhere in database
+                # Check if this voucher number (or unpadded/padded equivalent) is already used anywhere in database
                 all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-                if final_number in all_used or clean_val in all_used:
+                used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
+                if is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix) or is_voucher_used(clean_val, used_lower, used_tokens, prefix, suffix):
                     raise AppException(
                         status_code=400,
                         error_code="VOUCHER_NUMBER_ALREADY_USED",
@@ -1092,7 +1146,8 @@ async def allocate_or_validate_voucher_number(
                 next_num = disp["next_number"]
                 final_number = format_series_number(prefix, next_num, suffix)
                 all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-                while final_number in all_used:
+                used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
+                while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix):
                     next_num += 1
                     final_number = format_series_number(prefix, next_num, suffix)
                 series.current_number = next_num
@@ -1103,7 +1158,8 @@ async def allocate_or_validate_voucher_number(
             next_num = disp["next_number"]
             final_number = format_series_number(prefix, next_num, suffix)
             all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-            while final_number in all_used:
+            used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
+            while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix):
                 next_num += 1
                 final_number = format_series_number(prefix, next_num, suffix)
             series.current_number = next_num
@@ -1124,7 +1180,7 @@ async def allocate_or_validate_voucher_number(
     if manual_number and manual_number.strip() and not is_mandatory_manual:
         clean_val = manual_number.strip()
         all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-        if clean_val in all_used:
+        if clean_val.lower() in {u.lower() for u in all_used}:
             raise AppException(
                 status_code=400,
                 error_code="VOUCHER_NUMBER_ALREADY_USED",
@@ -1246,7 +1302,8 @@ async def check_series_status(
         s_disp = compute_series_display_data(s, real_usage=s_usage)
         s_next_fmt = s_disp["next_number_formatted"]
         s_next_num = s_disp["next_number"]
-        while s_next_fmt in all_used:
+        s_used_lower, s_used_tokens = build_used_lookup(all_used, s.prefix or "", s.suffix or "")
+        while is_voucher_used(s_next_fmt, s_used_lower, s_used_tokens, s.prefix or "", s.suffix or ""):
             s_next_num += 1
             s_next_fmt = format_series_number(s.prefix or "", s_next_num, s.suffix or "")
 

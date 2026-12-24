@@ -1123,7 +1123,7 @@ export default function LoadingSlipPage() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search slip number, truck no., consignor, coordinator, route, or LR..."
+        searchPlaceholder="Search slip #, truck, consignor, route, LR..."
         onClear={() => setSearchTerm("")}
       />
 
@@ -1133,6 +1133,8 @@ export default function LoadingSlipPage() {
         actions={actions}
         actionLayout="dropdown"
         searchable={false}
+        hasActiveFilters={Boolean(searchTerm.trim())}
+        onResetFilters={() => setSearchTerm("")}
         selectable={false}
         isLoading={isLoading}
         isError={isError}

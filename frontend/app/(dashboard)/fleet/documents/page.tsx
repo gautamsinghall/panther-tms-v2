@@ -97,7 +97,7 @@ export default function FleetDocumentsPage() {
       header: "Document Classification",
       sortable: true,
       cell: (row) => (
-        <span className="font-semibold text-xs text-[#101828]">
+        <span className="font-semibold text-xs text-slate-900 dark:text-slate-100">
           {row.doc_type.replace("_", " ")}
         </span>
       ),
@@ -107,8 +107,8 @@ export default function FleetDocumentsPage() {
       header: "Certificate / Policy #",
       cell: (row) => (
         <div>
-          <span className="font-mono text-xs font-semibold text-[#172033]">{row.document_number}</span>
-          <div className="text-[11px] text-[#667085]">{row.issuing_authority || "—"}</div>
+          <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{row.document_number}</span>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.issuing_authority || "—"}</div>
         </div>
       ),
     },
@@ -119,7 +119,7 @@ export default function FleetDocumentsPage() {
       cell: (row) => (
         <div className="text-xs font-mono">
           <div>{formatDate(row.valid_till)}</div>
-          <div className={row.days_to_expire <= 15 ? "text-amber-600 font-bold" : "text-[#667085]"}>
+          <div className={row.days_to_expire <= 15 ? "text-amber-600 dark:text-amber-400 font-bold" : "text-slate-500 dark:text-slate-400"}>
             {row.days_to_expire > 0 ? `${row.days_to_expire} days left` : "Expired"}
           </div>
         </div>

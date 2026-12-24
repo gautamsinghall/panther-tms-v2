@@ -390,6 +390,11 @@ export default function LocationPage({ embedded = false, onCreated, onCancel }: 
               },
             }}
             searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+            }}
           />
         </>
       )}

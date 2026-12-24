@@ -34,6 +34,7 @@ import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { Form } from "@/components/forms/form";
 import { StatusBadge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
@@ -247,12 +248,14 @@ export default function LRBookingPage() {
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
 
   useEffect(() => {
     const requestedRecord = searchParams.get("search");
     if (requestedRecord) setSearchTerm(requestedRecord);
+    const requestedStatus = searchParams.get("status");
+    if (requestedStatus) setStatusFilter(requestedStatus.toUpperCase());
   }, [searchParams]);
-  const [statusFilter, setStatusFilter] = useState("ALL");
 
   // Drawer / Form state
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -631,13 +634,27 @@ export default function LRBookingPage() {
     return data.filter((item) => {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (searchTerm) {
-        const term = searchTerm.toLowerCase();
+        const term = searchTerm.toLowerCase().trim();
         const matchesNo = item.lr_number.toLowerCase().includes(term);
         const matchesTruck = (item.vehicle_number || "").toLowerCase().includes(term);
+        const matchesCustomer = (item.billing_customer_name || "").toLowerCase().includes(term);
         const matchesConsigner = (item.consigner_name || "").toLowerCase().includes(term);
         const matchesConsignee = (item.consignee_name || "").toLowerCase().includes(term);
+        const matchesOrigin = (item.origin_city || "").toLowerCase().includes(term);
+        const matchesDest = (item.destination_city || "").toLowerCase().includes(term);
         const matchesJob = (item.job_number || "").toLowerCase().includes(term);
-        if (!matchesNo && !matchesTruck && !matchesConsigner && !matchesConsignee && !matchesJob) {
+        const matchesEwb = (item.eway_bill_number || "").toLowerCase().includes(term);
+        if (
+          !matchesNo &&
+          !matchesTruck &&
+          !matchesCustomer &&
+          !matchesConsigner &&
+          !matchesConsignee &&
+          !matchesOrigin &&
+          !matchesDest &&
+          !matchesJob &&
+          !matchesEwb
+        ) {
           return false;
         }
       }
@@ -2471,12 +2488,17 @@ export default function LRBookingPage() {
       key: "billing_customer_name",
       header: "Billing Customer",
       sortable: true,
-      minWidth: "170px",
+      minWidth: "185px",
       defaultVisible: true,
       cell: (row) => (
-        <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate block max-w-[190px]" title={row.billing_customer_name}>
-          {row.billing_customer_name || "—"}
-        </span>
+        <div className="min-w-[160px] max-w-[235px]">
+          <FullValueText
+            text={row.billing_customer_name}
+            maxLines={2}
+            popoverTitle="Billing Customer"
+            className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-snug"
+          />
+        </div>
       ),
     },
     {
@@ -2486,9 +2508,14 @@ export default function LRBookingPage() {
       minWidth: "130px",
       defaultVisible: true,
       cell: (row) => (
-        <span className="text-xs font-medium text-slate-900 dark:text-slate-100">
-          {row.origin_location_display || row.origin_city || "—"}
-        </span>
+        <div className="min-w-[110px] max-w-[180px]">
+          <FullValueText
+            text={row.origin_location_display || row.origin_city}
+            maxLines={2}
+            popoverTitle="Origin Hub"
+            className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-snug"
+          />
+        </div>
       ),
     },
     {
@@ -2498,9 +2525,14 @@ export default function LRBookingPage() {
       minWidth: "130px",
       defaultVisible: true,
       cell: (row) => (
-        <span className="text-xs font-medium text-slate-900 dark:text-slate-100">
-          {row.destination_location_display || row.destination_city || "—"}
-        </span>
+        <div className="min-w-[110px] max-w-[180px]">
+          <FullValueText
+            text={row.destination_location_display || row.destination_city}
+            maxLines={2}
+            popoverTitle="Destination Hub"
+            className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-snug"
+          />
+        </div>
       ),
     },
     {
@@ -2567,7 +2599,7 @@ export default function LRBookingPage() {
     {
       key: "linkage",
       header: "Linked Status",
-      minWidth: "175px",
+      minWidth: "215px",
       defaultVisible: true,
       cell: (row) => {
         const hasJob = Boolean(row.job_number || row.job_id);
@@ -2575,7 +2607,7 @@ export default function LRBookingPage() {
         const hasInvoice = Boolean(row.invoice_number || row.invoice_id);
 
         return (
-          <div className="flex flex-col gap-1 items-start min-w-[155px]">
+          <div className="flex flex-col gap-1 items-start min-w-[190px]">
             {/* Primary Document: Job Order + 360 trace icon */}
             <div className="flex items-center gap-1.5 w-full">
               {hasJob ? (
@@ -2585,7 +2617,7 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenJobPrint(row.job_id, row.job_number);
                   }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   title={row.job_number ? `Click to open Job Order #${row.job_number} print preview` : "Click to open Job Order print preview"}
                 >
                   <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -2593,7 +2625,7 @@ export default function LRBookingPage() {
                 </button>
               ) : (
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 whitespace-nowrap"
                   title="Direct booking without prior job order"
                 >
                   <span>Direct LR</span>
@@ -2607,8 +2639,9 @@ export default function LRBookingPage() {
                   e.stopPropagation();
                   router.push(`/transport/consignment-360?q=${encodeURIComponent(row.lr_number)}`);
                 }}
-                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer"
+                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 title="Open 360° Traceability Lifecycle"
+                aria-label={`Open 360 traceability for ${row.lr_number}`}
               >
                 <ScanSearch className="w-3.5 h-3.5" />
               </button>
@@ -2623,7 +2656,7 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenChallanPrint(row.challan_id, row.challan_number);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
                   title={row.challan_number ? `Click to open Hire Challan #${row.challan_number} print preview` : "Click to open Hire Challan print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -2638,7 +2671,7 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.id);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer whitespace-nowrap"
                   title={row.invoice_number ? `Click to open Freight Invoice #${row.invoice_number} print preview` : "Click to open Freight Invoice print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
@@ -2647,7 +2680,7 @@ export default function LRBookingPage() {
               )}
 
               {!hasChallan && !hasInvoice && (
-                <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
                   {row.status === "DELIVERED" ? "Completed" : "Awaiting Challan/Inv"}
                 </span>
               )}
@@ -2689,17 +2722,23 @@ export default function LRBookingPage() {
       key: "consigner_name",
       header: "Consignor (From)",
       sortable: true,
-      minWidth: "180px",
+      minWidth: "185px",
       defaultVisible: false,
       cell: (row) => (
-        <div className="text-xs max-w-[200px]">
-          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate block" title={row.consigner_name}>
-            {row.consigner_name || "—"}
-          </span>
+        <div className="text-xs min-w-[165px] max-w-[230px]">
+          <FullValueText
+            text={row.consigner_name}
+            maxLines={2}
+            popoverTitle="Consignor"
+            className="font-semibold text-slate-900 dark:text-slate-100"
+          />
           {row.consigner_address && (
-            <span className="text-[11px] text-slate-400 truncate block" title={row.consigner_address}>
-              {row.consigner_address}
-            </span>
+            <FullValueText
+              text={row.consigner_address}
+              maxLines={1}
+              popoverTitle="Consignor Address"
+              className="text-[11px] text-slate-400 mt-0.5"
+            />
           )}
         </div>
       ),
@@ -2708,17 +2747,23 @@ export default function LRBookingPage() {
       key: "consignee_name",
       header: "Consignee (To)",
       sortable: true,
-      minWidth: "180px",
+      minWidth: "185px",
       defaultVisible: false,
       cell: (row) => (
-        <div className="text-xs max-w-[200px]">
-          <span className="font-semibold text-slate-900 dark:text-slate-100 truncate block" title={row.consignee_name}>
-            {row.consignee_name || "—"}
-          </span>
+        <div className="text-xs min-w-[165px] max-w-[230px]">
+          <FullValueText
+            text={row.consignee_name}
+            maxLines={2}
+            popoverTitle="Consignee"
+            className="font-semibold text-slate-900 dark:text-slate-100"
+          />
           {row.consignee_address && (
-            <span className="text-[11px] text-slate-400 truncate block" title={row.consignee_address}>
-              {row.consignee_address}
-            </span>
+            <FullValueText
+              text={row.consignee_address}
+              maxLines={1}
+              popoverTitle="Consignee Address"
+              className="text-[11px] text-slate-400 mt-0.5"
+            />
           )}
         </div>
       ),
@@ -2831,12 +2876,17 @@ export default function LRBookingPage() {
     {
       key: "particulars",
       header: "Cargo / Goods",
-      minWidth: "140px",
+      minWidth: "155px",
       defaultVisible: false,
       cell: (row) => (
-        <span className="text-xs text-slate-700 dark:text-slate-300 truncate block max-w-[150px]" title={row.particulars}>
-          {row.particulars || "—"}
-        </span>
+        <div className="min-w-[135px] max-w-[200px]">
+          <FullValueText
+            text={row.particulars}
+            maxLines={2}
+            popoverTitle="Cargo / Goods"
+            className="text-xs text-slate-700 dark:text-slate-300"
+          />
+        </div>
       ),
     },
     {
@@ -3176,7 +3226,15 @@ export default function LRBookingPage() {
   return (
     <div className="space-y-6">
       {isBookingModePromptOpen && typeof document !== "undefined" && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in-0 duration-150">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-lr-booking-mode-title"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setIsBookingModePromptOpen(false);
+          }}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 animate-in fade-in-0 duration-150"
+        >
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl dark:bg-[#12131A] border border-slate-200 dark:border-[#22232E] animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
@@ -3184,7 +3242,7 @@ export default function LRBookingPage() {
                   {bookingModeStep === "ewb" ? <Sparkles className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  <h2 id="new-lr-booking-mode-title" className="text-base font-bold text-slate-900 dark:text-white">
                     {bookingModeStep === "choose" ? "New LR Booking" : "Fetch from E-Way Bill"}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -3197,7 +3255,7 @@ export default function LRBookingPage() {
               <button
                 type="button"
                 onClick={() => setIsBookingModePromptOpen(false)}
-                className="text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 px-2 py-1 rounded cursor-pointer"
+                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white px-2.5 py-1 rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 Close
               </button>
@@ -3211,13 +3269,13 @@ export default function LRBookingPage() {
                     setEwbFetchError(null);
                     setBookingModeStep("ewb");
                   }}
-                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-indigo-500/25 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 text-indigo-950 dark:text-indigo-200 transition-all cursor-pointer text-left group"
+                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-indigo-500/25 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:text-white dark:hover:border-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] focus-visible:bg-indigo-600 focus-visible:text-white focus-visible:border-indigo-600 text-indigo-950 dark:text-indigo-100 transition-all cursor-pointer text-left group"
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="font-bold text-sm">E-Way Bill</span>
-                    <Sparkles className="w-4 h-4 text-indigo-600 group-hover:text-white shrink-0" />
+                    <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-300 group-hover:text-white group-focus-visible:text-white shrink-0" />
                   </div>
-                  <span className="text-xs opacity-80 leading-relaxed">
+                  <span className="text-xs text-indigo-900/80 dark:text-indigo-200/90 group-hover:text-indigo-50 group-focus-visible:text-indigo-50 leading-relaxed">
                     Enter E-Way Bill Number to automatically fetch invoice, cargo, route, and vehicle details.
                   </span>
                 </button>
@@ -3228,13 +3286,13 @@ export default function LRBookingPage() {
                     setIsBookingModePromptOpen(false);
                     openCreateDrawer();
                   }}
-                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-100/50 dark:bg-[#1A1D2B] hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:!border-indigo-600 text-slate-900 dark:text-slate-200 transition-all cursor-pointer text-left group"
+                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-100/70 dark:bg-[#1A1D2B] hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:text-white dark:hover:border-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] focus-visible:bg-indigo-600 focus-visible:text-white focus-visible:border-indigo-600 text-slate-900 dark:text-slate-100 transition-all cursor-pointer text-left group"
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="font-bold text-sm">Manual</span>
-                    <Edit className="w-4 h-4 text-slate-600 group-hover:text-white shrink-0" />
+                    <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300 group-hover:text-white group-focus-visible:text-white shrink-0" />
                   </div>
-                  <span className="text-xs opacity-80 leading-relaxed">
+                  <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-indigo-50 group-focus-visible:text-indigo-50 leading-relaxed">
                     Open the standard LR Booking form and enter all consignment details manually.
                   </span>
                 </button>
@@ -3422,7 +3480,7 @@ export default function LRBookingPage() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search LR number, vehicle, customer..."
+        searchPlaceholder="Search LR #, truck, customer, route..."
         filters={[
           {
             id: "status",
@@ -3456,6 +3514,11 @@ export default function LRBookingPage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+        }}
         emptyMessage="No Lorry Receipts found"
         emptySubtext="Create an LR booking from a confirmed transport trip or book directly to generate consignment notes."
         emptyAction={{

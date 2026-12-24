@@ -346,6 +346,9 @@ export default function DriverSettlementPage() {
         data={filtered}
         actions={actions}
         isLoading={isLoading}
+        searchable={false}
+        hasActiveFilters={Boolean(searchQuery.trim())}
+        onResetFilters={() => setSearchQuery("")}
       />
 
       <EntityDrawer

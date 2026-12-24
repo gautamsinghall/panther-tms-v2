@@ -1191,7 +1191,7 @@ export default function ArrivalReportsPage() {
       <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search by report #, LR, hire challan, vendor, vehicle, condition..."
+        searchPlaceholder="Search report #, LR, challan, vendor, vehicle..."
         onClear={() => setSearchQuery("")}
       />
 
@@ -1205,6 +1205,8 @@ export default function ArrivalReportsPage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        hasActiveFilters={Boolean(searchQuery.trim())}
+        onResetFilters={() => setSearchQuery("")}
         emptyMessage="No arrival reports filed yet"
         emptySubtext="Record cargo arrival at destination hub to track unloading counts, transit shortages, damages, and detention deductions."
         emptyAction={{

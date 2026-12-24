@@ -577,6 +577,11 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
             onRetry={loadData}
             actions={actions}
             searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+            }}
             emptyMessage="No drivers registered"
             emptySubtext="Add professional drivers to assign them to active transport movements."
             emptyAction={{

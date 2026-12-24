@@ -31,6 +31,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { StatusBadge, Badge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -593,13 +594,13 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
             vehicleNumber={row.vehicle_number}
             source="COMPANY"
           />
-          <div className="flex items-center gap-1.5 text-[11px] text-[#667085]">
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <span
               className={cn(
                 "px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider",
                 row.ownership_type === "Company Vehicle"
-                  ? "bg-blue-50 text-blue-700 border border-blue-200"
-                  : "bg-purple-50 text-purple-700 border border-purple-200"
+                  ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
+                  : "bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800"
               )}
             >
               {row.ownership_type || "Company Vehicle"}
@@ -609,16 +610,16 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                 className={cn(
                   "px-1.5 py-0.5 rounded text-[10px] font-medium",
                   row.rc_status === "ACTIVE"
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-amber-50 text-amber-700"
+                    ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300"
                 )}
               >
                 RC: {row.rc_status}
               </span>
             )}
             {row.is_verified && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Verified
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" /> Verified
               </span>
             )}
           </div>
@@ -630,12 +631,12 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       header: "Type & Capacity",
       sortable: true,
       cell: (row) => (
-        <div>
-          <span className="text-xs text-[#101828] font-semibold block">
+        <div className="min-w-[155px] max-w-[230px]">
+          <span className="text-xs text-slate-900 dark:text-slate-100 font-semibold block">
             {row.vehicle_type}
           </span>
-          <div className="text-[11px] text-[#667085] flex items-center gap-1 mt-0.5">
-            <span className="font-semibold text-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
+            <span className="font-semibold text-slate-900 dark:text-slate-200">
               {parseFloat(String(row.capacity_mt || 0)).toFixed(2)} MT Payload
             </span>
             {row.vehicle_class && (
@@ -643,9 +644,12 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
             )}
           </div>
           {row.vehicle_description && (
-            <span className="text-[10px] text-slate-500 block truncate max-w-[200px]">
-              {row.vehicle_description}
-            </span>
+            <FullValueText
+              text={row.vehicle_description}
+              maxLines={2}
+              popoverTitle="Vehicle Description"
+              className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"
+            />
           )}
         </div>
       ),
@@ -654,16 +658,19 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       key: "owner",
       header: "Owner / Supplier",
       cell: (row) => (
-        <div>
-          <span className="text-xs text-[#101828] font-semibold block">
-            {row.owner_name || "Company Owned / In-House"}
-          </span>
+        <div className="min-w-[140px] max-w-[220px]">
+          <FullValueText
+            text={row.owner_name || "Company Owned / In-House"}
+            maxLines={2}
+            popoverTitle="Owner / Supplier"
+            className="text-xs text-slate-900 dark:text-slate-100 font-semibold"
+          />
           {row.owner_phone ? (
-            <span className="text-[11px] text-[#667085] font-mono">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
               {row.owner_phone}
             </span>
           ) : (
-            <span className="text-[11px] text-slate-400 italic">No contact phone</span>
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">No contact phone</span>
           )}
         </div>
       ),
@@ -672,22 +679,22 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       key: "documents",
       header: "Document Validity",
       cell: (row) => (
-        <div className="text-[11px] text-[#667085] space-y-0.5">
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
           <div className="flex items-center gap-1">
-            <span className="text-slate-400 w-16">Fitness:</span>
-            <span className={cn(row.fitness_expiry ? "font-medium text-slate-800" : "text-slate-400")}>
+            <span className="text-slate-400 dark:text-slate-500 w-16">Fitness:</span>
+            <span className={cn(row.fitness_expiry ? "font-medium text-slate-800 dark:text-slate-200" : "text-slate-400 dark:text-slate-500")}>
               {formatDate(row.fitness_expiry)}
             </span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="text-slate-400 w-16">Insurance:</span>
-            <span className={cn(row.insurance_expiry ? "font-medium text-slate-800" : "text-slate-400")}>
+            <span className="text-slate-400 dark:text-slate-500 w-16">Insurance:</span>
+            <span className={cn(row.insurance_expiry ? "font-medium text-slate-800 dark:text-slate-200" : "text-slate-400 dark:text-slate-500")}>
               {formatDate(row.insurance_expiry)}
             </span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="text-slate-400 w-16">PUCC / Tax:</span>
-            <span className="font-medium text-slate-800">
+            <span className="text-slate-400 dark:text-slate-500 w-16">PUCC / Tax:</span>
+            <span className="font-medium text-slate-800 dark:text-slate-200">
               {formatDate(row.puc_expiry)}
             </span>
           </div>

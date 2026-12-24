@@ -30,6 +30,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { apiClient } from "@/lib/api-client";
 import { FastagMap, TollCheckpoint, TripRouteData } from "@/components/tracking/fastag-map";
 
@@ -93,6 +94,26 @@ export default function FastagTrackingPage() {
 
   const handleMetricsComputed = useCallback(
     (computed: { coveredKm: number; remainingKm: number; totalKm: number; progressPct: number }) => {
+      // Keep idle state until a vehicle query is actually active
+      if (!activeVehicle) {
+        setMetrics((prev) =>
+          prev.status === "Awaiting Search" &&
+          prev.coveredKm === 0 &&
+          prev.remainingKm === 0 &&
+          prev.totalKm === 0 &&
+          prev.progressPct === 0
+            ? prev
+            : {
+                coveredKm: 0,
+                remainingKm: 0,
+                totalKm: 0,
+                progressPct: 0,
+                status: "Awaiting Search",
+              }
+        );
+        return;
+      }
+
       setMetrics((prev) => {
         const newStatus =
           currentTrip?.to_location && computed.progressPct >= 95
@@ -118,7 +139,7 @@ export default function FastagTrackingPage() {
         };
       });
     },
-    [currentTrip?.to_location]
+    [activeVehicle, currentTrip?.to_location]
   );
 
   // Recent searches stored in localStorage
@@ -562,7 +583,7 @@ export default function FastagTrackingPage() {
       )}
 
       {/* Top Search & Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+      <div className="bg-white dark:bg-[#17171B] rounded-xl border border-slate-200 dark:border-[#303036] p-4 shadow-sm space-y-3">
         <div className="flex flex-col md:flex-row items-center justify-between gap-3">
           {/* Search Input & Action */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto flex-1 max-w-xl">
@@ -575,8 +596,9 @@ export default function FastagTrackingPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") executeTrack(vehicleInput, false);
                 }}
-                placeholder="ENTER VEHICLE REGISTRATION NUMBER"
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono font-bold tracking-wider uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white shadow-inner transition"
+                placeholder="Enter vehicle registration number"
+                aria-label="Vehicle registration number"
+                className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#101013] border border-slate-300 dark:border-[#303036] rounded-lg text-xs font-mono font-bold tracking-wider uppercase text-slate-900 dark:text-white placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-[#17171B] shadow-inner transition"
               />
             </div>
             <Button
@@ -658,16 +680,16 @@ export default function FastagTrackingPage() {
         {/* LEFT COLUMN: Trip Progress, Route Details, & Waypoints (Cols 3) */}
         <div className="lg:col-span-3 space-y-4">
           {/* Trip Progress KPI Card */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-xs font-bold uppercase tracking-wide text-slate-800">
+          <div className="bg-white dark:bg-[#17171B] rounded-xl border border-slate-200 dark:border-[#303036] p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#2B2C37] pb-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100">
                 Trip Progress
               </span>
               <Badge
                 variant={
                   metrics.status === "Trip Completed"
-                    ? "primary"
-                    : metrics.status === "In Transit"
+                    ? "success"
+                    : metrics.status === "In Transit" || metrics.status === "Active Tracking"
                     ? "primary"
                     : "neutral"
                 }
@@ -679,21 +701,21 @@ export default function FastagTrackingPage() {
 
             {/* 3-Way Distance Grid */}
             <div className="grid grid-cols-3 gap-1.5 text-center">
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Covered</span>
-                <span className="text-xs font-extrabold text-emerald-600 font-mono">
+                <span className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 font-mono">
                   {metrics.coveredKm.toLocaleString()} km
                 </span>
               </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Remaining</span>
-                <span className="text-xs font-extrabold text-blue-600 font-mono">
+                <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono">
                   {currentTrip?.to_location ? `${metrics.remainingKm.toLocaleString()} km` : "--"}
                 </span>
               </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-2">
+              <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Total</span>
-                <span className="text-xs font-extrabold text-slate-800 font-mono">
+                <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 font-mono">
                   {metrics.totalKm > 0 ? `${metrics.totalKm.toLocaleString()} km` : `${metrics.coveredKm} km`}
                 </span>
               </div>
@@ -702,10 +724,10 @@ export default function FastagTrackingPage() {
             {/* Progress Bar */}
             <div className="space-y-1.5 pt-1">
               <div className="flex justify-between items-center text-[10px] font-bold">
-                <span className="text-slate-500 uppercase">Highway Journey</span>
-                <span className="text-indigo-600 font-mono font-extrabold">{metrics.progressPct}%</span>
+                <span className="text-slate-500 dark:text-slate-400 uppercase">Highway Journey</span>
+                <span className="text-indigo-600 dark:text-indigo-400 font-mono font-extrabold">{metrics.progressPct}%</span>
               </div>
-              <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden border border-slate-200 shadow-inner">
+              <div className="w-full bg-slate-100 dark:bg-[#101013] rounded-full h-2.5 overflow-hidden border border-slate-200 dark:border-[#303036] shadow-inner">
                 <div
                   className="bg-gradient-to-r from-emerald-500 to-indigo-600 h-full rounded-full transition-all duration-700"
                   style={{ width: `${metrics.progressPct}%` }}
@@ -715,15 +737,15 @@ export default function FastagTrackingPage() {
           </div>
 
           {/* Trip Overview Card */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-xs font-bold uppercase tracking-wide text-slate-800">
+          <div className="bg-white dark:bg-[#17171B] rounded-xl border border-slate-200 dark:border-[#303036] p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#2B2C37] pb-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-100">
                 Trip Overview
               </span>
               <button
                 type="button"
                 onClick={() => setIsCustomRouteOpen(!isCustomRouteOpen)}
-                className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
               >
                 <Edit3 className="w-3 h-3" />
                 {isCustomRouteOpen ? "Close Route" : "Edit Route"}
@@ -840,11 +862,11 @@ export default function FastagTrackingPage() {
         </div>
 
         {/* RIGHT COLUMN: Chronological Toll Timeline (Latest on Top!) (Cols 3) */}
-        <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col h-[360px] sm:h-[440px] xl:h-[560px]">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-2 shrink-0">
+        <div className="lg:col-span-3 bg-white dark:bg-[#17171B] rounded-xl border border-slate-200 dark:border-[#303036] p-4 shadow-sm flex flex-col h-[360px] sm:h-[440px] xl:h-[560px]">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#2B2C37] pb-3 mb-2 shrink-0">
             <div className="flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-indigo-600" />
-              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+              <Clock className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900 dark:text-white">
                 Toll Timeline
               </h3>
             </div>
@@ -913,20 +935,20 @@ export default function FastagTrackingPage() {
       </div>
 
       {/* Saved FASTag Trips Section */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div className="bg-white dark:bg-[#17171B] rounded-xl border border-slate-200 dark:border-[#303036] p-4 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-[#2B2C37] pb-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Saved FASTag Trips</h3>
-            <p className="text-xs text-slate-500">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Saved FASTag Trips</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Manage saved vehicle trips created manually or linked to active GR/LR bookings
             </p>
           </div>
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#101013] p-1 rounded-lg text-xs font-semibold">
             <button
               type="button"
               onClick={() => setTripFilter("ACTIVE")}
-              className={`px-3 py-1 rounded-md transition ${
-                tripFilter === "ACTIVE" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                tripFilter === "ACTIVE" ? "bg-white dark:bg-[#1E202B] text-indigo-700 dark:text-indigo-300 shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               Active ({savedTrips.filter((t) => t.status.toUpperCase() === "ACTIVE").length})
@@ -934,10 +956,10 @@ export default function FastagTrackingPage() {
             <button
               type="button"
               onClick={() => setTripFilter("COMPLETED")}
-              className={`px-3 py-1 rounded-md transition ${
+              className={`px-3 py-1 rounded-md transition cursor-pointer ${
                 tripFilter === "COMPLETED"
-                  ? "bg-white text-indigo-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white dark:bg-[#1E202B] text-indigo-700 dark:text-indigo-300 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               Completed ({savedTrips.filter((t) => t.status.toUpperCase() === "COMPLETED").length})
@@ -945,8 +967,8 @@ export default function FastagTrackingPage() {
             <button
               type="button"
               onClick={() => setTripFilter("ALL")}
-              className={`px-3 py-1 rounded-md transition ${
-                tripFilter === "ALL" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                tripFilter === "ALL" ? "bg-white dark:bg-[#1E202B] text-indigo-700 dark:text-indigo-300 shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               All ({savedTrips.length})
@@ -957,7 +979,7 @@ export default function FastagTrackingPage() {
         {/* Trips Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 text-[10px] font-extrabold uppercase text-slate-500 border-y border-slate-200">
+            <thead className="bg-slate-50 dark:bg-[#131317] text-[10px] font-extrabold uppercase text-slate-500 dark:text-slate-400 border-y border-slate-200 dark:border-[#303036]">
               <tr>
                 <th className="py-2.5 px-3">Trip Ref</th>
                 <th className="py-2.5 px-3">Vehicle</th>
@@ -968,25 +990,25 @@ export default function FastagTrackingPage() {
                 <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
+            <tbody className="divide-y divide-slate-100 dark:divide-[#26262D] text-slate-700 dark:text-slate-300">
               {filteredSavedTrips.length > 0 ? (
                 filteredSavedTrips.map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-2.5 px-3 font-mono font-bold text-indigo-600">
+                  <tr key={t.id} className="hover:bg-slate-50/80 dark:hover:bg-[#1B1D27] transition">
+                    <td className="py-2.5 px-3 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                       {t.trip_number}
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
                       <VehiclePlate vehicleNumber={t.vehicle_number} />
                     </td>
                     <td className="py-2.5 px-3">
-                      <div className="font-semibold text-slate-800">
+                      <div className="font-semibold text-slate-800 dark:text-slate-100">
                         {t.origin_name} &rarr; {t.destination_name}
                       </div>
                       {t.lr_number && (
                         <div className="text-[10px] text-slate-400 font-mono">LR: {t.lr_number}</div>
                       )}
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
                       <Badge
                         variant={t.status.toUpperCase() === "ACTIVE" ? "primary" : "neutral"}
                         className="text-[10px] uppercase font-bold"
@@ -995,10 +1017,14 @@ export default function FastagTrackingPage() {
                       </Badge>
                     </td>
                     <td className="py-2.5 px-3 font-mono font-bold">{t.toll_count}</td>
-                    <td className="py-2.5 px-3">
-                      <div className="truncate max-w-[180px] font-medium text-slate-800">
-                        {t.last_toll_name || "--"}
-                      </div>
+                    <td className="py-2.5 px-3 max-w-[210px]">
+                      <FullValueText
+                        text={t.last_toll_name}
+                        fallback="--"
+                        maxLines={2}
+                        popoverTitle="Last Toll Checkpoint"
+                        className="font-medium text-slate-800 dark:text-slate-200"
+                      />
                       {t.last_toll_time && (
                         <div className="text-[10px] text-slate-400 font-mono">
                           {new Date(t.last_toll_time).toLocaleDateString()}

@@ -27,6 +27,7 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { Form } from "@/components/forms/form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { StatusBadge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
@@ -459,9 +460,14 @@ export default function EmployeeMasterPage() {
       header: "Employee Details",
       sortable: true,
       cell: (row) => (
-        <div>
-          <span className="font-semibold text-text-primary block text-sm">{row.name}</span>
-          <div className="flex items-center gap-1.5 mt-0.5 text-xs text-text-muted">
+        <div className="min-w-[155px] max-w-[230px]">
+          <FullValueText
+            text={row.name}
+            maxLines={2}
+            popoverTitle="Employee Name"
+            className="font-semibold text-slate-900 dark:text-white text-sm leading-snug"
+          />
+          <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             <span>{row.department || "General Staff"}</span>
             {row.blood_group && (
               <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
@@ -657,7 +663,7 @@ export default function EmployeeMasterPage() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search employees by name, department, phone, PAN, bank..."
+        searchPlaceholder="Search name, department, phone, PAN, bank..."
         filters={[
           {
             id: "status",
@@ -727,6 +733,16 @@ export default function EmployeeMasterPage() {
         actions={actions}
         isLoading={isLoading}
         onRetry={loadData}
+        searchable={false}
+        hasActiveFilters={Boolean(
+          searchTerm.trim() || statusFilter !== "ALL" || imprestFilter !== "ALL" || departmentFilter !== "ALL"
+        )}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+          setImprestFilter("ALL");
+          setDepartmentFilter("ALL");
+        }}
         emptyMessage="No employees registered yet"
         emptySubtext="Add staff profiles with personal, statutory, payroll, and banking details."
         emptyAction={{ label: "Add Employee", onClick: handleOpenCreate }}

@@ -368,6 +368,11 @@ export default function LoadTypePage({ embedded = false, onCreated, onCancel }: 
             onRetry={loadData}
             actions={actions}
             searchable={false}
+            hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
+            onResetFilters={() => {
+              setSearchTerm("");
+              setStatusFilter("ALL");
+            }}
             emptyMessage="No Load Types found"
             emptySubtext="Add your first load type category (e.g. FTL, Part Load, Containerized) to populate LR booking options."
             emptyAction={{

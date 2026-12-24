@@ -77,12 +77,12 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
       header: "Owner / Transporter Name",
       sortable: true,
       cell: (row) => (
-        <div>
-          <span className="font-semibold text-[#101828] block">
+        <div className="min-w-[155px] max-w-[230px]">
+          <span className="font-semibold text-slate-900 dark:text-slate-100 block">
             {row.name}
           </span>
           {row.pan && (
-            <span className="font-mono text-[11px] text-[#667085]">
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
               PAN: {row.pan}
             </span>
           )}
@@ -94,11 +94,11 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
       header: "Contact Details",
       cell: (row) => (
         <div>
-          <span className="text-xs text-[#101828] font-medium block">
+          <span className="text-xs text-slate-900 dark:text-slate-100 font-medium block">
             {row.phone}
           </span>
           {row.email && (
-            <span className="text-[11px] text-[#667085]">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
               {row.email}
             </span>
           )}
@@ -109,7 +109,7 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
       key: "city",
       header: "City / State",
       cell: (row) => (
-        <span className="text-xs text-[#667085]">
+        <span className="text-xs text-slate-500 dark:text-slate-400">
           {row.city || "-"}{row.state ? `, ${row.state}` : ""}
         </span>
       ),
@@ -118,7 +118,7 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
       key: "bank",
       header: "Banking Settlement",
       cell: (row) => (
-        <div className="text-[11px] text-[#667085]">
+        <div className="text-[11px] text-slate-500 dark:text-slate-400">
           <div>{row.bank_name || "No Bank Added"}</div>
           {row.bank_ifsc && <span className="font-mono text-[10px]">{row.bank_ifsc}</span>}
         </div>

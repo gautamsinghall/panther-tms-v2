@@ -288,5 +288,84 @@ async def test_delete_series_rules_used_and_automatic_replacement():
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_series_preview_and_allocation_prevent_unpadded_padded_collision():
+    """
+    If DEMOLOGISTICS-LR-89 already exists, check_series_status and allocate_or_validate_voucher_number
+    must skip 89 (not preview or allocate DEMOLOGISTICS-LR-0089) and reject manual '0089'.
+    """
+    from datetime import date
+    from app.tenant_db.models import Branch, Consigner, Consignee, LR, LRStatus
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TenantBase.metadata.create_all)
+        async with async_session() as session:
+            session.add(Branch(id=1, code="DL", name="Delhi", is_head_office=True, is_active=True))
+            session.add(Consigner(id=1, name="Shipper", is_active=True, issuing_office_id=1))
+            session.add(Consignee(id=1, name="Receiver", is_active=True, issuing_office_id=1))
+            series = SeriesMaster(
+                document_type="LR",
+                issuing_office_id=1,
+                prefix="DEMOLOGISTICS-LR-",
+                starting_number=1,
+                current_number=88,
+                financial_year="2026-2027",
+                series_mode="MANUAL",
+                is_default=True,
+                is_active=True,
+            )
+            session.add(series)
+            await session.flush()
+            session.add(
+                LR(
+                    lr_number="DEMOLOGISTICS-LR-89",
+                    lr_date=date(2026, 9, 10),
+                    consigner_id=1,
+                    consignee_id=1,
+                    vehicle_number="DL01AA1234",
+                    status=LRStatus.BOOKED.value,
+                    issuing_office_id=1,
+                )
+            )
+            session.add(
+                LR(
+                    lr_number="DEMOLOGISTICS-LR-0088",
+                    lr_date=date(2026, 9, 11),
+                    consigner_id=1,
+                    consignee_id=1,
+                    vehicle_number="DL01AA1235",
+                    status=LRStatus.BOOKED.value,
+                    issuing_office_id=1,
+                )
+            )
+            await session.commit()
+
+            status = await check_series_status(session, "LR", issuing_office_id=1)
+            assert status["next_number_formatted"] == "DEMOLOGISTICS-LR-0090"
+
+            with pytest.raises(AppException) as dup_err:
+                await allocate_or_validate_voucher_number(
+                    db=session,
+                    document_type="LR",
+                    manual_number="0089",
+                    issuing_office_id=1,
+                )
+            assert dup_err.value.error_code == "VOUCHER_NUMBER_ALREADY_USED"
+
+            allocated = await allocate_or_validate_voucher_number(
+                db=session,
+                document_type="LR",
+                manual_number=None,
+                issuing_office_id=1,
+            )
+            assert allocated == "DEMOLOGISTICS-LR-0090"
+    finally:
+        await engine.dispose()
+
+
+
 
 

@@ -1322,7 +1322,7 @@ export default function GeneralInvoicePage() {
       <FilterBar
         searchValue={searchTerm}
         onSearchChange={setSearchTerm}
-        searchPlaceholder="Search invoice number, customer, PO reference, GSTIN, IRN..."
+        searchPlaceholder="Search invoice #, customer, PO, GSTIN, IRN..."
         filters={[
           {
             id: "status",
@@ -1365,6 +1365,12 @@ export default function GeneralInvoicePage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || paymentStatusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
+          setPaymentStatusFilter("ALL");
+        }}
         emptyMessage="No general invoices found"
         emptySubtext="Record a non-freight service invoice to post revenue, GST output, and debtor balances."
         emptyAction={{
