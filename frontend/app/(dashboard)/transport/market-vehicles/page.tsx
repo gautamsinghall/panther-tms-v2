@@ -941,7 +941,6 @@ function MarketVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Marke
                         }
                         return next;
                       });
-                      toast.success(`Verified: ${data.vehicle_description || data.maker_model || "RC details loaded"}`);
                     }}
                     placeholder="Enter vehicle registration number"
                     className={cn(

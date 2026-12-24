@@ -67,29 +67,47 @@ def flatten_rc_payload(obj: Any) -> Dict[str, Any]:
     """
     Recursively flattens nested Logitrack RC response objects / JSON strings.
     """
+    import json
+
     to_return: Dict[str, Any] = {}
     if not isinstance(obj, dict):
         return to_return
 
+    # Visit scalars and nested dicts before list items so child array entries do not clobber top-level RC fields.
+    deferred_lists = []
     for key, val in obj.items():
         if isinstance(val, str) and (val.strip().startswith("{") or val.strip().startswith("[")):
-            import json
             try:
                 val = json.loads(val)
             except Exception:
                 pass
 
         if isinstance(val, dict):
-            to_return.update(flatten_rc_payload(val))
+            for k2, v2 in flatten_rc_payload(val).items():
+                to_return.setdefault(k2, v2)
         elif isinstance(val, list):
             to_return[key] = val
-            for item in val:
-                if isinstance(item, dict):
-                    to_return.update(flatten_rc_payload(item))
+            deferred_lists.append(val)
         else:
-            to_return[key] = val
+            to_return.setdefault(key, val)
+
+    for lst in deferred_lists:
+        for item in lst:
+            if isinstance(item, dict):
+                for k2, v2 in flatten_rc_payload(item).items():
+                    to_return.setdefault(k2, v2)
 
     return to_return
+
+
+def _pick_rc_field(norm_flat: Dict[str, Any], *aliases: str, default: Any = "") -> Any:
+    """Lookup an RC field across snake_case and camelCase key variants."""
+    for alias in aliases:
+        k = re.sub(r"[^a-z0-9]", "", alias.lower())
+        val = norm_flat.get(k)
+        if val not in (None, ""):
+            return val
+    return default
 
 
 class RcClient:
@@ -146,10 +164,15 @@ class RcClient:
 
             raw_res = resp.json()
             flat = flatten_rc_payload(raw_res)
+            norm = {
+                re.sub(r"[^a-z0-9]", "", str(k).lower()): v
+                for k, v in flat.items()
+                if not isinstance(v, (list, dict)) and str(v or "").strip().lower() not in ("", "null", "none")
+            }
 
             raw_success = raw_res.get("success") if isinstance(raw_res, dict) else None
-            flat_success = flat.get("success")
-            status_str = str(flat.get("code") or flat.get("responseStatus") or flat.get("result") or flat.get("status") or "").upper()
+            flat_success = _pick_rc_field(norm, "success", default=None)
+            status_str = str(_pick_rc_field(norm, "code", "responseStatus", "result", "status", default="")).upper()
             is_success = (
                 raw_success is True
                 or flat_success is True
@@ -161,7 +184,7 @@ class RcClient:
                 is_success = False
 
             if not is_success:
-                err_msg = flat.get("message") or flat.get("errorMsg") or flat.get("error") or "RC verification refused by API provider."
+                err_msg = _pick_rc_field(norm, "message", "errorMsg", "error", default="RC verification refused by API provider.")
                 return {
                     "success": False,
                     "message": str(err_msg),
@@ -169,41 +192,42 @@ class RcClient:
                     "raw_data": raw_res,
                 }
 
-            raw_reg_no = flat.get("registrationNumber") or flat.get("rc_regn_no") or flat.get("regNo") or flat.get("regnNumber") or flat.get("registration_number")
+            raw_reg_no = _pick_rc_field(norm, "rcRegnNo", "registrationNumber", "regNo", "regnNumber", default="")
             normalized_reg_no = re.sub(r"[\s\-]+", "", str(raw_reg_no)).upper().strip() if raw_reg_no else clean_no
             if not normalized_reg_no:
                 normalized_reg_no = clean_no
 
-            maker_model = flat.get("rc_maker_model") or flat.get("makerModel") or flat.get("makerDesc") or flat.get("maker_desc") or flat.get("makerModelDesc") or flat.get("rc_maker_desc") or flat.get("vehicleDescription") or ""
-            if not maker_model:
-                maker_part = str(flat.get("maker") or flat.get("makerName") or flat.get("manufacturer") or "").strip()
-                model_part = str(flat.get("model") or flat.get("vehicleModel") or "").strip()
-                maker_model = " ".join(p for p in (maker_part, model_part) if p)
+            maker_part = str(_pick_rc_field(norm, "rcMakerDesc", "makerDesc", "maker", "makerName", "manufacturer", default="")).strip()
+            model_part = str(_pick_rc_field(norm, "rcMakerModel", "makerModel", "makerModelDesc", "model", "vehicleModel", default="")).strip()
+            if maker_part and model_part and maker_part.lower() not in model_part.lower():
+                maker_model = f"{maker_part} {model_part}".strip()
+            else:
+                maker_model = model_part or maker_part or str(_pick_rc_field(norm, "vehicleDescription", default="")).strip()
 
-            vehicle_class = flat.get("rc_vh_class_desc") or flat.get("vhClassDesc") or flat.get("vehicleClass") or flat.get("vehicle_class") or flat.get("rc_vh_class") or ""
-            fuel_type = flat.get("fuelType") or flat.get("fuel_type") or flat.get("rc_fuel_desc") or flat.get("fuelDescr") or flat.get("fuel") or ""
-            engine_no = flat.get("rc_eng_no") or flat.get("engineNumber") or flat.get("engNo") or flat.get("engine_no") or ""
-            chassis_no = flat.get("rc_chasi_no") or flat.get("chassisNumber") or flat.get("chasiNo") or flat.get("chassis_no") or ""
-            rc_status = flat.get("rc_status") or flat.get("rcStatus") or flat.get("statusAsOn") or flat.get("status") or "ACTIVE"
+            vehicle_class = _pick_rc_field(norm, "rcVhClassDesc", "vhClassDesc", "vehicleClass", "rcVhClass", "rcVchCatg", default="")
+            fuel_type = _pick_rc_field(norm, "rcFuelDesc", "fuelType", "fuelDescr", "fuel", default="")
+            engine_no = _pick_rc_field(norm, "rcEngNo", "engineNumber", "engNo", "engineNo", default="")
+            chassis_no = _pick_rc_field(norm, "rcChasiNo", "chassisNumber", "chasiNo", "chassisNo", default="")
+            rc_status = _pick_rc_field(norm, "rcStatus", "statusAsOn", "status", default="ACTIVE")
 
-            financier = flat.get("rc_financer") or flat.get("financer") or flat.get("financier") or flat.get("financierName") or ""
-            gvw_raw = flat.get("rc_gvw") or flat.get("gvw") or flat.get("grossVehicleWeight")
-            ulw_raw = flat.get("rc_unld_wt") or flat.get("unladenWeight") or flat.get("rc_ulw") or flat.get("unldWt")
-            color = flat.get("rc_color") or flat.get("color") or flat.get("vehicleColor") or ""
-            norms = flat.get("rc_norms_desc") or flat.get("normsDesc") or flat.get("emissionNorms") or flat.get("norms") or ""
+            financier = _pick_rc_field(norm, "rcFinancer", "financer", "financier", "rcFinancerName", "financierName", default="")
+            gvw_raw = _pick_rc_field(norm, "rcGvw", "gvw", "grossVehicleWeight", default=None)
+            ulw_raw = _pick_rc_field(norm, "rcUnldWt", "unladenWeight", "rcUlw", "unldWt", default=None)
+            color = _pick_rc_field(norm, "rcColor", "color", "vehicleColor", default="")
+            norms = _pick_rc_field(norm, "rcNormsDesc", "normsDesc", "emissionNorms", "norms", default="")
             if not norms and "ELECTRIC" in str(fuel_type).upper():
                 norms = "EV"
-            cylinders_raw = flat.get("rc_no_cyl") or flat.get("noCylinders") or flat.get("noOfCylinders")
-            seating_raw = flat.get("rc_seat_cap") or flat.get("seatCapacity") or flat.get("seatingCapacity")
+            cylinders_raw = _pick_rc_field(norm, "rcNoCyl", "noCylinders", "noOfCylinders", default=None)
+            seating_raw = _pick_rc_field(norm, "rcSeatCap", "seatCapacity", "seatingCapacity", default=None)
 
-            owner_name = flat.get("rc_owner_name") or flat.get("ownerName") or flat.get("owner_name") or ""
+            owner_name = _pick_rc_field(norm, "rcOwnerName", "ownerName", default="")
 
-            reg_date = normalize_rc_date(flat.get("rc_regn_dt") or flat.get("regnDt") or flat.get("regDate") or flat.get("registrationDate") or flat.get("rc_regn_date"))
-            fit_date = normalize_rc_date(flat.get("rc_fit_upto") or flat.get("fitUpto") or flat.get("fitnessUpto") or flat.get("fitness_upto") or flat.get("rc_fit_valid"))
-            ins_date = normalize_rc_date(flat.get("rc_insurance_upto") or flat.get("insuranceUpto") or flat.get("insuranceValidUpto") or flat.get("insuranceValidity") or flat.get("insurance_upto") or flat.get("insuranceExpiryDate"))
-            tax_date = normalize_rc_date(flat.get("rc_tax_upto") or flat.get("taxUpto") or flat.get("taxValidUpto") or flat.get("taxValidity") or flat.get("tax_upto") or flat.get("taxUptoDate"))
-            pucc_date = normalize_rc_date(flat.get("rc_pucc_upto") or flat.get("puccUpto") or flat.get("pucUpto") or flat.get("pucValidUpto") or flat.get("pucc_upto") or flat.get("puccExpiryDate"))
-            permit_date = normalize_rc_date(flat.get("rc_permit_valid_upto") or flat.get("rc_np_upto") or flat.get("permit_valid_upto") or flat.get("permitValidUpto") or flat.get("permitValidity") or flat.get("permitUpto"))
+            reg_date = normalize_rc_date(_pick_rc_field(norm, "rcRegnDt", "regnDt", "regDate", "registrationDate", "rcRegnDate", default=None))
+            fit_date = normalize_rc_date(_pick_rc_field(norm, "rcFitUpto", "fitUpto", "fitnessUpto", "rcFitValid", default=None))
+            ins_date = normalize_rc_date(_pick_rc_field(norm, "rcInsuranceUpto", "insuranceUpto", "insuranceValidUpto", "insuranceValidity", "insuranceExpiryDate", default=None))
+            tax_date = normalize_rc_date(_pick_rc_field(norm, "rcTaxUpto", "taxUpto", "taxValidUpto", "taxValidity", "taxUptoDate", default=None))
+            pucc_date = normalize_rc_date(_pick_rc_field(norm, "rcPuccUpto", "puccUpto", "pucUpto", "pucValidUpto", "puccExpiryDate", default=None))
+            permit_date = normalize_rc_date(_pick_rc_field(norm, "rcPermitValidUpto", "rcNpUpto", "permitValidUpto", "permitValidity", "permitUpto", default=None))
 
             def parse_float(v: Any) -> Optional[float]:
                 if v is None or v == "":

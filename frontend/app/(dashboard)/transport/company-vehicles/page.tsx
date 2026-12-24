@@ -975,7 +975,6 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                         }
                         return next;
                       });
-                      toast.success(`Verified: ${data.vehicle_description || data.maker_model || "RC details loaded"}`);
                     }}
                     placeholder="Enter vehicle registration number"
                     className={cn(
