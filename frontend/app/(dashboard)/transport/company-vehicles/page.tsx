@@ -1099,6 +1099,9 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                         {c.label}
                       </option>
                     ))}
+                    {formValues.vehicle_class && !VEHICLE_CLASS_OPTIONS.some((c) => c.value === formValues.vehicle_class) && (
+                      <option value={formValues.vehicle_class}>{formValues.vehicle_class}</option>
+                    )}
                   </select>
                 </div>
 
@@ -1277,6 +1280,9 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                         {e.label}
                       </option>
                     ))}
+                    {formValues.emission_norms && !EMISSION_OPTIONS.some((e) => e.value === formValues.emission_norms) && (
+                      <option value={formValues.emission_norms}>{formValues.emission_norms}</option>
+                    )}
                   </select>
                 </div>
 
@@ -1345,6 +1351,9 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
                         {s.label}
                       </option>
                     ))}
+                    {formValues.rc_status && !RC_STATUS_OPTIONS.some((s) => s.value === formValues.rc_status) && (
+                      <option value={formValues.rc_status}>{formValues.rc_status}</option>
+                    )}
                   </select>
                 </div>
               </div>

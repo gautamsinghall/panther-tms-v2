@@ -380,6 +380,7 @@ class RCLookupResponse(BaseModel):
     owner_name: Optional[str] = None
     vehicle_description: Optional[str] = None
     vehicle_class: Optional[str] = None
+    fuel_type: Optional[str] = None
     engine_number: Optional[str] = None
     chassis_number: Optional[str] = None
     rc_status: Optional[str] = None

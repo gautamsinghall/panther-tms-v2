@@ -16,6 +16,7 @@ export interface RCLookupResult {
   maker_model?: string;
   status?: string;
   vehicle_class?: string;
+  fuel_type?: string;
   engine_number?: string;
   chassis_number?: string;
   rc_status?: string;

@@ -147,12 +147,18 @@ class RcClient:
             raw_res = resp.json()
             flat = flatten_rc_payload(raw_res)
 
+            raw_success = raw_res.get("success") if isinstance(raw_res, dict) else None
+            flat_success = flat.get("success")
             status_str = str(flat.get("code") or flat.get("responseStatus") or flat.get("result") or flat.get("status") or "").upper()
             is_success = (
-                status_str in ("200", "SUCCESS", "OK", "TRUE")
-                or raw_res.get("responseStatus") == "SUCCESS"
-                or raw_res.get("code") in (200, "200")
+                raw_success is True
+                or flat_success is True
+                or str(raw_success or "").strip().lower() == "true"
+                or status_str in ("200", "SUCCESS", "OK", "TRUE")
+                or (isinstance(raw_res, dict) and (raw_res.get("responseStatus") == "SUCCESS" or raw_res.get("code") in (200, "200")))
             )
+            if raw_success is False or str(raw_success or "").strip().lower() == "false":
+                is_success = False
 
             if not is_success:
                 err_msg = flat.get("message") or flat.get("errorMsg") or flat.get("error") or "RC verification refused by API provider."
@@ -163,17 +169,30 @@ class RcClient:
                     "raw_data": raw_res,
                 }
 
-            maker_model = flat.get("rc_maker_model") or flat.get("makerModel") or flat.get("makerDesc") or flat.get("maker_desc") or flat.get("makerModelDesc") or flat.get("rc_maker_desc") or ""
+            raw_reg_no = flat.get("registrationNumber") or flat.get("rc_regn_no") or flat.get("regNo") or flat.get("regnNumber") or flat.get("registration_number")
+            normalized_reg_no = re.sub(r"[\s\-]+", "", str(raw_reg_no)).upper().strip() if raw_reg_no else clean_no
+            if not normalized_reg_no:
+                normalized_reg_no = clean_no
+
+            maker_model = flat.get("rc_maker_model") or flat.get("makerModel") or flat.get("makerDesc") or flat.get("maker_desc") or flat.get("makerModelDesc") or flat.get("rc_maker_desc") or flat.get("vehicleDescription") or ""
+            if not maker_model:
+                maker_part = str(flat.get("maker") or flat.get("makerName") or flat.get("manufacturer") or "").strip()
+                model_part = str(flat.get("model") or flat.get("vehicleModel") or "").strip()
+                maker_model = " ".join(p for p in (maker_part, model_part) if p)
+
             vehicle_class = flat.get("rc_vh_class_desc") or flat.get("vhClassDesc") or flat.get("vehicleClass") or flat.get("vehicle_class") or flat.get("rc_vh_class") or ""
+            fuel_type = flat.get("fuelType") or flat.get("fuel_type") or flat.get("rc_fuel_desc") or flat.get("fuelDescr") or flat.get("fuel") or ""
             engine_no = flat.get("rc_eng_no") or flat.get("engineNumber") or flat.get("engNo") or flat.get("engine_no") or ""
             chassis_no = flat.get("rc_chasi_no") or flat.get("chassisNumber") or flat.get("chasiNo") or flat.get("chassis_no") or ""
-            rc_status = flat.get("rc_status") or flat.get("statusAsOn") or flat.get("status") or flat.get("rcStatus") or "ACTIVE"
+            rc_status = flat.get("rc_status") or flat.get("rcStatus") or flat.get("statusAsOn") or flat.get("status") or "ACTIVE"
 
-            financier = flat.get("rc_financer") or flat.get("financer") or flat.get("financierName") or ""
+            financier = flat.get("rc_financer") or flat.get("financer") or flat.get("financier") or flat.get("financierName") or ""
             gvw_raw = flat.get("rc_gvw") or flat.get("gvw") or flat.get("grossVehicleWeight")
-            ulw_raw = flat.get("rc_unld_wt") or flat.get("unladenWeight") or flat.get("rc_ulw")
+            ulw_raw = flat.get("rc_unld_wt") or flat.get("unladenWeight") or flat.get("rc_ulw") or flat.get("unldWt")
             color = flat.get("rc_color") or flat.get("color") or flat.get("vehicleColor") or ""
-            norms = flat.get("rc_norms_desc") or flat.get("normsDesc") or flat.get("emissionNorms") or ""
+            norms = flat.get("rc_norms_desc") or flat.get("normsDesc") or flat.get("emissionNorms") or flat.get("norms") or ""
+            if not norms and "ELECTRIC" in str(fuel_type).upper():
+                norms = "EV"
             cylinders_raw = flat.get("rc_no_cyl") or flat.get("noCylinders") or flat.get("noOfCylinders")
             seating_raw = flat.get("rc_seat_cap") or flat.get("seatCapacity") or flat.get("seatingCapacity")
 
@@ -181,10 +200,10 @@ class RcClient:
 
             reg_date = normalize_rc_date(flat.get("rc_regn_dt") or flat.get("regnDt") or flat.get("regDate") or flat.get("registrationDate") or flat.get("rc_regn_date"))
             fit_date = normalize_rc_date(flat.get("rc_fit_upto") or flat.get("fitUpto") or flat.get("fitnessUpto") or flat.get("fitness_upto") or flat.get("rc_fit_valid"))
-            ins_date = normalize_rc_date(flat.get("rc_insurance_upto") or flat.get("insuranceUpto") or flat.get("insurance_upto") or flat.get("insuranceExpiryDate") or flat.get("rc_insurance_comp"))
-            tax_date = normalize_rc_date(flat.get("rc_tax_upto") or flat.get("taxUpto") or flat.get("tax_upto") or flat.get("taxUptoDate"))
-            pucc_date = normalize_rc_date(flat.get("rc_pucc_upto") or flat.get("puccUpto") or flat.get("pucc_upto") or flat.get("puccExpiryDate") or flat.get("rc_pucc_no"))
-            permit_date = normalize_rc_date(flat.get("rc_permit_valid_upto") or flat.get("rc_np_upto") or flat.get("permit_valid_upto") or flat.get("permitUpto"))
+            ins_date = normalize_rc_date(flat.get("rc_insurance_upto") or flat.get("insuranceUpto") or flat.get("insuranceValidUpto") or flat.get("insuranceValidity") or flat.get("insurance_upto") or flat.get("insuranceExpiryDate"))
+            tax_date = normalize_rc_date(flat.get("rc_tax_upto") or flat.get("taxUpto") or flat.get("taxValidUpto") or flat.get("taxValidity") or flat.get("tax_upto") or flat.get("taxUptoDate"))
+            pucc_date = normalize_rc_date(flat.get("rc_pucc_upto") or flat.get("puccUpto") or flat.get("pucUpto") or flat.get("pucValidUpto") or flat.get("pucc_upto") or flat.get("puccExpiryDate"))
+            permit_date = normalize_rc_date(flat.get("rc_permit_valid_upto") or flat.get("rc_np_upto") or flat.get("permit_valid_upto") or flat.get("permitValidUpto") or flat.get("permitValidity") or flat.get("permitUpto"))
 
             def parse_float(v: Any) -> Optional[float]:
                 if v is None or v == "":
@@ -205,10 +224,11 @@ class RcClient:
             return {
                 "success": True,
                 "message": "Vehicle RC verified successfully via Vahan registry.",
-                "vehicle_number": clean_no,
+                "vehicle_number": normalized_reg_no,
                 "owner_name": str(owner_name).strip(),
                 "vehicle_description": str(maker_model).strip(),
                 "vehicle_class": str(vehicle_class).strip(),
+                "fuel_type": str(fuel_type).strip(),
                 "engine_number": str(engine_no).strip(),
                 "chassis_number": str(chassis_no).strip(),
                 "rc_status": str(rc_status).strip().upper() if rc_status else "ACTIVE",
