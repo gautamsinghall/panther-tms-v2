@@ -882,6 +882,45 @@ async def create_general_invoice_endpoint(
     return map_voucher_response(voucher)
 
 
+@router.put("/general-invoices/{voucher_id}", response_model=schemas.VoucherResponse)
+async def update_general_invoice_endpoint(
+    voucher_id: int,
+    data: schemas.GeneralInvoiceCreate,
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(get_current_user),
+    _perm: bool = Depends(require_permission("accounts", "general_invoice", "edit")),
+):
+    """
+    Update an unpaid, unsettled general invoice and refresh its double-entry ledger postings.
+    """
+    existing = await service.get_voucher_by_id(session, voucher_id)
+    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
+    office_id = existing.issuing_office_id or resolve_office_scope(current_office, current_user)
+    voucher = await service.update_general_invoice(
+        session, voucher_id=voucher_id, data=data, office_id=office_id, user_id=current_user.id
+    )
+    await log_activity(
+        db=session,
+        user=current_user,
+        action="INVOICE_UPDATED",
+        module="accounts",
+        entity_type="Voucher",
+        entity_id=str(voucher.id),
+        entity_identifier=voucher.voucher_number,
+        office_id=voucher.issuing_office_id or office_id,
+        office_name=current_office.name if current_office else None,
+        office_code=current_office.code if current_office else None,
+        details_json={
+            "voucher_number": voucher.voucher_number,
+            "total_amount": float(voucher.total_amount or 0),
+            "net_amount": float(voucher.net_amount or 0),
+            "billing_client_id": data.billing_client_id,
+        },
+    )
+    return map_voucher_response(voucher)
+
+
 @router.post("/general-invoices/{invoice_id}/payments", response_model=schemas.VoucherResponse, status_code=status.HTTP_201_CREATED)
 async def create_general_invoice_payment(
     invoice_id: int,

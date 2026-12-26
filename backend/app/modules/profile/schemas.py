@@ -118,6 +118,9 @@ class CompanySettingUpdate(BaseModel):
     signing_authority_designation: Optional[str] = None
     issuing_office: Optional[str] = None
     default_issuing_office_id: Optional[int] = None
+    nature_transport: Optional[bool] = None
+    nature_packing: Optional[bool] = None
+    nature_warehouse: Optional[bool] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -149,6 +152,9 @@ class CompanySettingResponse(BaseModel):
     signing_authority_designation: Optional[str] = None
     issuing_office: Optional[str] = None
     default_issuing_office_id: Optional[int] = None
+    nature_transport: bool = True
+    nature_packing: bool = False
+    nature_warehouse: bool = False
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)

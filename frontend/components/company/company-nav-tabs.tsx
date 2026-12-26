@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Building2, GitBranch, KeyRound } from "lucide-react";
+import { Building2, GitBranch, Layers } from "lucide-react";
 import { getStoredAuth } from "@/lib/auth";
 
 export function CompanyNavTabs() {
@@ -28,6 +28,12 @@ export function CompanyNavTabs() {
       href: "/company/details",
       icon: Building2,
       active: pathname?.endsWith("/company/details"),
+    },
+    {
+      label: "Company Nature",
+      href: "/company/nature",
+      icon: Layers,
+      active: pathname?.endsWith("/company/nature"),
     },
     {
       label: "Issuing Offices / Branches",

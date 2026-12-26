@@ -1350,38 +1350,24 @@ async def update_transport_invoice(
 # ------------------------------------------------------------------------------
 # Specialized General Sales & Service Invoice Workflow
 # ------------------------------------------------------------------------------
-async def create_general_invoice(
+async def _prepare_general_invoice_payload(
     session: AsyncSession,
     data: GeneralInvoiceCreate,
-    office_id: Optional[int] = None,
-) -> Voucher:
-    """
-    Creates and posts a comprehensive Tally Prime style General Sales / Services Invoice
-    with itemized lines, SAC/HSN codes, configurable GST (FCM/RCM/Exempt/Nil), bill-wise credit terms,
-    and balanced double-entry ledger postings:
-      - Dr. Customer / Debtor A/c (Net Invoice Receivable)
-      - Cr. General Sales / Service Income A/c (Taxable Amount)
-      - Cr. Applicable Output GST A/c (CGST + SGST or IGST)
-    """
+    target_office: Optional[int],
+) -> Dict[str, Any]:
     from app.modules.accounts.master_ledger_service import get_or_create_party_account
 
-    target_office = office_id or getattr(data, "issuing_office_id", None)
-    
-    # 1. Determine issuing office & supplier state
     supplier_state = "Maharashtra"
     if target_office:
-        br_stmt = select(Branch).where(Branch.id == target_office)
-        br_res = await session.execute(br_stmt)
+        br_res = await session.execute(select(Branch).where(Branch.id == target_office))
         branch = br_res.scalar_one_or_none()
         if branch and branch.state:
             supplier_state = branch.state
 
-    # 2. Determine Customer / Billing Client details
     b_client = None
     b_client_id = data.billing_client_id
     if b_client_id:
-        bc_stmt = select(BillingClient).where(BillingClient.id == b_client_id)
-        bc_res = await session.execute(bc_stmt)
+        bc_res = await session.execute(select(BillingClient).where(BillingClient.id == b_client_id))
         b_client = bc_res.scalar_one_or_none()
 
     if b_client:
@@ -1403,7 +1389,6 @@ async def create_general_invoice(
     v_date = data.voucher_date or date.today()
     due_date = data.due_date or (v_date + timedelta(days=credit_days))
 
-    # 3. Determine Tax Treatment and Place of Supply
     s_clean = "".join(c for c in supplier_state.lower() if c.isalpha())
     r_clean = "".join(c for c in recipient_state.lower() if c.isalpha())
     is_intra_state = bool(s_clean and r_clean and (s_clean == r_clean))
@@ -1412,7 +1397,6 @@ async def create_general_invoice(
     is_rcm = gst_treatment == "RCM"
     is_exempt = gst_treatment in ("EXEMPT", "NIL_RATED")
 
-    # 4. Process Itemized Line Items & Calculate Taxes
     items_to_create = []
     tot_taxable = Decimal("0.00")
     tot_cgst = Decimal("0.00")
@@ -1438,8 +1422,7 @@ async def create_general_invoice(
 
         tax_cat = None
         if itm.tax_category_id:
-            tc_stmt = select(TaxCategory).where(TaxCategory.id == itm.tax_category_id)
-            tc_res = await session.execute(tc_stmt)
+            tc_res = await session.execute(select(TaxCategory).where(TaxCategory.id == itm.tax_category_id))
             tax_cat = tc_res.scalar_one_or_none()
 
         line_igst_rate = Decimal(str(tax_cat.igst_rate)) if tax_cat else Decimal("0.00")
@@ -1462,8 +1445,6 @@ async def create_general_invoice(
 
         tot_taxable += line_taxable
         tot_tax += line_tax
-        line_total = line_taxable + line_tax
-
         items_to_create.append({
             "charge_head_id": itm.charge_head_id,
             "description": itm.description,
@@ -1473,21 +1454,10 @@ async def create_general_invoice(
             "discount_amount": disc,
             "tax_category_id": tax_cat.id if tax_cat else itm.tax_category_id,
             "tax_amount": line_tax,
-            "total_amount": line_total,
+            "total_amount": line_taxable + line_tax,
         })
 
     net_invoice_amount = tot_taxable + tot_tax
-
-    # 5. Allocate / Validate Voucher Number
-    v_num = await allocate_or_validate_voucher_number(
-        session,
-        VoucherType.GENERAL_INVOICE.value,
-        series_id=data.series_id,
-        issuing_office_id=target_office,
-        manual_number=data.invoice_number or data.voucher_number,
-    )
-
-    # 6. Build Tax Breakup JSON
     tax_breakup = {
         "taxable_amount": float(tot_taxable),
         "cgst_amount": float(tot_cgst),
@@ -1500,41 +1470,39 @@ async def create_general_invoice(
         "place_of_supply": recipient_state,
         "gst_treatment": gst_treatment,
     }
+    return {
+        "b_client_id": b_client_id,
+        "party_name": party_name,
+        "party_gstin": party_gstin,
+        "recipient_state": recipient_state,
+        "credit_days": credit_days,
+        "debtor_acc_id": debtor_acc_id,
+        "v_date": v_date,
+        "due_date": due_date,
+        "is_intra_state": is_intra_state,
+        "is_rcm": is_rcm,
+        "is_exempt": is_exempt,
+        "gst_treatment": gst_treatment,
+        "items_to_create": items_to_create,
+        "tot_taxable": tot_taxable,
+        "tot_cgst": tot_cgst,
+        "tot_sgst": tot_sgst,
+        "tot_igst": tot_igst,
+        "tot_tax": tot_tax,
+        "net_invoice_amount": net_invoice_amount,
+        "tax_breakup": tax_breakup,
+    }
 
-    # 7. Create Voucher
-    voucher = Voucher(
-        voucher_number=v_num,
-        voucher_type=VoucherType.GENERAL_INVOICE.value,
-        voucher_date=v_date,
-        due_date=due_date,
-        credit_period_days=credit_days,
-        party_name=party_name,
-        party_type="BILLING_CLIENT" if b_client_id else "CUSTOMER",
-        reference_number=data.reference_number,
-        reference_date=data.reference_date,
-        total_amount=tot_taxable,
-        tax_amount=tot_tax,
-        net_amount=net_invoice_amount,
-        paid_amount=Decimal("0.00"),
-        balance_amount=net_invoice_amount,
-        payment_status="UNPAID",
-        gst_treatment=gst_treatment,
-        place_of_supply=recipient_state,
-        party_gstin=party_gstin,
-        cost_center=data.cost_center,
-        tax_breakup=tax_breakup,
-        narration=data.narration or f"General Sales & Service Invoice {v_num} for {party_name}",
-        account_id=debtor_acc_id,
-        issuing_office_id=target_office,
-        billing_client_id=b_client_id,
-        lr_id=data.lr_id,
-    )
-    session.add(voucher)
-    await session.flush()
 
-    # 8. Create Line Items
-    for itm_dict in items_to_create:
-        v_item = VoucherItem(
+async def _write_general_invoice_items_and_entries(
+    session: AsyncSession,
+    voucher: Voucher,
+    p: Dict[str, Any],
+    data: GeneralInvoiceCreate,
+    target_office: Optional[int],
+) -> None:
+    for itm_dict in p["items_to_create"]:
+        session.add(VoucherItem(
             voucher_id=voucher.id,
             charge_head_id=itm_dict["charge_head_id"],
             description=itm_dict["description"],
@@ -1545,22 +1513,20 @@ async def create_general_invoice(
             tax_category_id=itm_dict["tax_category_id"],
             tax_amount=itm_dict["tax_amount"],
             total_amount=itm_dict["total_amount"],
-        )
-        session.add(v_item)
+        ))
 
-    # 9. Post Double-Entry Ledger Postings
-    # Account 1: Debit Debtor A/c (Full Net Receivable)
+    v_num = voucher.voucher_number
+    v_date = p["v_date"]
     session.add(LedgerEntry(
         voucher_id=voucher.id,
         issuing_office_id=voucher.issuing_office_id,
-        account_id=debtor_acc_id,
+        account_id=p["debtor_acc_id"],
         entry_date=v_date,
-        debit_amount=net_invoice_amount,
+        debit_amount=p["net_invoice_amount"],
         credit_amount=Decimal("0.00"),
-        narration=f"General Invoice {v_num} - {party_name}",
+        narration=f"General Invoice {v_num} - {p['party_name']}",
     ))
 
-    # Account 2: Credit Sales / Service Revenue
     income_acc_id = data.income_account_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE", office_id=target_office)
     session.add(LedgerEntry(
         voucher_id=voucher.id,
@@ -1568,13 +1534,12 @@ async def create_general_invoice(
         account_id=income_acc_id,
         entry_date=v_date,
         debit_amount=Decimal("0.00"),
-        credit_amount=tot_taxable,
+        credit_amount=p["tot_taxable"],
         narration=f"General Sales / Service Revenue for {v_num}",
     ))
 
-    # Account 3 & 4: Credit Output GST Ledgers (if FCM and tax > 0)
-    if not is_rcm and not is_exempt and tot_tax > Decimal("0.00"):
-        if is_intra_state:
+    if not p["is_rcm"] and not p["is_exempt"] and p["tot_tax"] > Decimal("0.00"):
+        if p["is_intra_state"]:
             cgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=target_office)
             sgst_acc_id = await get_fallback_account_id(session, "ACC_GST_OUT_SGST", "TAX", office_id=target_office)
             session.add(LedgerEntry(
@@ -1583,7 +1548,7 @@ async def create_general_invoice(
                 account_id=cgst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
-                credit_amount=tot_cgst,
+                credit_amount=p["tot_cgst"],
                 narration=f"Output CGST for {v_num}",
             ))
             session.add(LedgerEntry(
@@ -1592,7 +1557,7 @@ async def create_general_invoice(
                 account_id=sgst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
-                credit_amount=tot_sgst,
+                credit_amount=p["tot_sgst"],
                 narration=f"Output SGST for {v_num}",
             ))
         else:
@@ -1603,9 +1568,162 @@ async def create_general_invoice(
                 account_id=igst_acc_id,
                 entry_date=v_date,
                 debit_amount=Decimal("0.00"),
-                credit_amount=tot_igst,
+                credit_amount=p["tot_igst"],
                 narration=f"Output IGST for {v_num}",
             ))
+
+
+async def create_general_invoice(
+    session: AsyncSession,
+    data: GeneralInvoiceCreate,
+    office_id: Optional[int] = None,
+) -> Voucher:
+    """
+    Creates and posts a comprehensive Tally Prime style General Sales / Services Invoice
+    with itemized lines, SAC/HSN codes, configurable GST (FCM/RCM/Exempt/Nil), bill-wise credit terms,
+    and balanced double-entry ledger postings.
+    """
+    target_office = office_id or getattr(data, "issuing_office_id", None)
+    p = await _prepare_general_invoice_payload(session, data, target_office)
+
+    v_num = await allocate_or_validate_voucher_number(
+        session,
+        VoucherType.GENERAL_INVOICE.value,
+        series_id=data.series_id,
+        issuing_office_id=target_office,
+        manual_number=data.invoice_number or data.voucher_number,
+    )
+
+    voucher = Voucher(
+        voucher_number=v_num,
+        voucher_type=VoucherType.GENERAL_INVOICE.value,
+        voucher_date=p["v_date"],
+        due_date=p["due_date"],
+        credit_period_days=p["credit_days"],
+        party_name=p["party_name"],
+        party_type="BILLING_CLIENT" if p["b_client_id"] else "CUSTOMER",
+        reference_number=data.reference_number,
+        reference_date=data.reference_date,
+        total_amount=p["tot_taxable"],
+        tax_amount=p["tot_tax"],
+        net_amount=p["net_invoice_amount"],
+        paid_amount=Decimal("0.00"),
+        balance_amount=p["net_invoice_amount"],
+        payment_status="UNPAID",
+        gst_treatment=p["gst_treatment"],
+        place_of_supply=p["recipient_state"],
+        party_gstin=p["party_gstin"],
+        cost_center=data.cost_center,
+        tax_breakup=p["tax_breakup"],
+        narration=data.narration or f"General Sales & Service Invoice {v_num} for {p['party_name']}",
+        account_id=p["debtor_acc_id"],
+        issuing_office_id=target_office,
+        billing_client_id=p["b_client_id"],
+        lr_id=data.lr_id,
+    )
+    session.add(voucher)
+    await session.flush()
+
+    await _write_general_invoice_items_and_entries(session, voucher, p, data, target_office)
+
+    v_id = voucher.id
+    await session.commit()
+    return await get_voucher_by_id(session, v_id)
+
+
+async def update_general_invoice(
+    session: AsyncSession,
+    voucher_id: int,
+    data: GeneralInvoiceCreate,
+    office_id: Optional[int] = None,
+    user_id: Optional[int] = None,
+) -> Voucher:
+    """
+    Update an unpaid, unsettled General Invoice in place, preserving its voucher number
+    and regenerating line items and balanced double-entry ledger postings.
+    """
+    await ensure_standard_accounts(session)
+
+    voucher = await get_voucher_by_id(session, voucher_id)
+    if voucher.voucher_type != VoucherType.GENERAL_INVOICE.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voucher is not a General Invoice.",
+        )
+    if voucher.is_void:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voided general invoice cannot be edited.",
+        )
+
+    paid = voucher.paid_amount or Decimal("0.00")
+    p_status = (voucher.payment_status or "UNPAID").upper()
+    net = voucher.net_amount or Decimal("0.00")
+    bal = voucher.balance_amount if voucher.balance_amount is not None else net
+
+    active_alloc = (
+        await session.execute(
+            select(BillAllocation.id)
+            .join(Voucher, BillAllocation.voucher_id == Voucher.id)
+            .where(BillAllocation.invoice_id == voucher.id, Voucher.is_void == False)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    active_against = (
+        await session.execute(
+            select(Voucher.id)
+            .where(Voucher.against_voucher_id == voucher.id, Voucher.is_void == False)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    is_settled = (
+        paid > Decimal("0.00")
+        or p_status != "UNPAID"
+        or (net > Decimal("0.00") and bal <= Decimal("0.00"))
+        or abs(bal - net) > Decimal("0.01")
+        or active_alloc is not None
+        or active_against is not None
+    )
+    if is_settled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot edit general invoice {voucher.voucher_number} because it is already paid or settled.",
+        )
+
+    target_office = voucher.issuing_office_id or office_id or getattr(data, "issuing_office_id", None)
+    p = await _prepare_general_invoice_payload(session, data, target_office)
+
+    await session.execute(delete(VoucherItem).where(VoucherItem.voucher_id == voucher.id))
+    await session.execute(delete(LedgerEntry).where(LedgerEntry.voucher_id == voucher.id))
+    await session.flush()
+
+    voucher.voucher_date = p["v_date"]
+    voucher.due_date = p["due_date"]
+    voucher.credit_period_days = p["credit_days"]
+    voucher.party_name = p["party_name"]
+    voucher.party_type = "BILLING_CLIENT" if p["b_client_id"] else "CUSTOMER"
+    voucher.party_gstin = p["party_gstin"]
+    voucher.reference_number = data.reference_number
+    voucher.reference_date = data.reference_date
+    voucher.total_amount = p["tot_taxable"]
+    voucher.tax_amount = p["tot_tax"]
+    voucher.net_amount = p["net_invoice_amount"]
+    voucher.paid_amount = Decimal("0.00")
+    voucher.balance_amount = p["net_invoice_amount"]
+    voucher.payment_status = "UNPAID"
+    voucher.gst_treatment = p["gst_treatment"]
+    voucher.place_of_supply = p["recipient_state"]
+    voucher.cost_center = data.cost_center
+    voucher.tax_breakup = p["tax_breakup"]
+    voucher.narration = data.narration or f"General Sales & Service Invoice {voucher.voucher_number} for {p['party_name']}"
+    voucher.account_id = p["debtor_acc_id"]
+    voucher.issuing_office_id = target_office
+    voucher.billing_client_id = p["b_client_id"]
+    voucher.lr_id = data.lr_id
+
+    await _write_general_invoice_items_and_entries(session, voucher, p, data, target_office)
 
     v_id = voucher.id
     await session.commit()

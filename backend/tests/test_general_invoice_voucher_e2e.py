@@ -552,3 +552,98 @@ async def test_general_invoice_tax_categories_0_5_18(e2e_session: AsyncSession):
     assert inv_0.total_amount == Decimal("10000.00")
     assert inv_0.tax_amount == Decimal("0.00")
     assert inv_0.net_amount == Decimal("10000.00")
+
+
+@pytest.mark.asyncio
+async def test_update_general_invoice_only_when_unpaid_and_not_settled(e2e_session: AsyncSession):
+    """
+    Edit General Invoice Rules:
+    - Unpaid invoice can be edited in place, preserving voucher_number and refreshing items/ledgers.
+    - Paid / settled or voided general invoice CANNOT be edited.
+    """
+    from fastapi import HTTPException
+
+    session = e2e_session
+    tc_18 = TaxCategory(name="GST 18% Test Edit", code="GST18_EDIT", igst_rate=Decimal("18.00"), cgst_rate=Decimal("9.00"), sgst_rate=Decimal("9.00"))
+    session.add(tc_18)
+    await session.flush()
+
+    inv = await accounts_service.create_general_invoice(
+        session,
+        GeneralInvoiceCreate(
+            billing_client_id=1,
+            voucher_number="GI-EDIT-001",
+            voucher_date=date(2026, 4, 25),
+            place_of_supply="Maharashtra",
+            gst_treatment="FCM",
+            narration="Initial warehousing invoice",
+            items=[
+                GeneralInvoiceItemCreate(
+                    description="Storage Charge",
+                    hsn_sac="996729",
+                    quantity=Decimal("1.00"),
+                    rate=Decimal("10000.00"),
+                    tax_category_id=tc_18.id,
+                )
+            ],
+        ),
+        office_id=1,
+    )
+    assert inv.voucher_number
+    assert inv.net_amount == Decimal("11800.00")
+
+    updated = await accounts_service.update_general_invoice(
+        session,
+        inv.id,
+        GeneralInvoiceCreate(
+            billing_client_id=1,
+            voucher_date=date(2026, 4, 26),
+            place_of_supply="Gujarat",
+            gst_treatment="FCM",
+            credit_period_days=45,
+            reference_number="PO-999",
+            narration="Revised storage & handling",
+            items=[
+                GeneralInvoiceItemCreate(
+                    description="Storage Charge Updated",
+                    hsn_sac="996729",
+                    quantity=Decimal("2.00"),
+                    rate=Decimal("10000.00"),
+                    tax_category_id=tc_18.id,
+                )
+            ],
+        ),
+        office_id=1,
+    )
+    assert updated.voucher_number == inv.voucher_number
+    assert updated.voucher_date == date(2026, 4, 26)
+    assert updated.place_of_supply == "Gujarat"
+    assert updated.reference_number == "PO-999"
+    assert updated.total_amount == Decimal("20000.00")
+    assert updated.tax_amount == Decimal("3600.00")
+    assert updated.net_amount == Decimal("23600.00")
+    assert updated.balance_amount == Decimal("23600.00")
+    assert len(updated.items) == 1
+    assert updated.items[0].description == "Storage Charge Updated"
+    assert sum(e.debit_amount for e in updated.ledger_entries) == Decimal("23600.00")
+    assert sum(e.credit_amount for e in updated.ledger_entries) == Decimal("23600.00")
+    assert any("IGST" in (e.narration or "") for e in updated.ledger_entries)
+
+    # Record partial receipt -> subsequent edit must be blocked
+    await accounts_service.create_receipt_against_invoice(
+        session,
+        ReceiptAgainstInvoiceCreate(invoice_id=inv.id, amount=Decimal("5000.00")),
+        office_id=1,
+    )
+    with pytest.raises(HTTPException) as exc_paid:
+        await accounts_service.update_general_invoice(
+            session,
+            inv.id,
+            GeneralInvoiceCreate(
+                billing_client_id=1,
+                items=[GeneralInvoiceItemCreate(description="Blocked", quantity=Decimal("1.00"), rate=Decimal("1000.00"))],
+            ),
+            office_id=1,
+        )
+    assert exc_paid.value.status_code == 400
+    assert "paid or settled" in exc_paid.value.detail.lower()

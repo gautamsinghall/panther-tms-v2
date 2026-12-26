@@ -424,6 +424,46 @@ export default function LRBookingPage() {
   const isDrawerOpenRef = useRef(false);
   isDrawerOpenRef.current = isDrawerOpen;
 
+  const refreshLrSeries = useCallback(async (targetOffice?: OfficeSummary | null, syncOpenCreateForm = false) => {
+    if (!isPermitted) return;
+    setIsSeriesLoading(true);
+    try {
+      const office = targetOffice !== undefined ? targetOffice : getActiveOffice();
+      const officeParam = office?.id ? `?office_id=${office.id}` : "";
+      const [seriesRes, manualRangesRes] = await Promise.all([
+        apiClient<any>(`/api/v1/settings/series/check/LR${officeParam}`, { skipCache: true }).catch(() => null),
+        apiClient<any>(`/api/v1/settings/series/manual-ranges/LR${officeParam}`, { skipCache: true }).catch(() => null),
+      ]);
+      setSeriesInfo(seriesRes);
+      setManualSeriesData(manualRangesRes);
+
+      if (syncOpenCreateForm && !editingLrIdRef.current) {
+        const autoSeries = seriesRes?.series_options?.[0];
+        const defaultSeries = manualRangesRes?.ranges?.find((r: any) => r.is_default) || manualRangesRes?.ranges?.[0];
+        const newSeriesId = autoSeries ? String(autoSeries.id) : (defaultSeries ? String(defaultSeries.id) : "default");
+        const newLrNo = autoSeries?.next_number_formatted || (seriesRes?.configured ? seriesRes?.next_number_formatted : "") || (defaultSeries?.available_options?.[0]?.value || "");
+
+        setSelectedSeriesId(newSeriesId);
+        currentFormValuesRef.current = {
+          ...currentFormValuesRef.current,
+          lr_series_id: newSeriesId,
+          lr_number: newLrNo,
+        };
+        setFormInitialValues((prev) => ({
+          ...prev,
+          lr_series_id: newSeriesId,
+          lr_number: newLrNo,
+        }));
+        if (formSetFieldValueRef.current) {
+          formSetFieldValueRef.current("lr_series_id", newSeriesId);
+          formSetFieldValueRef.current("lr_number", newLrNo);
+        }
+      }
+    } finally {
+      setIsSeriesLoading(false);
+    }
+  }, [isPermitted]);
+
   const loadFormMasters = useCallback(async (targetOffice?: OfficeSummary | null, force = false) => {
     if (!isPermitted) {
       setIsSeriesLoading(false);
@@ -461,8 +501,8 @@ export default function LRBookingPage() {
         apiClient<SelectOption[]>("/api/v1/transport/market-vehicles").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/transport/company-vehicles").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/transport/drivers").catch(() => []),
-        apiClient<any>(`/api/v1/settings/series/check/LR${officeParam}`).catch(() => null),
-        apiClient<any>(`/api/v1/settings/series/manual-ranges/LR${officeParam}`).catch(() => null),
+        apiClient<any>(`/api/v1/settings/series/check/LR${officeParam}`, { skipCache: true }).catch(() => null),
+        apiClient<any>(`/api/v1/settings/series/manual-ranges/LR${officeParam}`, { skipCache: true }).catch(() => null),
       ]);
 
       setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
@@ -1217,7 +1257,8 @@ export default function LRBookingPage() {
     setFormInitialValues(initialVals);
 
     setIsDrawerOpen(true);
-  }, [manualSeriesData, seriesInfo, jobs, activeOfficeDisplay, activeOffice, loadTypes]);
+    void refreshLrSeries(currentOffice, true);
+  }, [manualSeriesData, seriesInfo, jobs, activeOfficeDisplay, activeOffice, loadTypes, refreshLrSeries]);
 
   const openBookingModePrompt = useCallback(() => {
     setBookingModeStep("choose");
@@ -1809,7 +1850,7 @@ export default function LRBookingPage() {
       setEditingLrId(null);
       setEditingLrRecord(null);
       setDrawerError(null);
-      await loadData();
+      await Promise.all([loadData(), !wasEditing ? refreshLrSeries() : Promise.resolve()]);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("panther_jobs_updated"));
       }

@@ -305,6 +305,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
     title: "Company Settings",
     items: [
       { feature: "company_details", title: "Company Details", href: "/company/details" },
+      { feature: "company_details", title: "Company Nature", href: "/company/nature" },
       { feature: "branch", title: "Issuing Offices / Branches", href: "/company/branches" },
       { feature: "users", title: "User Management", href: "/company/users" },
       { feature: "roles", title: "Roles & Permissions", href: "/company/roles" },
@@ -467,6 +468,7 @@ const SUB_ITEM_ICONS_BY_HREF: Record<string, React.ComponentType<{ className?: s
 
   // Company Settings
   "/company/details": Building2,
+  "/company/nature": Layers,
   "/company/branches": Network,
   "/company/users": UserCog,
   "/company/roles": ShieldCheck,

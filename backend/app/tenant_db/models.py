@@ -105,6 +105,9 @@ class CompanySetting(TenantBase):
     signing_authority_designation = Column(String(255), nullable=True)
     issuing_office = Column(String(255), nullable=True)
     default_issuing_office_id = Column(Integer, nullable=True)
+    nature_transport = Column(Boolean, default=True, nullable=False)
+    nature_packing = Column(Boolean, default=False, nullable=False)
+    nature_warehouse = Column(Boolean, default=False, nullable=False)
 
     # API Center, E-Way Bill, GST & PAN Integration
     ewb_username = Column(String(100), nullable=True)

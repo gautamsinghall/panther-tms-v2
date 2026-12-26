@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Printer, X } from "lucide-react";
+import { Printer, X, Edit } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
@@ -15,6 +15,7 @@ export interface GeneralInvoicePrintModalProps {
   companySettings?: any;
   branches?: any[];
   bankAccounts?: any[];
+  onEdit?: (invoice: any) => void;
 }
 
 const GST_STATE_CODES: Record<string, string> = {
@@ -181,6 +182,7 @@ export function GeneralInvoicePrintModal({
   companySettings: propCompany,
   branches: propBranches,
   bankAccounts: propBankAccounts,
+  onEdit,
 }: GeneralInvoicePrintModalProps) {
   const [mounted, setMounted] = useState(false);
   const [company, setCompany] = useState<any>(propCompany || null);
@@ -499,6 +501,17 @@ export function GeneralInvoicePrintModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {onEdit && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onEdit(invoice)}
+                className="gap-1.5 bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-900/60 shadow-xs cursor-pointer"
+                title="Edit this general invoice"
+              >
+                <Edit className="w-3.5 h-3.5" /> Edit Invoice
+              </Button>
+            )}
             <Button
               size="sm"
               variant="primary"

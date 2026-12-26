@@ -322,6 +322,9 @@ async def get_company_setting(db: AsyncSession, office_id: Optional[int] = None)
             address=br.address if br else None,
             issuing_office=br.name if br else None,
             default_issuing_office_id=office_id,
+            nature_transport=True,
+            nature_packing=False,
+            nature_warehouse=False,
         )
         db.add(setting)
         await db.commit()
@@ -379,6 +382,13 @@ async def update_company_setting(
         if selected_branch:
             setting.issuing_office = selected_branch.name
 
+    # Transport nature is permanently enabled by default
+    setting.nature_transport = True
+    if data.nature_packing is not None:
+        setting.nature_packing = bool(data.nature_packing)
+    if data.nature_warehouse is not None:
+        setting.nature_warehouse = bool(data.nature_warehouse)
+
     setting.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(setting)
@@ -423,6 +433,13 @@ async def update_email_setting(
     setting.sender_name = data.sender_name.strip()
     setting.use_tls = data.use_tls
     setting.is_active = data.is_active
+
+    # Transport nature is permanently enabled by default
+    setting.nature_transport = True
+    if data.nature_packing is not None:
+        setting.nature_packing = bool(data.nature_packing)
+    if data.nature_warehouse is not None:
+        setting.nature_warehouse = bool(data.nature_warehouse)
 
     setting.updated_at = datetime.now(timezone.utc)
     await db.commit()

@@ -198,6 +198,9 @@ async def lifespan(app: FastAPI):
                             "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_contact_person VARCHAR(150);",
                             "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS pickup_mobile VARCHAR(30);",
                             "ALTER TABLE transport_jobs ADD COLUMN IF NOT EXISTS vehicle_type VARCHAR(100);",
+                            "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS nature_transport BOOLEAN NOT NULL DEFAULT TRUE;",
+                            "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS nature_packing BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS nature_warehouse BOOLEAN NOT NULL DEFAULT FALSE;",
                         ]
                         perf_indexes = [
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_lr_date ON transport_lrs (lr_date);",

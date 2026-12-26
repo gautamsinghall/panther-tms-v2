@@ -219,6 +219,7 @@ ALL_NAVIGATION_MODULES = [
         "title": "Company Settings",
         "items": [
             {"feature": "company_details", "title": "Company Details", "href": "/company/details"},
+            {"feature": "company_details", "title": "Company Nature", "href": "/company/nature"},
             {"feature": "branch", "title": "Issuing Offices / Branches", "href": "/company/branches"},
             {"feature": "users", "title": "User Management", "href": "/company/users"},
             {"feature": "roles", "title": "Roles & Permissions", "href": "/company/roles"},

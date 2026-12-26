@@ -39,8 +39,7 @@ function _invalidateMutationScopes(endpoint: string): void {
       (k.includes("/auth/navigation") ||
         k.includes("/auth/me") ||
         k.includes("/profile/branches") ||
-        k.includes("/profile/company") ||
-        k.includes("/settings/series"))
+        k.includes("/profile/company"))
     ) {
       continue;
     }

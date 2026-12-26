@@ -1,7 +1,7 @@
 "use client";
 import { toast, confirmModal } from "@/lib/toast";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Plus,
   Receipt,
@@ -13,6 +13,7 @@ import {
   Eye,
   Lock,
   Printer,
+  Pencil,
   CreditCard,
   Building2,
   Calendar,
@@ -285,8 +286,11 @@ export default function GeneralInvoicePage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
 
-  // Create General Invoice Drawer state
+  // Create / Edit General Invoice Drawer state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingVoucher, setEditingVoucher] = useState<VoucherRecord | null>(null);
+  const skipClientAutoFillRef = useRef(false);
+  const skipLrAutoFillRef = useRef(false);
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [selectedLrId, setSelectedLrId] = useState<string>("");
   const [customPartyGstin, setCustomPartyGstin] = useState<string>("");
@@ -439,6 +443,10 @@ export default function GeneralInvoicePage() {
   // When a billing client is selected, auto-populate GSTIN, POS, and credit days
   useEffect(() => {
     if (!selectedClientId) return;
+    if (skipClientAutoFillRef.current) {
+      skipClientAutoFillRef.current = false;
+      return;
+    }
     const client = clients.find((c) => String(c.id) === String(selectedClientId));
     if (client) {
       if (client.gstin) setCustomPartyGstin(client.gstin);
@@ -450,6 +458,10 @@ export default function GeneralInvoicePage() {
   // When an LR is selected, optionally auto-suggest billing customer and reference number
   useEffect(() => {
     if (!selectedLrId) return;
+    if (skipLrAutoFillRef.current) {
+      skipLrAutoFillRef.current = false;
+      return;
+    }
     const lr = lrs.find((l) => String(l.id) === String(selectedLrId));
     if (lr) {
       if (lr.billing_client_id && !selectedClientId) {
@@ -598,7 +610,130 @@ export default function GeneralInvoicePage() {
     );
   };
 
-  // Create General Invoice Submit Handler
+  const isInvoiceEditable = (row: VoucherRecord): boolean => {
+    if (row.is_void) return false;
+    const payStatus = (row.payment_status || "UNPAID").toUpperCase();
+    if (payStatus !== "UNPAID") return false;
+    const paid = parseFloat(String(row.paid_amount ?? 0)) || 0;
+    if (paid > 0) return false;
+    const net = parseFloat(String(row.net_amount ?? 0)) || 0;
+    const bal = parseFloat(String(row.balance_amount ?? net)) || 0;
+    if (net > 0 && bal <= 0) return false;
+    if (Math.abs(bal - net) > 0.01) return false;
+    return true;
+  };
+
+  const resetInvoiceForm = () => {
+    setEditingVoucher(null);
+    setSelectedClientId("");
+    setSelectedLrId("");
+    setCustomPartyGstin("");
+    setPlaceOfSupply("Maharashtra");
+    setGstTreatment("FCM");
+    setInvoiceDate(new Date().toISOString().split("T")[0]);
+    setCreditPeriodDays(30);
+    setRefNumber("");
+    setCostCenter("");
+    setNarration("");
+    const g18 = taxCategories.find((t) => Number(t.igst_rate) === 18 || t.name.includes("18")) || taxCategories[0];
+    setServiceLines([
+      {
+        id: "1",
+        description: "Warehousing & Storage Services",
+        hsn_sac: "996729",
+        quantity: "1.00",
+        rate: "0.00",
+        discount: "0.00",
+        tax_category_id: g18 ? String(g18.id) : "4",
+      },
+    ]);
+  };
+
+  const handleOpenEdit = (row: VoucherRecord) => {
+    if (!isInvoiceEditable(row)) {
+      toast.error(`Invoice ${row.voucher_number} cannot be edited because it is already paid or settled.`);
+      return;
+    }
+
+    let tb: any = row.tax_breakup;
+    if (typeof tb === "string") {
+      try {
+        tb = JSON.parse(tb);
+      } catch {
+        tb = {};
+      }
+    }
+    tb = tb || {};
+
+    const matchedClient = row.billing_client_id
+      ? clients.find((c) => String(c.id) === String(row.billing_client_id))
+      : clients.find(
+          (c) =>
+            (c.company_name || c.name || "").trim().toLowerCase() ===
+            (row.party_name || "").trim().toLowerCase()
+        );
+
+    skipClientAutoFillRef.current = Boolean(matchedClient);
+    skipLrAutoFillRef.current = Boolean(row.lr_id);
+
+    setEditingVoucher(row);
+    setSelectedClientId(matchedClient ? String(matchedClient.id) : row.billing_client_id ? String(row.billing_client_id) : "");
+    setSelectedLrId(row.lr_id ? String(row.lr_id) : "");
+    setVoucherNumber(row.voucher_number || "");
+    setInvoiceDate(row.voucher_date ? String(row.voucher_date).slice(0, 10) : new Date().toISOString().split("T")[0]);
+    setCustomPartyGstin(row.party_gstin || matchedClient?.gstin || "");
+    setPlaceOfSupply((row.place_of_supply || tb.place_of_supply || matchedClient?.state || "Maharashtra").trim());
+    setGstTreatment((row.gst_treatment || tb.gst_treatment || "FCM").toUpperCase());
+    setCreditPeriodDays(row.credit_period_days ?? matchedClient?.credit_period_days ?? 30);
+    setRefNumber(row.reference_number || "");
+    setCostCenter(row.cost_center || "");
+    setNarration(row.narration || "");
+
+    const defaultTaxCat = taxCategories.find((t) => Number(t.igst_rate) === 18 || t.name.includes("18")) || taxCategories[0];
+    const rowItems = Array.isArray(row.items) ? row.items : [];
+    if (rowItems.length > 0) {
+      setServiceLines(
+        rowItems.map((itm, idx) => {
+          const qty = Number(itm.quantity ?? 1) || 1;
+          const rate = Number(itm.rate ?? 0) || 0;
+          const disc = Number(itm.discount_amount ?? 0) || 0;
+          const taxable = Math.max(0, qty * rate - disc);
+          const itemTax = Number(itm.tax_amount ?? 0) || 0;
+          let tcId = itm.tax_category_id ? String(itm.tax_category_id) : "";
+          if (!tcId && taxable > 0) {
+            const pct = Math.round((itemTax / taxable) * 1000) / 10;
+            const matchedTax = taxCategories.find((t) => Math.abs(Number(t.igst_rate) - pct) < 0.25);
+            if (matchedTax) tcId = String(matchedTax.id);
+          }
+          if (!tcId && defaultTaxCat) tcId = String(defaultTaxCat.id);
+          return {
+            id: itm.id ? String(itm.id) : `${Date.now()}-${idx}`,
+            description: itm.description || "",
+            hsn_sac: itm.hsn_sac || "9967",
+            quantity: qty.toFixed(2),
+            rate: rate.toFixed(2),
+            discount: disc.toFixed(2),
+            tax_category_id: tcId,
+          };
+        })
+      );
+    } else {
+      setServiceLines([
+        {
+          id: "1",
+          description: row.narration || "General Business Services",
+          hsn_sac: "9967",
+          quantity: "1.00",
+          rate: String(Number(row.total_amount ?? 0).toFixed(2)),
+          discount: "0.00",
+          tax_category_id: defaultTaxCat ? String(defaultTaxCat.id) : "4",
+        },
+      ]);
+    }
+    setIsCreateOpen(true);
+  };
+
+  // Create / Update General Invoice Submit Handler
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (calculationSummary.taxableTotal <= 0) {
@@ -618,74 +753,69 @@ export default function GeneralInvoicePage() {
       return;
     }
 
-    const effectiveNumber = activeNextNumber || voucherNumber.trim();
-    const parsedSeriesId = selectedRangeId && selectedRangeId !== "default" ? parseInt(selectedRangeId, 10) : undefined;
+    const basePayload = {
+      billing_client_id: parseInt(selectedClientId, 10),
+      party_name: finalPartyName,
+      lr_id: selectedLrId ? parseInt(selectedLrId, 10) : undefined,
+      party_gstin: customPartyGstin.trim() || undefined,
+      place_of_supply: placeOfSupply,
+      gst_treatment: gstTreatment,
+      voucher_date: invoiceDate,
+      credit_period_days: creditPeriodDays,
+      reference_number: refNumber.trim() || undefined,
+      cost_center: costCenter.trim() || undefined,
+      narration: narration.trim() || undefined,
+      items: serviceLines.map((l) => {
+        const q = parseFloat(l.quantity) || 1.0;
+        const r = parseFloat(l.rate) || 0.0;
+        const d = parseFloat(l.discount) || 0.0;
+        const lineTaxable = Math.max(0, q * r - d);
+        const tc = taxCategories.find((t) => String(t.id) === String(l.tax_category_id));
+        const rate = tc ? parseFloat(String(tc.igst_rate)) : (gstTreatment === "EXEMPT" ? 0 : 18);
+        const lineTax = gstTreatment === "EXEMPT" || gstTreatment === "RCM" ? 0 : Math.round(((lineTaxable * rate) / 100) * 100) / 100;
+        return {
+          description: l.description.trim() || "Business Service",
+          hsn_sac: l.hsn_sac.trim() || "9967",
+          quantity: q,
+          rate: r,
+          discount_amount: d,
+          tax_category_id: l.tax_category_id ? parseInt(l.tax_category_id, 10) : (tc ? tc.id : undefined),
+          tax_amount: lineTax,
+          total_amount: lineTaxable + lineTax,
+        };
+      }),
+    };
 
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      await apiClient("/api/v1/accounts/general-invoices", {
-        method: "POST",
-        body: JSON.stringify({
-          voucher_number: effectiveNumber || undefined,
-          invoice_number: effectiveNumber || undefined,
-          series_id: parsedSeriesId,
-          billing_client_id: parseInt(selectedClientId, 10),
-          party_name: finalPartyName,
-          lr_id: selectedLrId ? parseInt(selectedLrId, 10) : undefined,
-          party_gstin: customPartyGstin.trim() || undefined,
-          place_of_supply: placeOfSupply,
-          gst_treatment: gstTreatment,
-          voucher_date: invoiceDate,
-          credit_period_days: creditPeriodDays,
-          reference_number: refNumber.trim() || undefined,
-          cost_center: costCenter.trim() || undefined,
-          narration: narration.trim() || undefined,
-          items: serviceLines.map((l) => {
-            const q = parseFloat(l.quantity) || 1.0;
-            const r = parseFloat(l.rate) || 0.0;
-            const d = parseFloat(l.discount) || 0.0;
-            const lineTaxable = Math.max(0, q * r - d);
-            const tc = taxCategories.find((t) => String(t.id) === String(l.tax_category_id));
-            const rate = tc ? parseFloat(String(tc.igst_rate)) : (gstTreatment === "EXEMPT" ? 0 : 18);
-            const lineTax = gstTreatment === "EXEMPT" || gstTreatment === "RCM" ? 0 : Math.round(((lineTaxable * rate) / 100) * 100) / 100;
-            return {
-              description: l.description.trim() || "Business Service",
-              hsn_sac: l.hsn_sac.trim() || "9967",
-              quantity: q,
-              rate: r,
-              discount_amount: d,
-              tax_category_id: l.tax_category_id ? parseInt(l.tax_category_id, 10) : (tc ? tc.id : undefined),
-              tax_amount: lineTax,
-              total_amount: lineTaxable + lineTax,
-            };
+      if (editingVoucher) {
+        await apiClient(`/api/v1/accounts/general-invoices/${editingVoucher.id}`, {
+          method: "PUT",
+          body: JSON.stringify(basePayload),
+        });
+        toast.success(`General Invoice ${editingVoucher.voucher_number} updated successfully!`);
+        setSuccessMessage(`General Invoice ${editingVoucher.voucher_number} updated and ledger postings refreshed.`);
+      } else {
+        const effectiveNumber = activeNextNumber || voucherNumber.trim();
+        const parsedSeriesId = selectedRangeId && selectedRangeId !== "default" ? parseInt(selectedRangeId, 10) : undefined;
+        await apiClient("/api/v1/accounts/general-invoices", {
+          method: "POST",
+          body: JSON.stringify({
+            ...basePayload,
+            voucher_number: effectiveNumber || undefined,
+            invoice_number: effectiveNumber || undefined,
+            series_id: parsedSeriesId,
           }),
-        }),
-      });
-      toast.success("General Invoice posted successfully with double-entry ledgers!");
-      setSuccessMessage("General Invoice generated and balanced in customer & revenue ledgers.");
+        });
+        toast.success("General Invoice posted successfully with double-entry ledgers!");
+        setSuccessMessage("General Invoice generated and balanced in customer & revenue ledgers.");
+      }
       setIsCreateOpen(false);
-      setSelectedClientId("");
-      setSelectedLrId("");
-      setCustomPartyGstin("");
-      setRefNumber("");
-      setCostCenter("");
-      setNarration("");
-      const g18 = taxCategories.find((t) => Number(t.igst_rate) === 18 || t.name.includes("18")) || taxCategories[0];
-      setServiceLines([
-        {
-          id: "1",
-          description: "Warehousing & Storage Services",
-          hsn_sac: "996729",
-          quantity: "1.00",
-          rate: "0.00",
-          discount: "0.00",
-          tax_category_id: g18 ? String(g18.id) : "4",
-        },
-      ]);
+      resetInvoiceForm();
       await loadData();
     } catch (err: any) {
-      setErrorMessage(err.message || "Failed to create general invoice.");
+      setErrorMessage(err.message || (editingVoucher ? "Failed to update general invoice." : "Failed to create general invoice."));
     } finally {
       setIsSubmitting(false);
     }
@@ -1181,6 +1311,12 @@ export default function GeneralInvoicePage() {
       onClick: (row) => setPrintInvoice(row),
     },
     {
+      label: "Edit Invoice",
+      icon: <Pencil className="w-3.5 h-3.5" />,
+      hidden: (row) => !isInvoiceEditable(row),
+      onClick: (row) => handleOpenEdit(row),
+    },
+    {
       label: "Record Customer Payment",
       icon: <CreditCard className="w-3.5 h-3.5 text-emerald-600" />,
       hidden: (row) => row.is_void || row.payment_status === "PAID",
@@ -1216,6 +1352,7 @@ export default function GeneralInvoicePage() {
   ];
 
   const openCreateDrawer = () => {
+    resetInvoiceForm();
     const firstOption = seriesInfo?.series_options?.[0];
     const initialRangeId = firstOption
       ? String(firstOption.id)
@@ -1231,12 +1368,6 @@ export default function GeneralInvoicePage() {
       setSelectedRangeId(initialRangeId);
     }
     setVoucherNumber(initialNo);
-    const g18 = taxCategories.find((t) => Number(t.igst_rate) === 18 || t.name.includes("18")) || taxCategories[0];
-    if (g18) {
-      setServiceLines((prev) =>
-        prev.map((l) => (!l.tax_category_id ? { ...l, tax_category_id: String(g18.id) } : l))
-      );
-    }
     setIsCreateOpen(true);
   };
 
@@ -1380,25 +1511,41 @@ export default function GeneralInvoicePage() {
       />
 
       {/* ---------------------------------------------------------------------- */}
-      {/* 1. Create General Invoice Drawer                                       */}
+      {/* 1. Create / Edit General Invoice Drawer                                */}
       {/* ---------------------------------------------------------------------- */}
       <EntityDrawer
         isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        title="New General Sales & Service Invoice"
-        description="Double-entry non-freight billing with SAC codes, GST calculation, and ledger impact preview"
+        onClose={() => {
+          setIsCreateOpen(false);
+          setEditingVoucher(null);
+        }}
+        title={
+          editingVoucher
+            ? `Edit General Invoice (${editingVoucher.voucher_number})`
+            : "New General Sales & Service Invoice"
+        }
+        description={
+          editingVoucher
+            ? "Modify service lines, customer, GST treatment, or dates while preserving the invoice number"
+            : "Double-entry non-freight billing with SAC codes, GST calculation, and ledger impact preview"
+        }
         size="xl"
         footer={
           <FormActionBar
-            onCancel={() => setIsCreateOpen(false)}
+            onCancel={() => {
+              setIsCreateOpen(false);
+              setEditingVoucher(null);
+            }}
             submitForm="general-invoice-form"
             submitLabel={
-              !seriesInfo?.configured && seriesOptions.length === 0
+              editingVoucher
+                ? "Update General Invoice"
+                : !seriesInfo?.configured && seriesOptions.length === 0
                 ? "Series Config Required"
                 : "Post & Generate Invoice"
             }
             isSubmitting={isSubmitting}
-            submitDisabled={!seriesInfo?.configured && seriesOptions.length === 0}
+            submitDisabled={!editingVoucher && !seriesInfo?.configured && seriesOptions.length === 0}
             summary={
               <div
                 className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-slate-200/90 dark:border-[#22232E] bg-slate-50 dark:bg-[#12131A] px-4 py-3 text-xs"
@@ -1453,42 +1600,52 @@ export default function GeneralInvoicePage() {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300 mb-1">
                   Document Series <span className="text-red-500">*</span>
                 </label>
-                <select
-                  value={selectedRangeId || (seriesOptions[0]?.value ?? "default")}
-                  disabled={seriesOptions.length <= 1}
-                  onChange={(e) => {
-                    const newId = e.target.value;
-                    setSelectedRangeId(newId);
-                    const matched = seriesInfo?.series_options?.find((s: any) => String(s.id) === String(newId));
-                    if (matched && matched.next_number_formatted) {
-                      setVoucherNumber(matched.next_number_formatted);
-                    }
-                  }}
-                  className={cn(
-                    "w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 dark:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all cursor-pointer",
-                    seriesOptions.length <= 1 && "bg-slate-100 dark:bg-[#17171B] text-slate-500 dark:text-slate-400 dark:text-slate-400 cursor-not-allowed select-none"
-                  )}
-                >
-                  {seriesOptions.map((opt: any) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                {editingVoucher ? (
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value="Existing Series (Preserved on Edit)"
+                    className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-slate-100 dark:bg-[#17171B] text-slate-500 dark:text-slate-400 cursor-not-allowed select-none"
+                  />
+                ) : (
+                  <select
+                    value={selectedRangeId || (seriesOptions[0]?.value ?? "default")}
+                    disabled={seriesOptions.length <= 1}
+                    onChange={(e) => {
+                      const newId = e.target.value;
+                      setSelectedRangeId(newId);
+                      const matched = seriesInfo?.series_options?.find((s: any) => String(s.id) === String(newId));
+                      if (matched && matched.next_number_formatted) {
+                        setVoucherNumber(matched.next_number_formatted);
+                      }
+                    }}
+                    className={cn(
+                      "w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 dark:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all cursor-pointer",
+                      seriesOptions.length <= 1 && "bg-slate-100 dark:bg-[#17171B] text-slate-500 dark:text-slate-400 dark:text-slate-400 cursor-not-allowed select-none"
+                    )}
+                  >
+                    {seriesOptions.map((opt: any) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 dark:text-slate-300 mb-1 flex items-center justify-between">
                   <span>Invoice Number</span>
                   <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 px-1 py-0.2 rounded border border-slate-200">
-                    <Lock className="w-2.5 h-2.5 text-slate-500 dark:text-slate-400" /> Auto-Allocated
+                    <Lock className="w-2.5 h-2.5 text-slate-500 dark:text-slate-400" /> {editingVoucher ? "Locked" : "Auto-Allocated"}
                   </span>
                 </label>
                 <input
                   type="text"
                   readOnly
                   disabled
-                  value={activeNextNumber || voucherNumber || ""}
+                  value={editingVoucher ? editingVoucher.voucher_number : (activeNextNumber || voucherNumber || "")}
                   placeholder={activeNextNumber || "Auto-allocated sequence"}
                   className="w-full h-10 px-3.5 text-xs sm:text-sm font-mono font-bold rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-slate-100 dark:bg-[#17171B] text-slate-700 dark:text-slate-300 dark:text-slate-300 cursor-not-allowed select-none focus:outline-none shadow-2xs"
                 />
@@ -1592,6 +1749,9 @@ export default function GeneralInvoicePage() {
                       {s}
                     </option>
                   ))}
+                  {placeOfSupply && !INDIAN_STATES.includes(placeOfSupply) && (
+                    <option value={placeOfSupply}>{placeOfSupply}</option>
+                  )}
                 </select>
               </div>
 
@@ -2235,6 +2395,14 @@ export default function GeneralInvoicePage() {
               c.id === printInvoice.billing_client_id ||
               c.name === printInvoice.party_name
           )}
+          onEdit={
+            isInvoiceEditable(printInvoice)
+              ? (inv) => {
+                  setPrintInvoice(null);
+                  handleOpenEdit(inv);
+                }
+              : undefined
+          }
         />
       )}
 

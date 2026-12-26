@@ -144,6 +144,7 @@ const SUBROUTE_TITLES: Record<string, string> = {
   "packing-method": "Methods of Packing",
   "load-type": "Load Types",
   details: "Company Details",
+  nature: "Company Nature",
   branches: "Branches & Offices",
   "api-center": "API Center",
   account: "Account Profile",
