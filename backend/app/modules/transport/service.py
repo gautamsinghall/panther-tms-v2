@@ -788,6 +788,26 @@ async def get_lr_by_id(db: AsyncSession, lr_id: int) -> LR:
         raise AppException(status_code=404, error_code="NOT_FOUND", message="LR not found.")
     return lr
 
+def _serialize_lr_invoice_items(items: List[Any]) -> List[Dict[str, Any]]:
+    serialized: List[Dict[str, Any]] = []
+    for it in items:
+        d = it.model_dump() if hasattr(it, "model_dump") else (it if isinstance(it, dict) else dict(it))
+        inv_no = str(d.get("invoice_no") or "").strip()
+        ewb_no = str(d.get("eway_bill_number") or "").strip()
+        inv_val = float(d.get("invoice_value") or 0)
+        cha_job = str(d.get("cha_job_number") or "").strip()
+        line_remarks = str(d.get("remarks") or "").strip()
+        # Exclude empty placeholder rows while retaining lines with line remarks/special notes or CHA refs.
+        if not inv_no and not ewb_no and inv_val <= 0 and not cha_job and not line_remarks:
+            continue
+        for date_key in ("invoice_date", "eway_bill_date", "eway_bill_expiry"):
+            if date_key in d and d[date_key] is not None:
+                d[date_key] = str(d[date_key])
+        d["invoice_value"] = inv_val
+        serialized.append(d)
+    return serialized
+
+
 async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = None, office_id: Optional[int] = None, auto_commit: bool = True) -> LR:
     target_office_id = data.issuing_office_id or office_id
     if not target_office_id:
@@ -861,23 +881,7 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
     # Handle invoice_items if provided (excluding blank invoice rows)
     items = data.invoice_items or []
     if items:
-        serialized_items = []
-        for it in items:
-            d = it.model_dump() if hasattr(it, "model_dump") else (it if isinstance(it, dict) else dict(it))
-            inv_no = str(d.get("invoice_no") or "").strip()
-            ewb_no = str(d.get("eway_bill_number") or "").strip()
-            inv_val = float(d.get("invoice_value") or 0)
-            # Honour invoice-line exclusion rule: blank rows (no invoice no, no eway bill, <=0 value) must not be saved
-            if not inv_no and not ewb_no and inv_val <= 0:
-                continue
-            if "invoice_date" in d and d["invoice_date"] is not None:
-                d["invoice_date"] = str(d["invoice_date"])
-            if "eway_bill_date" in d and d["eway_bill_date"] is not None:
-                d["eway_bill_date"] = str(d["eway_bill_date"])
-            if "eway_bill_expiry" in d and d["eway_bill_expiry"] is not None:
-                d["eway_bill_expiry"] = str(d["eway_bill_expiry"])
-            d["invoice_value"] = inv_val
-            serialized_items.append(d)
+        serialized_items = _serialize_lr_invoice_items(items)
         lr_dict["invoice_items"] = serialized_items
 
         inv_nos = [str(it.get("invoice_no") or "").strip() for it in serialized_items if (it.get("invoice_no") or "").strip()]
@@ -1067,23 +1071,7 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
 
     # Handle invoice_items if updated (excluding blank invoice rows)
     if data.invoice_items is not None:
-        serialized_items = []
-        for it in data.invoice_items:
-            d = it.model_dump() if hasattr(it, "model_dump") else (it if isinstance(it, dict) else dict(it))
-            inv_no = str(d.get("invoice_no") or "").strip()
-            ewb_no = str(d.get("eway_bill_number") or "").strip()
-            inv_val = float(d.get("invoice_value") or 0)
-            # Honour invoice-line exclusion rule: exclude blank invoice rows (no invoice no, no eway bill, <=0 value)
-            if not inv_no and not ewb_no and inv_val <= 0:
-                continue
-            if "invoice_date" in d and d["invoice_date"] is not None:
-                d["invoice_date"] = str(d["invoice_date"])
-            if "eway_bill_date" in d and d["eway_bill_date"] is not None:
-                d["eway_bill_date"] = str(d["eway_bill_date"])
-            if "eway_bill_expiry" in d and d["eway_bill_expiry"] is not None:
-                d["eway_bill_expiry"] = str(d["eway_bill_expiry"])
-            d["invoice_value"] = inv_val
-            serialized_items.append(d)
+        serialized_items = _serialize_lr_invoice_items(data.invoice_items)
         lr.invoice_items = serialized_items
 
         inv_nos = [str(it.get("invoice_no") or "").strip() for it in serialized_items if (it.get("invoice_no") or "").strip()]

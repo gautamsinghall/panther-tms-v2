@@ -642,6 +642,7 @@ export function LRInvoiceItemsTable({
                 <th className="py-2.5 px-2.5 min-w-[120px]">EWB Date</th>
                 <th className="py-2.5 px-2.5 min-w-[120px]">EWB Expiry</th>
                 <th className="py-2.5 px-2.5 min-w-[150px]">Particulars</th>
+                <th className="py-2.5 px-2.5 min-w-[160px]">Line Remarks / Notes</th>
                 <th className="py-2.5 px-2 text-center w-10">Action</th>
               </tr>
             </thead>
@@ -740,6 +741,16 @@ export function LRInvoiceItemsTable({
                       disabled={disabled}
                       placeholder="Goods Description"
                       onChange={(e) => handleFieldChange(idx, "particulars", e.target.value)}
+                      className="w-full h-8 px-2 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:border-indigo-600 outline-none"
+                    />
+                  </td>
+                  <td className="p-1.5">
+                    <input
+                      type="text"
+                      value={row.remarks || ""}
+                      disabled={disabled}
+                      placeholder="Line remarks / notes"
+                      onChange={(e) => handleFieldChange(idx, "remarks", e.target.value)}
                       className="w-full h-8 px-2 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:border-indigo-600 outline-none"
                     />
                   </td>

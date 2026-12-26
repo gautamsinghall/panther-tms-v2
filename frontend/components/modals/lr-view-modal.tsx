@@ -811,6 +811,24 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
                   Remit to Head Office corporate accounts or consult issuing office counter.
                 </div>
               )}
+              {(() => {
+                const lineRemarks = Array.from(
+                  new Set(
+                    (lr.invoice_items || [])
+                      .map((it: any) => String(it?.remarks || "").trim())
+                      .filter(Boolean)
+                  )
+                );
+                if (lineRemarks.length === 0) return null;
+                return (
+                  <div className="mt-1.5 pt-1 border-t border-slate-200 text-[10px] sm:text-[10.5px] text-slate-800">
+                    <span className="text-[9px] font-bold uppercase tracking-wider text-slate-700 mr-1">
+                      Special Notes / Remarks:
+                    </span>
+                    <span className="font-medium text-slate-900">{lineRemarks.join("; ")}</span>
+                  </div>
+                );
+              })()}
             </div>
 
             {lr.show_amounts_in_print && (

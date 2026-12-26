@@ -975,7 +975,18 @@ export default function LRBookingPage() {
 
     const initialItems: LRInvoiceItem[] =
       freshData.invoice_items && freshData.invoice_items.length > 0
-        ? freshData.invoice_items
+        ? freshData.invoice_items.map((it: any, idx: number) => ({
+            id: it.id || `init-${freshData.id || Date.now()}-${idx}`,
+            eway_bill_number: it.eway_bill_number || "",
+            eway_bill_date: it.eway_bill_date || "",
+            eway_bill_expiry: it.eway_bill_expiry || "",
+            invoice_no: it.invoice_no || "",
+            invoice_date: it.invoice_date || "",
+            invoice_value: it.invoice_value ?? "",
+            cha_job_number: it.cha_job_number || "",
+            particulars: it.particulars || "",
+            remarks: it.remarks || "",
+          }))
         : [
             {
               id: `init-${freshData.id || Date.now()}`,
@@ -1666,13 +1677,15 @@ export default function LRBookingPage() {
         );
       }
 
-      // Honour invoice-line exclusion rule: blank rows (no invoice no, no eway bill, <=0 value) are excluded
+      // Exclude completely empty rows while keeping rows with Invoice No, EWB, Value, CHA Ref, or Line Remarks
       const rawItems: LRInvoiceItem[] = values.invoice_items || [];
       const validItems = rawItems.filter(
         (it) =>
           (it.invoice_no && String(it.invoice_no).trim().length > 0) ||
           (it.eway_bill_number && String(it.eway_bill_number).trim().length > 0) ||
-          (parseFloat(String(it.invoice_value || 0)) > 0)
+          (parseFloat(String(it.invoice_value || 0)) > 0) ||
+          (it.cha_job_number && String(it.cha_job_number).trim().length > 0) ||
+          (it.remarks && String(it.remarks).trim().length > 0)
       );
       const itemsToSave = validItems.map((it) => ({
         id: it.id || undefined,

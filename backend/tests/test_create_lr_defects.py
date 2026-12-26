@@ -154,3 +154,50 @@ async def test_blank_invoice_line_exclusion(db_session: AsyncSession):
     # Only 1 valid invoice item should be stored
     assert len(lr.invoice_items) == 1
     assert lr.invoice_items[0]["invoice_no"] == "INV-101"
+
+
+@pytest.mark.asyncio
+async def test_lr_line_remarks_persist_without_invoice_or_ewb(db_session: AsyncSession):
+    """Line Remarks / Special Notes must persist on create and update even without Invoice No / EWB."""
+    from app.modules.transport.schemas import LRUpdate
+    from app.modules.transport.service import update_lr
+
+    data = LRCreate(
+        consigner_id=1,
+        consignee_id=1,
+        origin_location_id=1,
+        destination_location_id=1,
+        vehicle_number="MH12ZZ0001",
+        package_count=0,
+        actual_weight_mt=Decimal("0.000"),
+        chargeable_weight_mt=Decimal("0.000"),
+        dispatch_date=date(2026, 12, 24),
+        invoice_items=[
+            {
+                "invoice_no": "",
+                "invoice_value": 0.0,
+                "eway_bill_number": "",
+                "remarks": "Unload before 5 PM at Gate 2",
+            },
+        ],
+    )
+    lr = await create_lr(db_session, data, user_id=1, office_id=1)
+    assert len(lr.invoice_items) == 1
+    assert lr.invoice_items[0]["remarks"] == "Unload before 5 PM at Gate 2"
+
+    updated = await update_lr(
+        db_session,
+        lr.id,
+        LRUpdate(
+            invoice_items=[
+                {
+                    "invoice_no": "",
+                    "invoice_value": 0.0,
+                    "eway_bill_number": "",
+                    "remarks": "Updated gate delivery note",
+                }
+            ]
+        ),
+    )
+    assert len(updated.invoice_items) == 1
+    assert updated.invoice_items[0]["remarks"] == "Updated gate delivery note"
