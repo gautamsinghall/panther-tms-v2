@@ -546,7 +546,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
             ) : (
               <>
                 <img
-                  src="/panther-logo-transparent.png"
+                  src="/panthertms-logo.png"
                   alt="Panther Logo"
                   className="h-12 sm:h-14 w-auto object-contain mx-auto"
                 />

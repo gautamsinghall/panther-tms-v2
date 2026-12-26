@@ -1,7 +1,7 @@
 # Graph Report - panther-tms-v2  (2026-12-26)
 
 ## Corpus Check
-- 478 files · ~856,226 words
+- 478 files · ~856,230 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 7, .example 2, .ini 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `39528333`
+- Built from commit: `7b1d7e8e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -199,8 +199,8 @@
   frontend/public/images/operators/jio.svg → docs/prd.md
 - `Asset: vi.svg` --references--> `Transport Operations Core Module`  [INFERRED]
   frontend/public/images/operators/vi.svg → docs/prd.md
-- `normalize_tenant_locations_background()` --indirect_call--> `session()`  [INFERRED]
-  backend/app/main.py → backend/tests/test_vendor_scan_issues.py
+- `test_market_vehicle_full_workflow_and_guards()` --uses--> `ATHPaymentCreate`  [INFERRED]
+  backend/tests/test_market_and_own_vehicle_e2e.py → backend/app/modules/accounts/schemas.py
 
 ## Import Cycles
 - None detected.
@@ -675,7 +675,7 @@ Nodes (25): CreditDebitNoteCreate, GeneralInvoiceCreate, GeneralInvoiceItemCreat
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Branch` connect `misc/router.py` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `Branch`, `LR`, `fleet/router.py`, `reports/service.py`, `ai/router.py`, `test_transport_invoice_voucher_e2e.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `job_draft_service.py`, `lr_draft_service.py`, `AsyncSession`, `excel_import.py`, `get_or_create_party_account`, `fleet/service.py`, `home/service.py`, `test_issuing_office_system.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `profile/schemas.py`, `dependencies.py`, `misc/service.py`, `test_consignee_consigner_location.py`, `settings/router.py`, `series_service.py`, `test_clean_hq_provisioning_and_no_null_rows`, `get_hc_register`, `test_ai_real_postgres_redis.py`, `AsyncSession`, `transport/router.py`, `generate_irn`, `resolve_freight_tiger_token`, `test_loading_slip.py`, `chat_with_copilot`, `test_profile_and_notifications_resilience.py`, `BranchUpdate`, `transport_reports/service.py`, `import_jobs_excel`, `test_activity_audit_log_system.py`, `tools.py`, `get_voucher_by_id`, `cached_tenant_call`, `test_company_nature.py`, `TaxApiTransaction`, `einvoicing/router.py`?**
-  _High betweenness centrality (0.093) - this node is a cross-community bridge._
+  _High betweenness centrality (0.101) - this node is a cross-community bridge._
 - **Are the 608 inferred relationships involving `Branch` (e.g. with `ensure_record_office_access()` and `require_permission()`) actually correct?**
   _`Branch` has 608 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing` to the rest of the system?**
@@ -683,7 +683,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `test_ai_perfect_tms_enhancements.py` be split into smaller, more focused modules?**
   _Cohesion score 0.03421545041432772 - nodes in this community are weakly interconnected._
 - **Why does `User` connect `Branch` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `LR`, `fleet/router.py`, `reports/service.py`, `ai/router.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `job_draft_service.py`, `lr_draft_service.py`, `AsyncSession`, `excel_import.py`, `statements/service.py`, `get_or_create_party_account`, `fleet/service.py`, `home/service.py`, `test_issuing_office_system.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `profile/schemas.py`, `dependencies.py`, `settings/router.py`, `test_clean_hq_provisioning_and_no_null_rows`, `get_hc_register`, `test_ai_real_postgres_redis.py`, `AsyncSession`, `transport/router.py`, `generate_irn`, `resolve_freight_tiger_token`, `chat_with_copilot`, `misc/router.py`, `BranchUpdate`, `transport_reports/service.py`, `import_jobs_excel`, `test_activity_audit_log_system.py`, `tools.py`, `cached_tenant_call`, `test_company_nature.py`, `TaxApiTransaction`, `einvoicing/router.py`?**
-  _High betweenness centrality (0.072) - this node is a cross-community bridge._
+  _High betweenness centrality (0.093) - this node is a cross-community bridge._
 - **Are the 632 inferred relationships involving `User` (e.g. with `check_entitlement_limit()` and `ensure_record_office_access()`) actually correct?**
   _`User` has 632 INFERRED edges - model-reasoned connections that need verification._
 - **Should `accounts/schemas.py` be split into smaller, more focused modules?**

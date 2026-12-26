@@ -1001,7 +1001,7 @@ export function Sidebar() {
                   className="flex items-center gap-2.5 group min-w-0"
                 >
                   <img
-                    src="/panther-logo.png"
+                    src="/panthertms-logo.png"
                     alt="PantherTMS Logo"
                     className="h-9 w-auto max-w-[52px] object-contain shrink-0 drop-shadow-xs transition-transform duration-200"
                   />
@@ -1040,7 +1040,7 @@ export function Sidebar() {
                     title="PantherTMS"
                   >
                     <img
-                      src="/panther-logo.png"
+                      src="/panthertms-logo.png"
                       alt="PantherTMS Logo"
                       className="h-8 w-auto max-w-[34px] object-contain drop-shadow-xs transition-transform duration-200"
                     />
@@ -1433,7 +1433,7 @@ export function Sidebar() {
                   className="flex items-center gap-2.5 min-w-0"
                 >
                   <img
-                    src="/panther-logo.png"
+                    src="/panthertms-logo.png"
                     alt="PantherTMS Logo"
                     className="h-8 w-auto max-w-[36px] object-contain shrink-0 drop-shadow-xs"
                   />

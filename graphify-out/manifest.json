@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(auth)/login/page.tsx": {
-    "mtime": 1797927546.3061302,
-    "seen": 1797927586.0497348,
-    "ast_hash": "969b03b3db80500f56d8a8fd3ec7b8e2",
+    "mtime": 1798309752.4918015,
+    "seen": 1798309795.6449938,
+    "ast_hash": "26d39d6b291e1ee1c647ee9ef22efda0",
     "semantic_hash": ""
   },
   "frontend/app/(auth)/signup/page.tsx": {
@@ -1836,9 +1836,9 @@
     "semantic_hash": ""
   },
   "frontend/app/layout.tsx": {
-    "mtime": 1797964252.0341885,
-    "seen": 1797964404.9965298,
-    "ast_hash": "f4977c5d83f320500bd848562c5fda7d",
+    "mtime": 1798309752.4583545,
+    "seen": 1798309795.6451404,
+    "ast_hash": "0dd9b5d3e1ea846c2688e68f228e2b3d",
     "semantic_hash": ""
   },
   "frontend/components.json": {
@@ -1914,10 +1914,10 @@
     "semantic_hash": ""
   },
   "frontend/components/layout/auth-navbar.tsx": {
-    "mtime": 1797927546.3101308,
-    "seen": 1797927586.0499141,
-    "ast_hash": "91463ac5894cb7a48d22aa4ffc1361e5",
-    "semantic_hash": "91463ac5894cb7a48d22aa4ffc1361e5"
+    "mtime": 1798309752.5121212,
+    "seen": 1798309795.6451588,
+    "ast_hash": "b6e8c88d26ba0437fef6623322a75bf8",
+    "semantic_hash": ""
   },
   "frontend/components/layout/command-palette.tsx": {
     "mtime": 1797927121.895281,
@@ -1944,9 +1944,9 @@
     "semantic_hash": ""
   },
   "frontend/components/layout/sidebar.tsx": {
-    "mtime": 1798286906.6396468,
-    "seen": 1798286948.9280386,
-    "ast_hash": "32328b497f11694ec8121274953297cf",
+    "mtime": 1798309763.077962,
+    "seen": 1798309795.6451643,
+    "ast_hash": "ad4438de09a889d81a51786d95179c16",
     "semantic_hash": ""
   },
   "frontend/components/layout/workspace-tab-bar.tsx": {
@@ -1962,9 +1962,9 @@
     "semantic_hash": ""
   },
   "frontend/components/modals/hire-challan-view-modal.tsx": {
-    "mtime": 1795879776.992685,
-    "seen": 1795881383.4473674,
-    "ast_hash": "8aa97bc4d347c4d1b3c350b63fb5338a",
+    "mtime": 1798309763.19282,
+    "seen": 1798309795.645173,
+    "ast_hash": "a4482cfec643e00b19e3f5aa4839ddf5",
     "semantic_hash": ""
   },
   "frontend/components/modals/job-excel-import-modal.tsx": {
@@ -1974,15 +1974,15 @@
     "semantic_hash": ""
   },
   "frontend/components/modals/job-order-view-modal.tsx": {
-    "mtime": 1798033888.8619554,
-    "seen": 1798033908.5483074,
-    "ast_hash": "e7dc9273eb164c6bb9685ab233ab5bf7",
+    "mtime": 1798309763.217121,
+    "seen": 1798309795.6451747,
+    "ast_hash": "fecf5ac1e2dac7a0f66fdb1fa285f559",
     "semantic_hash": ""
   },
   "frontend/components/modals/lr-view-modal.tsx": {
-    "mtime": 1798288525.3470929,
-    "seen": 1798288576.6939669,
-    "ast_hash": "58a46dece067c9a3af8c2cc57ce90270",
+    "mtime": 1798309763.1024249,
+    "seen": 1798309795.6451797,
+    "ast_hash": "e5d84afd27f41ce9babe7d72e056e328",
     "semantic_hash": ""
   },
   "frontend/components/modals/quick-create-modal.tsx": {
@@ -2274,9 +2274,9 @@
     "semantic_hash": ""
   },
   "frontend/middleware.ts": {
-    "mtime": 1797964252.1111698,
-    "seen": 1797964404.9967103,
-    "ast_hash": "0425ebe1d9962b97e50d0c4b20425603",
+    "mtime": 1798309752.5549717,
+    "seen": 1798309795.645239,
+    "ast_hash": "eae1a9cccf9a6103c4e0cd48dbaa2ef1",
     "semantic_hash": ""
   },
   "frontend/next-env.d.ts": {
@@ -2706,21 +2706,21 @@
     "semantic_hash": ""
   },
   "frontend/components/modals/account-voucher-print-modal.tsx": {
-    "mtime": 1795877977.7435877,
-    "seen": 1795881383.4473646,
-    "ast_hash": "4de0558b65ea07f83b2f3d931c321e17",
+    "mtime": 1798309763.1260905,
+    "seen": 1798309795.6451676,
+    "ast_hash": "9a616b4cb490817d2d87a7bda3228b4f",
     "semantic_hash": ""
   },
   "frontend/components/modals/arrival-report-view-modal.tsx": {
-    "mtime": 1796663641.5584066,
-    "seen": 1796664149.5906508,
-    "ast_hash": "bd5c137ddee0c23f6a91a4e9cd55e391",
+    "mtime": 1798309763.149074,
+    "seen": 1798309795.6451685,
+    "ast_hash": "f6ff92ee79ea81e223122f18877f3db6",
     "semantic_hash": ""
   },
   "frontend/components/modals/loading-slip-view-modal.tsx": {
-    "mtime": 1795877977.8102424,
-    "seen": 1795881383.44737,
-    "ast_hash": "09590352a1ebf2f04a318002ce835138",
+    "mtime": 1798309763.240918,
+    "seen": 1798309795.6451757,
+    "ast_hash": "045e3819241fff7d3f2194269f4c6087",
     "semantic_hash": ""
   },
   "frontend/components/modals/lr-status-drawer.tsx": {
@@ -2766,9 +2766,9 @@
     "semantic_hash": ""
   },
   "frontend/components/modals/trip-print-shell.tsx": {
-    "mtime": 1796665110.8965914,
-    "seen": 1796667377.7587836,
-    "ast_hash": "6a5266dfe76945f1d41fe28bb05fd69e",
+    "mtime": 1798309763.264549,
+    "seen": 1798309795.6451852,
+    "ast_hash": "a0638965019b30aae20f573e344db9a1",
     "semantic_hash": ""
   },
   "frontend/types/fleet-trip.ts": {
@@ -2961,6 +2961,12 @@
     "mtime": 1798288543.890649,
     "seen": 1798288576.6937673,
     "ast_hash": "316c79b7ebf4dc492cea7d4b180db985",
+    "semantic_hash": ""
+  },
+  "frontend/public/panthertms-logo.png": {
+    "mtime": 1798309352.0201223,
+    "seen": 1798309795.6452923,
+    "ast_hash": "9e62eb6c22f18311315927740357782c",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

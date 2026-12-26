@@ -20,6 +20,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/api") ||
     pathname === "/favicon.ico" ||
     pathname === "/panther-logo.png" ||
+    pathname === "/panthertms-logo.png" ||
     /\.(.*)$/.test(pathname)
   ) {
     return NextResponse.next();

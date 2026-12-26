@@ -43,7 +43,7 @@ export function AuthNavbar({
       <div className="flex items-center gap-3">
         <Link href="/" className="inline-flex items-center gap-2.5 group">
           <img
-            src="/panther-logo.png"
+            src="/panthertms-logo.png"
             alt="Panther Digital Solutions"
             className="h-8 sm:h-9 w-auto object-contain group-hover:opacity-90 transition-opacity"
           />

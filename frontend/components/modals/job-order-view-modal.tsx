@@ -725,7 +725,7 @@ export function JobOrderViewModal({
                       ) : (
                         <div className="flex flex-col items-center justify-center">
                           <img
-                            src="/panther-logo-transparent.png"
+                            src="/panthertms-logo.png"
                             alt="Panther Logo"
                             crossOrigin="anonymous"
                             className="h-12 sm:h-14 w-auto object-contain mx-auto"

@@ -550,7 +550,7 @@ export function ArrivalReportViewModal({
                   ) : (
                     <>
                       <img
-                        src="/panther-logo-transparent.png"
+                        src="/panthertms-logo.png"
                         alt="Panther Logo"
                         className="h-14 sm:h-16 w-auto object-contain mx-auto"
                       />

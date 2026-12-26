@@ -174,7 +174,7 @@ export default function LoginPage() {
         <header className="relative z-10 pt-5 sm:pt-7 pb-2 px-4 text-center select-none">
           <div className="inline-flex flex-col items-center">
             <img
-              src="/panther-logo-transparent.png"
+              src="/panthertms-logo.png"
               alt="PantherTMS"
               className="h-10 sm:h-12 w-auto object-contain drop-shadow-[0_4px_16px_rgba(59,130,246,0.6)] animate-in fade-in zoom-in-95 duration-300"
             />
