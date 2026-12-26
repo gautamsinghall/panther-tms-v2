@@ -820,15 +820,31 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
     lr_dict["created_by_user_id"] = user_id
     lr_dict["issuing_office_id"] = target_office_id
 
-    # Canonical single Booking Date & Financial Year
+    # Canonical single Booking Date & Financial Year & LR Type normalization
     from app.core.fy import derive_financial_year, normalize_financial_year
+    lr_type = (data.lr_type or "TRANSPORT").strip().upper()
+    lr_dict["lr_type"] = lr_type
+    if lr_type == "WAREHOUSE":
+        lr_dict["package_count"] = 0
+    else:
+        lr_dict["space_sqft"] = None
+
     canonical_date = data.dispatch_date or data.lr_date or date.today()
     lr_dict["lr_date"] = canonical_date
     lr_dict["dispatch_date"] = canonical_date
     lr_dict["financial_year"] = normalize_financial_year(data.financial_year) or derive_financial_year(canonical_date)
 
-    # Determine vehicle source and resolve master FKs (CompanyVehicle / MarketVehicle / Driver)
-    if data.vehicle_number:
+    # Determine vehicle source and resolve master FKs only for Transport LRs
+    if lr_type != "TRANSPORT":
+        lr_dict["vehicle_source"] = "MARKET"
+        lr_dict["vehicle_number"] = None
+        lr_dict["company_vehicle_id"] = None
+        lr_dict["market_vehicle_id"] = None
+        lr_dict["driver_id"] = None
+        lr_dict["driver_name"] = None
+        lr_dict["driver_phone"] = None
+        lr_dict["vehicle_type"] = None
+    elif data.vehicle_number:
         clean_v_num = data.vehicle_number.strip().upper()
         lr_dict["vehicle_number"] = clean_v_num
         cv_stmt = select(CompanyVehicle).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)
@@ -1027,6 +1043,13 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
     for field, val in data.model_dump(exclude_unset=True).items():
         setattr(lr, field, val)
 
+    lr_type = (lr.lr_type or "TRANSPORT").strip().upper()
+    lr.lr_type = lr_type
+    if lr_type == "WAREHOUSE":
+        lr.package_count = 0
+    else:
+        lr.space_sqft = None
+
     # Sync canonical booking date & FY
     from app.core.fy import derive_financial_year, normalize_financial_year
     if data.dispatch_date:
@@ -1037,8 +1060,17 @@ async def update_lr(db: AsyncSession, lr_id: int, data: LRUpdate) -> LR:
         lr.dispatch_date = data.lr_date
     lr.financial_year = normalize_financial_year(data.financial_year) or lr.financial_year or derive_financial_year(lr.lr_date)
 
-    # Determine vehicle source and resolve master FKs
-    if data.vehicle_number:
+    # Determine vehicle source and resolve master FKs only for Transport LRs
+    if lr_type != "TRANSPORT":
+        lr.vehicle_source = "MARKET"
+        lr.vehicle_number = None
+        lr.company_vehicle_id = None
+        lr.market_vehicle_id = None
+        lr.driver_id = None
+        lr.driver_name = None
+        lr.driver_phone = None
+        lr.vehicle_type = None
+    elif data.vehicle_number:
         clean_v_num = data.vehicle_number.strip().upper()
         lr.vehicle_number = clean_v_num
         cv_stmt = select(CompanyVehicle).where(func.upper(CompanyVehicle.vehicle_number) == clean_v_num)

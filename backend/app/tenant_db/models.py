@@ -937,6 +937,8 @@ class LR(TenantBase):
     seal_no = Column(String(100), nullable=True)
     load_type_id = Column(Integer, ForeignKey("general_load_types.id"), nullable=True)
     load_type = Column(String(100), nullable=True)
+    lr_type = Column(String(20), default="TRANSPORT", nullable=False, index=True)
+    space_sqft = Column(Numeric(12, 2), nullable=True)
     payment_type = Column(String(50), default="To Be Billed", nullable=True)
     show_amounts_in_print = Column(Boolean, default=False, nullable=False)
     eta = Column(String(100), nullable=True)

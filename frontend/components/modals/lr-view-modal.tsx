@@ -24,6 +24,8 @@ export interface LRViewRecord {
   id: number;
   lr_number: string;
   lr_date: string;
+  lr_type?: string;
+  space_sqft?: string | number | null;
   dispatch_date?: string;
   issuing_office_id?: number;
   issuing_office_name?: string;
@@ -505,6 +507,10 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
     isAllPage = false
   ) => {
     const lr = activeLr;
+    const lrType = (lr.lr_type || "TRANSPORT").toUpperCase();
+    const isTransportLr = lrType === "TRANSPORT";
+    const isPackingLr = lrType === "PACKING";
+    const isWarehouseLr = lrType === "WAREHOUSE";
     const billingCustomer = lr.billing_customer_name || (lr as any).billing_client_name || (lr as any).client_name || "";
     const vehicleType = lr.vehicle_type || "";
     const docId = isAllPage
@@ -569,7 +575,11 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               Phone: {officePhone} | Email: {officeEmail}
             </div>
             <div className="text-[10.5px] sm:text-[11px] font-bold text-slate-900 uppercase tracking-wide mt-0.5">
-              GOODS CONSIGNMENT NOTE / LORRY RECEIPT
+              {isPackingLr
+                ? "PACKING CONSIGNMENT NOTE / LORRY RECEIPT"
+                : isWarehouseLr
+                ? "WAREHOUSE CONSIGNMENT NOTE / LORRY RECEIPT"
+                : "GOODS CONSIGNMENT NOTE / LORRY RECEIPT"}
             </div>
           </div>
 
@@ -674,7 +684,8 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </div>
         </div>
 
-        {/* 5. Assigned Vehicle & Driver */}
+        {/* 5. Assigned Vehicle & Driver (Transport LR only) */}
+        {isTransportLr && (
         <div className="grid grid-cols-12 border-b border-slate-300 text-[11px] divide-x divide-slate-300">
           <div className="col-span-3 py-1 px-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">VEHICLE NUMBER</span>
@@ -695,12 +706,17 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
             <span className="font-mono font-semibold text-xs text-slate-900 block mt-0.5">{lr.driver_phone || "—"}</span>
           </div>
         </div>
+        )}
 
         {/* 6. Cargo Particulars & Weight */}
         <table className="w-full border-b border-slate-300 text-[11px] text-left">
           <thead>
             <tr className="bg-[#f1f5f9] border-b border-slate-300 text-[9px] font-bold uppercase tracking-wider text-slate-700">
-              <th className="p-1.5 pl-3 border-r border-slate-300 text-center w-24">PACKAGES</th>
+              {isWarehouseLr ? (
+                <th className="p-1.5 pl-3 border-r border-slate-300 text-center w-28">SPACE (SQ.FT)</th>
+              ) : (
+                <th className="p-1.5 pl-3 border-r border-slate-300 text-center w-24">PACKAGES</th>
+              )}
               <th className="p-1.5 pl-3 border-r border-slate-300">DESCRIPTION OF GOODS</th>
               <th className="p-1.5 pr-3 border-r border-slate-300 text-right w-36">ACTUAL WT (MT)</th>
               <th className="p-1.5 pr-3 text-right w-40">CHARGEABLE WT (MT)</th>
@@ -708,9 +724,17 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </thead>
           <tbody>
             <tr className="min-h-[36px]">
-              <td className="py-1.5 px-2.5 border-r border-slate-300 text-center font-mono font-bold text-xs text-slate-900">
-                {lr.package_count !== undefined && lr.package_count !== null ? lr.package_count : 0}
-              </td>
+              {isWarehouseLr ? (
+                <td className="py-1.5 px-2.5 border-r border-slate-300 text-center font-mono font-bold text-xs text-slate-900">
+                  {lr.space_sqft !== undefined && lr.space_sqft !== null && String(lr.space_sqft).trim() !== ""
+                    ? `${lr.space_sqft} sq.ft`
+                    : "—"}
+                </td>
+              ) : (
+                <td className="py-1.5 px-2.5 border-r border-slate-300 text-center font-mono font-bold text-xs text-slate-900">
+                  {lr.package_count !== undefined && lr.package_count !== null ? lr.package_count : 0}
+                </td>
+              )}
               <td className="py-1.5 px-2.5 border-r border-slate-300">
                 <span className="font-medium text-slate-900">
                   {lr.particulars || "Commercial Cargo Freight Consignment"}

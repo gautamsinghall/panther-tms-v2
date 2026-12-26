@@ -1,17 +1,17 @@
 # Graph Report - panther-tms-v2  (2026-12-26)
 
 ## Corpus Check
-- 477 files · ~854,967 words
+- 478 files · ~856,226 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 7, .example 2, .ini 2)
 
 ## Summary
-- 5654 nodes · 24879 edges · 206 communities (111 shown, 95 thin omitted)
-- Extraction: 86% EXTRACTED · 14% INFERRED · 0% AMBIGUOUS · INFERRED: 3503 edges (avg confidence: 0.94)
+- 5666 nodes · 25065 edges · 217 communities (114 shown, 103 thin omitted)
+- Extraction: 85% EXTRACTED · 15% INFERRED · 0% AMBIGUOUS · INFERRED: 3694 edges (avg confidence: 0.94)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `5860d0f2`
+- Built from commit: `39528333`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -24,9 +24,9 @@
 - Branch
 - LR
 - fleet/router.py
-- TestFASTagTracking
+- reports/service.py
 - ai/router.py
-- bank_statement_service.py
+- test_transport_invoice_voucher_e2e.py
 - transport/service.py
 - accounts/router.py
 - general/service.py
@@ -36,18 +36,18 @@
 - field_validator
 - transport/schemas.py
 - test_issuing_office_system.py
-- rag.py
+- job_draft_service.py
 - lr_draft_service.py
 - trial-balance/page.tsx
-- create_contra_voucher
+- AsyncSession
 - general/schemas.py
 - excel_import.py
-- reports/service.py
+- statements/service.py
 - get_or_create_party_account
 - fleet/service.py
 - home/service.py
 - tenancy.py
-- normalize_financial_year
+- test_issuing_office_system.py
 - control/service.py
 - settings/service.py
 - Any
@@ -71,10 +71,10 @@
 - master-ledger/page.tsx
 - errors.py
 - test_gps_tracking.py
-- test_sim_tracking_wallet.py
+- SIMTripRecord
 - test_ai_real_postgres_redis.py
 - fleet/schemas.py
-- User
+- AsyncSession
 - transport/router.py
 - balance-sheet/page.tsx
 - test_loading_slip.py
@@ -107,10 +107,12 @@
 - Docker Compose.Yml Component Flow (6)
 - list_vendors
 - Docker Compose.Yml Component Flow (7)
+- cached_tenant_call
 - Docker Compose.Yml Component Flow (8)
 - get_group_company_ledger
 - Multi-Tenant Auth & Permissions (9)
 - test_company_nature.py
+- TaxApiTransaction
 - Docker Compose.Yml Component Flow (9)
 - Multi-Tenant Auth & Permissions (10)
 - einvoicing/router.py
@@ -160,22 +162,24 @@
 - Panther Tms Mobile Poster.Jpg Component Flow
 - account-dashboard/page.tsx
 - state-select.tsx
-- email_service.py
-- FastAPI
+- test_clean_hq_provisioning_and_no_null_rows
+- get_hc_register
 - toast-provider.tsx
 - scripts
 - tailwindcss
-- config.py
+- resolve_freight_tiger_token
+- generate_irn
 - Any
-- CompanySetting
+- test_profile_and_notifications_resilience.py
 - list_unassigned_billing_clients
 - fastag_expense_service.py
 - transport_reports/service.py
+- import_jobs_excel
 - test_live_api.py
 - get_voucher_by_id
 
 ## God Nodes (most connected - your core abstractions)
-1. `Branch` - 702 edges
+1. `Branch` - 710 edges
 2. `User` - 700 edges
 3. `Tenant` - 246 edges
 4. `apiClient()` - 237 edges
@@ -204,151 +208,151 @@
 ## Hyperedges (group relationships)
 - **Core Transport Execution & Billing Flow** — docs_architecture_transport_chain, docs_prd_transport_module, docs_ai_tms_knowledge_base_glossary_lr_gr_bilty, docs_ai_tms_knowledge_base_glossary_pod [EXTRACTED 1.00]
 
-## Communities (206 total, 95 thin omitted)
+## Communities (217 total, 103 thin omitted)
 
 ### Community 0 - "test_ai_perfect_tms_enhancements.py"
-Cohesion: 0.04
-Nodes (31): classify_intent_and_entities(), clean_search_term(), extract_indian_vehicle_number(), extract_lr_number(), extract_raw_booking_slots(), extract_vehicle_prefix(), RouterResult, detect_language() (+23 more)
+Cohesion: 0.03
+Nodes (34): classify_intent_and_entities(), clean_search_term(), extract_indian_vehicle_number(), extract_lr_number(), extract_raw_booking_slots(), extract_vehicle_prefix(), RouterResult, _dynamic_navigation_chunks() (+26 more)
 
 ### Community 1 - "accounts/schemas.py"
-Cohesion: 0.04
-Nodes (92): ParsedStatementRow, ATHPaymentCreate, BankStatementImportResponse, BankStatementLineResponse, BillAllocationResponse, BillingClientDueBillSummary, BillingClientLedgerListItem, BulkConfirmRequest (+84 more)
+Cohesion: 0.03
+Nodes (84): confirm_and_post_line(), ATHPaymentCreate, BankStatementImportResponse, BankStatementLineResponse, BillAllocationResponse, BillingClientDueBillSummary, BillingClientLedgerListItem, BulkConfirmRequest (+76 more)
 
 ### Community 2 - "tenant_db/models.py"
 Cohesion: 0.04
-Nodes (68): ensure_fastag_ledger_hierarchy(), list_driver_ledgers(), verify_and_heal_chart_of_accounts(), TripExpenseCreate, TripExpenseLineInput, seed_indian_accounting_chart_of_accounts(), create_vehicle_owner(), get_all_hire_challans() (+60 more)
+Nodes (56): answer_line_question(), bulk_confirm_ready_lines(), find_bill_allocations_for_party(), get_skipped_entries_report(), ignore_statement_line(), import_and_queue_bank_statement(), map_party_and_reprocess(), normalize_text() (+48 more)
 
 ### Community 3 - "Location"
-Cohesion: 0.06
-Nodes (36): _deser_role(), CompanyVehicle, Consignee, Consigner, Location, MarketVehicle, Role, RolePermission (+28 more)
+Cohesion: 0.04
+Nodes (53): _deserialize_auth_user(), _deser_role(), Entitlement, get_all_lrs(), CompanyVehicle, Consignee, Consigner, Location (+45 more)
 
 ### Community 4 - "trip_service.py"
-Cohesion: 0.12
-Nodes (43): LinkedAdvanceSummaryItem, TripAdvanceResponse, Config, TripContextByHCResponse, TripContextFastagTrip, TripContextLROption, TripExpenseResponse, Config (+35 more)
+Cohesion: 0.09
+Nodes (52): fy_date_bounds(), normalize_financial_year(), DriverSettlementResponse, Config, TripAdvanceResponse, Config, TripExpenseResponse, Config (+44 more)
 
 ### Community 5 - "Branch"
 Cohesion: 0.11
-Nodes (55): create_billing_client(), create_consignee(), create_consigner(), create_group_company(), create_industry(), create_load_type(), create_location(), create_packing_method() (+47 more)
+Nodes (58): create_billing_client(), create_consignee(), create_consigner(), create_group_company(), create_industry(), create_load_type(), create_location(), create_packing_method() (+50 more)
 
 ### Community 6 - "LR"
-Cohesion: 0.08
-Nodes (33): PlatformAdmin, _build_job_response(), JobUpdate, LRCreate, LRUpdate, create_job(), create_lr(), get_all_jobs() (+25 more)
+Cohesion: 0.09
+Nodes (31): _build_job_response(), JobCreate, JobUpdate, LRCreate, create_job(), create_lr(), get_all_jobs(), get_job_by_id() (+23 more)
 
 ### Community 7 - "fleet/router.py"
-Cohesion: 0.11
-Nodes (57): create_document(), create_driver_settlement(), create_fastag_expense(), create_service(), create_trip_advance(), create_trip_expense(), create_tyre(), _csv_response() (+49 more)
+Cohesion: 0.08
+Nodes (59): create_document(), create_driver_settlement(), create_fastag_expense(), create_service(), create_trip_advance(), create_trip_expense(), _csv_response(), delete_document() (+51 more)
 
-### Community 8 - "TestFASTagTracking"
-Cohesion: 0.09
-Nodes (8): clean_vehicle_number(), FASTagProviderClient, haversine_distance_km(), parse_reader_read_time(), resolve_location_coordinates(), FastagTripCreate, FastagWalletTransaction, TestFASTagTracking
+### Community 8 - "reports/service.py"
+Cohesion: 0.11
+Nodes (47): trigger_report_export(), AccountDashboard, BalanceSheetAccountItem, BalanceSheetGroupItem, BalanceSheetResponse, BankReconciliationResponse, BankReconTransaction, DashboardMonth (+39 more)
 
 ### Community 9 - "ai/router.py"
 Cohesion: 0.03
-Nodes (64): is_hc_cancel_intent(), is_hire_challan_intent(), is_instructional_hc_inquiry(), normalize_vehicle_number(), build_system_prompt(), format_page_registry_entry(), get_page_registry_entry(), parse_page_context() (+56 more)
+Nodes (72): build_hc_preview_card(), handle_conversational_hc_booking(), is_hc_cancel_intent(), is_hire_challan_intent(), is_instructional_hc_inquiry(), normalize_vehicle_number(), parse_hc_entities_from_text(), is_instructional_job_inquiry() (+64 more)
 
-### Community 10 - "bank_statement_service.py"
-Cohesion: 0.09
-Nodes (24): answer_line_question(), bulk_confirm_ready_lines(), confirm_and_post_line(), find_bill_allocations_for_party(), get_skipped_entries_report(), ignore_statement_line(), import_and_queue_bank_statement(), map_party_and_reprocess() (+16 more)
+### Community 10 - "test_transport_invoice_voucher_e2e.py"
+Cohesion: 0.22
+Nodes (10): TransportInvoiceCreate, create_transport_invoice_from_lr(), _prepare_transport_invoice_payload(), test_gta_rcm_transport_invoice(), test_inter_state_transport_invoice_and_bill_wise_receipts(), test_intra_state_transport_invoice_fcm(), test_place_of_supply_uses_lr_origin_hub_state_and_decides_gst_split(), test_unbilled_and_invoice_register_reports() (+2 more)
 
 ### Community 11 - "transport/service.py"
 Cohesion: 0.05
-Nodes (63): AppException, MarketVehicleCreate, add_sim_trip_comment(), _allocate_otc_number(), auto_sync_all_in_transit_fastag(), cancel_own_truck_challan(), check_and_deduct_fastag_credit(), close_lr_workflow() (+55 more)
+Nodes (74): AppException, MarketVehicleCreate, _allocate_otc_number(), auto_sync_all_in_transit_fastag(), cancel_own_truck_challan(), check_and_deduct_fastag_credit(), close_lr_workflow(), close_own_truck_challan() (+66 more)
 
 ### Community 12 - "accounts/router.py"
 Cohesion: 0.04
-Nodes (79): check_entitlement_limit(), resolve_write_office_id(), bulk_confirm_ready_lines_endpoint(), confirm_and_post_statement_line_endpoint(), create_ath_payment(), create_bth_payment(), create_company_bank_account(), create_contra_voucher_endpoint() (+71 more)
+Nodes (90): check_entitlement_limit(), is_admin_user(), resolve_write_office_id(), bulk_confirm_ready_lines_endpoint(), confirm_and_post_statement_line_endpoint(), create_ath_payment(), create_bth_payment(), create_company_bank_account() (+82 more)
 
 ### Community 13 - "general/service.py"
 Cohesion: 0.09
 Nodes (56): create_billing_client(), create_consigner(), create_industry(), create_load_type(), create_location(), create_packing_method(), create_unit(), create_vehicle_type() (+48 more)
 
 ### Community 14 - "get_company_setting"
-Cohesion: 0.17
-Nodes (29): get_gst_pan_client(), TaxApiCounterResponse, TaxApiTransactionItem, change_password(), check_and_deduct_tax_credit(), create_branch(), delete_branch(), get_branches() (+21 more)
+Cohesion: 0.21
+Nodes (20): check_and_deduct_tax_credit(), create_branch(), delete_branch(), _ensure_office_settings_and_coa(), get_branches(), get_company_setting(), _get_dl_credentials(), _get_rc_credentials() (+12 more)
 
 ### Community 15 - "AsyncSession"
-Cohesion: 0.12
-Nodes (27): check_series(), create_series_category(), create_series_master(), create_staff_recipient(), create_user(), delete_role(), delete_series_category(), delete_series_master() (+19 more)
+Cohesion: 0.13
+Nodes (26): check_series(), create_role(), create_series_category(), create_series_master(), create_staff_recipient(), create_user(), delete_role(), delete_series_category() (+18 more)
 
 ### Community 16 - "GstPanClient"
-Cohesion: 0.14
-Nodes (6): get_adaequare_client(), GstPanClient, test_live_search_when_env_credentials_available(), test_normalization_gst_response(), test_normalization_pan_response(), test_normalization_with_state_code_fallback()
+Cohesion: 0.17
+Nodes (7): get_adaequare_client(), get_gst_pan_client(), GstPanClient, test_live_search_when_env_credentials_available(), test_normalization_gst_response(), test_normalization_pan_response(), test_normalization_with_state_code_fallback()
 
 ### Community 17 - "field_validator"
-Cohesion: 0.10
-Nodes (6): ArrivalReportBase, ArrivalReportCreate, LoadingSlipBase, LoadingSlipUpdate, LRBase, LRInvoiceItem
+Cohesion: 0.09
+Nodes (7): ArrivalReportBase, ArrivalReportCreate, LoadingSlipBase, LoadingSlipUpdate, LRBase, LRInvoiceItem, LRUpdate
 
 ### Community 18 - "transport/schemas.py"
-Cohesion: 0.06
-Nodes (59): ArrivalReportUpdate, CompanyVehicleBase, CompanyVehicleResponse, CompanyVehicleUpdate, Consignment360Response, Consignment360SearchResult, DriverBase, DriverCreate (+51 more)
+Cohesion: 0.04
+Nodes (58): FASTagProviderClient, haversine_distance_km(), parse_reader_read_time(), resolve_location_coordinates(), CompanyVehicleBase, CompanyVehicleResponse, CompanyVehicleUpdate, Consignment360Response (+50 more)
 
 ### Community 19 - "test_issuing_office_system.py"
-Cohesion: 0.10
-Nodes (30): build_user_navigation(), get_permissions_schema(), get_me(), login(), logout(), refresh_token(), LoginRequest, OfficeSummary (+22 more)
+Cohesion: 0.11
+Nodes (28): build_user_navigation(), get_me(), login(), logout(), refresh_token(), LoginRequest, OfficeSummary, RefreshTokenRequest (+20 more)
 
-### Community 20 - "rag.py"
-Cohesion: 0.12
-Nodes (7): _dynamic_navigation_chunks(), KnowledgeChunk, PantherKnowledgeEngine, rewrite_followup_query(), sanitize_chunk_text(), _tms_knowledge_chunks(), test_rag_engine_retrieves_new_chunks()
+### Community 20 - "job_draft_service.py"
+Cohesion: 0.17
+Nodes (7): build_job_preview_card(), handle_conversational_job_booking(), parse_job_entities_from_text(), resolve_or_create_job_location(), resolve_or_create_job_party(), validate_and_update_job_draft(), test_preloaded_locations_constant_across_branches_and_normalized()
 
 ### Community 21 - "lr_draft_service.py"
-Cohesion: 0.05
-Nodes (30): resolve_or_create_job_location(), clean_party_name(), extract_booking_entities_via_llm(), is_cancel_intent(), is_grounded_in_text(), is_instructional_inquiry(), is_lr_booking_intent(), is_valid_indian_vehicle() (+22 more)
+Cohesion: 0.09
+Nodes (20): clean_party_name(), handle_conversational_lr_booking(), is_instructional_inquiry(), is_lr_booking_intent(), is_valid_location_name(), is_valid_party_name(), parse_lr_entities_from_text(), resolve_or_create_consignee() (+12 more)
 
 ### Community 22 - "trial-balance/page.tsx"
 Cohesion: 0.24
 Nodes (7): Balances(), GroupedBalance(), TrialBalanceAccount, TrialBalanceGroup, TrialBalancePage(), TrialBalancePrimaryGroup, TrialBalanceResponse
 
-### Community 23 - "create_contra_voucher"
-Cohesion: 0.15
-Nodes (11): ContraVoucherCreate, create_contra_voucher(), e2e_session(), test_bank_to_bank_transfer_with_charges(), test_bank_to_cash_withdrawal(), test_cash_to_bank_deposit(), test_cash_to_cash_internal_transfer(), test_contra_voiding_reversal() (+3 more)
+### Community 23 - "AsyncSession"
+Cohesion: 0.19
+Nodes (14): carry_forward_opening_balances(), export_opening_balance_csv(), get_gst_input(), get_gst_output(), get_opening_balance_audits(), get_opening_balance_details(), get_os_creditor(), get_os_debtor() (+6 more)
 
 ### Community 24 - "general/schemas.py"
 Cohesion: 0.09
 Nodes (41): BillingClientBase, BillingClientCreate, BillingClientRef, BillingClientResponse, BillingClientUpdate, ConsigneeUpdate, ConsignerUpdate, GroupCompanyCreate (+33 more)
 
 ### Community 25 - "excel_import.py"
-Cohesion: 0.10
-Nodes (19): generate_job_import_template(), generate_lr_import_template(), import_lrs_from_excel(), _normalize_lr_header(), _parse_date(), _resolve_or_create_location(), JobStatus, LRStatus (+11 more)
+Cohesion: 0.11
+Nodes (17): _load_accs(), generate_job_import_template(), generate_lr_import_template(), import_lrs_from_excel(), _normalize_lr_header(), _resolve_or_create_location(), journal_session(), create_sample_lr_excel() (+9 more)
 
-### Community 26 - "reports/service.py"
-Cohesion: 0.05
-Nodes (108): derive_financial_year(), list_billing_client_ledgers(), list_company_bank_account_ledgers(), list_duties_and_taxes_ledgers(), trigger_report_export(), AccountDashboard, BalanceSheetAccountItem, BalanceSheetGroupItem (+100 more)
+### Community 26 - "statements/service.py"
+Cohesion: 0.08
+Nodes (55): derive_financial_year(), bulk_save_opening_balances(), carry_forward_financial_year(), _classify_account_category(), export_opening_balance_csv(), get_fy_config(), get_opening_balance_details(), get_or_create_fy_config() (+47 more)
 
 ### Community 27 - "get_or_create_party_account"
-Cohesion: 0.07
-Nodes (39): create_manual_fastag_ledger(), _ensure_all_company_vehicle_fastag_ledgers(), ensure_unified_creditor_vendors(), _extract_vendor_voucher_tds(), get_billing_client_ledger_detail(), get_company_bank_account_ledger_detail(), get_company_vehicle_ledger_detail(), get_driver_ledger_detail() (+31 more)
+Cohesion: 0.06
+Nodes (53): create_manual_fastag_ledger(), _ensure_all_company_vehicle_fastag_ledgers(), ensure_fastag_ledger_hierarchy(), ensure_unified_creditor_vendors(), _extract_vendor_voucher_tds(), get_billing_client_ledger_detail(), get_company_bank_account_ledger_detail(), get_company_vehicle_ledger_detail() (+45 more)
 
 ### Community 28 - "fleet/service.py"
-Cohesion: 0.09
-Nodes (30): RepairServiceUpdate, TyreCreate, TyreUpdate, VehicleDocumentCreate, VehicleDocumentUpdate, VehicleHealthUpdate, create_document(), create_service() (+22 more)
+Cohesion: 0.08
+Nodes (37): create_tyre(), update_service(), update_tyre(), update_vehicle_health(), CompanyVehicleAccountingSummary, RepairServiceCreate, RepairServiceUpdate, TripProfitabilityItem (+29 more)
 
 ### Community 29 - "home/service.py"
-Cohesion: 0.07
-Nodes (50): get_user_navigation(), bump_tenant_cache_version(), cache_delete(), cache_get(), cache_set(), _get_redis(), get_tenant_cache_version(), _json_default() (+42 more)
+Cohesion: 0.11
+Nodes (37): _cached_home_call(), get_business_overview(), get_financial_analysis(), get_fleet_operations(), get_own_fleet(), get_real_notifications(), _home_scope(), ActiveTransitMovement (+29 more)
 
 ### Community 30 - "tenancy.py"
 Cohesion: 0.10
-Nodes (13): TenantInactiveException, generate_tenant_id(), get_tenant_by_company_code(), get_tenant_by_id(), get_tenant_by_id_or_code(), get_tenant_id_from_request(), invalidate_tenant_cache(), sanitize_company_code() (+5 more)
+Nodes (15): TenantInactiveException, TenantNotFoundException, generate_tenant_id(), get_tenant_by_company_code(), get_tenant_by_id(), get_tenant_by_id_or_code(), get_tenant_id_from_request(), invalidate_tenant_cache() (+7 more)
 
-### Community 31 - "normalize_financial_year"
-Cohesion: 0.15
-Nodes (14): fy_date_bounds(), normalize_financial_year(), DriverSettlementResponse, Config, get_company_vehicle_accounting_summary(), get_driver_ledger_report(), get_trip_profitability_report(), _driver_settlement_load_options() (+6 more)
+### Community 31 - "test_issuing_office_system.py"
+Cohesion: 0.28
+Nodes (13): UserOfficeAssignment, test_accounting_voucher_office_scoping(), test_api_tampering_and_cross_office_forbidden(), test_cross_office_data_isolation(), test_legacy_data_coexistence(), test_lr_creation_office_scoping(), test_lr_print_master_data_resolution(), test_null_legacy_data_visibility_audit() (+5 more)
 
 ### Community 32 - "control/service.py"
-Cohesion: 0.09
-Nodes (39): WebhookEvent, create_subscription(), get_tenant_info(), list_plans(), provision_new_tenant(), razorpay_webhook(), signup_complete(), signup_initiate() (+31 more)
+Cohesion: 0.07
+Nodes (39): create_subscription(), get_tenant_info(), list_plans(), provision_new_tenant(), razorpay_webhook(), signup_complete(), signup_initiate(), CreateSubscriptionRequest (+31 more)
 
 ### Community 33 - "settings/service.py"
-Cohesion: 0.09
-Nodes (29): create_new_role(), create_new_user(), create_series_category(), create_staff_recipient(), delete_existing_role(), delete_series_category(), delete_staff_recipient(), _format_recipient_response() (+21 more)
+Cohesion: 0.06
+Nodes (36): list_admin_settings(), list_staff_recipients(), update_staff_recipient(), create_new_role(), create_new_user(), create_series_category(), create_staff_recipient(), delete_existing_role() (+28 more)
 
 ### Community 34 - "Any"
-Cohesion: 0.11
-Nodes (19): _build_search_variants(), compute_otc_closure_diagnostics_batch(), _compute_otc_diag_from_rows(), create_arrival_report(), _fmt_city(), _fmt_date(), _fmt_money(), _fmt_name() (+11 more)
+Cohesion: 0.13
+Nodes (14): _build_search_variants(), compute_otc_closure_diagnostics(), compute_otc_closure_diagnostics_batch(), _compute_otc_diag_from_rows(), _fmt_city(), _fmt_date(), _fmt_money(), _fmt_name() (+6 more)
 
 ### Community 35 - "test_branch_job_import.py"
-Cohesion: 0.19
-Nodes (11): list_consignees(), list_consigners(), import_jobs_from_excel(), _normalize_header(), create_sample_excel(), test_db(), test_import_jobs_hq_vs_branch(), test_job_import_chronological_ordering_and_duplicates() (+3 more)
+Cohesion: 0.15
+Nodes (12): list_consignees(), list_consigners(), import_jobs_from_excel(), _normalize_header(), _parse_date(), create_sample_excel(), test_db(), test_import_jobs_hq_vs_branch() (+4 more)
 
 ### Community 36 - "dependencies"
 Cohesion: 0.12
@@ -356,15 +360,15 @@ Nodes (17): dependencies, class-variance-authority@^0.7.1, clsx@^2.1.1, html2can
 
 ### Community 37 - "Tenant"
 Cohesion: 0.04
-Nodes (81): Entitlement, Plan, Tenant, get_authorized_navigation_catalog(), handle_conversational_lr_booking(), call_llm(), is_provider_configured(), confirm_lr_draft() (+73 more)
+Nodes (67): Plan, PlatformAdmin, Tenant, WebhookEvent, detect_language(), get_authorized_navigation_catalog(), resolve_navigation_suggestions(), discard_active_lr_draft() (+59 more)
 
 ### Community 38 - "Voucher"
 Cohesion: 0.05
-Nodes (75): CompanyBankAccountCreate, CompanyBankAccountResponse, TransportInvoiceCreate, VoucherCreate, calculate_account_balance(), calculate_bank_account_balance(), check_duplicate_purchase_bill(), create_ath_payment() (+67 more)
+Nodes (92): CompanyBankAccountCreate, CompanyBankAccountResponse, ContraVoucherCreate, PaymentAllocationItem, PaymentVoucherCreate, PurchaseBillCreate, PurchaseBillItemCreate, PurchasePaymentCreate (+84 more)
 
 ### Community 39 - "profile/schemas.py"
-Cohesion: 0.09
-Nodes (40): sanitize_ft_base_url(), ApiCenterSettingResponse, ApiCenterSettingUpdate, ApiCenterTestRequest, ApiCenterTestResponse, BranchBase, BranchCreate, BranchResponse (+32 more)
+Cohesion: 0.12
+Nodes (39): get_fastag_wallet(), update_user_account(), ApiCenterTestRequest, ApiCenterTestResponse, BranchBase, BranchCreate, BranchResponse, BranchUpdate (+31 more)
 
 ### Community 40 - "payment-voucher/page.tsx"
 Cohesion: 0.05
@@ -375,8 +379,8 @@ Cohesion: 0.03
 Nodes (186): CompanyBankAccountsPage(), ContraAccountOption, ContraType, ContraVoucherPage(), LedgerEntry, numberToWords(), VoucherRecord, BillAllocationRecord (+178 more)
 
 ### Community 42 - "dependencies.py"
-Cohesion: 0.10
-Nodes (37): _deserialize_auth_user(), get_current_company_admin(), get_current_office(), get_current_user(), get_effective_role(), is_admin_user(), _matches_permission(), require_permission() (+29 more)
+Cohesion: 0.05
+Nodes (41): get_current_company_admin(), get_current_office(), get_current_user(), get_effective_role(), _matches_permission(), require_permission(), _check_permission(), _serialize_auth_user() (+33 more)
 
 ### Community 43 - "api-client.ts"
 Cohesion: 0.04
@@ -388,7 +392,7 @@ Nodes (10): AVAILABLE_COLUMNS, ColumnConfig, CustomerOption, formatDateDisplay()
 
 ### Community 46 - "misc/service.py"
 Cohesion: 0.06
-Nodes (72): _load_accs(), AccountBase, AccountCreate, AccountResponse, AccountUpdate, ChargeHeadBase, ChargeHeadCreate, ChargeHeadResponse (+64 more)
+Nodes (72): AccountBase, AccountCreate, AccountResponse, AccountUpdate, ChargeHeadBase, ChargeHeadCreate, ChargeHeadResponse, ChargeHeadUpdate (+64 more)
 
 ### Community 47 - "PageHeader"
 Cohesion: 0.03
@@ -399,8 +403,8 @@ Cohesion: 0.20
 Nodes (12): ConsigneeBase, ConsigneeCreate, ConsigneeResponse, ConsignerBase, ConsignerCreate, ConsignerResponse, create_consignee(), get_consignee() (+4 more)
 
 ### Community 49 - "settings/router.py"
-Cohesion: 0.11
-Nodes (41): create_role(), list_roles(), map_user_to_list_item(), update_email_settings(), update_role(), update_series_category(), update_staff_recipient(), update_user() (+33 more)
+Cohesion: 0.10
+Nodes (42): get_permissions_schema(), get_permissions_schema_endpoint(), list_roles(), list_users(), map_user_to_list_item(), test_email_gateway(), update_email_settings(), ActivityFiltersResponse (+34 more)
 
 ### Community 50 - "package.json"
 Cohesion: 0.16
@@ -408,43 +412,43 @@ Nodes (16): devDependencies, autoprefixer@^10.4.20, postcss@^8.4.41, @types/node
 
 ### Community 51 - "series_service.py"
 Cohesion: 0.11
-Nodes (29): SeriesMasterCreate, SeriesMasterUpdate, allocate_or_validate_voucher_number(), _auto_provision_automatic_series(), build_used_lookup(), canonical_series_token(), check_series_status(), compute_series_display_data() (+21 more)
+Nodes (27): allocate_or_validate_voucher_number(), _auto_provision_automatic_series(), build_used_lookup(), canonical_series_token(), check_series_status(), compute_series_display_data(), extract_sequence_number(), format_series_number() (+19 more)
 
 ### Community 52 - "FreightTigerClient"
-Cohesion: 0.09
-Nodes (8): resolve_freight_tiger_token(), detect_telecom_operator(), FreightTigerClient, SIMTripCommentCreate, SIMTripCreate, SIMTripUpdate, TestSimOperatorAndRealData, TestSIMTrackingFreightTiger
+Cohesion: 0.11
+Nodes (7): detect_telecom_operator(), FreightTigerClient, SIMTripCommentCreate, SIMTripCreate, SIMTripUpdate, TestSimOperatorAndRealData, TestSIMTrackingFreightTiger
 
 ### Community 53 - "master-ledger/page.tsx"
 Cohesion: 0.12
 Nodes (15): BillingClientLedgerItem, CategoryStat, CompanyBankAccountLedgerItem, CompanyVehicleLedgerItem, DetailedLedgerData, DriverLedgerItem, DutiesAndTaxesLedgerItem, HierarchyOverviewStat (+7 more)
 
 ### Community 54 - "errors.py"
-Cohesion: 0.12
-Nodes (12): _cors_headers_for_request(), DuplicateResourceException, EntitlementLockedException, InternalServerException, RateLimitException, register_error_handlers(), app_exception_handler(), general_exception_handler() (+4 more)
+Cohesion: 0.13
+Nodes (11): _cors_headers_for_request(), DuplicateResourceException, InternalServerException, RateLimitException, register_error_handlers(), app_exception_handler(), general_exception_handler(), http_exception_handler() (+3 more)
 
 ### Community 55 - "test_gps_tracking.py"
-Cohesion: 0.10
-Nodes (15): GPSConfigResponse, GPSVehicleItem, extract_location_text(), fetch_all_wheelseye_vehicles(), format_wheelseye_vehicle(), get_company_vehicles_set(), get_gps_config(), get_gps_fleet() (+7 more)
+Cohesion: 0.11
+Nodes (19): clean_vehicle_number(), GPSConfigResponse, GPSFleetCounts, GPSFleetResponse, GPSTrackResponse, GPSTripInfo, GPSVehicleItem, extract_location_text() (+11 more)
 
-### Community 56 - "test_sim_tracking_wallet.py"
-Cohesion: 0.10
-Nodes (11): check_and_deduct_sim_credit(), check_sim_wallet_balance(), create_sim_trip(), HireChallanStatus, PODCondition, PODVerificationStatus, SIMConsentStatus, SIMTripRecord (+3 more)
+### Community 56 - "SIMTripRecord"
+Cohesion: 0.08
+Nodes (14): add_sim_trip_comment(), check_and_deduct_sim_credit(), check_sim_wallet_balance(), close_sim_trip(), create_sim_trip(), parse_iso_or_utc(), simulate_sim_consent(), sync_all_active_sim_trips() (+6 more)
 
 ### Community 57 - "test_ai_real_postgres_redis.py"
 Cohesion: 0.03
-Nodes (54): QuotaExceededException, AIDraft, AIDraftStore, compute_canonical_hash(), build_hc_preview_card(), handle_conversational_hc_booking(), parse_hc_entities_from_text(), validate_and_update_hc_draft() (+46 more)
+Nodes (65): QuotaExceededException, AIDraft, AIDraftStore, compute_canonical_hash(), normalize_val(), validate_and_update_hc_draft(), confirm_hire_challan_draft(), confirm_job_draft() (+57 more)
 
 ### Community 58 - "fleet/schemas.py"
-Cohesion: 0.08
-Nodes (44): CompanyVehicleAccountingCreate, CompanyVehicleAccountingSummary, DriverLedgerReportItem, DriverLedgerReportResponse, DriverSettlementCreate, DriverSettlementPreviewResponse, FastagExpenseBase, FastagExpenseLineInput (+36 more)
+Cohesion: 0.07
+Nodes (51): CompanyVehicleAccountingCreate, DriverLedgerReportItem, DriverLedgerReportResponse, DriverSettlementCreate, DriverSettlementPreviewResponse, FastagExpenseBase, FastagExpenseLineInput, LinkedAdvanceSummaryItem (+43 more)
 
-### Community 59 - "User"
-Cohesion: 0.10
-Nodes (46): resolve_office_scope(), change_user_password(), create_new_branch(), delete_branch_record(), get_api_center(), get_company(), get_dl_counter(), get_dl_lookup() (+38 more)
+### Community 59 - "AsyncSession"
+Cohesion: 0.12
+Nodes (22): change_user_password(), create_new_branch(), delete_branch_record(), get_company(), get_dl_lookup(), get_email(), get_gst_lookup(), get_monthly_pnl() (+14 more)
 
 ### Community 60 - "transport/router.py"
 Cohesion: 0.04
-Nodes (114): ResourceNotFoundException, list_staff_recipients(), add_sim_trip_comment(), auto_sync_fastag_endpoint(), _build_arrival_report_response(), _build_hire_challan_response(), _build_loading_slip_response(), _build_lr_response() (+106 more)
+Nodes (98): resolve_office_scope(), add_sim_trip_comment(), auto_sync_fastag_endpoint(), _build_arrival_report_response(), _build_hire_challan_response(), _build_loading_slip_response(), _build_lr_response(), _build_otc_response() (+90 more)
 
 ### Community 61 - "balance-sheet/page.tsx"
 Cohesion: 0.22
@@ -456,7 +460,7 @@ Nodes (9): LoadingSlipCreate, _calculate_loading_slip_total(), create_loading_sl
 
 ### Community 63 - "chat_with_copilot"
 Cohesion: 0.05
-Nodes (53): build_how_to_lr_response(), chat_with_copilot(), get_blocked_delete_message(), get_lr_explanation_markdown(), get_lr_guide_response(), handle_record_prefill_intent(), ChatMessage, ChatRequest (+45 more)
+Nodes (46): anonymize_system_context(), sanitize_chat_history_for_external_llm(), scrub_user_message_pii(), ChatMessage, ChatRequest, test_active_draft_destination_slot_filling(), test_cancel_discards_draft(), test_driver_advance_balance_lookup() (+38 more)
 
 ### Community 64 - "Tsconfig.Json Component Flow"
 Cohesion: 0.11
@@ -467,12 +471,12 @@ Cohesion: 0.12
 Nodes (16): aliases, components, hooks, lib, ui, utils, rsc, $schema (+8 more)
 
 ### Community 66 - "misc/router.py"
-Cohesion: 0.13
-Nodes (41): ensure_record_office_access(), activate_employee_imprest_endpoint(), create_account(), create_charge_head(), create_employee(), create_group_in_primary(), create_primary_group(), create_subgroup() (+33 more)
+Cohesion: 0.12
+Nodes (49): ensure_record_office_access(), activate_employee_imprest_endpoint(), create_account(), create_charge_head(), create_employee(), create_group_in_primary(), create_primary_group(), create_subgroup() (+41 more)
 
 ### Community 67 - "main.py"
-Cohesion: 0.03
-Nodes (26): CacheControlMiddleware, health_check(), preflight_handler(), root(), _call_groq(), _call_nvidia(), _call_openai(), _is_valid_key() (+18 more)
+Cohesion: 0.04
+Nodes (25): extract_booking_entities_via_llm(), is_grounded_in_text(), _call_groq(), call_llm(), _call_nvidia(), _call_openai(), is_provider_configured(), _is_valid_key() (+17 more)
 
 ### Community 68 - "daybook/page.tsx"
 Cohesion: 0.18
@@ -487,7 +491,7 @@ Cohesion: 0.20
 Nodes (9): metadata, RootLayout(), viewport, Theme, ThemeContext, ThemeContextType, ThemeProvider(), ThemeToggleEvent (+1 more)
 
 ### Community 71 - "Client Component Flow (3)"
-Cohesion: 0.15
+Cohesion: 0.16
 Nodes (9): flatten_rc_payload(), get_rc_client(), normalize_rc_date(), _pick_rc_field(), RcClient, RCLookupResponse, test_verify_rc_parses_live_logitrack_response_array_camel_case(), test_verify_rc_parses_logitrack_success_data_envelope() (+1 more)
 
 ### Community 72 - "react"
@@ -499,8 +503,8 @@ Cohesion: 0.03
 Nodes (89): ActiveTab, DashboardPage(), FunnelRow(), MetricKpiCard(), MetricKpiProps, BankReconciliationPage(), BankReconciliationResponse, BankReconTransaction (+81 more)
 
 ### Community 75 - "BranchUpdate"
-Cohesion: 0.29
-Nodes (3): BranchUpdate, EmailSettingResponse, EmailSettingUpdate
+Cohesion: 0.20
+Nodes (5): update_branch_details(), update_email(), update_fastag_cooldown(), EmailSettingUpdate, update_email_setting()
 
 ### Community 76 - "Docker Compose.Yml Component Flow"
 Cohesion: 0.18
@@ -511,8 +515,8 @@ Cohesion: 0.14
 Nodes (14): Glossary: FTL vs LTL / Part-Load Operations, Glossary: LR (Lorry Receipt), GR and Bilty, Glossary: Trip Manifest & Consignment List, Glossary: Proof of Delivery (POD) & ePOD, Glossary: POD vs Delivery Status Updates, Transport Core Chain (Job -> LR -> HireChallan -> Trip -> POD -> Invoice), Phase 2: Transport Module Core Operations, Phase 7: AI Knowledge Base Foundation (+6 more)
 
 ### Community 78 - "test_activity_audit_log_system.py"
-Cohesion: 0.13
-Nodes (15): build_readable_details(), extract_client_ip(), get_activity_filters(), get_activity_stats(), query_activity_logs(), audit_db(), test_activity_logging_records_exact_details(), test_activity_stats_and_filter_options() (+7 more)
+Cohesion: 0.15
+Nodes (14): build_readable_details(), get_activity_filters(), get_activity_stats(), query_activity_logs(), audit_db(), test_activity_logging_records_exact_details(), test_activity_stats_and_filter_options(), test_all_issuing_offices_view_for_company_admin() (+6 more)
 
 ### Community 79 - "gps-tracking-map.tsx"
 Cohesion: 0.22
@@ -523,8 +527,8 @@ Cohesion: 0.20
 Nodes (8): AccountItem, AdjustmentTypeMeta, Branch, DEFAULT_ADJUSTMENT_TYPES, JournalLineForm, LedgerEntryItem, numberToWords(), VoucherRecord
 
 ### Community 83 - "tools.py"
-Cohesion: 0.06
-Nodes (43): get_user_assigned_office_ids(), build_add_vehicle_driver_response(), clear_chat_session(), discard_active_lr_draft(), get_active_lr_draft(), stream_chat_with_copilot(), NavigationSuggestion, StructuredCard (+35 more)
+Cohesion: 0.05
+Nodes (50): get_user_assigned_office_ids(), clear_chat_session(), get_active_lr_draft(), stream_chat_with_copilot(), upload_and_extract_document(), NavigationSuggestion, StructuredCard, execute_accounting_tool() (+42 more)
 
 ### Community 85 - "Docker Compose.Yml Component Flow (2)"
 Cohesion: 0.18
@@ -558,6 +562,10 @@ Nodes (4): create_vendor(), list_vendors(), test_vendor_full_lifecycle(), test_v
 Cohesion: 0.22
 Nodes (8): networks, panther-net, driver, services, volumes, pgadmin_data, postgres_data, redis_data
 
+### Community 95 - "cached_tenant_call"
+Cohesion: 0.34
+Nodes (11): cached_tenant_call(), get_account_dashboard(), get_account_ledger(), get_balance_sheet(), get_bank_reconciliation(), get_daybook(), get_profit_and_loss(), get_purchase_register() (+3 more)
+
 ### Community 96 - "Docker Compose.Yml Component Flow (8)"
 Cohesion: 0.33
 Nodes (6): PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION, PGADMIN_CONFIG_WTF_CSRF_CHECK_DEFAULT, PGADMIN_DEFAULT_EMAIL, PGADMIN_DEFAULT_PASSWORD, PGADMIN_LISTEN_PORT, environment
@@ -571,8 +579,12 @@ Cohesion: 0.50
 Nodes (4): config, DEMO_TENANT_IDS, isTenantId(), middleware()
 
 ### Community 99 - "test_company_nature.py"
-Cohesion: 0.31
-Nodes (4): CompanySettingUpdate, update_company_setting(), db_session(), test_company_nature_defaults_and_transport_locked()
+Cohesion: 0.25
+Nodes (5): update_company(), CompanySettingUpdate, update_company_setting(), db_session(), test_company_nature_defaults_and_transport_locked()
+
+### Community 100 - "TaxApiTransaction"
+Cohesion: 0.16
+Nodes (10): get_dl_counter(), get_gst_counter(), get_pan_counter(), get_rc_counter(), TaxApiTransactionItem, get_dl_counter_info(), get_gst_counter_info(), get_pan_counter_info() (+2 more)
 
 ### Community 101 - "Docker Compose.Yml Component Flow (9)"
 Cohesion: 0.67
@@ -583,8 +595,8 @@ Cohesion: 0.50
 Nodes (3): Multi-Tenancy Model (Control Plane vs Per-Tenant DB), Razorpay Subscriptions & Webhook Processing, Subscription Tiers (Free, Pro, Business, Enterprise)
 
 ### Community 104 - "einvoicing/router.py"
-Cohesion: 0.10
-Nodes (14): get_gsp_provider(), GSPProviderInterface, MockSandboxGSPProvider, CancelIRNRequest, EInvoiceResponse, GenerateIRNRequest, TaxpayerDetailsResponse, cancel_irn() (+6 more)
+Cohesion: 0.09
+Nodes (16): get_gsp_provider(), GSPProviderInterface, MockSandboxGSPProvider, cancel_irn(), get_taxpayer_details(), CancelIRNRequest, EInvoiceResponse, GenerateIRNRequest (+8 more)
 
 ### Community 105 - "System Documentation & Architecture Specs"
 Cohesion: 0.67
@@ -606,9 +618,13 @@ Nodes (8): AccountDashboardPage(), compact, Dashboard, Details(), monthLabel, Ov
 Cohesion: 0.27
 Nodes (7): StateSelect(), StateSelectProps, ALL_INDIAN_STATES_AND_UT, INDIAN_STATE_OPTIONS, isIndia(), normalizeIndianState(), StateInfo
 
-### Community 184 - "FastAPI"
-Cohesion: 0.14
-Nodes (15): cancel_irn(), generate_irn(), get_einvoice(), get_taxpayer_details(), list_irns(), map_einvoice_response(), get_arrival_register(), get_hc_register() (+7 more)
+### Community 183 - "test_clean_hq_provisioning_and_no_null_rows"
+Cohesion: 0.19
+Nodes (7): _load_user(), test_api_isolation_idor_and_multi_office_rbac(), override_get_user(), test_clean_hq_provisioning_and_no_null_rows(), override_get_admin(), override_get_db(), test_parth_ai_security_company_rbac_and_injection()
+
+### Community 184 - "get_hc_register"
+Cohesion: 0.35
+Nodes (8): get_arrival_register(), get_hc_register(), get_invoice_register(), get_lr_booking_register(), get_lr_client_wise(), get_pending_hc(), get_unbilled(), get_unused_series()
 
 ### Community 185 - "toast-provider.tsx"
 Cohesion: 0.32
@@ -622,25 +638,25 @@ Nodes (5): scripts, build, dev, lint, start
 Cohesion: 0.50
 Nodes (3): tailwindcss@^3.4.10, config, tailwindcss
 
-### Community 188 - "config.py"
-Cohesion: 0.10
-Nodes (8): json_serial(), process_async_job(), WorkerSettings, test_phase6_paid_signup_and_razorpay_webhook_lifecycle(), test_phase6_plan_definitions_and_control_plane(), test_phase6_profile_module_and_monthly_pnl(), test_phase6_self_serve_free_signup_and_entitlement_lock(), test_phase6_settings_module_and_audit_trail()
+### Community 188 - "resolve_freight_tiger_token"
+Cohesion: 0.24
+Nodes (9): resolve_freight_tiger_token(), sanitize_ft_base_url(), get_api_center(), update_api_center(), ApiCenterSettingResponse, ApiCenterSettingUpdate, get_api_center_setting(), update_api_center_setting() (+1 more)
+
+### Community 189 - "generate_irn"
+Cohesion: 0.43
+Nodes (4): generate_irn(), get_einvoice(), list_irns(), map_einvoice_response()
 
 ### Community 190 - "Any"
 Cohesion: 0.06
-Nodes (5): BaseDraftBackend, InMemoryDraftBackend, json_serial(), normalize_val(), RedisDraftBackend
-
-### Community 192 - "CompanySetting"
-Cohesion: 0.16
-Nodes (6): seed_tally_chart_of_accounts_for_office(), _ensure_office_settings_and_coa(), get_email_setting(), update_email_setting(), CompanySetting, EmailSetting
+Nodes (4): BaseDraftBackend, InMemoryDraftBackend, json_serial(), RedisDraftBackend
 
 ### Community 202 - "fastag_expense_service.py"
-Cohesion: 0.15
-Nodes (23): _clean_alnum(), create_fastag_expense(), delete_fastag_expense(), _fastag_expense_load_options(), get_fastag_expense(), get_fastag_hc_context(), list_eligible_hcs_for_fastag(), list_fastag_expenses() (+15 more)
+Cohesion: 0.18
+Nodes (21): _clean_alnum(), create_fastag_expense(), delete_fastag_expense(), _fastag_expense_load_options(), get_fastag_expense(), get_fastag_hc_context(), list_eligible_hcs_for_fastag(), list_fastag_expenses() (+13 more)
 
 ### Community 203 - "transport_reports/service.py"
-Cohesion: 0.11
-Nodes (35): ArrivalRegisterRow, HireChallanRegisterRow, InvoiceRegisterRow, LRClientWiseRecord, LRClientWiseRow, LRRegisterRow, PendingHCRow, UnbilledLRRow (+27 more)
+Cohesion: 0.17
+Nodes (21): ArrivalRegisterRow, HireChallanRegisterRow, InvoiceRegisterRow, LRClientWiseRecord, LRClientWiseRow, LRRegisterRow, PendingHCRow, UnbilledLRRow (+13 more)
 
 ### Community 215 - "test_live_api.py"
 Cohesion: 0.43
@@ -648,27 +664,27 @@ Nodes (4): test_auth_login_and_me(), test_control_plans_and_tenant(), test_cross
 
 ### Community 216 - "get_voucher_by_id"
 Cohesion: 0.10
-Nodes (32): CreditDebitNoteCreate, GeneralInvoiceCreate, GeneralInvoiceItemCreate, ReceiptAgainstInvoiceCreate, ReceiptAllocationItem, ReceiptVoucherCreate, VoidVoucherRequest, create_credit_debit_note() (+24 more)
+Nodes (25): CreditDebitNoteCreate, GeneralInvoiceCreate, GeneralInvoiceItemCreate, ReceiptAgainstInvoiceCreate, VoidVoucherRequest, create_credit_debit_note(), create_general_invoice(), e2e_session() (+17 more)
 
 ## Knowledge Gaps
 - **55 isolated node(s):** `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing`, `Fleet Cost, Tyre & Vehicle Maintenance Model`, `Phase 5: Fleet Management` (+50 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1875 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **95 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1881 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **103 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Branch` connect `Branch` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `LR`, `fleet/router.py`, `ai/router.py`, `bank_statement_service.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `lr_draft_service.py`, `create_contra_voucher`, `excel_import.py`, `reports/service.py`, `get_or_create_party_account`, `home/service.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `profile/schemas.py`, `dependencies.py`, `test_consignee_consigner_location.py`, `settings/router.py`, `series_service.py`, `FastAPI`, `test_ai_real_postgres_redis.py`, `User`, `transport/router.py`, `test_loading_slip.py`, `chat_with_copilot`, `CompanySetting`, `misc/router.py`, `transport_reports/service.py`, `test_activity_audit_log_system.py`, `tools.py`, `get_voucher_by_id`, `test_company_nature.py`?**
-  _High betweenness centrality (0.094) - this node is a cross-community bridge._
-- **Are the 601 inferred relationships involving `Branch` (e.g. with `ensure_record_office_access()` and `require_permission()`) actually correct?**
-  _`Branch` has 601 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Branch` connect `misc/router.py` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `Branch`, `LR`, `fleet/router.py`, `reports/service.py`, `ai/router.py`, `test_transport_invoice_voucher_e2e.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `job_draft_service.py`, `lr_draft_service.py`, `AsyncSession`, `excel_import.py`, `get_or_create_party_account`, `fleet/service.py`, `home/service.py`, `test_issuing_office_system.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `profile/schemas.py`, `dependencies.py`, `misc/service.py`, `test_consignee_consigner_location.py`, `settings/router.py`, `series_service.py`, `test_clean_hq_provisioning_and_no_null_rows`, `get_hc_register`, `test_ai_real_postgres_redis.py`, `AsyncSession`, `transport/router.py`, `generate_irn`, `resolve_freight_tiger_token`, `test_loading_slip.py`, `chat_with_copilot`, `test_profile_and_notifications_resilience.py`, `BranchUpdate`, `transport_reports/service.py`, `import_jobs_excel`, `test_activity_audit_log_system.py`, `tools.py`, `get_voucher_by_id`, `cached_tenant_call`, `test_company_nature.py`, `TaxApiTransaction`, `einvoicing/router.py`?**
+  _High betweenness centrality (0.093) - this node is a cross-community bridge._
+- **Are the 608 inferred relationships involving `Branch` (e.g. with `ensure_record_office_access()` and `require_permission()`) actually correct?**
+  _`Branch` has 608 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing` to the rest of the system?**
   _55 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `test_ai_perfect_tms_enhancements.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.04177683765203596 - nodes in this community are weakly interconnected._
-- **Why does `User` connect `fleet/router.py` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `Branch`, `LR`, `ai/router.py`, `bank_statement_service.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `lr_draft_service.py`, `excel_import.py`, `reports/service.py`, `get_or_create_party_account`, `home/service.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `dependencies.py`, `settings/router.py`, `FastAPI`, `test_ai_real_postgres_redis.py`, `User`, `transport/router.py`, `chat_with_copilot`, `CompanySetting`, `misc/router.py`, `transport_reports/service.py`, `test_activity_audit_log_system.py`, `tools.py`?**
-  _High betweenness centrality (0.082) - this node is a cross-community bridge._
+  _Cohesion score 0.03421545041432772 - nodes in this community are weakly interconnected._
+- **Why does `User` connect `Branch` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `tenant_db/models.py`, `Location`, `LR`, `fleet/router.py`, `reports/service.py`, `ai/router.py`, `transport/service.py`, `accounts/router.py`, `get_company_setting`, `AsyncSession`, `test_issuing_office_system.py`, `job_draft_service.py`, `lr_draft_service.py`, `AsyncSession`, `excel_import.py`, `statements/service.py`, `get_or_create_party_account`, `fleet/service.py`, `home/service.py`, `test_issuing_office_system.py`, `control/service.py`, `settings/service.py`, `test_branch_job_import.py`, `Tenant`, `Voucher`, `profile/schemas.py`, `dependencies.py`, `settings/router.py`, `test_clean_hq_provisioning_and_no_null_rows`, `get_hc_register`, `test_ai_real_postgres_redis.py`, `AsyncSession`, `transport/router.py`, `generate_irn`, `resolve_freight_tiger_token`, `chat_with_copilot`, `misc/router.py`, `BranchUpdate`, `transport_reports/service.py`, `import_jobs_excel`, `test_activity_audit_log_system.py`, `tools.py`, `cached_tenant_call`, `test_company_nature.py`, `TaxApiTransaction`, `einvoicing/router.py`?**
+  _High betweenness centrality (0.072) - this node is a cross-community bridge._
 - **Are the 632 inferred relationships involving `User` (e.g. with `check_entitlement_limit()` and `ensure_record_office_access()`) actually correct?**
   _`User` has 632 INFERRED edges - model-reasoned connections that need verification._
 - **Should `accounts/schemas.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.036048458583669854 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.03323546682325308 - nodes in this community are weakly interconnected._

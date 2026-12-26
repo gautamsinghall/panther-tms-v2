@@ -158,6 +158,8 @@ async def lifespan(app: FastAPI):
                             "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS market_vehicle_id INTEGER REFERENCES transport_market_vehicles(id);",
                             "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",
                             "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS financial_year VARCHAR(20);",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS lr_type VARCHAR(20) NOT NULL DEFAULT 'TRANSPORT';",
+                            "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS space_sqft NUMERIC(12, 2);",
                             "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS is_closed BOOLEAN NOT NULL DEFAULT FALSE;",
                             "ALTER TABLE transport_lrs ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;",
                             "ALTER TABLE transport_hire_challans ADD COLUMN IF NOT EXISTS voucher_id INTEGER REFERENCES accounts_vouchers(id);",

@@ -8,6 +8,8 @@ import {
   Plus,
   ArrowRight,
   Truck,
+  Package,
+  Warehouse,
   CheckCircle2,
   Send,
   Navigation,
@@ -63,6 +65,8 @@ interface LRRecord {
   id: number;
   lr_number: string;
   lr_date: string;
+  lr_type?: string;
+  space_sqft?: string | number | null;
   issuing_office_id?: number;
   issuing_office_name?: string;
   issuing_office_code?: string;
@@ -298,6 +302,16 @@ export default function LRBookingPage() {
   const [selectedConsignerId, setSelectedConsignerId] = useState<string>("");
   const [selectedConsigneeId, setSelectedConsigneeId] = useState<string>("");
   const [selectedJob, setSelectedJob] = useState<LinkedJobData | null>(null);
+  const [lrMode, setLrMode] = useState<"TRANSPORT" | "PACKING" | "WAREHOUSE">("TRANSPORT");
+  const [companyNature, setCompanyNature] = useState<{
+    nature_transport: boolean;
+    nature_packing: boolean;
+    nature_warehouse: boolean;
+  }>({
+    nature_transport: true,
+    nature_packing: false,
+    nature_warehouse: false,
+  });
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [isVehicleTypePromptOpen, setIsVehicleTypePromptOpen] = useState(false);
   const [isBookingModePromptOpen, setIsBookingModePromptOpen] = useState(false);
@@ -490,6 +504,7 @@ export default function LRBookingPage() {
         driversRes,
         seriesRes,
         manualRangesRes,
+        companyRes,
       ] = await Promise.all([
         apiClient<SelectOption[]>("/api/v1/general/consigners").catch(() => []),
         apiClient<SelectOption[]>("/api/v1/general/consignees").catch(() => []),
@@ -503,6 +518,7 @@ export default function LRBookingPage() {
         apiClient<SelectOption[]>("/api/v1/transport/drivers").catch(() => []),
         apiClient<any>(`/api/v1/settings/series/check/LR${officeParam}`, { skipCache: true }).catch(() => null),
         apiClient<any>(`/api/v1/settings/series/manual-ranges/LR${officeParam}`, { skipCache: true }).catch(() => null),
+        apiClient<any>("/api/v1/profile/company", { skipCache: true }).catch(() => null),
       ]);
 
       setConsigners(Array.isArray(consignersRes) ? consignersRes : []);
@@ -517,6 +533,13 @@ export default function LRBookingPage() {
       setDrivers(Array.isArray(driversRes) ? driversRes : []);
       setSeriesInfo(seriesRes);
       setManualSeriesData(manualRangesRes);
+      if (companyRes) {
+        setCompanyNature({
+          nature_transport: true,
+          nature_packing: Boolean(companyRes.nature_packing),
+          nature_warehouse: Boolean(companyRes.nature_warehouse),
+        });
+      }
 
       if (!editingLrIdRef.current) {
         const autoSeries = seriesRes?.series_options?.[0];
@@ -1008,6 +1031,22 @@ export default function LRBookingPage() {
     const matchedJob = freshData.job_id ? jobs.find((j: any) => String(j.id) === String(freshData.job_id)) : null;
     setSelectedJob(matchedJob || null);
 
+    const rawType = String(freshData.lr_type || "TRANSPORT").toUpperCase();
+    const resolvedType: "TRANSPORT" | "PACKING" | "WAREHOUSE" =
+      rawType === "PACKING" || rawType === "WAREHOUSE" ? rawType : "TRANSPORT";
+    setLrMode(resolvedType);
+    void apiClient<any>("/api/v1/profile/company", { skipCache: true })
+      .then((c) => {
+        if (c) {
+          setCompanyNature({
+            nature_transport: true,
+            nature_packing: Boolean(c.nature_packing),
+            nature_warehouse: Boolean(c.nature_warehouse),
+          });
+        }
+      })
+      .catch(() => {});
+
     const seriesId = freshData.lr_series_id ? String(freshData.lr_series_id) : "default";
     setSelectedSeriesId(seriesId);
     setSelectedConsignerId(String(freshData.consigner_id || ""));
@@ -1043,6 +1082,7 @@ export default function LRBookingPage() {
           ];
 
     const initialVals: Record<string, any> = {
+      lr_type: resolvedType,
       job_id: freshData.job_id ? String(freshData.job_id) : "",
       booking_status: freshData.booking_status || "Booked",
       issuing_office_display: freshData.issuing_office_name
@@ -1067,6 +1107,7 @@ export default function LRBookingPage() {
       vehicle_number: freshData.vehicle_number || "",
       vehicle_type: freshData.vehicle_type || "",
       package_count: freshData.package_count || 0,
+      space_sqft: freshData.space_sqft !== undefined && freshData.space_sqft !== null ? String(freshData.space_sqft) : "",
       packing_method_id: freshData.packing_method_id ? String(freshData.packing_method_id) : "",
       actual_weight_mt: freshData.actual_weight_mt ? String(freshData.actual_weight_mt) : "0.000",
       chargeable_weight_mt: freshData.chargeable_weight_mt ? String(freshData.chargeable_weight_mt) : "0.000",
@@ -1117,6 +1158,18 @@ export default function LRBookingPage() {
     setDrawerError(null);
     setEditingLrId(null);
     setEditingLrRecord(null);
+    setLrMode("TRANSPORT");
+    void apiClient<any>("/api/v1/profile/company", { skipCache: true })
+      .then((c) => {
+        if (c) {
+          setCompanyNature({
+            nature_transport: true,
+            nature_packing: Boolean(c.nature_packing),
+            nature_warehouse: Boolean(c.nature_warehouse),
+          });
+        }
+      })
+      .catch(() => {});
     if (!ewbPrefill) {
       setEwbPrefillInfo(null);
     }
@@ -1233,6 +1286,7 @@ export default function LRBookingPage() {
       invoice_value: ewbPrefill?.invoice_value ? String(ewbPrefill.invoice_value) : "",
       cha_job_number: "",
       package_count: ewbPrefill?.mappedPackageCount ?? (matchedJob?.estimated_packages ?? 0),
+      space_sqft: "",
       packing_method_id: "",
       actual_weight_mt: ewbPrefill?.mappedWeightMt ?? (matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000"),
       chargeable_weight_mt: ewbPrefill?.mappedWeightMt ?? (matchedJob?.estimated_weight_mt ? String(matchedJob.estimated_weight_mt) : "0.000"),
@@ -1697,25 +1751,30 @@ export default function LRBookingPage() {
     setIsSubmitting(true);
     setDrawerError(null);
     try {
+      const effectiveLrType = (lrMode || values.lr_type || "TRANSPORT").toUpperCase();
+      const isTransportType = effectiveLrType === "TRANSPORT";
+      const isWarehouseType = effectiveLrType === "WAREHOUSE";
       const selectedLoadType = loadTypes.find((lt) => String(lt.id) === String(values.load_type_id));
 
-      const isCompanyVehicle = companyVehicles.some(
+      const isCompanyVehicle = isTransportType && companyVehicles.some(
         (v) => (v.vehicle_number || "").trim().toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase()
       );
-      const vehicleSource = isCompanyVehicle ? "COMPANY" : (editingLrRecord?.vehicle_source || "MARKET");
+      const vehicleSource = isCompanyVehicle ? "COMPANY" : (isTransportType ? (editingLrRecord?.vehicle_source || "MARKET") : "MARKET");
 
-      // Validate load weight against vehicle payload capacity
-      const actualWeightVal = parseFloat(String(values.actual_weight_mt || 0));
-      const chargedWeightVal = parseFloat(String(values.chargeable_weight_mt || 0));
-      const maxWeightVal = Math.max(actualWeightVal, chargedWeightVal);
-      const assignedVeh = [...companyVehicles, ...marketVehicles].find(
-        (v) => (v.vehicle_number || "").trim().toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase()
-      );
-      const vehCap = parseFloat(String(assignedVeh?.capacity_mt || 0));
-      if (vehCap > 0 && maxWeightVal > vehCap) {
-        toast.warning(
-          `⚠️ Vehicle Overload Warning: Consignment weight (${maxWeightVal} MT) exceeds vehicle payload capacity (${vehCap} MT) for ${assignedVeh?.vehicle_number}.`
+      // Validate load weight against vehicle payload capacity (Transport LR only)
+      if (isTransportType) {
+        const actualWeightVal = parseFloat(String(values.actual_weight_mt || 0));
+        const chargedWeightVal = parseFloat(String(values.chargeable_weight_mt || 0));
+        const maxWeightVal = Math.max(actualWeightVal, chargedWeightVal);
+        const assignedVeh = [...companyVehicles, ...marketVehicles].find(
+          (v) => (v.vehicle_number || "").trim().toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase()
         );
+        const vehCap = parseFloat(String(assignedVeh?.capacity_mt || 0));
+        if (vehCap > 0 && maxWeightVal > vehCap) {
+          toast.warning(
+            `⚠️ Vehicle Overload Warning: Consignment weight (${maxWeightVal} MT) exceeds vehicle payload capacity (${vehCap} MT) for ${assignedVeh?.vehicle_number}.`
+          );
+        }
       }
 
       // Exclude completely empty rows while keeping rows with Invoice No, EWB, Value, CHA Ref, or Line Remarks
@@ -1757,6 +1816,7 @@ export default function LRBookingPage() {
 
       const payload = {
         ...values,
+        lr_type: effectiveLrType,
         freight_rate: freightAmt,
         freight_amount: freightAmt,
         advance_amount: advAmt,
@@ -1780,21 +1840,23 @@ export default function LRBookingPage() {
         consigner_id: values.consigner_id ? parseInt(values.consigner_id, 10) : null,
         consignee_id: values.consignee_id ? parseInt(values.consignee_id, 10) : null,
         vehicle_source: vehicleSource,
-        vehicle_number: values.vehicle_number ? String(values.vehicle_number).trim().toUpperCase() : null,
-        vehicle_type: values.vehicle_type ? String(values.vehicle_type).trim() : null,
-        company_vehicle_id: isCompanyVehicle
+        vehicle_number: isTransportType && values.vehicle_number ? String(values.vehicle_number).trim().toUpperCase() : null,
+        vehicle_type: isTransportType && values.vehicle_type ? String(values.vehicle_type).trim() : null,
+        company_vehicle_id: isTransportType && isCompanyVehicle
           ? companyVehicles.find((cv: any) => (cv.vehicle_number || "").toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase())?.id || null
           : null,
-        market_vehicle_id: !isCompanyVehicle
+        market_vehicle_id: isTransportType && !isCompanyVehicle
           ? marketVehicles.find((mv: any) => (mv.vehicle_number || "").toUpperCase() === String(values.vehicle_number || "").trim().toUpperCase())?.id || null
           : null,
-        driver_id: values.driver_id ? parseInt(String(values.driver_id), 10) : null,
-        driver_name: values.driver_name
-          ? String(values.driver_name).trim()
-          : (values.driver_id
-              ? drivers.find((d: any) => String(d.id) === String(values.driver_id))?.name || null
-              : null),
-        driver_phone: values.driver_phone ? String(values.driver_phone).trim() : null,
+        driver_id: isTransportType && values.driver_id ? parseInt(String(values.driver_id), 10) : null,
+        driver_name: isTransportType
+          ? (values.driver_name
+              ? String(values.driver_name).trim()
+              : (values.driver_id
+                  ? drivers.find((d: any) => String(d.id) === String(values.driver_id))?.name || null
+                  : null))
+          : null,
+        driver_phone: isTransportType && values.driver_phone ? String(values.driver_phone).trim() : null,
         invoice_items: itemsToSave,
         eway_bill_number: ewbNos.length > 0 ? ewbNos.join(", ") : (values.eway_bill_number && String(values.eway_bill_number).trim() ? String(values.eway_bill_number).trim() : null),
         eway_bill_date: firstItem.eway_bill_date || (values.eway_bill_date && String(values.eway_bill_date).trim() ? String(values.eway_bill_date).trim() : null),
@@ -1803,7 +1865,10 @@ export default function LRBookingPage() {
         invoice_date: firstItem.invoice_date || (values.invoice_date && String(values.invoice_date).trim() ? String(values.invoice_date).trim() : null),
         invoice_value: totalInvVal > 0 ? totalInvVal : (parseFloat(values.invoice_value) || 0),
         cha_job_number: firstItem.cha_job_number || (values.cha_job_number && String(values.cha_job_number).trim() ? String(values.cha_job_number).trim() : null),
-        package_count: parseInt(values.package_count, 10) || 0,
+        package_count: isWarehouseType ? 0 : (parseInt(values.package_count, 10) || 0),
+        space_sqft: isWarehouseType && values.space_sqft !== undefined && values.space_sqft !== null && String(values.space_sqft).trim() !== ""
+          ? parseFloat(String(values.space_sqft))
+          : null,
         packing_method_id: values.packing_method_id ? parseInt(values.packing_method_id, 10) : null,
         actual_weight_mt: parseFloat(values.actual_weight_mt) || 0,
         chargeable_weight_mt: parseFloat(values.chargeable_weight_mt) || 0,
@@ -2185,23 +2250,23 @@ export default function LRBookingPage() {
         },
       ],
     },
-    {
+    ...(lrMode === "TRANSPORT" ? [{
       id: "sec_vehicle_driver",
       title: "Vehicle Fleet & Driver Assignment",
       description: "Truck registration, vehicle configuration, operating driver credentials, and ETA",
-      columns: 2,
+      columns: 2 as const,
       fields: [
         {
           name: "vehicle_number",
           label: "Truck No.",
-          type: "select",
-          required: (values) => values.booking_status !== "Reserved",
+          type: "select" as const,
+          required: (values: Record<string, any>) => values.booking_status !== "Reserved",
           options: truckOptions,
           placeholder: "Select company or market truck",
           onAddNew: () => setIsVehicleTypePromptOpen(true),
           addNewLabel: "+ Add Truck",
           addNewTitle: "Choose whether to add a company truck or market truck",
-          onChange: (newVehNum) => {
+          onChange: (newVehNum: any) => {
             setSelectedVehicleNumber(String(newVehNum || ""));
             const allVehs = [...companyVehicles, ...marketVehicles];
             const match = allVehs.find((v) => (v.vehicle_number || "").toUpperCase() === String(newVehNum || "").toUpperCase());
@@ -2227,18 +2292,18 @@ export default function LRBookingPage() {
         {
           name: "vehicle_type",
           label: "Vehicle Type / Class",
-          type: "select",
+          type: "select" as const,
           options: vehicleTypeOptions,
           placeholder: "Select vehicle chassis / body type",
         },
         {
           name: "driver_id",
           label: "Assigned Driver (Driver Master)",
-          type: "select",
+          type: "select" as const,
           options: driverOptions,
           placeholder: "Select driver...",
           helperText: "Select driver from Driver Master to auto-fill mobile number and licence details.",
-          onChange: (driverId) => {
+          onChange: (driverId: any) => {
             if (driverId) {
               const match = drivers.find((d: any) => String(d.id) === String(driverId));
               if (match) {
@@ -2256,25 +2321,25 @@ export default function LRBookingPage() {
         {
           name: "driver_phone",
           label: "Driver Mobile No.",
-          type: "text",
+          type: "text" as const,
           placeholder: "e.g. 9876543210",
           helperText: "Valid 10-digit mobile number.",
         },
         {
           name: "driver_license",
           label: "Driver Licence No. (DL)",
-          type: "text",
+          type: "text" as const,
           placeholder: "e.g. MH14 20110001234",
           helperText: "Driving licence number for statutory transit compliance.",
         },
         {
           name: "eta",
           label: "ETA (Estimated Time of Arrival)",
-          type: "date",
+          type: "date" as const,
           placeholder: "Estimated delivery date",
         },
       ],
-    },
+    }] : []),
     {
       id: "sec_cargo_pack",
       title: "Cargo Packaging & Weight Specifications",
@@ -2298,13 +2363,20 @@ export default function LRBookingPage() {
           addNewTitle: "Opens Load Type creation in a new TMS tab without losing form progress",
           helperText: "Managed under General > Load Type master; automatically populates here.",
         },
-        {
-          name: "package_count",
-          label: "No. of Packages",
-          type: "number",
-          placeholder: "e.g. 50",
-          required: (values) => values.booking_status !== "Reserved",
-        },
+        ...(lrMode === "WAREHOUSE"
+          ? [{
+              name: "space_sqft",
+              label: "Space (sq.ft)",
+              type: "number" as const,
+              placeholder: "e.g. 1200",
+            }]
+          : [{
+              name: "package_count",
+              label: "No. of Packages",
+              type: "number" as const,
+              placeholder: "e.g. 50",
+              required: (values: Record<string, any>) => values.booking_status !== "Reserved",
+            }]),
         {
           name: "packing_method_id",
           label: "Method of Packing",
@@ -2493,6 +2565,7 @@ export default function LRBookingPage() {
     selectedJob,
     checkOverload,
     selectedVehicleNumber,
+    lrMode,
   ]);
 
   const columns: ColumnDef<LRRecord>[] = [
@@ -2515,17 +2588,31 @@ export default function LRBookingPage() {
       minWidth: "140px",
       defaultVisible: true,
       cell: (row) => (
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedLrForView(row);
-            setIsViewModalOpen(true);
-          }}
-          className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
-          title="Click to view and print Lorry Receipt"
-        >
-          {row.lr_number}
-        </button>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedLrForView(row);
+              setIsViewModalOpen(true);
+            }}
+            className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
+            title="Click to view and print Lorry Receipt"
+          >
+            {row.lr_number}
+          </button>
+          {row.lr_type && row.lr_type !== "TRANSPORT" && (
+            <span
+              className={cn(
+                "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border",
+                row.lr_type === "WAREHOUSE"
+                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                  : "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
+              )}
+            >
+              {row.lr_type}
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -3055,6 +3142,7 @@ export default function LRBookingPage() {
     {
       label: "Start SIM Tracking",
       icon: <Smartphone className="w-3.5 h-3.5 text-indigo-600" />,
+      disabled: (row) => Boolean(row.lr_type && row.lr_type !== "TRANSPORT"),
       onClick: async (row) => {
         if (!row.vehicle_number || !row.driver_phone) {
           toast.info(`LR #${row.lr_number} requires vehicle number and driver mobile phone to start SIM tracking.`);
@@ -3116,6 +3204,7 @@ export default function LRBookingPage() {
           ? (row.own_truck_challan_id ? `View OTC (${row.otc_number || "Linked"})` : "Create OTC (Own Truck)")
           : (row.challan_id ? `View Hire Challan (${row.challan_number || "Linked"})` : "Create Hire Challan"),
       icon: <Truck className="w-3.5 h-3.5 text-indigo-600" />,
+      disabled: (row: LRRecord) => Boolean(row.lr_type && row.lr_type !== "TRANSPORT"),
       onClick: (row: LRRecord) => {
         if (row.vehicle_source === "COMPANY") {
           router.push(`/transport/own-truck-challan?lr_id=${row.id}`);
@@ -3621,6 +3710,59 @@ export default function LRBookingPage() {
                 {activeSeriesObj.available_count}{" "}leaves available
               </span>
             </div>
+          )}
+        </div>
+
+        {/* LR Type Selector (gated by Company Settings -> Company Nature) */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setLrMode("TRANSPORT");
+              formSetFieldValueRef.current?.("lr_type", "TRANSPORT");
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+              lrMode === "TRANSPORT"
+                ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#2E2E36] hover:bg-slate-50 dark:hover:bg-[#1F1F26]"
+            }`}
+          >
+            <Truck className="w-3.5 h-3.5" />
+            Transport
+          </button>
+          {(companyNature.nature_packing || lrMode === "PACKING") && (
+            <button
+              type="button"
+              onClick={() => {
+                setLrMode("PACKING");
+                formSetFieldValueRef.current?.("lr_type", "PACKING");
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                lrMode === "PACKING"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#2E2E36] hover:bg-slate-50 dark:hover:bg-[#1F1F26]"
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              Packing
+            </button>
+          )}
+          {(companyNature.nature_warehouse || lrMode === "WAREHOUSE") && (
+            <button
+              type="button"
+              onClick={() => {
+                setLrMode("WAREHOUSE");
+                formSetFieldValueRef.current?.("lr_type", "WAREHOUSE");
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                lrMode === "WAREHOUSE"
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#2E2E36] hover:bg-slate-50 dark:hover:bg-[#1F1F26]"
+              }`}
+            >
+              <Warehouse className="w-3.5 h-3.5" />
+              Warehouse
+            </button>
           )}
         </div>
 

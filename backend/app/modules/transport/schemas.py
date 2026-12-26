@@ -482,6 +482,7 @@ class LRBase(BaseModel):
     lr_number: Optional[str] = None
     issuing_office_id: Optional[int] = None
     lr_date: date = Field(default_factory=date.today)
+    lr_type: str = "TRANSPORT"
     job_id: Optional[int] = None
     booking_status: Optional[str] = "Booked"
     dispatch_date: Optional[date] = Field(default_factory=date.today)
@@ -493,7 +494,7 @@ class LRBase(BaseModel):
     destination_location_id: Optional[int] = None
     via: Optional[str] = None
     vehicle_source: str = "MARKET"
-    vehicle_number: Optional[str] = Field(None, min_length=2, max_length=50)
+    vehicle_number: Optional[str] = Field(None, max_length=50)
     company_vehicle_id: Optional[int] = None
     market_vehicle_id: Optional[int] = None
     driver_id: Optional[int] = None
@@ -511,6 +512,7 @@ class LRBase(BaseModel):
     unit_id: Optional[int] = None
     packing_method_id: Optional[int] = None
     package_count: int = 0
+    space_sqft: Optional[Decimal] = None
     actual_weight_mt: Decimal = Decimal("0.000")
     chargeable_weight_mt: Decimal = Decimal("0.000")
     bill_of_entry: Optional[str] = None
@@ -560,6 +562,33 @@ class LRBase(BaseModel):
             return 0
         return v
 
+    @field_validator("lr_type", mode="before")
+    @classmethod
+    def normalize_lr_type(cls, v):
+        val = (str(v).strip().upper() if v is not None else "TRANSPORT") or "TRANSPORT"
+        if val not in ("TRANSPORT", "PACKING", "WAREHOUSE"):
+            raise ValueError("lr_type must be TRANSPORT, PACKING, or WAREHOUSE")
+        return val
+
+    @field_validator("vehicle_number", mode="before")
+    @classmethod
+    def coerce_empty_lr_vehicle_number(cls, v):
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s:
+            return None
+        if len(s) < 2:
+            raise ValueError("Truck No. must be at least 2 characters")
+        return s
+
+    @field_validator("space_sqft", mode="before")
+    @classmethod
+    def coerce_empty_lr_space_sqft(cls, v):
+        if v == "" or v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
+
     @field_validator("unit_id", "packing_method_id", "load_type_id", "billing_customer_id", "origin_location_id", "destination_location_id", "job_id", "lr_series_id", mode="before")
     @classmethod
     def coerce_empty_lr_optional_ids(cls, v):
@@ -574,12 +603,16 @@ class LRCreate(LRBase):
             raise ValueError("Billing Customer is required")
         if self.booking_status == "Reserved":
             return self
+        is_transport = (self.lr_type or "TRANSPORT").upper() == "TRANSPORT"
+        checks = [
+            ("Consignor", self.consigner_id),
+            ("Consignee", self.consignee_id),
+        ]
+        if is_transport:
+            checks.append(("Truck No.", self.vehicle_number))
         missing = [
-            label for label, value in (
-                ("Consignor", self.consigner_id),
-                ("Consignee", self.consignee_id),
-                ("Truck No.", self.vehicle_number),
-            ) if value is None or (isinstance(value, str) and not value.strip())
+            label for label, value in checks
+            if value is None or (isinstance(value, str) and not value.strip())
         ]
         if missing:
             raise ValueError(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required")
@@ -589,6 +622,7 @@ class LRUpdate(BaseModel):
     lr_number: Optional[str] = None
     issuing_office_id: Optional[int] = None
     lr_date: Optional[date] = None
+    lr_type: Optional[str] = None
     job_id: Optional[int] = None
     booking_status: Optional[str] = None
     dispatch_date: Optional[date] = None
@@ -618,6 +652,7 @@ class LRUpdate(BaseModel):
     unit_id: Optional[int] = None
     packing_method_id: Optional[int] = None
     package_count: Optional[int] = None
+    space_sqft: Optional[Decimal] = None
     actual_weight_mt: Optional[Decimal] = None
     chargeable_weight_mt: Optional[Decimal] = None
     bill_of_entry: Optional[str] = None
@@ -648,7 +683,29 @@ class LRUpdate(BaseModel):
             return None
         return v
 
-    @field_validator("invoice_value", "freight_rate", "freight_amount", "loading_charges", "unloading_charges", "other_charges", "total_freight_amount", "advance_amount", "balance_amount", "actual_weight_mt", "chargeable_weight_mt", mode="before")
+    @field_validator("lr_type", mode="before")
+    @classmethod
+    def normalize_update_lr_type(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        val = str(v).strip().upper()
+        if val not in ("TRANSPORT", "PACKING", "WAREHOUSE"):
+            raise ValueError("lr_type must be TRANSPORT, PACKING, or WAREHOUSE")
+        return val
+
+    @field_validator("vehicle_number", mode="before")
+    @classmethod
+    def coerce_empty_update_vehicle_number(cls, v):
+        if v is None:
+            return None
+        s = str(v).strip()
+        if not s:
+            return None
+        if len(s) < 2:
+            raise ValueError("Truck No. must be at least 2 characters")
+        return s
+
+    @field_validator("invoice_value", "freight_rate", "freight_amount", "loading_charges", "unloading_charges", "other_charges", "total_freight_amount", "advance_amount", "balance_amount", "actual_weight_mt", "chargeable_weight_mt", "space_sqft", mode="before")
     @classmethod
     def coerce_empty_update_decimals(cls, v):
         if v == "" or (isinstance(v, str) and not v.strip()):
@@ -689,7 +746,8 @@ class LRSearchResult(BaseModel):
     id: int
     lr_number: str
     lr_date: date
-    vehicle_number: str
+    lr_type: Optional[str] = "TRANSPORT"
+    vehicle_number: Optional[str] = None
     status: str
     consigner_name: Optional[str] = None
     consignee_name: Optional[str] = None
