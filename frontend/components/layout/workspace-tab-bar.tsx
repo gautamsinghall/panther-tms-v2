@@ -132,6 +132,7 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/fleet/trip-advance": { title: "Trip Advance", icon: Wallet },
   "/fleet/trip-expense": { title: "Trip Expense", icon: Receipt },
   "/fleet/fastag-expense": { title: "FASTag Expense", icon: CreditCard },
+  "/fleet/fastag-import": { title: "Import FASTag Statement", icon: FileSpreadsheet },
   "/fleet/trip-expense-register": { title: "Trip Expense Register", icon: FileSpreadsheet },
 
   // Reports

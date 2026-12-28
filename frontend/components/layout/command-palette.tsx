@@ -189,6 +189,15 @@ const COMMAND_ITEMS: CommandItem[] = [
     keywords: ["general purchase", "office", "admin", "rent", "software", "utilities"],
   },
   {
+    id: "fastag-import",
+    title: "Import FASTag Statement",
+    description: "Upload ICICI / Bank FASTag statements with double-entry ledger & reimbursement automation",
+    category: "Fleet Management",
+    href: "/fleet/fastag-import",
+    icon: <CreditCard className="w-4 h-4 text-[#4F46E5]" />,
+    keywords: ["fastag import", "toll statement", "icici fastag", "reimbursement", "wallet"],
+  },
+  {
     id: "fastag-ledger",
     title: "Fastag Ledger",
     description: "Vehicle FASTag toll wallets and manual FASTag ledgers",

@@ -121,6 +121,7 @@ const SUBROUTE_TITLES: Record<string, string> = {
   "trip-advance": "Trip Advance",
   "driver-settlement": "Driver Settlement",
   "fastag-expense": "FASTag Expense",
+  "fastag-import": "Import FASTag Statement",
   "trip-expense-register": "Trip Expense Register",
   "truck-pnl": "Truck-Wise P&L",
   "driver-ledger": "Driver-Wise Ledger",

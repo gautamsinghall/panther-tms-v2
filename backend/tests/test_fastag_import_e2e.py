@@ -1,0 +1,523 @@
+import csv
+import io
+import time
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import openpyxl
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.auth.dependencies import ensure_record_office_access
+from app.core.errors import AppException
+from app.modules.accounts import master_ledger_service
+from app.modules.fleet import service as fleet_service
+from app.modules.fleet.fastag_import import accounting, reports, schemas, service
+from app.modules.reports import service as reports_service
+from app.tenant_db.models import (
+    Account,
+    BankStatementImport,
+    BankStatementLine,
+    Branch,
+    CompanyBankAccount,
+    CompanyVehicle,
+    Driver,
+    EmployeeMaster,
+    FastagImportBatch,
+    FastagImportRow,
+    FastagReimbursementClaim,
+    GroupInPrimary,
+    LedgerEntry,
+    LR,
+    PrimaryGroup,
+    SeriesMaster,
+    SubgroupInGroup,
+    TenantBase,
+    User,
+    Voucher,
+)
+
+
+def _build_icici_xlsx(rows_data: list, footer_cr: float | None = None, footer_dr: float | None = None, scratch_after_footer: bool = False) -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append([
+        "Transaction Date Time",
+        "Processed Date Time",
+        "Licence Plate No",
+        "Tag Account No.",
+        "Group",
+        "Activity",
+        "Plaza Code",
+        "Transaction Description",
+        "Unique Transaction ID",
+        "Amount(CR)",
+        "Amount(DR)",
+    ])
+    cr_sum = 0.0
+    dr_sum = 0.0
+    for r in rows_data:
+        ws.append(r)
+        cr_sum += float(r[9] or 0)
+        dr_sum += float(r[10] or 0)
+
+    ws.append([
+        "Total", None, None, None, None, None, None, None, None,
+        cr_sum if footer_cr is None else footer_cr,
+        dr_sum if footer_dr is None else footer_dr,
+    ])
+    if scratch_after_footer:
+        ws.append([None, None, None, None, None, None, None, "User Scratch Note", None, 99999, 88888])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@pytest.fixture
+async def fastag_db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(TenantBase.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with session_factory() as session:
+        # Offices / Branches (for isolation test too)
+        b1 = Branch(id=1, name="Mumbai HQ", code="MUM", is_head_office=True, state="Maharashtra")
+        b2 = Branch(id=2, name="Delhi Branch", code="DEL", is_head_office=False, state="Delhi")
+        session.add_all([b1, b2])
+
+        # Users (Admin, Clerk, Checker)
+        admin = User(id=1, email="admin@demo.in", full_name="Demo Admin", password_hash="x", role="COMPANY_ADMIN", is_active=True)
+        clerk = User(id=2, email="clerk@demo.in", full_name="Fleet Clerk", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=1)
+        checker = User(id=3, email="checker@demo.in", full_name="Accounts Checker", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=1)
+        session.add_all([admin, clerk, checker])
+
+        # Primary / Group / Subgroup COA hierarchy
+        pg_asset = PrimaryGroup(id=1, issuing_office_id=1, name="Assets", code="ASSET", nature="ASSET")
+        pg_liab = PrimaryGroup(id=2, issuing_office_id=1, name="Liabilities", code="LIABILITY", nature="LIABILITY")
+        pg_exp = PrimaryGroup(id=3, issuing_office_id=1, name="Expenses", code="EXPENSE", nature="EXPENSE")
+        pg_inc = PrimaryGroup(id=4, issuing_office_id=1, name="Income", code="INCOME", nature="INCOME")
+        session.add_all([pg_asset, pg_liab, pg_exp, pg_inc])
+        await session.flush()
+
+        g_ca = GroupInPrimary(id=1, issuing_office_id=1, name="Current Assets", code="CA", primary_group_id=1)
+        g_cl = GroupInPrimary(id=2, issuing_office_id=1, name="Current Liabilities", code="CL", primary_group_id=2)
+        g_exp = GroupInPrimary(id=3, issuing_office_id=1, name="Direct Expenses", code="EXP", primary_group_id=3)
+        g_susp = GroupInPrimary(id=4, issuing_office_id=1, name="Suspense A/c", code="SUSPENSE", primary_group_id=2)
+        g_fa = GroupInPrimary(id=5, issuing_office_id=1, name="Fixed Assets", code="FA", primary_group_id=1)
+        session.add_all([g_ca, g_cl, g_exp, g_susp, g_fa])
+        await session.flush()
+
+        sg_bank = SubgroupInGroup(id=1, issuing_office_id=1, name="Bank Accounts", code="CA_BANK", group_id=1)
+        sg_cash = SubgroupInGroup(id=2, issuing_office_id=1, name="Cash-in-Hand", code="CA_CASH", group_id=1)
+        sg_ft = SubgroupInGroup(id=3, issuing_office_id=1, name="FASTag Wallet", code="CA_FASTAG_WALLET", group_id=1)
+        sg_imp = SubgroupInGroup(id=4, issuing_office_id=1, name="Staff Imprest", code="CA_STAFF_IMPREST", group_id=1)
+        sg_pre = SubgroupInGroup(id=5, issuing_office_id=1, name="Prepaid & Deposits", code="CA_PREPAID_EXP", group_id=1)
+        sg_out = SubgroupInGroup(id=6, issuing_office_id=1, name="Outstanding Expenses", code="CL_OUTSTANDING_EXP", group_id=2)
+        sg_toll = SubgroupInGroup(id=7, issuing_office_id=1, name="Toll & FASTag Expenses", code="EXP_TOLL_FASTAG", group_id=3)
+        sg_chg = SubgroupInGroup(id=8, issuing_office_id=1, name="Bank Charges", code="EXP_BANK_CHARGES", group_id=3)
+        sg_veh = SubgroupInGroup(id=9, issuing_office_id=1, name="Company Vehicles", code="FA_COMPANY_VEHICLES", group_id=5)
+        session.add_all([sg_bank, sg_cash, sg_ft, sg_imp, sg_pre, sg_out, sg_toll, sg_chg, sg_veh])
+        await session.flush()
+
+        # Bank & Employee & Driver & Vehicle fixtures
+        acc_bank = Account(id=1, issuing_office_id=1, name="ICICI Current A/c", code="ACC_ICICI_BANK", group_id=1, subgroup_id=1, opening_balance=Decimal("100000.00"), opening_balance_type="DR")
+        acc_cash = Account(id=2, issuing_office_id=1, name="Cash-in-Hand", code="ACC_CASH", group_id=1, subgroup_id=2, opening_balance=Decimal("25000.00"), opening_balance_type="DR")
+        session.add_all([acc_bank, acc_cash])
+        await session.flush()
+
+        cba = CompanyBankAccount(id=1, issuing_office_id=1, bank_name="ICICI Bank", account_number="1234567890", ifsc_code="ICIC0000001", account_id=acc_bank.id, is_active=True)
+        emp = EmployeeMaster(id=1, issuing_office_id=1, name="Suresh Manager", employee_code="EMP-01", is_imprest_active=True, imprest_limit=Decimal("5000.00"), is_active=True)
+        drv = Driver(id=1, issuing_office_id=1, name="Raju Driver", phone="9898989898", license_number="MH012020001", is_active=True)
+        cv1 = CompanyVehicle(id=1, issuing_office_id=1, vehicle_number="MH43BP6879", vehicle_type="32ft MXL", capacity_mt=Decimal("20.000"), default_driver_id=1, is_active=True)
+        cv2 = CompanyVehicle(id=2, issuing_office_id=1, vehicle_number="MH43BY2249", vehicle_type="32ft MXL", capacity_mt=Decimal("20.000"), default_driver_id=1, is_active=True)
+        session.add_all([cba, emp, drv, cv1, cv2])
+        await session.flush()
+
+        # Employee Imprest Account funded with Rs 500.00 opening balance (to test 500 + 1500 split!)
+        emp_imp_acc = Account(
+            id=3, issuing_office_id=1, name="Imprest - Suresh Manager", code="EMP_IMP_0001",
+            group_id=1, subgroup_id=4, opening_balance=Decimal("500.00"), opening_balance_type="DR", employee_id=1, is_active=True,
+        )
+        session.add(emp_imp_acc)
+        await session.flush()
+        emp.imprest_account_id = emp_imp_acc.id
+
+        # Active Trip (LR) for MH43BP6879 on 2026-09-10..2026-09-15
+        lr1 = LR(
+            id=1, lr_number="LR-2026-101", lr_date=date(2026, 9, 10), dispatch_date=date(2026, 9, 10),
+            vehicle_source="COMPANY", vehicle_number="MH43BP6879", company_vehicle_id=1,
+            freight_amount=Decimal("45000.00"), total_freight_amount=Decimal("45000.00"),
+            issuing_office_id=1, status="DISPATCHED", is_closed=False,
+        )
+        session.add(lr1)
+
+        # Unmatched Bank Statement Import Line matching CIB split recharge of Rs 3000.00
+        bsi = BankStatementImport(
+            id=1, issuing_office_id=1, company_bank_account_id=1, file_name="icici_bank.xls", file_hash="bankhash1",
+        )
+        session.add(bsi)
+        await session.flush()
+        bsl = BankStatementLine(
+            id=1, issuing_office_id=1, import_id=1, row_number=1, transaction_id="CIB998877",
+            value_date=date(2026, 9, 11), description="CIB998877 FASTAG RECHARGE", cr_dr="DR",
+            amount=Decimal("3000.00"), status="NEEDS_DECISION",
+        )
+        session.add(bsl)
+        await session.commit()
+
+        yield {
+            "session": session,
+            "admin": admin,
+            "clerk": clerk,
+            "checker": checker,
+            "cba": cba,
+            "emp": emp,
+            "drv": drv,
+            "cv1": cv1,
+            "cv2": cv2,
+            "lr1": lr1,
+        }
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+
+    # Create SHARED_POOL Issuer Account
+    ia = await service.create_issuer_account(
+        s,
+        schemas.FastagIssuerAccountCreate(
+            issuer_name="ICICI Bank",
+            account_label="ICICI Fleet Pool",
+            account_identifier="FLEETGROUP1",
+            wallet_mode="SHARED_POOL",
+            low_balance_threshold=Decimal("1000.00"),
+        ),
+        office_id=1,
+        user=admin,
+    )
+    await s.commit()
+
+    # Baseline Trial Balance, P&L, Balance Sheet
+    tb_before = await reports_service.get_trial_balance(s, office_id=1)
+    assert abs(tb_before.total_debit - tb_before.total_credit) < Decimal("0.01")
+
+    # Build real ICICI workbook with:
+    # - 2 Toll crossings (1 matched to LR-2026-101, 1 with 0 amount skipped)
+    # - 1 Split CIB Recharge matching BankStatementLine (2000 + 1000 = 3000)
+    # - 1 Chargeback Credit Adjustment (Refund Rs 150)
+    # - 1 Tag Issuance Fee (Rs 100) + GST 18% (Rs 18 parked, NO auto ITC!)
+    # - 1 scratch calculation row below "Total" that must be ignored cleanly
+    xlsx_bytes = _build_icici_xlsx([
+        ["2026-09-12 08:15:00", "2026-09-12 09:00:00", "MH43BP6879", "34161FA820328E", "FLEETGROUP1", "TRIP (RRN NO)", "\xa0KHALAPUR", "Toll Crossing", "\xa0TXN-TOLL-001", 0, 500],
+        ["2026-09-12 08:45:00", "2026-09-12 09:05:00", "MH43BP6879", "34161FA820328E", "FLEETGROUP1", "TRIP (RRN NO)", "ZEROPLAZA", "Return Exempt", "TXN-TOLL-ZERO", 0, 0],
+        ["2026-09-11 10:00:00", "2026-09-11 10:01:00", "MH43BP6879", "34161FA820328E", "FLEETGROUP1", "PAYMENT", "-", "Received Payment by Corporate Internet Banking", "CIB998877", 2000, 0],
+        ["2026-09-11 10:00:00", "2026-09-11 10:01:00", "MH43BY2249", "34161FA8203299", "FLEETGROUP1", "PAYMENT", "-", "Received Payment by Corporate Internet Banking", "CIB998877", 1000, 0],
+        ["2026-09-13 12:00:00", "2026-09-13 12:00:00", "MH43BP6879", "34161FA820328E", "FLEETGROUP1", "ADJUSTMENT", "-", "Chargeback Credit Adjustment - Dispute Won", "", 150, 0],
+        ["2026-09-13 13:00:00", "2026-09-13 13:00:00", "MH43BY2249", "34161FA8203299", "FLEETGROUP1", "ADJUSTMENT", "-", "Charged Rs 100 towards tag issuance fee", "FEE-001", 0, 100],
+        ["2026-09-13 13:00:00", "2026-09-13 13:00:00", "MH43BY2249", "34161FA8203299", "FLEETGROUP1", "ADJUSTMENT", "-", "Charged Integrated Goods and Services Tax(18.00%)", "", 0, 18],
+    ], scratch_after_footer=True)
+
+    batch_resp = await service.upload_and_parse_statement(s, ia.id, "OnlineStatement_Sep26.xlsx", xlsx_bytes, office_id=1, user=admin)
+    assert batch_resp.status == "IN_REVIEW"
+    assert batch_resp.reconciliation_passed is True
+    assert batch_resp.total_rows == 7
+    assert batch_resp.parsed_cr_total == Decimal("3150.00")
+    assert batch_resp.parsed_dr_total == Decimal("618.00")
+    assert batch_resp.zero_amount_skipped_count == 1
+    assert batch_resp.review_pending_count == 0  # Recharges auto-matched Bank CIB998877, refund never asks!
+
+    batch = await s.get(FastagImportBatch, batch_resp.id)
+    posted = await accounting.post_import_batch(s, batch, [], False, user=admin)
+    await s.commit()
+
+    assert posted.status == "POSTED"
+    assert posted.posted_count == 6
+
+    # Check Ledger & Report Effects
+    tb_after = await reports_service.get_trial_balance(s, office_id=1)
+    assert abs(tb_after.total_debit - tb_after.total_credit) < Decimal("0.01")
+
+    pnl_after = await reports_service.get_profit_and_loss(s, office_id=1)
+    # Net Toll Expense (500 - 150 = 350) + Bank/FASTag Fee (100) = 450 Expense! Recharge (3000) & Parked GST (18) are NOT expense!
+    assert pnl_after.total_expenses == Decimal("450.00")
+
+    # Check Bank Statement Line linked and Bank balance decreased by 3000
+    bank_ledger = await reports_service.get_account_ledger(s, account_id=1, office_id=1)
+    assert bank_ledger.closing_balance == Decimal("97000.00")
+
+    # Check Wallet balance = +3000 + 150 - 500 - 100 - 18 = 2532.00
+    wallet_summary = await reports.get_issuer_account_wallet_summary(s, await s.get(type(batch.issuer_account), ia.id))
+    assert wallet_summary["ledger_balance"] == Decimal("2532.00")
+
+    # Check Trip Profitability (LR-2026-101 gets +500 toll - 150 refund = 350 toll_cost!)
+    trip_prof = await fleet_service.get_trip_profitability(s, office_id=1)
+    lr1_item = next(t for t in trip_prof.items if t.lr_id == 1)
+    assert lr1_item.toll_cost == Decimal("350.00")
+
+    # Check Company Vehicle Master Ledger includes Toll Expense voucher
+    veh_detail = await master_ledger_service.get_company_vehicle_ledger_detail(s, 1, office_id=1)
+    assert any(t.voucher_type == "EXP_TOLL" and t.debit_amount == Decimal("500.00") for t in veh_detail.transactions)
+
+    # Check NO GST ITC account created or debited
+    gst_itc = (await s.execute(select(Account).where(Account.code.like("GST_INPUT%")))).scalars().all()
+    assert len(gst_itc) == 0
+
+    # Daybook verification
+    daybook = await reports_service.get_daybook(s, office_id=1)
+    assert len(daybook.entries) >= 6
+
+    # Balance Sheet balanced
+    bs = await reports_service.get_balance_sheet(s, office_id=1)
+    assert abs(bs.total_assets - bs.total_liabilities_and_equity) < Decimal("0.01")
+
+    # DUPLICATE GUARD: Re-upload exact same file -> 0 new entries, 7/6 skipped cleanly!
+    dup_batch = await service.upload_and_parse_statement(s, ia.id, "OnlineStatement_Sep26.xlsx", xlsx_bytes, office_id=1, user=admin)
+    assert dup_batch.duplicate_skipped_count == 6
+    assert dup_batch.zero_amount_skipped_count == 1
+    posted_dup = await accounting.post_import_batch(s, await s.get(FastagImportBatch, dup_batch.id), [], False, user=admin)
+    assert posted_dup.posted_count == 0
+
+
+@pytest.mark.asyncio
+async def test_imprest_split_maker_checker_repayment_and_suspense(fastag_db):
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+    clerk = fastag_db["clerk"]
+    checker = fastag_db["checker"]
+
+    ia = await service.create_issuer_account(
+        s,
+        schemas.FastagIssuerAccountCreate(
+            issuer_name="ICICI Bank",
+            account_label="ICICI Per-Vehicle Pool",
+            wallet_mode="PER_VEHICLE",
+        ),
+        office_id=1,
+        user=admin,
+    )
+    await s.commit()
+
+    # Recharge 1: Rs 2,000 (by clerk using employee imprest -> Rs 500 imprest + Rs 1500 payable!)
+    # Recharge 2: Rs 800 (unknown source -> Suspense!)
+    xlsx_bytes = _build_icici_xlsx([
+        ["2026-09-14 10:00:00", "2026-09-14 10:00:00", "MH43BP6879", "TAG1", "G1", "PAYMENT", "-", "UPI/SURESH/FASTAG", "UPI-101", 2000, 0],
+        ["2026-09-14 11:00:00", "2026-09-14 11:00:00", "MH43BY2249", "TAG2", "G1", "PAYMENT", "-", "IMPS/UNKNOWN/991", "IMPS-202", 800, 0],
+    ])
+    b_resp = await service.upload_and_parse_statement(s, ia.id, "recharges.xlsx", xlsx_bytes, office_id=1, user=clerk)
+    assert b_resp.review_pending_count == 2  # Both need source answer!
+
+    batch = await s.get(FastagImportBatch, b_resp.id)
+    r1, r2 = batch.rows[0], batch.rows[1]
+    posted = await accounting.post_import_batch(
+        s,
+        batch,
+        req_decisions=[
+            schemas.FastagImportRowDecision(row_id=r1.id, recharge_source="EMPLOYEE_IMPREST", employee_id=1, save_payer_alias=True),
+            schemas.FastagImportRowDecision(row_id=r2.id, mark_suspense=True),
+        ],
+        confirm_pdf_preview=False,
+        user=clerk,
+    )
+    await s.commit()
+    assert posted.posted_count == 2
+
+    # 1. Employee Imprest MUST NOT GO NEGATIVE! Balance was 500 -> becomes 0.00!
+    imp_acc = await s.get(Account, 3)
+    assert await accounting.get_account_net_dr_balance(s, imp_acc) == Decimal("0.00")
+
+    # 2. Employee Payable MUST be 1,500.00 CR!
+    pay_acc = (await s.execute(select(Account).where(Account.code == "EMP_PAY_0001"))).scalars().one()
+    assert await accounting.get_account_net_dr_balance(s, pay_acc) == Decimal("-1500.00")
+
+    # 3. Single claim created for r1; second claim MUST be blocked!
+    claim = (await s.execute(select(FastagReimbursementClaim).where(FastagReimbursementClaim.import_row_id == r1.id))).scalars().one()
+    assert claim.payable_amount == Decimal("1500.00")
+    assert claim.imprest_deducted_amount == Decimal("500.00")
+
+    with pytest.raises(AppException) as dup_cl_err:
+        await accounting.create_manual_claim_for_row(s, r1.id, "EMPLOYEE", 1, None, user=clerk)
+    assert dup_cl_err.value.error_code == "DUPLICATE_REIMBURSEMENT_CLAIM"
+
+    # 4. Maker-checker: claimant (clerk) CANNOT approve own claim!
+    with pytest.raises(AppException) as self_app:
+        await accounting.approve_reimbursement_claim(s, claim, user=clerk)
+    assert self_app.value.error_code == "SELF_APPROVAL_BLOCKED"
+
+    # 5. Checker approves + repays -> clears Employee Payable to 0.00!
+    await accounting.approve_reimbursement_claim(s, claim, user=checker)
+    await accounting.repay_reimbursement_claim(s, claim, date(2026, 9, 15), "BANK", 1, "UTR-REPAY-1", "Settled", user=checker)
+    await s.commit()
+    assert claim.status == "PAID"
+    assert await accounting.get_account_net_dr_balance(s, pay_acc) == Decimal("0.00")
+
+    # 6. Suspense aging shows r2 (Rs 800); clearing it into Company Cash clears Suspense account to 0.00!
+    ov = await reports.get_fastag_reports_overview(s, office_id=1)
+    assert len(ov["suspense_aging"]) == 1
+    assert ov["suspense_aging"][0]["row_id"] == r2.id
+
+    await accounting.resolve_suspense_row(s, r2, schemas.FastagSuspenseResolveRequest(recharge_source="COMPANY_CASH"), user=checker)
+    await s.commit()
+    susp_acc = (await s.execute(select(Account).where(Account.code == "ACC_FASTAG_SUSPENSE"))).scalars().one()
+    assert await accounting.get_account_net_dr_balance(s, susp_acc) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_batch_undo_reimport_mapping_pdf_chain_and_isolation(fastag_db):
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+
+    ia = await service.create_issuer_account(
+        s,
+        schemas.FastagIssuerAccountCreate(
+            issuer_name="ICICI Bank",
+            account_label="ICICI Audit Account",
+            account_identifier="ACC-999",
+            wallet_mode="SHARED_POOL",
+        ),
+        office_id=1,
+        user=admin,
+    )
+    await s.commit()
+
+    # 1. Wrong account identifier rejected cleanly (0 entries posted)
+    mismatch_xlsx = _build_icici_xlsx([
+        ["2026-09-10 09:00:00", "2026-09-10 09:00:00", "MH43BP6879", "TAG1", "WRONG-ACC", "TRIP (RRN NO)", "PLAZA1", "Toll", "TXN-BAD-ACC", 0, 250],
+    ])
+    with pytest.raises(AppException) as acc_err:
+        await service.upload_and_parse_statement(s, ia.id, "wrong_acc.xlsx", mismatch_xlsx, office_id=1, user=admin)
+    assert acc_err.value.error_code == "ACCOUNT_MISMATCH"
+
+    # 2. Footer mismatch blocks posting
+    bad_footer_xlsx = _build_icici_xlsx([
+        ["2026-09-10 09:00:00", "2026-09-10 09:00:00", "MH43BP6879", "TAG1", "ACC-999", "TRIP (RRN NO)", "PLAZA1", "Toll", "TXN-BAD-FT", 0, 250],
+    ], footer_dr=999.00)
+    bad_b = await service.upload_and_parse_statement(s, ia.id, "bad_footer.xlsx", bad_footer_xlsx, office_id=1, user=admin)
+    assert bad_b.reconciliation_passed is False
+    with pytest.raises(AppException) as rec_err:
+        await accounting.post_import_batch(s, await s.get(FastagImportBatch, bad_b.id), [], False, user=admin)
+    assert rec_err.value.error_code == "RECONCILIATION_FAILED"
+
+    # 3. Unknown vehicle mapping once + alias reuse on next file
+    unk_xlsx = _build_icici_xlsx([
+        ["2026-09-10 09:00:00", "2026-09-10 09:00:00", "MH43-NEW-ALIAS", "TAG-ALIAS-9", "ACC-999", "TRIP (RRN NO)", "PLAZA1", "Toll", "TXN-UNK-1", 0, 300],
+    ])
+    b_unk = await service.upload_and_parse_statement(s, ia.id, "unk.xlsx", unk_xlsx, office_id=1, user=admin)
+    assert b_unk.unknown_vehicle_count == 1
+    assert b_unk.review_pending_count == 1
+    row_u = (await s.get(FastagImportBatch, b_unk.id)).rows[0]
+    await accounting.post_import_batch(
+        s,
+        await s.get(FastagImportBatch, b_unk.id),
+        req_decisions=[schemas.FastagImportRowDecision(row_id=row_u.id, company_vehicle_id=1, save_vehicle_alias=True)],
+        confirm_pdf_preview=False,
+        user=admin,
+    )
+    await s.commit()
+
+    # Next upload using same unknown plate/tag auto-resolves without question!
+    unk_xlsx2 = _build_icici_xlsx([
+        ["2026-09-11 09:00:00", "2026-09-11 09:00:00", "MH43-NEW-ALIAS", "TAG-ALIAS-9", "ACC-999", "TRIP (RRN NO)", "PLAZA2", "Toll", "TXN-UNK-2", 0, 400],
+    ])
+    b_unk2 = await service.upload_and_parse_statement(s, ia.id, "unk2.xlsx", unk_xlsx2, office_id=1, user=admin)
+    assert b_unk2.review_pending_count == 0
+    assert b_unk2.rows[0].company_vehicle_id == 1
+
+    # 4. Batch Undo restores balances and unlocks re-import cleanly
+    b_obj = await s.get(FastagImportBatch, b_unk.id)
+    undone = await accounting.undo_import_batch(s, b_obj, "Testing clean reversal", user=admin)
+    await s.commit()
+    assert undone.status == "UNDONE"
+    assert undone.rows[0].status == "REVERSED"
+
+    # Re-importing the exact same file now posts instead of skipping as duplicate!
+    reimport_b = await service.upload_and_parse_statement(s, ia.id, "unk_reimport.xlsx", unk_xlsx, office_id=1, user=admin)
+    assert reimport_b.duplicate_skipped_count == 0
+    re_posted = await accounting.post_import_batch(s, await s.get(FastagImportBatch, reimport_b.id), [], False, user=admin)
+    assert re_posted.posted_count == 1
+
+    # 5. Unknown CSV Format -> Mapping Wizard -> Auto-Match -> Changed Header -> Re-asks!
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Trans Dt", "Truck Reg", "Toll Plaza Name", "Particulars", "Ref ID", "Debit Amt", "Credit Amt"])
+    w.writerow(["12/09/2026 10:00:00", "MH43BP6879", "Vashi", "TRIP Toll", "CSV-1", "120.00", "0.00"])
+    csv_bytes = buf.getvalue().encode("utf-8")
+
+    b_csv = await service.upload_and_parse_statement(s, ia.id, "custom.csv", csv_bytes, office_id=1, user=admin)
+    assert b_csv.status == "NEEDS_MAPPING"
+
+    mapped_csv = await service.apply_mapping_and_reparse(
+        s,
+        await s.get(FastagImportBatch, b_csv.id),
+        schemas.FastagParserProfileMappingInput(
+            profile_name="Custom CSV v1",
+            header_row_index=0,
+            date_format="%d/%m/%Y %H:%M:%S",
+            amount_style="SEPARATE_CR_DR",
+            column_mapping={
+                "txn_datetime": "Trans Dt",
+                "vehicle_no": "Truck Reg",
+                "plaza_code": "Toll Plaza Name",
+                "description": "Particulars",
+                "txn_id": "Ref ID",
+                "dr_amount": "Debit Amt",
+                "cr_amount": "Credit Amt",
+            },
+            save_for_account=True,
+        ),
+        user=admin,
+    )
+    assert mapped_csv.status == "IN_REVIEW"
+    assert mapped_csv.total_rows == 1
+
+    # Second CSV with same headers parses silently without NEEDS_MAPPING!
+    b_csv2 = await service.upload_and_parse_statement(s, ia.id, "custom2.csv", csv_bytes, office_id=1, user=admin)
+    assert b_csv2.status == "IN_REVIEW"
+
+    # Changed CSV column triggers NEEDS_MAPPING instead of silently posting bad columns
+    changed_csv = buf.getvalue().replace("Toll Plaza Name", "Location Changed").encode("utf-8")
+    b_csv_chg = await service.upload_and_parse_statement(s, ia.id, "changed.csv", changed_csv, office_id=1, user=admin)
+    assert b_csv_chg.status == "NEEDS_MAPPING"
+
+    # 6. Scanned PDF OCR Draft catches running balance digit error & blocks posting without preview confirmation
+    pdf_draft = await service.upload_pdf_draft_rows(
+        s,
+        schemas.FastagPdfDraftUploadRequest(
+            issuer_account_id=ia.id,
+            opening_balance=Decimal("1000.00"),
+            closing_balance=Decimal("800.00"),
+            rows=[
+                schemas.FastagPdfDraftRowInput(txn_datetime="2026-09-12 08:00:00", vehicle_no="MH43BP6879", plaza="P1", activity="TRIP", txn_id="PDF-1", dr_cr="DR", amount=Decimal("250.00"), running_balance=Decimal("800.00")),  # OCR misread 200 vs 250!
+            ],
+        ),
+        office_id=1,
+        user=admin,
+    )
+    assert pdf_draft.reconciliation_passed is False
+    assert pdf_draft.rows[0].balance_chain_valid is False
+    with pytest.raises(AppException) as pdf_conf_err:
+        await accounting.post_import_batch(s, await s.get(FastagImportBatch, pdf_draft.id), [], confirm_pdf_preview=False, user=admin)
+    assert pdf_conf_err.value.error_code == "PDF_PREVIEW_CONFIRMATION_REQUIRED"
+
+    # 7. Office / Tenant Isolation: User scoped to office 2 cannot view or access office 1 batch
+    del_user = User(id=4, email="del@demo.in", full_name="Delhi Staff", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=2)
+    b2 = Branch(id=2, name="Delhi", code="DEL", is_head_office=False)
+    with pytest.raises(Exception):
+        ensure_record_office_access(b_obj.issuing_office_id, b2, del_user)
+
+    # 8. 1,000-row performance check
+    rows_1k = [
+        [f"2026-09-{1 + (i % 28):02d} 10:{i % 60:02d}:00", f"2026-09-{1 + (i % 28):02d} 10:{i % 60:02d}:00", "MH43BP6879", "TAG1", "ACC-999", "TRIP (RRN NO)", f"PLAZA-{i % 10}", "Toll", f"BULK-1K-{i}", 0, 100]
+        for i in range(1000)
+    ]
+    t0 = time.monotonic()
+    b_1k = await service.upload_and_parse_statement(s, ia.id, "bulk_1k.xlsx", _build_icici_xlsx(rows_1k), office_id=1, user=admin)
+    posted_1k = await accounting.post_import_batch(s, await s.get(FastagImportBatch, b_1k.id), [], False, user=admin)
+    elapsed = time.monotonic() - t0
+    assert posted_1k.posted_count == 1000
+    assert elapsed < 30.0

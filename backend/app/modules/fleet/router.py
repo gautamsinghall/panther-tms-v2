@@ -1311,3 +1311,7 @@ async def delete_fastag_expense(
     if fe:
         ensure_record_office_access(fe.issuing_office_id, current_office, current_user)
     await fleet_service.delete_fastag_expense(session=db, fastag_expense_id=fastag_expense_id)
+
+
+from app.modules.fleet.fastag_import.router import router as fastag_import_router
+router.include_router(fastag_import_router)

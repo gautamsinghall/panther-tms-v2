@@ -1025,6 +1025,26 @@ async def get_truck_pnl(
         else:
             v_fastag_unlinked[fe.vehicle_number] = v_fastag_unlinked.get(fe.vehicle_number, Decimal("0.00")) + amt
 
+    # Subtract posted FASTag toll refunds / chargeback credits so Truck & Trip P&L matches Toll Expense ledger
+    ref_stmt = select(models.FastagImportRow).where(
+        models.FastagImportRow.status == "POSTED",
+        models.FastagImportRow.row_type == "REFUND",
+    )
+    if office_id is not None:
+        ref_stmt = ref_stmt.where(models.FastagImportRow.issuing_office_id == office_id)
+    if from_date:
+        ref_stmt = ref_stmt.where(models.FastagImportRow.txn_date >= from_date)
+    if to_date:
+        ref_stmt = ref_stmt.where(models.FastagImportRow.txn_date <= to_date)
+    for r_ref in (await session.execute(ref_stmt)).scalars().all():
+        r_amt = Decimal(str(r_ref.amount or "0.00"))
+        if r_ref.lr_id and r_ref.lr_id in lr_ids:
+            lr_fastag_extra[r_ref.lr_id] = lr_fastag_extra.get(r_ref.lr_id, Decimal("0.00")) - r_amt
+        elif r_ref.vehicle_no_raw:
+            v_key_ref = next((vn for vn in all_v_numbers if vn.replace(" ", "").upper() == (r_ref.vehicle_no_norm or "")), None)
+            if v_key_ref:
+                v_fastag_unlinked[v_key_ref] = v_fastag_unlinked.get(v_key_ref, Decimal("0.00")) - r_amt
+
     # Index repairs by vehicle
     v_repairs: Dict[str, List[models.RepairServiceRecord]] = {}
     for rep in all_repairs:
@@ -1699,6 +1719,15 @@ async def get_trip_profitability_report(
             if any(Decimal(str(getattr(x, "fastag_amount", 0) or "0.00")) > Decimal("0.00") for x in linked_exps):
                 continue
             fe_map[fe.lr_id] = fe_map.get(fe.lr_id, Decimal("0.00")) + Decimal(str(fe.amount or "0.00"))
+
+        for r_ref in (await session.execute(
+            select(models.FastagImportRow).options(raiseload("*")).where(
+                models.FastagImportRow.lr_id.in_(lr_ids),
+                models.FastagImportRow.status == "POSTED",
+                models.FastagImportRow.row_type == "REFUND",
+            )
+        )).scalars().all():
+            fe_map[r_ref.lr_id] = fe_map.get(r_ref.lr_id, Decimal("0.00")) - Decimal(str(r_ref.amount or "0.00"))
 
     items: List[TripProfitabilityItem] = []
     tot_rev = Decimal("0.00")

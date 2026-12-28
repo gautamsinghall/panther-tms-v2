@@ -190,6 +190,7 @@ ALL_NAVIGATION_MODULES = [
             {"feature": "trip_advance", "title": "Trip Advance", "href": "/fleet/trip-advance"},
             {"feature": "driver_settlement", "title": "Driver Settlement", "href": "/fleet/driver-settlement"},
             {"feature": "fastag_expense", "title": "FASTag Expense", "href": "/fleet/fastag-expense"},
+            {"feature": "fastag_expense", "title": "Import FASTag Statement", "href": "/fleet/fastag-import"},
             {"feature": "expense_register", "title": "Trip Expense Register", "href": "/fleet/trip-expense-register"},
             {"feature": "truck_pnl", "title": "Truck-Wise P&L", "href": "/fleet/truck-pnl"},
             {"feature": "driver_ledger", "title": "Driver-Wise Ledger", "href": "/fleet/driver-ledger"},

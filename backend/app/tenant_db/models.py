@@ -2898,3 +2898,330 @@ class OpeningBalanceAuditLog(TenantBase):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
 
 
+# ==============================================================================
+# FASTAG STATEMENT IMPORT, RECONCILIATION & DOUBLE-ENTRY ACCOUNTING
+# ==============================================================================
+
+
+class FastagIssuerAccount(TenantBase):
+    """Configured FASTag issuer wallet account (shared pool or per-vehicle wallets) per company/office."""
+    __tablename__ = "fleet_fastag_issuer_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    issuer_name = Column(String(80), nullable=False, index=True)  # e.g. ICICI Bank, HDFC Bank, IDFC First
+    account_label = Column(String(150), nullable=False)
+    account_identifier = Column(String(120), nullable=True, index=True)  # Customer / Account / Corporate ID in statement
+    wallet_mode = Column(String(20), default="SHARED_POOL", nullable=False)  # SHARED_POOL or PER_VEHICLE
+    wallet_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True, index=True)
+    low_balance_threshold = Column(Numeric(14, 2), default=5000.00, nullable=False)
+    last_statement_closing_balance = Column(Numeric(14, 2), nullable=True)
+    last_statement_date = Column(Date, nullable=True)
+    default_parser_profile_id = Column(Integer, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    wallet_account = relationship("Account", foreign_keys=[wallet_account_id], lazy="selectin")
+    issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
+
+
+class FastagParserProfile(TenantBase):
+    """Versioned header-fingerprinted parser profile for FASTag issuer CSV/Excel/PDF statements."""
+    __tablename__ = "fleet_fastag_parser_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    issuer_account_id = Column(Integer, ForeignKey("fleet_fastag_issuer_accounts.id"), nullable=True, index=True)
+    name = Column(String(150), nullable=False)
+    issuer_name = Column(String(80), nullable=False, index=True)
+    version = Column(Integer, default=1, nullable=False)
+    header_fingerprint = Column(String(128), nullable=False, index=True)
+    header_row_index = Column(Integer, default=0, nullable=False)
+    file_type = Column(String(20), default="EXCEL", nullable=False)  # EXCEL, CSV, PDF
+    date_format = Column(String(60), default="%d/%m/%Y %H:%M:%S", nullable=False)
+    amount_style = Column(String(30), default="SEPARATE_CR_DR", nullable=False)  # SEPARATE_CR_DR, SINGLE_SIGNED, AMOUNT_DR_CR_COL
+    column_mapping = Column(JSON, default=dict, nullable=False)
+    footer_keywords = Column(JSON, default=lambda: ["Total"], nullable=False)
+    sheet_pattern = Column(String(100), nullable=True)
+    is_builtin = Column(Boolean, default=False, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class FastagVehicleAlias(TenantBase):
+    """Saved mapping from raw statement vehicle number or Tag ID to an existing CompanyVehicle."""
+    __tablename__ = "fleet_fastag_vehicle_aliases"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "alias_type", "normalized_value", name="uq_fastag_veh_alias_scope"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=False, index=True)
+    alias_type = Column(String(20), nullable=False)  # VEHICLE_NO or TAG_ID
+    normalized_value = Column(String(80), nullable=False, index=True)
+    raw_value = Column(String(100), nullable=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    company_vehicle = relationship("CompanyVehicle", foreign_keys=[company_vehicle_id], lazy="selectin")
+
+
+class FastagPayerAlias(TenantBase):
+    """Saved rule mapping a recharge description/reference pattern to a recurring payer (Bank/Cash/Employee/Driver)."""
+    __tablename__ = "fleet_fastag_payer_aliases"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "normalized_pattern", name="uq_fastag_payer_alias_scope"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    normalized_pattern = Column(String(150), nullable=False, index=True)
+    source_type = Column(String(30), nullable=False)  # COMPANY_BANK, COMPANY_CASH, EMPLOYEE_IMPREST, DRIVER_ADVANCE
+    company_bank_account_id = Column(Integer, ForeignKey("company_bank_accounts.id"), nullable=True)
+    employee_id = Column(Integer, ForeignKey("misc_employees.id"), nullable=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True)
+    created_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class FastagImportBatch(TenantBase):
+    """Imported FASTag statement batch storing original file, hash, reconciliation checks, and posting summary."""
+    __tablename__ = "fleet_fastag_import_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    batch_number = Column(String(50), nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    issuer_account_id = Column(Integer, ForeignKey("fleet_fastag_issuer_accounts.id"), nullable=False, index=True)
+    parser_profile_id = Column(Integer, ForeignKey("fleet_fastag_parser_profiles.id"), nullable=True, index=True)
+
+    file_name = Column(String(255), nullable=False)
+    file_type = Column(String(20), nullable=False)  # XLSX, XLS, CSV, PDF
+    file_hash = Column(String(64), nullable=False, index=True)
+    original_file_content = Column(LargeBinary, nullable=True)
+    file_size_bytes = Column(Integer, default=0, nullable=False)
+
+    is_pdf = Column(Boolean, default=False, nullable=False)
+    is_scanned_pdf = Column(Boolean, default=False, nullable=False)
+    requires_preview_confirmation = Column(Boolean, default=False, nullable=False)
+    preview_confirmed = Column(Boolean, default=False, nullable=False)
+
+    status = Column(String(30), default="IN_REVIEW", nullable=False, index=True)  # NEEDS_MAPPING, IN_REVIEW, POSTED, UNDONE, REJECTED
+    opening_balance = Column(Numeric(14, 2), nullable=True)
+    closing_balance = Column(Numeric(14, 2), nullable=True)
+    expected_closing_balance = Column(Numeric(14, 2), nullable=True)
+    footer_cr_total = Column(Numeric(14, 2), nullable=True)
+    footer_dr_total = Column(Numeric(14, 2), nullable=True)
+    parsed_cr_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+    parsed_dr_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+
+    total_rows = Column(Integer, default=0, nullable=False)
+    toll_rows = Column(Integer, default=0, nullable=False)
+    toll_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+    recharge_rows = Column(Integer, default=0, nullable=False)
+    recharge_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+    refund_rows = Column(Integer, default=0, nullable=False)
+    refund_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+    fee_rows = Column(Integer, default=0, nullable=False)
+    fee_total = Column(Numeric(14, 2), default=0.00, nullable=False)
+    other_rows = Column(Integer, default=0, nullable=False)
+
+    duplicate_skipped_count = Column(Integer, default=0, nullable=False)
+    zero_amount_skipped_count = Column(Integer, default=0, nullable=False)
+    posted_count = Column(Integer, default=0, nullable=False)
+    review_pending_count = Column(Integer, default=0, nullable=False)
+    unknown_vehicle_count = Column(Integer, default=0, nullable=False)
+    unassigned_trip_count = Column(Integer, default=0, nullable=False)
+
+    reconciliation_passed = Column(Boolean, default=True, nullable=False)
+    reconciliation_diff = Column(Numeric(14, 2), default=0.00, nullable=False)
+    reconciliation_message = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    uploaded_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    uploaded_by_name = Column(String(255), nullable=True)
+    posted_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    posted_at = Column(DateTime(timezone=True), nullable=True)
+    undone_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    undone_at = Column(DateTime(timezone=True), nullable=True)
+    undo_reason = Column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    issuer_account = relationship("FastagIssuerAccount", foreign_keys=[issuer_account_id], lazy="selectin")
+    parser_profile = relationship("FastagParserProfile", foreign_keys=[parser_profile_id], lazy="selectin")
+    rows = relationship(
+        "FastagImportRow",
+        back_populates="batch",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="FastagImportRow.row_number",
+    )
+
+
+class FastagImportRow(TenantBase):
+    """Individual parsed statement row, matching result, review answer, duplicate guard, and posted voucher link."""
+    __tablename__ = "fleet_fastag_import_rows"
+
+    id = Column(Integer, primary_key=True, index=True)
+    batch_id = Column(Integer, ForeignKey("fleet_fastag_import_batches.id", ondelete="CASCADE"), nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    issuer_account_id = Column(Integer, ForeignKey("fleet_fastag_issuer_accounts.id"), nullable=False, index=True)
+    row_number = Column(Integer, nullable=False)
+
+    txn_datetime = Column(DateTime(timezone=True), nullable=True, index=True)
+    txn_date = Column(Date, nullable=True, index=True)
+    processed_datetime = Column(DateTime(timezone=True), nullable=True)
+    vehicle_no_raw = Column(String(60), nullable=True)
+    vehicle_no_norm = Column(String(30), nullable=True, index=True)
+    tag_id = Column(String(80), nullable=True, index=True)
+    plaza_code = Column(String(60), nullable=True, index=True)
+    plaza_name = Column(String(200), nullable=True)
+    activity = Column(String(120), nullable=True)
+    description = Column(Text, nullable=True)
+    txn_id = Column(String(120), nullable=True, index=True)
+    fallback_hash = Column(String(64), nullable=False, index=True)
+    dedup_key = Column(String(180), nullable=False, index=True)
+    active_dedup_token = Column(String(220), unique=True, nullable=True, index=True)
+
+    row_type = Column(String(30), nullable=False, index=True)  # TOLL, RECHARGE, REFUND, FEE, TRANSFER, DEPOSIT, TAX_PARKED, OTHER
+    sub_type = Column(String(50), nullable=True)
+    dr_cr = Column(String(4), nullable=False)  # DR or CR
+    amount = Column(Numeric(14, 2), default=0.00, nullable=False)
+    running_balance = Column(Numeric(14, 2), nullable=True)
+    balance_chain_valid = Column(Boolean, nullable=True)
+    balance_chain_error = Column(Text, nullable=True)
+    raw_row = Column(JSON, default=dict, nullable=False)
+
+    company_vehicle_id = Column(Integer, ForeignKey("transport_company_vehicles.id"), nullable=True, index=True)
+    lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
+    own_truck_challan_id = Column(Integer, ForeignKey("transport_own_truck_challans.id"), nullable=True, index=True)
+    trip_match_status = Column(String(30), default="NOT_APPLICABLE", nullable=False)  # MATCHED, UNASSIGNED, MULTIPLE, NOT_APPLICABLE
+    candidate_trip_ids = Column(JSON, nullable=True)
+
+    recharge_source = Column(String(40), nullable=True)  # COMPANY_BANK, COMPANY_CASH, EMPLOYEE_IMPREST, EMPLOYEE_OWN_POCKET, DRIVER_ADVANCE, DRIVER_OWN_POCKET, SUSPENSE, AUTO_BANK_MATCHED
+    company_bank_account_id = Column(Integer, ForeignKey("company_bank_accounts.id"), nullable=True)
+    bank_statement_line_id = Column(Integer, ForeignKey("accounts_bank_statement_lines.id"), nullable=True, index=True)
+    employee_id = Column(Integer, ForeignKey("misc_employees.id"), nullable=True, index=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
+    target_account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
+    proof_attachment = Column(Text, nullable=True)
+    payer_alias_key = Column(String(150), nullable=True)
+
+    needs_review = Column(Boolean, default=False, nullable=False, index=True)
+    review_question = Column(Text, nullable=True)
+    review_resolved = Column(Boolean, default=False, nullable=False)
+    review_resolution = Column(String(40), nullable=True)  # MAPPED, SUSPENSE, UNASSIGNED, PARKED
+
+    status = Column(String(30), default="READY", nullable=False, index=True)  # READY, NEEDS_REVIEW, DUPLICATE_SKIPPED, ZERO_SKIPPED, POSTED, REVERSED
+    duplicate_of_row_id = Column(Integer, nullable=True)
+    alert_flags = Column(JSON, default=list, nullable=False)
+
+    voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    reversal_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    fastag_expense_id = Column(Integer, ForeignKey("fleet_fastag_expenses.id"), nullable=True, index=True)
+    suspense_cleared = Column(Boolean, default=False, nullable=False)
+    suspense_cleared_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    batch = relationship("FastagImportBatch", back_populates="rows")
+    company_vehicle = relationship("CompanyVehicle", foreign_keys=[company_vehicle_id], lazy="selectin")
+    lr = relationship("LR", foreign_keys=[lr_id], lazy="selectin")
+    employee = relationship("EmployeeMaster", foreign_keys=[employee_id], lazy="selectin")
+    driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
+    voucher = relationship("Voucher", foreign_keys=[voucher_id], lazy="selectin")
+
+
+class FastagReimbursementClaim(TenantBase):
+    """Reimbursement claim created exclusively from a verified FASTag recharge row, enforcing 1 claim/row and maker-checker."""
+    __tablename__ = "fleet_fastag_reimbursement_claims"
+    __table_args__ = (
+        UniqueConstraint("issuing_office_id", "claim_number", name="uq_fastag_reimb_office_num"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    claim_number = Column(String(50), nullable=False, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    import_row_id = Column(Integer, ForeignKey("fleet_fastag_import_rows.id"), unique=True, nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("fleet_fastag_import_batches.id"), nullable=False, index=True)
+
+    claimant_type = Column(String(20), nullable=False)  # EMPLOYEE or DRIVER
+    employee_id = Column(Integer, ForeignKey("misc_employees.id"), nullable=True, index=True)
+    driver_id = Column(Integer, ForeignKey("transport_drivers.id"), nullable=True, index=True)
+    claimant_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    claim_date = Column(Date, default=date.today, nullable=False, index=True)
+    recharge_amount = Column(Numeric(14, 2), default=0.00, nullable=False)
+    imprest_deducted_amount = Column(Numeric(14, 2), default=0.00, nullable=False)
+    payable_amount = Column(Numeric(14, 2), default=0.00, nullable=False)
+    paid_amount = Column(Numeric(14, 2), default=0.00, nullable=False)
+    proof_attachment = Column(Text, nullable=True)
+
+    status = Column(String(30), default="PENDING_APPROVAL", nullable=False, index=True)  # PENDING_APPROVAL, APPROVED, PAID, REJECTED, REVERSED
+    approved_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+
+    accrual_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    repayment_voucher_id = Column(Integer, ForeignKey("accounts_vouchers.id"), nullable=True, index=True)
+    repaid_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    repaid_at = Column(DateTime(timezone=True), nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    import_row = relationship("FastagImportRow", foreign_keys=[import_row_id], lazy="selectin")
+    employee = relationship("EmployeeMaster", foreign_keys=[employee_id], lazy="selectin")
+    driver = relationship("Driver", foreign_keys=[driver_id], lazy="selectin")
+    repayment_voucher = relationship("Voucher", foreign_keys=[repayment_voucher_id], lazy="selectin")
+
+
+class FastagAuditLog(TenantBase):
+    """Immutable audit log for parser profiles, mappings, question answers, batch posts, approvals, and undo reversals."""
+    __tablename__ = "fleet_fastag_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
+    entity_type = Column(String(40), nullable=False, index=True)
+    entity_id = Column(Integer, nullable=False, index=True)
+    action = Column(String(60), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    user_name = Column(String(255), nullable=True)
+    before_state = Column(JSON, nullable=True)
+    after_state = Column(JSON, nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+

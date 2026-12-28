@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   CreditCard,
   Plus,
@@ -13,6 +14,7 @@ import {
   Wallet,
   CheckCircle2,
   X,
+  Upload,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -114,6 +116,7 @@ interface LedgerStatementResponse {
 }
 
 export default function FastagLedgerPage() {
+  const router = useRouter();
   const [ledgers, setLedgers] = useState<VehicleFastagLedgerItem[]>([]);
   const [primaryGroups, setPrimaryGroups] = useState<PrimaryGroupOption[]>([]);
   const [groups, setGroups] = useState<GroupInPrimaryOption[]>([]);
@@ -354,6 +357,11 @@ export default function FastagLedgerPage() {
           onClick: openCreateDrawer,
         }}
         secondaryActions={[
+          {
+            label: "Import FASTag Statement",
+            icon: <Upload className="w-4 h-4" />,
+            onClick: () => router.push("/fleet/fastag-import"),
+          },
           {
             label: isRefreshing ? "Syncing..." : "Sync Vehicle Ledgers",
             icon: <RefreshCw className={cn("w-4 h-4", isRefreshing && "animate-spin")} />,

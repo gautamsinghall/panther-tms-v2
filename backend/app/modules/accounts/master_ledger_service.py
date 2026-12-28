@@ -3891,6 +3891,22 @@ async def list_company_vehicle_ledgers(
         for row in (await session.execute(exp_q)).all():
             exp_batch_data[row[0]][row[1]] = row[2]
 
+        # Include posted dedicated FastagExpense vouchers in vehicle toll total
+        from app.tenant_db.models import FastagExpense
+        fe_q = select(
+            FastagExpense.vehicle_number,
+            func.coalesce(func.sum(FastagExpense.amount), Decimal("0.00")),
+        ).where(
+            FastagExpense.vehicle_number.in_(veh_numbers),
+            FastagExpense.is_void == False,
+            FastagExpense.trip_expense_id.is_(None),
+        )
+        if office_id is not None:
+            fe_q = fe_q.where(FastagExpense.issuing_office_id == office_id)
+        fe_q = fe_q.group_by(FastagExpense.vehicle_number)
+        for row in (await session.execute(fe_q)).all():
+            exp_batch_data[row[0]]["TOLL"] = exp_batch_data[row[0]].get("TOLL", Decimal("0.00")) + Decimal(str(row[1] or "0.00"))
+
     # Batch query LR trip counts for all vehicles (1 query instead of N)
     lr_cnt_data = {}
     if veh_numbers:
@@ -4159,6 +4175,41 @@ async def get_company_vehicle_ledger_detail(
                 is_reversal=False,
                 source_type="TRIP_EXPENSE",
                 source_id=te.id,
+            )
+        )
+
+    from app.tenant_db.models import FastagExpense
+    fe_stmt = select(FastagExpense).where(
+        FastagExpense.vehicle_number == vehicle.vehicle_number,
+        FastagExpense.is_void == False,
+        FastagExpense.trip_expense_id.is_(None),
+    )
+    if office_id is not None:
+        fe_stmt = fe_stmt.where(FastagExpense.issuing_office_id == office_id)
+    if date_from:
+        fe_stmt = fe_stmt.where(FastagExpense.expense_date >= date_from)
+    if date_to:
+        fe_stmt = fe_stmt.where(FastagExpense.expense_date <= date_to)
+    for fe in (await session.execute(fe_stmt.order_by(FastagExpense.expense_date))).scalars().all():
+        amt = Decimal(str(fe.amount or "0.00"))
+        transactions.append(
+            schemas.LedgerTransaction(
+                id=f"FE_{fe.id}",
+                entry_date=fe.expense_date,
+                voucher_id=fe.voucher_id,
+                voucher_number=fe.expense_number,
+                voucher_type="EXP_TOLL",
+                reference_number=fe.from_location or fe.trip_no,
+                particulars=f"FASTag Toll: {fe.from_location or '-'} - {fe.remarks or 'FASTag toll expense'}",
+                debit_amount=amt,
+                credit_amount=Decimal("0.00"),
+                running_balance=abs(running),
+                balance_type="DR" if running >= Decimal("0.00") else "CR",
+                status=fe.status,
+                is_void=False,
+                is_reversal=False,
+                source_type="FASTAG_EXPENSE",
+                source_id=fe.id,
             )
         )
 

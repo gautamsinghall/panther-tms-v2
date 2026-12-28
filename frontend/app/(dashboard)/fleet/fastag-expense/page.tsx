@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Plus,
   CreditCard,
@@ -16,7 +17,9 @@ import {
   Route,
   CheckCircle2,
   Clock,
+  Upload,
 } from "lucide-react";
+import { FastagImportWorkspace } from "@/components/fleet/fastag-import-workspace";
 import { toast } from "@/lib/toast";
 import { PageHeader } from "@/components/ui/page-header";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -48,6 +51,10 @@ interface DrCrRow {
 }
 
 function FastagExpenseContent() {
+  const searchParams = useSearchParams();
+  const [pageView, setPageView] = useState<"manual" | "import">(
+    searchParams.get("view") === "import" ? "import" : "manual"
+  );
   const [data, setData] = useState<FastagExpenseRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -564,6 +571,12 @@ function FastagExpenseContent() {
         }}
         secondaryActions={[
           {
+            label: pageView === "import" ? "Manual Entries" : "Import FASTag Statement",
+            icon: pageView === "import" ? <CreditCard className="w-4 h-4" /> : <Upload className="w-4 h-4" />,
+            variant: "outline",
+            onClick: () => setPageView((v) => (v === "import" ? "manual" : "import")),
+          },
+          {
             label: "Export CSV",
             icon: <FileSpreadsheet className="w-4 h-4" />,
             variant: "outline",
@@ -578,6 +591,38 @@ function FastagExpenseContent() {
         ]}
       />
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-[#303036] pb-3">
+        <button
+          type="button"
+          onClick={() => setPageView("manual")}
+          className={cn(
+            "px-3.5 py-2 rounded-xl text-xs font-medium transition-colors",
+            pageView === "manual"
+              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
+              : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#303036]"
+          )}
+        >
+          Manual FASTag Vouchers
+        </button>
+        <button
+          type="button"
+          onClick={() => setPageView("import")}
+          className={cn(
+            "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors",
+            pageView === "import"
+              ? "bg-indigo-600 text-white"
+              : "bg-white dark:bg-[#17171B] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#303036]"
+          )}
+        >
+          <Upload className="w-3.5 h-3.5" />
+          Import FASTag Statement &amp; Reports
+        </button>
+      </div>
+
+      {pageView === "import" ? (
+        <FastagImportWorkspace initialTab={(searchParams.get("tab") as any) || "upload"} />
+      ) : (
+        <>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
           title="Total FASTag Expense"
@@ -1077,6 +1122,8 @@ function FastagExpenseContent() {
           />
         </div>
       </ConfirmDialog>
+        </>
+      )}
     </div>
   );
 }
