@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -24,6 +24,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { Input } from "@/components/ui/input";
 import { FastagImportReportsPanel } from "@/components/fleet/fastag-import-reports";
 import { apiClient } from "@/lib/api-client";
+import { useIsAllOfficesViewOnly } from "@/lib/auth";
 import { toast } from "@/lib/toast";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import type {
@@ -52,6 +53,7 @@ const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
 ];
 
 export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: WorkspaceTab }) {
+  const isAllOfficesViewOnly = useIsAllOfficesViewOnly();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
   const [issuerAccounts, setIssuerAccounts] = useState<FastagIssuerAccount[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>("");
@@ -85,6 +87,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
 
   // New Issuer Account Form
   const [showNewAccForm, setShowNewAccForm] = useState(false);
+  const hasPromptedInitialAcc = useRef(false);
   const [newAccIssuer, setNewAccIssuer] = useState("ICICI Bank");
   const [newAccLabel, setNewAccLabel] = useState("");
   const [newAccIdentifier, setNewAccIdentifier] = useState("");
@@ -110,6 +113,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       setIssuerAccounts(accs || []);
       if ((accs || []).length > 0 && !selectedAccountId) {
         setSelectedAccountId(String(accs[0].id));
+      } else if ((accs || []).length === 0 && !hasPromptedInitialAcc.current) {
+        hasPromptedInitialAcc.current = true;
+        setShowNewAccForm(true);
       }
       setBatches(batchList || []);
       setClaims(claimList || []);
@@ -193,7 +199,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const handleUploadStatement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAccountId) {
-      toast.error("Please select a FASTag Issuer Account before uploading.");
+      setShowNewAccForm(true);
+      toast.error("Please select or create a FASTag Issuer Account before uploading.");
       return;
     }
     if (!selectedFile) {
@@ -337,8 +344,62 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const openClaimsCount = claims.filter((c) => c.status === "PENDING_APPROVAL" || c.status === "APPROVED").length;
   const openSuspenseCount = overview?.suspense_aging?.length || 0;
 
+  const newAccountFormPanel = showNewAccForm ? (
+    <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#1E1E24] border border-indigo-200 dark:border-indigo-900/60 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+          {issuerAccounts.length === 0
+            ? "First-Time Setup: Add Your FASTag Issuer Wallet Account"
+            : "New FASTag Issuer Wallet Account"}
+        </div>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>
+          Close
+        </Button>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="min-w-0">
+          <label className="block text-[11px] font-medium mb-1">Issuer Bank / Portal</label>
+          <select value={newAccIssuer} onChange={(e) => setNewAccIssuer(e.target.value)} className="w-full h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
+            <option value="ICICI Bank">ICICI Bank</option>
+            <option value="HDFC Bank">HDFC Bank</option>
+            <option value="IDFC First">IDFC First</option>
+            <option value="SBI">SBI FASTag</option>
+            <option value="Paytm / NHAI">Paytm / IHMCL</option>
+            <option value="Airtel Payments">Airtel Payments</option>
+            <option value="Other">Other Issuer</option>
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label className="block text-[11px] font-medium mb-1">Account Label *</label>
+          <Input value={newAccLabel} onChange={(e) => setNewAccLabel(e.target.value)} placeholder="e.g. ICICI Fleet Wallet" />
+        </div>
+        <div className="min-w-0">
+          <label className="block text-[11px] font-medium mb-1">Customer / Account ID</label>
+          <Input value={newAccIdentifier} onChange={(e) => setNewAccIdentifier(e.target.value)} placeholder="Optional verification ID" />
+        </div>
+        <div className="min-w-0">
+          <label className="block text-[11px] font-medium mb-1">Wallet Ledger Structure</label>
+          <select value={newAccMode} onChange={(e) => setNewAccMode(e.target.value as any)} className="w-full h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
+            <option value="SHARED_POOL">Single Shared Wallet (All Vehicles)</option>
+            <option value="PER_VEHICLE">Per-Vehicle Wallets</option>
+          </select>
+        </div>
+        <div className="flex items-end gap-2">
+          <Button type="button" size="sm" onClick={handleCreateIssuerAccount}>Save Account</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>Cancel</Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-5">
+      {isAllOfficesViewOnly && (
+        <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>All Offices View-Only Mode is active. Select a specific issuing office in the top bar to add issuer accounts or upload statements.</span>
+        </div>
+      )}
       {/* Section Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-[#303036] pb-3">
         {[
@@ -397,53 +458,15 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
               </Button>
             </div>
 
-            {showNewAccForm && (
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#1E1E24] border border-slate-200 dark:border-[#303036] space-y-3">
-                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">New FASTag Issuer Wallet Account</div>
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Issuer Bank / Portal</label>
-                    <select value={newAccIssuer} onChange={(e) => setNewAccIssuer(e.target.value)} className="w-full h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
-                      <option value="ICICI Bank">ICICI Bank</option>
-                      <option value="HDFC Bank">HDFC Bank</option>
-                      <option value="IDFC First">IDFC First</option>
-                      <option value="SBI">SBI FASTag</option>
-                      <option value="Paytm / NHAI">Paytm / IHMCL</option>
-                      <option value="Airtel Payments">Airtel Payments</option>
-                      <option value="Other">Other Issuer</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Account Label *</label>
-                    <Input value={newAccLabel} onChange={(e) => setNewAccLabel(e.target.value)} placeholder="e.g. ICICI Fleet Wallet" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Customer / Account ID</label>
-                    <Input value={newAccIdentifier} onChange={(e) => setNewAccIdentifier(e.target.value)} placeholder="Optional verification ID" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Wallet Ledger Structure</label>
-                    <select value={newAccMode} onChange={(e) => setNewAccMode(e.target.value as any)} className="w-full h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
-                      <option value="SHARED_POOL">Single Shared Wallet (All Vehicles)</option>
-                      <option value="PER_VEHICLE">Per-Vehicle Wallets</option>
-                    </select>
-                  </div>
-                  <div className="flex items-end gap-2">
-                    <Button type="button" size="sm" onClick={handleCreateIssuerAccount}>Save Account</Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>Cancel</Button>
-                  </div>
-                </div>
-              </div>
-            )}
+            {newAccountFormPanel}
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-4">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <div className="lg:col-span-4 min-w-0">
                 <label className="block text-xs font-medium mb-1">FASTag Issuer Account (Mandatory) *</label>
                 <select
                   value={selectedAccountId}
                   onChange={(e) => setSelectedAccountId(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] px-3 text-xs"
-                  required
+                  className="w-full min-w-0 h-10 rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] px-3 text-xs truncate"
                 >
                   <option value="">Select FASTag Issuer Account...</option>
                   {issuerAccounts.map((a) => (
@@ -453,17 +476,17 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   ))}
                 </select>
               </div>
-              <div className={cn("md:col-span-5", needsPassword && "md:col-span-3")}>
+              <div className={cn("lg:col-span-5 min-w-0", needsPassword && "lg:col-span-3")}>
                 <label className="block text-xs font-medium mb-1">Statement File (.xlsx, .xls, .csv, .pdf)</label>
                 <input
                   type="file"
                   accept=".xlsx,.xls,.csv,.pdf"
                   onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                  className="block w-full min-w-0 text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                 />
               </div>
               {needsPassword && (
-                <div className="md:col-span-2">
+                <div className="lg:col-span-2 min-w-0">
                   <label className="block text-xs font-medium mb-1">File Password</label>
                   <Input
                     type="password"
@@ -473,9 +496,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   />
                 </div>
               )}
-              <div className="md:col-span-3 flex justify-end">
-                <Button type="submit" disabled={isUploading || !selectedAccountId || !selectedFile} className="w-full">
-                  <Upload className="w-4 h-4 mr-1.5" />
+              <div className="lg:col-span-3 min-w-0 flex justify-end">
+                <Button type="submit" disabled={isUploading} className="w-full whitespace-nowrap">
+                  <Upload className="w-4 h-4 mr-1.5 shrink-0" />
                   {isUploading ? "Reading File..." : "Preview Statement"}
                 </Button>
               </div>
@@ -966,6 +989,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
               <Plus className="w-3.5 h-3.5 mr-1" /> Add Issuer Account
             </Button>
           </div>
+          {newAccountFormPanel}
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
