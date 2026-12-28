@@ -2,7 +2,7 @@ from __future__ import annotations
 import enum
 from typing import Optional
 from datetime import datetime, timezone, date
-from sqlalchemy import Boolean, Column, DateTime, Date, ForeignKey, Integer, BigInteger, Numeric, String, Text, JSON, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Date, ForeignKey, Integer, BigInteger, LargeBinary, Numeric, String, Text, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.tenant_db.base import TenantBase
 

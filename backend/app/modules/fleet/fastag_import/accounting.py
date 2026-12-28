@@ -1179,8 +1179,9 @@ async def resolve_suspense_row(
         account_id=core_accs["suspense"].id,
         company_bank_account_id=req.company_bank_account_id,
         ledger_lines=[(core_accs["suspense"].id, amt, Decimal("0.00"), narr), *cr_lines],
-        against_voucher_id=row.voucher_id,
     )
+    if voucher and row.voucher_id:
+        voucher.against_voucher_id = row.voucher_id
 
     row.recharge_source = req.recharge_source
     row.company_bank_account_id = req.company_bank_account_id
@@ -1420,8 +1421,9 @@ async def repay_reimbursement_claim(
             (payable_acc.id, pay_amt, Decimal("0.00"), narr),
             (credit_acc_id, Decimal("0.00"), pay_amt, narr),
         ],
-        against_voucher_id=claim.accrual_voucher_id,
     )
+    if voucher and claim.accrual_voucher_id:
+        voucher.against_voucher_id = claim.accrual_voucher_id
 
     claim.paid_amount = pay_amt
     claim.status = "PAID"

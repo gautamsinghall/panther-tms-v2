@@ -4180,16 +4180,16 @@ async def get_company_vehicle_ledger_detail(
 
     from app.tenant_db.models import FastagExpense
     fe_stmt = select(FastagExpense).where(
-        FastagExpense.vehicle_number == vehicle.vehicle_number,
+        FastagExpense.vehicle_number == v.vehicle_number,
         FastagExpense.is_void == False,
         FastagExpense.trip_expense_id.is_(None),
     )
     if office_id is not None:
         fe_stmt = fe_stmt.where(FastagExpense.issuing_office_id == office_id)
-    if date_from:
-        fe_stmt = fe_stmt.where(FastagExpense.expense_date >= date_from)
-    if date_to:
-        fe_stmt = fe_stmt.where(FastagExpense.expense_date <= date_to)
+    if from_date:
+        fe_stmt = fe_stmt.where(FastagExpense.expense_date >= from_date)
+    if to_date:
+        fe_stmt = fe_stmt.where(FastagExpense.expense_date <= to_date)
     for fe in (await session.execute(fe_stmt.order_by(FastagExpense.expense_date))).scalars().all():
         amt = Decimal(str(fe.amount or "0.00"))
         transactions.append(
