@@ -636,9 +636,9 @@ def parse_fastag_statement_file(
         if not any(clean_cell_text(c) for c in raw_row):
             continue
 
-        # Detect footer Total row and ignore scratch calculations below it
-        first_cells_lower = [normalize_header(c) for c in raw_row[:5] if clean_cell_text(c)]
-        is_footer = any(fc in footer_kws or fc.startswith("total") for fc in first_cells_lower)
+        # Detect footer Total row in any column and ignore scratch calculations below it
+        row_cells_lower = [normalize_header(c) for c in raw_row[: max(len(headers), 12)] if clean_cell_text(c)]
+        is_footer = any(fc in footer_kws for fc in row_cells_lower)
         dt_val = parse_statement_datetime(col_val(raw_row, "txn_datetime"), date_fmt)
 
         if is_footer and dt_val is None:

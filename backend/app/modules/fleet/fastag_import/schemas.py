@@ -12,6 +12,8 @@ class FastagIssuerAccountCreate(BaseModel):
     wallet_mode: str = Field(default="SHARED_POOL")  # SHARED_POOL or PER_VEHICLE
     wallet_account_id: Optional[int] = None
     low_balance_threshold: Decimal = Field(default=Decimal("5000.00"))
+    opening_balance: Decimal = Field(default=Decimal("0.00"))
+    opening_balance_type: str = Field(default="DR")
 
 
 class FastagIssuerAccountUpdate(BaseModel):
@@ -21,6 +23,8 @@ class FastagIssuerAccountUpdate(BaseModel):
     wallet_mode: Optional[str] = None
     wallet_account_id: Optional[int] = None
     low_balance_threshold: Optional[Decimal] = None
+    opening_balance: Optional[Decimal] = None
+    opening_balance_type: Optional[str] = None
     is_active: Optional[bool] = None
 
 
@@ -34,6 +38,8 @@ class FastagIssuerAccountResponse(BaseModel):
     wallet_account_id: Optional[int] = None
     wallet_account_name: Optional[str] = None
     low_balance_threshold: Decimal
+    opening_balance: Decimal = Decimal("0.00")
+    opening_balance_type: str = "DR"
     is_low_balance: bool = False
     ledger_balance: Decimal = Decimal("0.00")
     last_statement_closing_balance: Optional[Decimal] = None

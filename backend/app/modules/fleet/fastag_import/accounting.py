@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppException
 import app.tenant_db.models as models
+from app.services.activity_logger import log_activity
 from app.modules.accounts import master_ledger_service
 from app.modules.fleet.trip_service import (
     _allocate_trip_number,
@@ -16,6 +18,8 @@ from app.modules.fleet.trip_service import (
     _void_linked_voucher,
 )
 from app.modules.fleet.fastag_import.matcher import normalize_payer_pattern, normalize_vehicle_number
+
+logger = logging.getLogger(__name__)
 
 
 async def record_audit(
@@ -29,32 +33,59 @@ async def record_audit(
     after_state: Optional[Dict[str, Any]] = None,
     notes: Optional[str] = None,
 ) -> None:
-    session.add(
-        models.FastagAuditLog(
-            issuing_office_id=office_id,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            action=action,
-            user_id=user.id if user else None,
-            user_name=(user.full_name or user.email) if user else "System",
-            before_state=before_state,
-            after_state=after_state,
-            notes=notes,
-        )
-    )
-    if user:
-        session.add(
-            models.UserActivity(
-                user_id=user.id,
-                user_name=user.full_name or user.email,
-                user_role=user.role,
-                module="fleet_fastag_import",
-                action=action,
-                entity_type=entity_type,
-                entity_id=entity_id,
-                description=(notes or f"{action} on {entity_type} #{entity_id}")[:255],
-                issuing_office_id=office_id,
+    """
+    Write FASTag audit & activity trail inside an isolated savepoint so any
+    non-fatal logging failure never rolls back the caller's financial transaction.
+    """
+    try:
+        office_name = None
+        office_code = None
+        if office_id is not None:
+            br_row = (
+                await session.execute(select(models.Branch.name, models.Branch.code).where(models.Branch.id == office_id))
+            ).first()
+            if br_row:
+                office_name, office_code = br_row[0], br_row[1]
+
+        async with session.begin_nested():
+            session.add(
+                models.FastagAuditLog(
+                    issuing_office_id=office_id,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    action=action,
+                    user_id=user.id if user else None,
+                    user_name=(user.full_name or user.email) if user else "System",
+                    before_state=before_state,
+                    after_state=after_state,
+                    notes=notes,
+                )
             )
+            await session.flush()
+            if user:
+                with session.no_autoflush:
+                    await log_activity(
+                        db=session,
+                        user=user,
+                        action=action,
+                        module="fleet_fastag_import",
+                        entity_type=entity_type,
+                        entity_id=str(entity_id),
+                        office_id=office_id,
+                        office_name=office_name,
+                        office_code=office_code,
+                        details=(notes or f"{action} on {entity_type} #{entity_id}")[:255],
+                        details_json=after_state or before_state,
+                        commit=False,
+                    )
+                await session.flush()
+    except Exception as audit_err:
+        logger.exception(
+            "Non-fatal FASTag audit logging error on %s #%s (%s): %s",
+            entity_type,
+            entity_id,
+            action,
+            audit_err,
         )
 
 
@@ -108,7 +139,6 @@ async def _find_group_and_subgroup(
             name=fallback_group_name,
             code=fallback_primary_codes[0],
             nature=fallback_nature,
-            is_system_default=True,
         )
         session.add(pg)
         await session.flush()
@@ -118,7 +148,6 @@ async def _find_group_and_subgroup(
         name=fallback_group_name,
         code=group_codes[0],
         primary_group_id=pg.id,
-        is_system_default=True,
     )
     session.add(grp)
     await session.flush()
@@ -580,6 +609,40 @@ async def apply_review_decisions(
     return batch
 
 
+async def _resolve_bank_credit_account_id(
+    session: AsyncSession,
+    office_id: Optional[int],
+    company_bank_account_id: Optional[int],
+    row_number: Optional[int] = None,
+) -> Tuple[int, Optional[int]]:
+    if company_bank_account_id:
+        bank_obj = await session.get(models.CompanyBankAccount, company_bank_account_id)
+        if bank_obj and bank_obj.account_id:
+            return bank_obj.account_id, bank_obj.id
+
+    cba_stmt = select(models.CompanyBankAccount).where(models.CompanyBankAccount.is_active == True)
+    if office_id is not None:
+        cba_stmt = cba_stmt.where(models.CompanyBankAccount.issuing_office_id == office_id)
+    for b in (await session.execute(cba_stmt.order_by(models.CompanyBankAccount.id))).scalars().all():
+        if b.account_id:
+            return b.account_id, b.id
+
+    bank_acc = await _ensure_core_account(
+        session=session,
+        office_id=office_id,
+        code="ACC_BANK_CORP",
+        name="Company Bank Account (Corporate Banking)",
+        opening_type="DR",
+        group_codes=("CA",),
+        subgroup_codes=("CA_BANK",),
+        fallback_group_name="Current Assets",
+        fallback_primary_codes=("ASSET",),
+        fallback_nature="ASSET",
+        alt_codes=("ACC_ICICI_BANK", "ACC_HDFC_BANK", "ACC_BANK"),
+    )
+    return bank_acc.id, company_bank_account_id
+
+
 async def post_import_batch(
     session: AsyncSession,
     batch: models.FastagImportBatch,
@@ -636,23 +699,45 @@ async def post_import_batch(
         posted_cnt = 0
         dup_cnt = batch.duplicate_skipped_count
 
+        # Prefetch existing active tokens, vehicles, and resolved wallets to avoid N+1 roundtrips on large batches
+        existing_token_rows = (
+            await session.execute(
+                select(models.FastagImportRow.active_dedup_token, models.FastagImportRow.id).where(
+                    models.FastagImportRow.issuer_account_id == issuer_acc.id,
+                    models.FastagImportRow.active_dedup_token.isnot(None),
+                )
+            )
+        ).all()
+        existing_tokens_map: Dict[str, int] = {tok: rid for tok, rid in existing_token_rows if tok}
+        veh_cache: Dict[int, models.CompanyVehicle] = {}
+        wallet_cache: Dict[Optional[int], models.Account] = {}
+        bank_cache: Dict[Optional[int], Tuple[int, Optional[int]]] = {}
+
         for row in batch.rows:
             if row.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "REVERSED", "POSTED"):
                 continue
 
             # Race-safe duplicate check right before posting
             token = f"{issuer_acc.id}:{row.dedup_key}"
-            dup_row_id = (await session.execute(
-                select(models.FastagImportRow.id).where(models.FastagImportRow.active_dedup_token == token)
-            )).scalar_one_or_none()
+            dup_row_id = existing_tokens_map.get(token)
             if dup_row_id:
                 row.status = "DUPLICATE_SKIPPED"
                 row.duplicate_of_row_id = dup_row_id
                 dup_cnt += 1
                 continue
 
-            veh = await session.get(models.CompanyVehicle, row.company_vehicle_id) if row.company_vehicle_id else None
-            wallet_acc = await resolve_wallet_account_for_row(session, issuer_acc, veh, office_id)
+            veh = None
+            if row.company_vehicle_id:
+                veh = veh_cache.get(row.company_vehicle_id)
+                if veh is None:
+                    veh = await session.get(models.CompanyVehicle, row.company_vehicle_id)
+                    if veh is not None:
+                        veh_cache[row.company_vehicle_id] = veh
+            w_key = veh.id if (issuer_acc.wallet_mode == "PER_VEHICLE" and veh is not None) else None
+            wallet_acc = wallet_cache.get(w_key)
+            if wallet_acc is None:
+                wallet_acc = await resolve_wallet_account_for_row(session, issuer_acc, veh, office_id)
+                wallet_cache[w_key] = wallet_acc
             veh_label = veh.vehicle_number if veh else (row.vehicle_no_raw or row.tag_id or "FLEET")
             txn_date = row.txn_date or date.today()
             amt = Decimal(str(row.amount or "0.00")).quantize(Decimal("0.01"))
@@ -798,14 +883,14 @@ async def post_import_batch(
                 eff_drv_id: Optional[int] = None
 
                 if src in ("COMPANY_BANK", "AUTO_BANK_MATCHED"):
-                    bank_obj = await session.get(models.CompanyBankAccount, row.company_bank_account_id) if row.company_bank_account_id else None
-                    if not bank_obj or not bank_obj.account_id:
-                        raise AppException(
-                            status_code=400,
-                            error_code="BANK_ACCOUNT_LEDGER_MISSING",
-                            message=f"Row #{row.row_number}: Selected Company Bank Account has no linked ledger account.",
+                    b_cache_hit = bank_cache.get(row.company_bank_account_id)
+                    if b_cache_hit is None:
+                        b_cache_hit = await _resolve_bank_credit_account_id(
+                            session, office_id, row.company_bank_account_id, row.row_number
                         )
-                    cr_lines.append((bank_obj.account_id, Decimal("0.00"), amt, base_narr))
+                        bank_cache[row.company_bank_account_id] = b_cache_hit
+                    bank_ledger_id, bank_acc_id = b_cache_hit
+                    cr_lines.append((bank_ledger_id, Decimal("0.00"), amt, base_narr))
                 elif src == "COMPANY_CASH":
                     cr_lines.append((core_accs["cash"].id, Decimal("0.00"), amt, base_narr))
                 elif src in ("EMPLOYEE_IMPREST", "EMPLOYEE_OWN_POCKET", "DRIVER_ADVANCE", "DRIVER_OWN_POCKET"):
@@ -1020,6 +1105,7 @@ async def post_import_batch(
                     row.voucher_id = voucher.id
 
             row.active_dedup_token = token
+            existing_tokens_map[token] = row.id
             row.status = "POSTED"
             posted_cnt += 1
 
@@ -1143,10 +1229,10 @@ async def resolve_suspense_row(
     eff_drv_id: Optional[int] = None
 
     if req.recharge_source == "COMPANY_BANK":
-        bank_obj = await session.get(models.CompanyBankAccount, req.company_bank_account_id) if req.company_bank_account_id else None
-        if not bank_obj or not bank_obj.account_id:
-            raise AppException(status_code=400, error_code="BANK_REQUIRED", message="Valid Company Bank Account with ledger is required.")
-        cr_lines.append((bank_obj.account_id, Decimal("0.00"), amt, narr))
+        bank_ledger_id, _ = await _resolve_bank_credit_account_id(
+            session, office_id, req.company_bank_account_id
+        )
+        cr_lines.append((bank_ledger_id, Decimal("0.00"), amt, narr))
     elif req.recharge_source == "COMPANY_CASH":
         cr_lines.append((core_accs["cash"].id, Decimal("0.00"), amt, narr))
     elif req.recharge_source in ("EMPLOYEE_IMPREST", "EMPLOYEE_OWN_POCKET", "DRIVER_ADVANCE", "DRIVER_OWN_POCKET"):

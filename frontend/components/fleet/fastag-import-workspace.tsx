@@ -37,6 +37,23 @@ import type {
 
 type WorkspaceTab = "upload" | "history" | "reimbursements" | "suspense" | "reports" | "accounts";
 
+function toPlainError(err: any, fallback: string): string {
+  const msg = String(err?.message || "").trim();
+  if (!msg || (err?.status && err.status >= 500)) return fallback;
+  const low = msg.toLowerCase();
+  if (
+    low.includes("traceback") ||
+    low.includes("keyword argument") ||
+    low.includes("sqlalchemy") ||
+    low.includes("psycopg") ||
+    low.includes("asyncpg") ||
+    low.includes("api error 500")
+  ) {
+    return fallback;
+  }
+  return msg;
+}
+
 const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
   { key: "txn_datetime", label: "Transaction Date / Time" },
   { key: "vehicle_no", label: "Vehicle Number" },
@@ -93,6 +110,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const [newAccIdentifier, setNewAccIdentifier] = useState("");
   const [newAccMode, setNewAccMode] = useState<"SHARED_POOL" | "PER_VEHICLE">("SHARED_POOL");
   const [newAccThreshold, setNewAccThreshold] = useState("5000");
+  const [newAccOpeningBalance, setNewAccOpeningBalance] = useState("0");
+  const [newAccOpeningType, setNewAccOpeningType] = useState<"DR" | "CR">("DR");
 
   // Batch Undo confirm dialog
   const [undoBatchTarget, setUndoBatchTarget] = useState<FastagImportBatch | null>(null);
@@ -168,7 +187,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       seedDecisionMapFromBatch(detail);
       setActiveTab("upload");
     } catch (e: any) {
-      toast.error(e.message || "Could not load batch details.");
+      toast.error(toPlainError(e, "Could not load batch details."));
     }
   };
 
@@ -183,16 +202,19 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
           account_identifier: newAccIdentifier || null,
           wallet_mode: newAccMode,
           low_balance_threshold: Number(newAccThreshold || 5000),
+          opening_balance: newAccMode === "SHARED_POOL" ? Number(newAccOpeningBalance || 0) : 0,
+          opening_balance_type: newAccOpeningType,
         }),
       });
       toast.success("FASTag issuer account added.");
       setShowNewAccForm(false);
       setNewAccLabel("");
       setNewAccIdentifier("");
+      setNewAccOpeningBalance("0");
       await loadAll();
       setSelectedAccountId(String(created.id));
     } catch (e: any) {
-      toast.error(e.message || "Could not save issuer account.");
+      toast.error(toPlainError(e, "Could not save issuer account. Please check details and try again."));
     }
   };
 
@@ -225,7 +247,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       await loadAll();
       toast.success(`Loaded ${res.total_rows} statement row(s) for preview.`);
     } catch (err: any) {
-      const msg = err?.message || "Failed to read FASTag statement.";
+      const msg = toPlainError(err, "Could not read FASTag statement file.");
       if (msg.toLowerCase().includes("password")) {
         setNeedsPassword(true);
       }
@@ -255,7 +277,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       seedDecisionMapFromBatch(res);
       toast.success("Statement format saved and applied.");
     } catch (e: any) {
-      toast.error(e.message || "Could not apply column mapping.");
+      toast.error(toPlainError(e, "Could not apply column mapping."));
     } finally {
       setIsUploading(false);
     }
@@ -314,7 +336,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       await loadAll();
       toast.success(`Posted ${posted.posted_count} entries to ledgers cleanly!`);
     } catch (e: any) {
-      toast.error(e.message || "Could not post entries. Check pending questions or totals.");
+      toast.error(toPlainError(e, "Could not post entries. Please resolve pending questions and totals."));
     } finally {
       setIsPosting(false);
     }
@@ -336,7 +358,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       if (activeBatch?.id === undone.id) setActiveBatch(undone);
       await loadAll();
     } catch (e: any) {
-      toast.error(e.message || "Could not reverse batch.");
+      toast.error(toPlainError(e, "Could not reverse batch. Please try again."));
     }
   };
 
@@ -384,10 +406,32 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
             <option value="PER_VEHICLE">Per-Vehicle Wallets</option>
           </select>
         </div>
-        <div className="flex items-end gap-2">
-          <Button type="button" size="sm" onClick={handleCreateIssuerAccount}>Save Account</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>Cancel</Button>
-        </div>
+        {newAccMode === "SHARED_POOL" ? (
+          <div className="min-w-0">
+            <label className="block text-[11px] font-medium mb-1">Opening Balance (Rs)</label>
+            <div className="flex gap-1.5">
+              <Input type="number" step="0.01" min="0" value={newAccOpeningBalance} onChange={(e) => setNewAccOpeningBalance(e.target.value)} placeholder="0.00" />
+              <select value={newAccOpeningType} onChange={(e) => setNewAccOpeningType(e.target.value as "DR" | "CR")} className="h-9 rounded-lg border px-1.5 text-xs bg-white dark:bg-[#17171B]">
+                <option value="DR">Dr</option>
+                <option value="CR">Cr</option>
+              </select>
+            </div>
+          </div>
+        ) : (
+          <div className="min-w-0 flex items-center text-[11px] text-slate-600 dark:text-slate-400">
+            <span>
+              Vehicle opening balances sync from{" "}
+              <Link href="/accounts/fastag-ledger" className="text-indigo-600 underline font-medium">
+                Accounts → FASTag Ledger
+              </Link>
+              .
+            </span>
+          </div>
+        )}
+      </div>
+      <div className="flex items-center justify-end gap-2 pt-1">
+        <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>Cancel</Button>
+        <Button type="button" size="sm" onClick={handleCreateIssuerAccount}>Save Account</Button>
       </div>
     </div>
   ) : null;
@@ -997,7 +1041,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   <th className="py-2.5 px-3">Issuer &amp; Label</th>
                   <th className="py-2.5 px-3">Account ID</th>
                   <th className="py-2.5 px-3">Wallet Mode</th>
-                  <th className="py-2.5 px-3 text-right">Ledger Balance</th>
+                  <th className="py-2.5 px-3 text-right">Opening Balance</th>
+                  <th className="py-2.5 px-3 text-right">Current Balance</th>
                   <th className="py-2.5 px-3 text-right">Low Alert Below</th>
                 </tr>
               </thead>
@@ -1010,6 +1055,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </td>
                     <td className="py-2.5 px-3">{a.account_identifier || "-"}</td>
                     <td className="py-2.5 px-3">{a.wallet_mode === "PER_VEHICLE" ? "Per-Vehicle Wallets" : "Shared Pool"}</td>
+                    <td className="py-2.5 px-3 text-right">
+                      {formatCurrency(Number(a.opening_balance || 0))} {a.opening_balance_type || "DR"}
+                    </td>
                     <td className="py-2.5 px-3 text-right font-semibold">{formatCurrency(Number(a.ledger_balance))}</td>
                     <td className="py-2.5 px-3 text-right">{formatCurrency(Number(a.low_balance_threshold))}</td>
                   </tr>

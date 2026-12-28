@@ -142,7 +142,7 @@ async def match_batch_rows(
         if pm in ("CASH", "DRIVER_CASH", "UPI") and te.vehicle_number and te.expense_date:
             cash_tolls_by_veh_date[(normalize_vehicle_number(te.vehicle_number), te.expense_date)].append(te)
 
-    # 6. Unmatched BankStatementLine debits for bank reconciliation matching
+    # 6. Unmatched BankStatementLine debits & default CompanyBankAccount for CIB bank channel
     bank_stmt = select(models.BankStatementLine).where(
         models.BankStatementLine.cr_dr == "DR",
         models.BankStatementLine.matched_voucher_id.is_(None),
@@ -152,6 +152,25 @@ async def match_batch_rows(
     if office_id is not None:
         bank_stmt = bank_stmt.where(models.BankStatementLine.issuing_office_id == office_id)
     bank_lines = (await session.execute(bank_stmt)).scalars().all()
+
+    cba_stmt = select(models.CompanyBankAccount).where(models.CompanyBankAccount.is_active == True)
+    if office_id is not None:
+        cba_stmt = cba_stmt.where(models.CompanyBankAccount.issuing_office_id == office_id)
+    company_banks = [
+        b for b in (await session.execute(cba_stmt.order_by(models.CompanyBankAccount.id))).scalars().all()
+        if b.account_id
+    ]
+    if not company_banks and office_id is not None:
+        company_banks = [
+            b for b in (await session.execute(
+                select(models.CompanyBankAccount).where(models.CompanyBankAccount.is_active == True).order_by(models.CompanyBankAccount.id)
+            )).scalars().all()
+            if b.account_id
+        ]
+    default_cib_bank = next(
+        (b for b in company_banks if "ICICI" in (b.bank_name or "").upper()),
+        company_banks[0] if company_banks else None,
+    )
     bank_import_ids = {bl.import_id for bl in bank_lines}
     bank_import_map: Dict[int, models.BankStatementImport] = {}
     if bank_import_ids:
@@ -328,6 +347,11 @@ async def match_batch_rows(
                         company_bank_account_id = pa.company_bank_account_id
                         employee_id = pa.employee_id
                         driver_id = pa.driver_id
+                    elif "CORPORATE INTERNET BANKING" in (pr.description or "").upper() or cid.startswith("CIB"):
+                        # Corporate Internet Banking credits originate directly from company net-banking; post to Company Bank without interrupting Review Queue.
+                        recharge_source = "COMPANY_BANK"
+                        company_bank_account_id = default_cib_bank.id if default_cib_bank else None
+                        alert_flags.append("AWAITING_BANK_STATEMENT_MATCH")
                     else:
                         needs_review = True
                         q = f"Ye recharge kisne kiya? (Rs {pr.amount:,.2f} on {txn_date})"

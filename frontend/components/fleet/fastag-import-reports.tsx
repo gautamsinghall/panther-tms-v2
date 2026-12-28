@@ -1,15 +1,27 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   Banknote,
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   ShieldAlert,
   Wallet,
   XCircle,
 } from "lucide-react";
+
+function toPlainError(err: any, fallback: string): string {
+  const msg = String(err?.message || "").trim();
+  if (!msg || (err?.status && err.status >= 500)) return fallback;
+  const low = msg.toLowerCase();
+  if (low.includes("traceback") || low.includes("keyword argument") || low.includes("sqlalchemy") || low.includes("psycopg")) {
+    return fallback;
+  }
+  return msg;
+}
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -82,7 +94,7 @@ export function FastagImportReportsPanel({
       toast.success("Claim approved for payout.");
       await onRefresh();
     } catch (e: any) {
-      toast.error(e.message || "Approval blocked.");
+      toast.error(toPlainError(e, "Approval could not be completed."));
     } finally {
       setIsBusy(false);
     }
@@ -100,7 +112,7 @@ export function FastagImportReportsPanel({
       toast.success("Claim rejected.");
       await onRefresh();
     } catch (e: any) {
-      toast.error(e.message || "Could not reject claim.");
+      toast.error(toPlainError(e, "Could not reject claim."));
     } finally {
       setIsBusy(false);
     }
@@ -124,7 +136,7 @@ export function FastagImportReportsPanel({
       setRepayClaim(null);
       await onRefresh();
     } catch (e: any) {
-      toast.error(e.message || "Could not record repayment.");
+      toast.error(toPlainError(e, "Could not record repayment."));
     } finally {
       setIsBusy(false);
     }
@@ -148,7 +160,7 @@ export function FastagImportReportsPanel({
       setSuspenseRowId(null);
       await onRefresh();
     } catch (e: any) {
-      toast.error(e.message || "Could not clear suspense row.");
+      toast.error(toPlainError(e, "Could not clear suspense row."));
     } finally {
       setIsBusy(false);
     }
@@ -515,6 +527,7 @@ export function FastagImportReportsPanel({
               {formatCurrency(Number(w.ledger_balance))}
             </div>
             <div className="text-xs text-slate-500 flex justify-between">
+              <span>Opening: {formatCurrency(Number(w.opening_balance || 0))} {w.opening_balance_type || "DR"}</span>
               <span>Statement Closing: {w.statement_closing_balance !== null && w.statement_closing_balance !== undefined ? formatCurrency(Number(w.statement_closing_balance)) : "Not reported"}</span>
               {w.reconciliation_diff !== null && w.reconciliation_diff !== undefined && (
                 <span className={Number(w.reconciliation_diff) === 0 ? "text-emerald-600" : "text-rose-600 font-medium"}>
@@ -525,6 +538,41 @@ export function FastagImportReportsPanel({
           </div>
         ))}
       </div>
+
+      {wallets.some((w) => w.wallet_mode === "PER_VEHICLE" && (w.vehicle_wallet_balances || []).length > 0) && (
+        <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Per-Vehicle FASTag Wallets (Opening + Movement = Current Balance)
+            </h3>
+            <Link href="/accounts/fastag-ledger" className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline">
+              Edit Vehicle Opening Balances in FASTag Ledger <ExternalLink className="w-3 h-3" />
+            </Link>
+          </div>
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b text-left text-slate-500 uppercase">
+                  <th className="py-2 px-2">Vehicle Wallet</th>
+                  <th className="py-2 px-2 text-right">Opening Balance</th>
+                  <th className="py-2 px-2 text-right">Net Movement</th>
+                  <th className="py-2 px-2 text-right">Current Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
+                {wallets.flatMap((w) => w.vehicle_wallet_balances || []).map((vw) => (
+                  <tr key={vw.account_id}>
+                    <td className="py-2 px-2 font-medium">{vw.account_name}</td>
+                    <td className="py-2 px-2 text-right">{formatCurrency(Number(vw.opening_balance || 0))} {vw.opening_balance_type || "DR"}</td>
+                    <td className="py-2 px-2 text-right">{formatCurrency(Number(vw.net_movement || 0))}</td>
+                    <td className="py-2 px-2 text-right font-semibold text-indigo-600 dark:text-indigo-400">{formatCurrency(Number(vw.balance))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Vehicle-wise & Plaza-wise Tolls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

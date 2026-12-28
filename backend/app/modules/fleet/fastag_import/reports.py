@@ -17,6 +17,7 @@ async def get_issuer_account_wallet_summary(
     issuer_acc: models.FastagIssuerAccount,
 ) -> Dict[str, Any]:
     ledger_bal = Decimal("0.00")
+    opening_bal_net = Decimal("0.00")
     veh_wallets: List[Dict[str, Any]] = []
 
     if issuer_acc.wallet_mode == "PER_VEHICLE":
@@ -29,21 +30,31 @@ async def get_issuer_account_wallet_summary(
             stmt = stmt.where(models.Account.issuing_office_id == issuer_acc.issuing_office_id)
         accs = (await session.execute(stmt.order_by(models.Account.name))).scalars().all()
         for a in accs:
+            ob = Decimal(str(a.opening_balance or "0.00")).quantize(Decimal("0.01"))
+            ob_signed = ob if (a.opening_balance_type or "DR").upper() == "DR" else -ob
             bal = await get_account_net_dr_balance(session, a)
+            opening_bal_net += ob_signed
             ledger_bal += bal
             veh_wallets.append({
                 "account_id": a.id,
                 "account_name": a.name,
                 "vehicle_id": a.fastag_vehicle_id,
+                "opening_balance": ob,
+                "opening_balance_type": (a.opening_balance_type or "DR").upper(),
+                "net_movement": (bal - ob_signed).quantize(Decimal("0.01")),
                 "balance": bal,
             })
     elif issuer_acc.wallet_account_id:
         acc = await session.get(models.Account, issuer_acc.wallet_account_id)
         if acc:
+            ob = Decimal(str(acc.opening_balance or "0.00")).quantize(Decimal("0.01"))
+            opening_bal_net = ob if (acc.opening_balance_type or "DR").upper() == "DR" else -ob
             ledger_bal = await get_account_net_dr_balance(session, acc)
 
     thresh = Decimal(str(issuer_acc.low_balance_threshold or "0.00"))
     return {
+        "opening_balance": abs(opening_bal_net).quantize(Decimal("0.01")),
+        "opening_balance_type": "DR" if opening_bal_net >= Decimal("0.00") else "CR",
         "ledger_balance": ledger_bal.quantize(Decimal("0.01")),
         "is_low_balance": thresh > Decimal("0.00") and ledger_bal < thresh,
         "vehicle_wallet_balances": veh_wallets,
@@ -76,6 +87,8 @@ async def get_fastag_reports_overview(
             "issuer_name": ia.issuer_name,
             "account_label": ia.account_label,
             "wallet_mode": ia.wallet_mode,
+            "opening_balance": w_info["opening_balance"],
+            "opening_balance_type": w_info["opening_balance_type"],
             "ledger_balance": w_info["ledger_balance"],
             "statement_closing_balance": stmt_close,
             "reconciliation_diff": recon_diff,

@@ -188,8 +188,13 @@ async def create_issuer_account(
     )
     session.add(ia)
     await session.flush()
-    if wallet_mode == "SHARED_POOL" and not ia.wallet_account_id:
-        await accounting.ensure_shared_wallet_account(session, ia)
+    if wallet_mode == "SHARED_POOL":
+        acc = await accounting.ensure_shared_wallet_account(session, ia)
+        if data.opening_balance is not None and Decimal(str(data.opening_balance)) != Decimal("0.00"):
+            acc.opening_balance = abs(Decimal(str(data.opening_balance))).quantize(Decimal("0.01"))
+            ob_type = (data.opening_balance_type or "DR").upper()
+            acc.opening_balance_type = ob_type if ob_type in ("DR", "CR") else "DR"
+            await session.flush()
     await accounting.record_audit(session, eff_office_id, "ISSUER_ACCOUNT", ia.id, "CREATE_ISSUER_ACCOUNT", user, after_state={"label": ia.account_label, "mode": ia.wallet_mode})
     await session.flush()
     return await get_issuer_account_response(session, ia)
@@ -207,6 +212,8 @@ async def get_issuer_account_response(session: AsyncSession, ia: models.FastagIs
         wallet_account_id=ia.wallet_account_id,
         wallet_account_name=ia.wallet_account.name if getattr(ia, "wallet_account", None) else None,
         low_balance_threshold=Decimal(str(ia.low_balance_threshold or "0.00")),
+        opening_balance=w_sum["opening_balance"],
+        opening_balance_type=w_sum["opening_balance_type"],
         is_low_balance=w_sum["is_low_balance"],
         ledger_balance=w_sum["ledger_balance"],
         last_statement_closing_balance=Decimal(str(ia.last_statement_closing_balance)) if ia.last_statement_closing_balance is not None else None,
@@ -234,8 +241,12 @@ async def update_issuer_account(
         v = getattr(data, fld, None)
         if v is not None:
             setattr(ia, fld, v)
-    if ia.wallet_mode == "SHARED_POOL" and not ia.wallet_account_id:
-        await accounting.ensure_shared_wallet_account(session, ia)
+    if ia.wallet_mode == "SHARED_POOL":
+        acc = await accounting.ensure_shared_wallet_account(session, ia)
+        if data.opening_balance is not None:
+            acc.opening_balance = abs(Decimal(str(data.opening_balance))).quantize(Decimal("0.01"))
+        if data.opening_balance_type is not None and data.opening_balance_type.upper() in ("DR", "CR"):
+            acc.opening_balance_type = data.opening_balance_type.upper()
     await accounting.record_audit(session, ia.issuing_office_id, "ISSUER_ACCOUNT", ia.id, "UPDATE_ISSUER_ACCOUNT", user)
     await session.flush()
     return await get_issuer_account_response(session, ia)
@@ -247,9 +258,12 @@ async def _populate_batch_from_parse(
     issuer_acc: models.FastagIssuerAccount,
     res: parser.StatementParseResult,
 ) -> schemas.FastagImportBatchResponse:
-    # Clear existing draft rows if re-parsing after mapping
-    if batch.rows:
-        for old_r in list(batch.rows):
+    # Clear existing draft rows if re-parsing after mapping (explicit query avoids async lazy-load on new batch)
+    existing_rows = (
+        await session.execute(select(models.FastagImportRow).where(models.FastagImportRow.batch_id == batch.id))
+    ).scalars().all()
+    if existing_rows:
+        for old_r in existing_rows:
             await session.delete(old_r)
         await session.flush()
 

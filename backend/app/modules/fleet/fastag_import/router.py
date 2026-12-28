@@ -1,8 +1,9 @@
+import logging
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional
+from typing import Any, Awaitable, List, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,7 +29,28 @@ from app.tenant_db.models import (
 from app.tenant_db.session import get_tenant_db
 from app.modules.fleet.fastag_import import accounting, reports, schemas, service
 
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
+
 router = APIRouter(prefix="/fastag-import", tags=["FASTag Import & Reconciliation"])
+
+
+async def _run_safe(db: AsyncSession, action_label: str, coro: Awaitable[T]) -> T:
+    try:
+        return await coro
+    except (AppException, HTTPException):
+        raise
+    except Exception as exc:
+        logger.exception("FASTag import %s failed: %s", action_label, exc)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        raise AppException(
+            status_code=500,
+            error_code="FASTAG_REQUEST_FAILED",
+            message=f"Could not {action_label}. Please try again or contact support.",
+        )
 
 
 def _serialize_claim(c: FastagReimbursementClaim) -> schemas.FastagReimbursementClaimResponse:
@@ -75,7 +97,7 @@ async def list_issuer_accounts(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await service.list_issuer_accounts(db, office_id)
+    return await _run_safe(db, "load FASTag issuer accounts", service.list_issuer_accounts(db, office_id))
 
 
 @router.post("/issuer-accounts", response_model=schemas.FastagIssuerAccountResponse, status_code=status.HTTP_201_CREATED)
@@ -87,9 +109,13 @@ async def create_issuer_account(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
-    res = await service.create_issuer_account(db, data, office_id, user=current_user)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagIssuerAccountResponse:
+        res = await service.create_issuer_account(db, data, office_id, user=current_user)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "save FASTag issuer account", _do())
 
 
 @router.put("/issuer-accounts/{account_id}", response_model=schemas.FastagIssuerAccountResponse)
@@ -105,9 +131,13 @@ async def update_issuer_account(
     if not ia:
         raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Issuer account not found.")
     ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
-    res = await service.update_issuer_account(db, ia, data, user=current_user)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagIssuerAccountResponse:
+        res = await service.update_issuer_account(db, ia, data, user=current_user)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "update FASTag issuer account", _do())
 
 
 @router.get("/parser-profiles", response_model=List[schemas.FastagParserProfileResponse])
@@ -117,31 +147,35 @@ async def list_parser_profiles(
     _perm: User = Depends(require_permission("fleet", "fastag_expense", "view")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    await service.ensure_builtin_profiles(db)
-    await db.commit()
     office_id = resolve_office_scope(current_office, current_user)
-    stmt = select(FastagParserProfile).where(FastagParserProfile.is_active == True)
-    profiles = (await db.execute(stmt.order_by(FastagParserProfile.id))).scalars().all()
-    out = []
-    for p in profiles:
-        if office_id is not None and p.issuing_office_id not in (None, office_id):
-            continue
-        out.append(schemas.FastagParserProfileResponse(
-            id=p.id,
-            issuer_account_id=p.issuer_account_id,
-            name=p.name,
-            issuer_name=p.issuer_name,
-            version=p.version,
-            header_fingerprint=p.header_fingerprint,
-            header_row_index=p.header_row_index,
-            file_type=p.file_type,
-            date_format=p.date_format,
-            amount_style=p.amount_style,
-            column_mapping=p.column_mapping or {},
-            is_builtin=bool(p.is_builtin),
-            is_active=bool(p.is_active),
-        ))
-    return out
+
+    async def _do() -> List[schemas.FastagParserProfileResponse]:
+        await service.ensure_builtin_profiles(db)
+        await db.commit()
+        stmt = select(FastagParserProfile).where(FastagParserProfile.is_active == True)
+        profiles = (await db.execute(stmt.order_by(FastagParserProfile.id))).scalars().all()
+        out = []
+        for p in profiles:
+            if office_id is not None and p.issuing_office_id not in (None, office_id):
+                continue
+            out.append(schemas.FastagParserProfileResponse(
+                id=p.id,
+                issuer_account_id=p.issuer_account_id,
+                name=p.name,
+                issuer_name=p.issuer_name,
+                version=p.version,
+                header_fingerprint=p.header_fingerprint,
+                header_row_index=p.header_row_index,
+                file_type=p.file_type,
+                date_format=p.date_format,
+                amount_style=p.amount_style,
+                column_mapping=p.column_mapping or {},
+                is_builtin=bool(p.is_builtin),
+                is_active=bool(p.is_active),
+            ))
+        return out
+
+    return await _run_safe(db, "load statement formats", _do())
 
 
 @router.post("/upload", response_model=schemas.FastagImportBatchResponse)
@@ -161,17 +195,21 @@ async def upload_fastag_statement(
     ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
     office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, issuing_office_id, current_user)
     content = await file.read()
-    res = await service.upload_and_parse_statement(
-        session=db,
-        issuer_account_id=issuer_account_id,
-        file_name=file.filename or "statement.xlsx",
-        content=content,
-        office_id=office_id,
-        password=password,
-        user=current_user,
-    )
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        res = await service.upload_and_parse_statement(
+            session=db,
+            issuer_account_id=issuer_account_id,
+            file_name=file.filename or "statement.xlsx",
+            content=content,
+            office_id=office_id,
+            password=password,
+            user=current_user,
+        )
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "read the uploaded FASTag statement", _do())
 
 
 @router.post("/upload-pdf-draft", response_model=schemas.FastagImportBatchResponse)
@@ -187,9 +225,13 @@ async def upload_pdf_draft_statement(
         raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
     ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
     office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, data.issuing_office_id, current_user)
-    res = await service.upload_pdf_draft_rows(db, data, office_id, user=current_user)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        res = await service.upload_pdf_draft_rows(db, data, office_id, user=current_user)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "load PDF statement rows", _do())
 
 
 @router.get("/batches", response_model=List[schemas.FastagImportBatchResponse])
@@ -202,15 +244,19 @@ async def list_import_batches(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    stmt = select(FastagImportBatch)
-    if office_id is not None:
-        stmt = stmt.where(FastagImportBatch.issuing_office_id == office_id)
-    if issuer_account_id:
-        stmt = stmt.where(FastagImportBatch.issuer_account_id == issuer_account_id)
-    if status_filter:
-        stmt = stmt.where(FastagImportBatch.status == status_filter)
-    batches = (await db.execute(stmt.order_by(desc(FastagImportBatch.id)))).scalars().all()
-    return [await service.serialize_batch(db, b, include_rows=False) for b in batches]
+
+    async def _do() -> List[schemas.FastagImportBatchResponse]:
+        stmt = select(FastagImportBatch)
+        if office_id is not None:
+            stmt = stmt.where(FastagImportBatch.issuing_office_id == office_id)
+        if issuer_account_id:
+            stmt = stmt.where(FastagImportBatch.issuer_account_id == issuer_account_id)
+        if status_filter:
+            stmt = stmt.where(FastagImportBatch.status == status_filter)
+        batches = (await db.execute(stmt.order_by(desc(FastagImportBatch.id)))).scalars().all()
+        return [await service.serialize_batch(db, b, include_rows=False) for b in batches]
+
+    return await _run_safe(db, "load import batches", _do())
 
 
 @router.get("/batches/{batch_id}", response_model=schemas.FastagImportBatchResponse)
@@ -225,7 +271,7 @@ async def get_import_batch_detail(
     if not batch:
         raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
     ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
-    return await service.serialize_batch(db, batch, include_rows=True)
+    return await _run_safe(db, "load import batch details", service.serialize_batch(db, batch, include_rows=True))
 
 
 @router.post("/batches/{batch_id}/mapping", response_model=schemas.FastagImportBatchResponse)
@@ -241,9 +287,13 @@ async def save_mapping_and_reparse_batch(
     if not batch:
         raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
     ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
-    res = await service.apply_mapping_and_reparse(db, batch, mapping_input, user=current_user)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        res = await service.apply_mapping_and_reparse(db, batch, mapping_input, user=current_user)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "apply column mapping", _do())
 
 
 @router.post("/batches/{batch_id}/review", response_model=schemas.FastagImportBatchResponse)
@@ -259,11 +309,15 @@ async def resolve_batch_review_queue(
     if not batch:
         raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
     ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
-    await accounting.apply_review_decisions(db, batch, req.decisions, user=current_user)
-    await db.refresh(batch, attribute_names=["rows"])
-    res = await service.serialize_batch(db, batch, include_rows=True)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        await accounting.apply_review_decisions(db, batch, req.decisions, user=current_user)
+        await db.refresh(batch, attribute_names=["rows"])
+        res = await service.serialize_batch(db, batch, include_rows=True)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "save review answers", _do())
 
 
 @router.post("/batches/{batch_id}/post", response_model=schemas.FastagImportBatchResponse)
@@ -279,11 +333,15 @@ async def post_batch_entries(
     if not batch:
         raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
     ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
-    await accounting.post_import_batch(db, batch, req.decisions, req.confirm_pdf_preview, user=current_user)
-    await db.refresh(batch, attribute_names=["rows"])
-    res = await service.serialize_batch(db, batch, include_rows=True)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        await accounting.post_import_batch(db, batch, req.decisions, req.confirm_pdf_preview, user=current_user)
+        await db.refresh(batch, attribute_names=["rows"])
+        res = await service.serialize_batch(db, batch, include_rows=True)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "post FASTag entries to ledgers", _do())
 
 
 @router.post("/batches/{batch_id}/undo", response_model=schemas.FastagImportBatchResponse)
@@ -299,11 +357,15 @@ async def undo_posted_batch(
     if not batch:
         raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
     ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
-    await accounting.undo_import_batch(db, batch, req.reason, user=current_user)
-    await db.refresh(batch, attribute_names=["rows"])
-    res = await service.serialize_batch(db, batch, include_rows=True)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportBatchResponse:
+        await accounting.undo_import_batch(db, batch, req.reason, user=current_user)
+        await db.refresh(batch, attribute_names=["rows"])
+        res = await service.serialize_batch(db, batch, include_rows=True)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "reverse the posted FASTag batch", _do())
 
 
 @router.post("/rows/{row_id}/resolve-suspense", response_model=schemas.FastagImportRowResponse)
@@ -319,10 +381,14 @@ async def resolve_suspense_row(
     if not row:
         raise AppException(status_code=404, error_code="ROW_NOT_FOUND", message="FASTag statement row not found.")
     ensure_record_office_access(row.issuing_office_id, current_office, current_user)
-    updated = await accounting.resolve_suspense_row(db, row, req, user=current_user)
-    res = service._serialize_row(updated)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagImportRowResponse:
+        updated = await accounting.resolve_suspense_row(db, row, req, user=current_user)
+        res = service._serialize_row(updated)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "clear the suspense entry", _do())
 
 
 @router.get("/reimbursements", response_model=List[schemas.FastagReimbursementClaimResponse])
@@ -334,13 +400,17 @@ async def list_reimbursement_claims(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    stmt = select(FastagReimbursementClaim)
-    if office_id is not None:
-        stmt = stmt.where(FastagReimbursementClaim.issuing_office_id == office_id)
-    if status_filter:
-        stmt = stmt.where(FastagReimbursementClaim.status == status_filter)
-    claims = (await db.execute(stmt.order_by(desc(FastagReimbursementClaim.id)))).scalars().all()
-    return [_serialize_claim(c) for c in claims]
+
+    async def _do() -> List[schemas.FastagReimbursementClaimResponse]:
+        stmt = select(FastagReimbursementClaim)
+        if office_id is not None:
+            stmt = stmt.where(FastagReimbursementClaim.issuing_office_id == office_id)
+        if status_filter:
+            stmt = stmt.where(FastagReimbursementClaim.status == status_filter)
+        claims = (await db.execute(stmt.order_by(desc(FastagReimbursementClaim.id)))).scalars().all()
+        return [_serialize_claim(c) for c in claims]
+
+    return await _run_safe(db, "load reimbursement claims", _do())
 
 
 @router.post("/reimbursements/{claim_id}/approve", response_model=schemas.FastagReimbursementClaimResponse)
@@ -355,10 +425,14 @@ async def approve_reimbursement_claim(
     if not claim:
         raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
     ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-    await accounting.approve_reimbursement_claim(db, claim, user=current_user)
-    res = _serialize_claim(claim)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagReimbursementClaimResponse:
+        await accounting.approve_reimbursement_claim(db, claim, user=current_user)
+        res = _serialize_claim(claim)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "approve reimbursement claim", _do())
 
 
 @router.post("/reimbursements/{claim_id}/reject", response_model=schemas.FastagReimbursementClaimResponse)
@@ -374,10 +448,14 @@ async def reject_reimbursement_claim(
     if not claim:
         raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
     ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-    await accounting.reject_reimbursement_claim(db, claim, req.reason, user=current_user)
-    res = _serialize_claim(claim)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagReimbursementClaimResponse:
+        await accounting.reject_reimbursement_claim(db, claim, req.reason, user=current_user)
+        res = _serialize_claim(claim)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "reject reimbursement claim", _do())
 
 
 @router.post("/reimbursements/{claim_id}/repay", response_model=schemas.FastagReimbursementClaimResponse)
@@ -393,20 +471,24 @@ async def repay_reimbursement_claim(
     if not claim:
         raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
     ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-    await accounting.repay_reimbursement_claim(
-        db,
-        claim=claim,
-        payment_date=req.payment_date,
-        payment_mode=req.payment_mode,
-        company_bank_account_id=req.company_bank_account_id,
-        reference_number=req.reference_number,
-        remarks=req.remarks,
-        user=current_user,
-    )
-    await db.refresh(claim, attribute_names=["repayment_voucher"])
-    res = _serialize_claim(claim)
-    await db.commit()
-    return res
+
+    async def _do() -> schemas.FastagReimbursementClaimResponse:
+        await accounting.repay_reimbursement_claim(
+            db,
+            claim=claim,
+            payment_date=req.payment_date,
+            payment_mode=req.payment_mode,
+            company_bank_account_id=req.company_bank_account_id,
+            reference_number=req.reference_number,
+            remarks=req.remarks,
+            user=current_user,
+        )
+        await db.refresh(claim, attribute_names=["repayment_voucher"])
+        res = _serialize_claim(claim)
+        await db.commit()
+        return res
+
+    return await _run_safe(db, "record reimbursement payment", _do())
 
 
 @router.get("/reports/overview")
@@ -421,13 +503,17 @@ async def get_fastag_reports_overview(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    return await reports.get_fastag_reports_overview(
+    return await _run_safe(
         db,
-        office_id=office_id,
-        date_from=date_from,
-        date_to=date_to,
-        vehicle_number=vehicle_number,
-        issuer_account_id=issuer_account_id,
+        "load FASTag reports",
+        reports.get_fastag_reports_overview(
+            db,
+            office_id=office_id,
+            date_from=date_from,
+            date_to=date_to,
+            vehicle_number=vehicle_number,
+            issuer_account_id=issuer_account_id,
+        ),
     )
 
 
@@ -442,16 +528,20 @@ async def export_fastag_report(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    overview = await reports.get_fastag_reports_overview(db, office_id=office_id, date_from=date_from, date_to=date_to)
-    rows = overview.get(section)
-    if not isinstance(rows, list):
-        rows = []
-    csv_bytes = reports.export_report_to_csv_bytes(rows)
-    return Response(
-        content=csv_bytes,
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="fastag_{section}.csv"'},
-    )
+
+    async def _do() -> Response:
+        overview = await reports.get_fastag_reports_overview(db, office_id=office_id, date_from=date_from, date_to=date_to)
+        rows = overview.get(section)
+        if not isinstance(rows, list):
+            rows = []
+        csv_bytes = reports.export_report_to_csv_bytes(rows)
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="fastag_{section}.csv"'},
+        )
+
+    return await _run_safe(db, "export FASTag report", _do())
 
 
 @router.get("/audit-logs")
@@ -464,23 +554,27 @@ async def list_fastag_audit_logs(
     db: AsyncSession = Depends(get_tenant_db),
 ):
     office_id = resolve_office_scope(current_office, current_user)
-    stmt = select(FastagAuditLog)
-    if office_id is not None:
-        stmt = stmt.where(FastagAuditLog.issuing_office_id == office_id)
-    if entity_type:
-        stmt = stmt.where(FastagAuditLog.entity_type == entity_type)
-    logs = (await db.execute(stmt.order_by(desc(FastagAuditLog.id)).limit(limit))).scalars().all()
-    return [
-        {
-            "id": l.id,
-            "entity_type": l.entity_type,
-            "entity_id": l.entity_id,
-            "action": l.action,
-            "user_name": l.user_name,
-            "notes": l.notes,
-            "before_state": l.before_state,
-            "after_state": l.after_state,
-            "created_at": l.created_at,
-        }
-        for l in logs
-    ]
+
+    async def _do() -> List[dict]:
+        stmt = select(FastagAuditLog)
+        if office_id is not None:
+            stmt = stmt.where(FastagAuditLog.issuing_office_id == office_id)
+        if entity_type:
+            stmt = stmt.where(FastagAuditLog.entity_type == entity_type)
+        logs = (await db.execute(stmt.order_by(desc(FastagAuditLog.id)).limit(limit))).scalars().all()
+        return [
+            {
+                "id": l.id,
+                "entity_type": l.entity_type,
+                "entity_id": l.entity_id,
+                "action": l.action,
+                "user_name": l.user_name,
+                "notes": l.notes,
+                "before_state": l.before_state,
+                "after_state": l.after_state,
+                "created_at": l.created_at,
+            }
+            for l in logs
+        ]
+
+    return await _run_safe(db, "load FASTag activity logs", _do())

@@ -8,6 +8,8 @@ export interface FastagIssuerAccount {
   wallet_account_id?: number | null;
   wallet_account_name?: string | null;
   low_balance_threshold: number | string;
+  opening_balance?: number | string;
+  opening_balance_type?: "DR" | "CR" | string;
   is_low_balance: boolean;
   ledger_balance: number | string;
   last_statement_closing_balance?: number | string | null;
@@ -17,6 +19,9 @@ export interface FastagIssuerAccount {
     account_id: number;
     account_name: string;
     vehicle_id: number;
+    opening_balance?: number | string;
+    opening_balance_type?: string;
+    net_movement?: number | string;
     balance: number | string;
   }>;
 }
@@ -163,11 +168,16 @@ export interface FastagReportsOverview {
     reconciliation_diff?: number | string | null;
     last_statement_date?: string | null;
     low_balance_threshold: number | string;
+    opening_balance?: number | string;
+    opening_balance_type?: string;
     is_low_balance: boolean;
     vehicle_wallet_balances: Array<{
       account_id: number;
       account_name: string;
       vehicle_id: number;
+      opening_balance?: number | string;
+      opening_balance_type?: string;
+      net_movement?: number | string;
       balance: number | string;
     }>;
   }>;

@@ -89,8 +89,8 @@ async def fastag_db():
 
         # Users (Admin, Clerk, Checker)
         admin = User(id=1, email="admin@demo.in", full_name="Demo Admin", password_hash="x", role="COMPANY_ADMIN", is_active=True)
-        clerk = User(id=2, email="clerk@demo.in", full_name="Fleet Clerk", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=1)
-        checker = User(id=3, email="checker@demo.in", full_name="Accounts Checker", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=1)
+        clerk = User(id=2, email="clerk@demo.in", full_name="Fleet Clerk", password_hash="x", role="EMPLOYEE", is_active=True)
+        checker = User(id=3, email="checker@demo.in", full_name="Accounts Checker", password_hash="x", role="EMPLOYEE", is_active=True)
         session.add_all([admin, clerk, checker])
 
         # Primary / Group / Subgroup COA hierarchy
@@ -121,13 +121,14 @@ async def fastag_db():
         session.add_all([sg_bank, sg_cash, sg_ft, sg_imp, sg_pre, sg_out, sg_toll, sg_chg, sg_veh])
         await session.flush()
 
-        # Bank & Employee & Driver & Vehicle fixtures
+        # Bank & Employee & Driver & Vehicle fixtures (+ balancing Capital opening balance so TB starts 100% balanced)
         acc_bank = Account(id=1, issuing_office_id=1, name="ICICI Current A/c", code="ACC_ICICI_BANK", group_id=1, subgroup_id=1, opening_balance=Decimal("100000.00"), opening_balance_type="DR")
         acc_cash = Account(id=2, issuing_office_id=1, name="Cash-in-Hand", code="ACC_CASH", group_id=1, subgroup_id=2, opening_balance=Decimal("25000.00"), opening_balance_type="DR")
-        session.add_all([acc_bank, acc_cash])
+        acc_cap = Account(id=4, issuing_office_id=1, name="Opening Capital", code="ACC_OPEN_CAP", group_id=2, subgroup_id=6, opening_balance=Decimal("125500.00"), opening_balance_type="CR")
+        session.add_all([acc_bank, acc_cash, acc_cap])
         await session.flush()
 
-        cba = CompanyBankAccount(id=1, issuing_office_id=1, bank_name="ICICI Bank", account_number="1234567890", ifsc_code="ICIC0000001", account_id=acc_bank.id, is_active=True)
+        cba = CompanyBankAccount(id=1, issuing_office_id=1, bank_name="ICICI Bank", account_holder_name="Demo Logistics Pvt Ltd", account_number="1234567890", ifsc_code="ICIC0000001", account_id=acc_bank.id, ledger_name="ICICI Current A/c", is_active=True)
         emp = EmployeeMaster(id=1, issuing_office_id=1, name="Suresh Manager", employee_code="EMP-01", is_imprest_active=True, imprest_limit=Decimal("5000.00"), is_active=True)
         drv = Driver(id=1, issuing_office_id=1, name="Raju Driver", phone="9898989898", license_number="MH012020001", is_active=True)
         cv1 = CompanyVehicle(id=1, issuing_office_id=1, vehicle_number="MH43BP6879", vehicle_type="32ft MXL", capacity_mt=Decimal("20.000"), default_driver_id=1, is_active=True)
@@ -256,7 +257,7 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
     assert wallet_summary["ledger_balance"] == Decimal("2532.00")
 
     # Check Trip Profitability (LR-2026-101 gets +500 toll - 150 refund = 350 toll_cost!)
-    trip_prof = await fleet_service.get_trip_profitability(s, office_id=1)
+    trip_prof = await fleet_service.get_trip_profitability_report(s, office_id=1)
     lr1_item = next(t for t in trip_prof.items if t.lr_id == 1)
     assert lr1_item.toll_cost == Decimal("350.00")
 
@@ -505,7 +506,7 @@ async def test_batch_undo_reimport_mapping_pdf_chain_and_isolation(fastag_db):
     assert pdf_conf_err.value.error_code == "PDF_PREVIEW_CONFIRMATION_REQUIRED"
 
     # 7. Office / Tenant Isolation: User scoped to office 2 cannot view or access office 1 batch
-    del_user = User(id=4, email="del@demo.in", full_name="Delhi Staff", password_hash="x", role="EMPLOYEE", is_active=True, issuing_office_id=2)
+    del_user = User(id=4, email="del@demo.in", full_name="Delhi Staff", password_hash="x", role="EMPLOYEE", is_active=True)
     b2 = Branch(id=2, name="Delhi", code="DEL", is_head_office=False)
     with pytest.raises(Exception):
         ensure_record_office_access(b_obj.issuing_office_id, b2, del_user)
@@ -521,3 +522,210 @@ async def test_batch_undo_reimport_mapping_pdf_chain_and_isolation(fastag_db):
     elapsed = time.monotonic() - t0
     assert posted_1k.posted_count == 1000
     assert elapsed < 30.0
+
+
+@pytest.mark.asyncio
+async def test_api_create_issuer_account_audit_resilience_and_error_sanitization(fastag_db, monkeypatch):
+    """P0 regression test: create issuer account via router API, persist across reload + write UserActivity safely."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.auth.dependencies import get_current_office, get_current_user
+    from app.control.models import Tenant
+    from app.core.errors import register_error_handlers
+    from app.modules.fleet.fastag_import import router as ft_router
+    from app.tenant_db.models import FastagAuditLog, FastagIssuerAccount, UserActivity
+    from app.tenant_db.session import get_current_tenant, get_tenant_db
+
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+    branch = await s.get(Branch, 1)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(ft_router.router, prefix="/api/v1/fleet")
+    app.dependency_overrides[get_current_user] = lambda: admin
+    app.dependency_overrides[get_current_office] = lambda: branch
+    app.dependency_overrides[get_current_tenant] = lambda: Tenant(
+        id=1, tenant_id="demo123456", company_code="DEMOLOGISTICS", company_name="Demo Logistics Pvt Ltd", db_name="demo", status="ACTIVE"
+    )
+
+    async def _override_db():
+        yield s
+
+    app.dependency_overrides[get_tenant_db] = _override_db
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Exact P0 repro: ICICI Bank, "ICICI FASTag (Test)", PER_VEHICLE -> 201 Created + persists + audit rows written
+        resp = await client.post(
+            "/api/v1/fleet/fastag-import/issuer-accounts",
+            json={
+                "issuer_name": "ICICI Bank",
+                "account_label": "ICICI FASTag (Test)",
+                "wallet_mode": "PER_VEHICLE",
+                "low_balance_threshold": 5000,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        created = resp.json()
+        assert created["account_label"] == "ICICI FASTag (Test)"
+        assert created["wallet_mode"] == "PER_VEHICLE"
+
+        # Verify GET after reload persists record
+        list_resp = await client.get("/api/v1/fleet/fastag-import/issuer-accounts")
+        assert list_resp.status_code == 200
+        assert any(a["id"] == created["id"] and a["account_label"] == "ICICI FASTag (Test)" for a in list_resp.json())
+
+        # Verify UserActivity + FastagAuditLog rows persisted with valid columns (details, office_id, user_email)
+        ua_rows = (await s.execute(select(UserActivity).where(UserActivity.module == "fleet_fastag_import"))).scalars().all()
+        assert len(ua_rows) >= 1
+        assert ua_rows[0].details is not None
+        assert ua_rows[0].office_id == 1
+        assert ua_rows[0].user_email == admin.email
+        fa_rows = (await s.execute(select(FastagAuditLog).where(FastagAuditLog.entity_id == created["id"]))).scalars().all()
+        assert len(fa_rows) >= 1
+
+        # 2. Simulate audit logger failure -> primary issuer account creation MUST STILL succeed (no rollback!)
+        async def _broken_log_activity(*args, **kwargs):
+            raise RuntimeError("Simulated SQL audit failure")
+
+        monkeypatch.setattr(accounting, "log_activity", _broken_log_activity)
+        resp2 = await client.post(
+            "/api/v1/fleet/fastag-import/issuer-accounts",
+            json={
+                "issuer_name": "ICICI Bank",
+                "account_label": "ICICI Shared With Opening",
+                "wallet_mode": "SHARED_POOL",
+                "opening_balance": 25000,
+                "opening_balance_type": "DR",
+            },
+        )
+        assert resp2.status_code == 201, resp2.text
+        shared_acc = resp2.json()
+        assert Decimal(str(shared_acc["opening_balance"])) == Decimal("25000.00")
+        assert Decimal(str(shared_acc["ledger_balance"])) == Decimal("25000.00")
+
+        # 3. Simulate unexpected internal error -> plain-English response only, no raw Python/DB details leaked
+        async def _broken_list(*args, **kwargs):
+            raise TypeError("'secret_col' is an invalid keyword argument for SecretModel")
+
+        monkeypatch.setattr(service, "list_issuer_accounts", _broken_list)
+        err_resp = await client.get("/api/v1/fleet/fastag-import/issuer-accounts")
+        assert err_resp.status_code == 500
+        err_body = err_resp.json()
+        assert "invalid keyword argument" not in err_body["message"]
+        assert "SecretModel" not in err_body["message"]
+        assert "Could not load FASTag issuer accounts" in err_body["message"]
+
+
+@pytest.mark.asyncio
+async def test_real_icici_nov26_and_all_sample_workbooks(fastag_db):
+    """Verify exact parsing & posting metrics on FASTAG_ICICI_STATEMENT_NOV-26.xlsx and all 7 uploaded sample workbooks."""
+    import glob
+    import os
+    from app.modules.fleet.fastag_import import parser
+
+    sample_dir = r"C:/Users/Parth/.gemini/antigravity/brain/d33d5ab5-cb94-4184-b783-4c2da808e0b5/.user_uploaded"
+    nov26_path = os.path.join(sample_dir, "media_1798453617288_6d4d0f61.xlsx")
+    if not os.path.exists(nov26_path):
+        pytest.skip("Real ICICI sample workbooks not present on this filesystem.")
+
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+
+    # Create all 7 workbooks reconciliation parse check first
+    all_xlsx = sorted(glob.glob(os.path.join(sample_dir, "*.xlsx")))
+    assert len(all_xlsx) >= 7
+    for path in all_xlsx:
+        content = open(path, "rb").read()
+        res = parser.parse_fastag_statement_file(os.path.basename(path), content)
+        assert res.matched_profile_source == "BUILTIN_ICICI", f"{path} failed ICICI header match"
+        assert res.reconciliation_passed is True, f"{path} failed footer recon: {res.reconciliation_message}"
+        assert res.footer_cr_total == res.parsed_cr_total
+        assert res.footer_dr_total == res.parsed_dr_total
+
+    # Exact assertions for NOV-26 statement
+    nov_bytes = open(nov26_path, "rb").read()
+    nov_parse = parser.parse_fastag_statement_file("FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes)
+    assert len(nov_parse.rows) == 669
+    assert nov_parse.parsed_cr_total == Decimal("165883.54")
+    assert nov_parse.parsed_dr_total == Decimal("166616.34")
+    assert nov_parse.footer_cr_total == Decimal("165883.54")
+    assert nov_parse.footer_dr_total == Decimal("166616.34")
+    assert sum(1 for r in nov_parse.rows if r.activity.startswith("TRIP")) == 569
+    assert sum(r.amount for r in nov_parse.rows if r.activity.startswith("TRIP")) == Decimal("165217.80")
+    assert sum(1 for r in nov_parse.rows if r.activity == "PAYMENT") == 95
+    assert sum(r.amount for r in nov_parse.rows if r.activity == "PAYMENT") == Decimal("164600.00")
+    cib_rows = [r for r in nov_parse.rows if r.activity == "PAYMENT" and "CORPORATE INTERNET BANKING" in r.description.upper()]
+    bbps_rows = [r for r in nov_parse.rows if r.activity == "PAYMENT" and "BHARAT BILL PAY" in r.description.upper()]
+    assert len(cib_rows) == 85 and sum(r.amount for r in cib_rows) == Decimal("147500.00")
+    assert len(bbps_rows) == 10 and sum(r.amount for r in bbps_rows) == Decimal("17100.00")
+    adj_rows = [r for r in nov_parse.rows if r.activity == "ADJUSTMENT"]
+    assert len(adj_rows) == 5
+    assert sum(r.amount for r in adj_rows if r.dr_cr == "CR") == Decimal("1283.54")
+    assert sum(r.amount for r in adj_rows if r.dr_cr == "DR") == Decimal("1398.54")
+    assert sum(1 for r in nov_parse.rows if r.activity.startswith("TRIP") and r.amount == Decimal("0.00")) == 15
+    nov_vehicles = {r.vehicle_no_raw for r in nov_parse.rows if r.vehicle_no_raw}
+    assert len(nov_vehicles) == 10
+
+    # Ensure those 10 fleet vehicles exist in DB with FASTag Opening Balance via /accounts/fastag-ledger integration
+    for v_no in sorted(nov_vehicles):
+        v_obj = CompanyVehicle(issuing_office_id=1, vehicle_number=v_no, vehicle_type="Commercial Truck", capacity_mt=Decimal("20.000"), is_active=True)
+        s.add(v_obj)
+        await s.flush()
+        ft_acc = await master_ledger_service.get_or_create_party_account(s, "VEHICLE_FASTAG", v_obj.id, v_no, office_id=1)
+        ft_acc.opening_balance = Decimal("5000.00")
+        ft_acc.opening_balance_type = "DR"
+    # Balance Trial Balance opening equity for the 10 vehicles x 5000 opening balances
+    acc_cap = await s.get(Account, 4)
+    acc_cap.opening_balance += Decimal("50000.00")
+    await s.commit()
+
+    ia = await service.create_issuer_account(
+        s,
+        schemas.FastagIssuerAccountCreate(issuer_name="ICICI Bank", account_label="ICICI NOV26 Per-Vehicle", wallet_mode="PER_VEHICLE"),
+        office_id=1,
+        user=admin,
+    )
+    assert ia.opening_balance == Decimal("50000.00")  # 10 vehicles x Rs 5,000 from Fastag Ledger!
+    await s.commit()
+
+    tb_before = await reports_service.get_trial_balance(s, office_id=1)
+    pnl_before = await reports_service.get_profit_and_loss(s, office_id=1)
+
+    batch_resp = await service.upload_and_parse_statement(s, ia.id, "FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes, office_id=1, user=admin)
+    assert batch_resp.total_rows == 669
+    assert batch_resp.zero_amount_skipped_count == 15
+    # Review Queue asks ONLY for the 10 Bharat Bill Pay rows (NOT 85 CIB, NOT 5 Adjustments)!
+    review_rows = [r for r in batch_resp.rows if r.status == "NEEDS_REVIEW"]
+    assert len(review_rows) == 10
+    assert all("BHARAT BILL PAY" in (r.description or "").upper() for r in review_rows)
+
+    # Resolve all 10 Bharat Bill Pay rows as Suspense ("Pata nahi / Baad mein") and post batch atomically
+    batch_orm = await s.get(FastagImportBatch, batch_resp.id)
+    decisions = [schemas.FastagImportRowDecision(row_id=r.id, mark_suspense=True) for r in review_rows]
+    posted = await accounting.post_import_batch(s, batch_orm, decisions, False, user=admin)
+    await s.commit()
+    assert posted.status == "POSTED"
+    assert posted.posted_count == 654  # 669 - 15 zero-amount rows
+
+    # Ledger verification before vs after
+    tb_after = await reports_service.get_trial_balance(s, office_id=1)
+    pnl_after = await reports_service.get_profit_and_loss(s, office_id=1)
+    assert abs(tb_after.total_debit - tb_after.total_credit) < Decimal("0.01")
+    # Net Toll Expense on P&L = 165,217.80
+    assert (pnl_after.total_expenses - pnl_before.total_expenses) == Decimal("165217.80")
+
+    # Re-upload same file -> 0 new entries posted (all 654 non-zero skipped as duplicates!)
+    reupload = await service.upload_and_parse_statement(s, ia.id, "FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes, office_id=1, user=admin)
+    assert reupload.duplicate_skipped_count == 654
+    assert reupload.zero_amount_skipped_count == 15
+    reupload_post = await accounting.post_import_batch(s, await s.get(FastagImportBatch, reupload.id), [], False, user=admin)
+    assert reupload_post.posted_count == 0
+
+    # Undo posted batch -> P&L returns exactly to pre-import
+    undone = await accounting.undo_import_batch(s, batch_orm, "Verify full reversal", user=admin)
+    await s.commit()
+    assert undone.status == "UNDONE"
+    pnl_undone = await reports_service.get_profit_and_loss(s, office_id=1)
+    assert pnl_undone.total_expenses == pnl_before.total_expenses
