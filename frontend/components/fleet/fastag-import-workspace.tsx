@@ -11,7 +11,6 @@ import {
   ExternalLink,
   FileSpreadsheet,
   History,
-  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -23,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { Input } from "@/components/ui/input";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FastagImportReportsPanel } from "@/components/fleet/fastag-import-reports";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/toast";
@@ -870,7 +868,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                   ? "warning"
                                   : r.status === "DUPLICATE_SKIPPED"
                                   ? "secondary"
-                                  : "default"
+                                  : "neutral"
                               }
                             >
                               {r.status.replace(/_/g, " ")}

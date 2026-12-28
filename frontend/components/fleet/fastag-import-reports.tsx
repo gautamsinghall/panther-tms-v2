@@ -2,13 +2,10 @@
 
 import React, { useState } from "react";
 import {
-  AlertTriangle,
   Banknote,
   CheckCircle2,
   Clock,
-  CreditCard,
   Download,
-  FileWarning,
   ShieldAlert,
   Wallet,
   XCircle,
@@ -219,7 +216,7 @@ export function FastagImportReportsPanel({
                       {formatCurrency(Number(c.payable_amount))}
                     </td>
                     <td className="py-2.5 px-3">
-                      <Badge variant={c.status === "PAID" ? "success" : c.status === "APPROVED" ? "default" : c.status === "REJECTED" ? "danger" : "warning"}>
+                      <Badge variant={c.status === "PAID" ? "success" : c.status === "APPROVED" ? "primary" : c.status === "REJECTED" ? "danger" : "warning"}>
                         {c.status.replace(/_/g, " ")}
                       </Badge>
                       {c.repayment_voucher_number && (
