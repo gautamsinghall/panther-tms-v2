@@ -64,7 +64,6 @@ from app.modules.fleet.schemas import (
     FastagExpenseCreate,
     FastagExpenseUpdate,
     FastagExpenseResponse,
-    FastagEligibleHCResponse,
     DriverSettlementCreate,
     DriverSettlementPreviewResponse,
     DriverSettlementResponse,
@@ -1177,43 +1176,6 @@ async def get_trip_expense_register(
 # ==============================================================================
 
 @router.get(
-    "/fastag-expenses/eligible-hcs",
-    response_model=List[FastagEligibleHCResponse],
-    summary="List eligible Company Vehicle Hire Challans without an active FASTag Expense",
-)
-async def list_eligible_fastag_hcs(
-    exclude_id: Optional[int] = Query(None),
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    target_office_id = resolve_office_scope(current_office, current_user)
-    return await fleet_service.list_eligible_hcs_for_fastag(
-        session=db,
-        office_id=target_office_id,
-        include_unassigned=False,
-        exclude_id=exclude_id,
-    )
-
-
-@router.get(
-    "/fastag-expenses/hc-context/{hc_id}",
-    response_model=FastagEligibleHCResponse,
-    summary="Resolve auto-fill details and DR/CR ledger suggestions for a selected Hire Challan",
-)
-async def get_fastag_hc_context(
-    hc_id: int,
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    hc = await db.get(HireChallan, hc_id)
-    if hc:
-        ensure_record_office_access(hc.issuing_office_id, current_office, current_user)
-    return await fleet_service.get_fastag_hc_context(session=db, hc_id=hc_id)
-
-
-@router.get(
     "/fastag-expenses",
     response_model=List[FastagExpenseResponse],
     summary="List FASTag Expense vouchers with date and voucher filters",
@@ -1223,7 +1185,6 @@ async def list_fastag_expenses(
     to_date: Optional[date] = Query(None),
     voucher_number: Optional[str] = Query(None),
     vehicle_number: Optional[str] = Query(None),
-    hire_challan_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
     include_void: bool = Query(False),
     limit: Optional[int] = Query(default=None, ge=1),
@@ -1239,7 +1200,6 @@ async def list_fastag_expenses(
         to_date=to_date,
         voucher_number=voucher_number,
         vehicle_number=vehicle_number,
-        hire_challan_id=hire_challan_id,
         status=status,
         include_void=include_void,
         office_id=office_id,

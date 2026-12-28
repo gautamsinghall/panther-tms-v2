@@ -175,6 +175,7 @@ async def lifespan(app: FastAPI):
                             "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS paid_by VARCHAR(30);",
                             "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS is_void BOOLEAN NOT NULL DEFAULT FALSE;",
                             "ALTER TABLE fleet_trip_expenses ADD COLUMN IF NOT EXISTS status VARCHAR(50) NOT NULL DEFAULT 'APPROVED';",
+                            "ALTER TABLE fleet_fastag_expenses DROP COLUMN IF EXISTS hire_challan_id;",
                             "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS own_truck_challan_id INTEGER REFERENCES transport_own_truck_challans(id);",
                             "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS company_vehicle_id INTEGER REFERENCES transport_company_vehicles(id);",
                             "ALTER TABLE fleet_trip_advances ADD COLUMN IF NOT EXISTS driver_id INTEGER REFERENCES transport_drivers(id);",

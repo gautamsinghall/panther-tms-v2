@@ -1072,16 +1072,6 @@ async def get_trip_context_by_hc(
                 ft_exp_q = ft_exp_q.where(models.TripExpense.id != exclude_expense_id)
             recorded_fastag = Decimal(str((await session.execute(ft_exp_q)).scalar() or "0.00"))
 
-        # Also include dedicated FASTag Expense vouchers booked for this Hire Challan
-        fe_q = select(func.coalesce(func.sum(models.FastagExpense.amount), Decimal("0.00"))).where(
-            models.FastagExpense.hire_challan_id == hc.id,
-            models.FastagExpense.is_void == False,
-        )
-        if hc.issuing_office_id is not None:
-            fe_q = fe_q.where(models.FastagExpense.issuing_office_id == hc.issuing_office_id)
-        fe_sum = Decimal(str((await session.execute(fe_q)).scalar() or "0.00"))
-        recorded_fastag += fe_sum
-
         # Last Odometer KM
         vh_q = select(models.VehicleHealthRecord.odometer_km).where(
             models.VehicleHealthRecord.vehicle_number == hc.vehicle_number

@@ -47,10 +47,10 @@ export function FastagExpenseViewModal({
     </span>
   );
 
-  const refLabel = expense.hc_number
-    ? `HC #${expense.hc_number}`
-    : expense.lr_number
-      ? `LR #${expense.lr_number}`
+  const refLabel = expense.lr_number
+    ? `LR #${expense.lr_number}`
+    : expense.trip_no
+      ? `Trip #${expense.trip_no}`
       : null;
 
   const referencePill = refLabel ? (
@@ -63,12 +63,6 @@ export function FastagExpenseViewModal({
   const crSummary = expense.cr_account_names?.join(", ") || "—";
 
   const detailFields: Array<TripPrintFieldItem | false> = [
-    Boolean(expense.hc_number) && {
-      label: "Hire Challan No.",
-      value: expense.hc_number,
-      mono: true,
-      highlight: true,
-    },
     Boolean(expense.trip_no || expense.trip_expense_number) && {
       label: "Trip / Exp No.",
       value: expense.trip_expense_number || expense.trip_no,

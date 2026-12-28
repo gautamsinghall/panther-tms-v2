@@ -100,8 +100,6 @@ from app.modules.fleet.trip_service import (
     void_driver_settlement,
 )
 from app.modules.fleet.fastag_expense_service import (
-    list_eligible_hcs_for_fastag,
-    get_fastag_hc_context,
     create_fastag_expense,
     get_fastag_expense,
     list_fastag_expenses,
@@ -990,13 +988,16 @@ async def get_truck_pnl(
     # Index expenses by vehicle and by LR
     v_expenses: Dict[str, List[models.TripExpense]] = {}
     lr_expenses: Dict[int, List[models.TripExpense]] = {}
-    settled_fastag_hc_ids: set[int] = set()
+    settled_fastag_lr_ids: set[int] = set()
+    settled_fastag_te_ids: set[int] = set()
     for exp in all_expenses:
         v_expenses.setdefault(exp.vehicle_number, []).append(exp)
         if exp.lr_id:
             lr_expenses.setdefault(exp.lr_id, []).append(exp)
-        if exp.hire_challan_id and Decimal(str(getattr(exp, "fastag_amount", 0) or "0.00")) > Decimal("0.00"):
-            settled_fastag_hc_ids.add(exp.hire_challan_id)
+        if Decimal(str(getattr(exp, "fastag_amount", 0) or "0.00")) > Decimal("0.00"):
+            settled_fastag_te_ids.add(exp.id)
+            if exp.lr_id:
+                settled_fastag_lr_ids.add(exp.lr_id)
 
     # Dedicated FASTag Expense vouchers not already included via TripExpense.fastag_amount
     fe_stmt = select(models.FastagExpense).where(
@@ -1016,7 +1017,7 @@ async def get_truck_pnl(
     v_fastag_unlinked: Dict[str, Decimal] = {}
     lr_fastag_extra: Dict[int, Decimal] = {}
     for fe in all_fastag_exps:
-        if fe.hire_challan_id and fe.hire_challan_id in settled_fastag_hc_ids:
+        if (fe.trip_expense_id and fe.trip_expense_id in settled_fastag_te_ids) or (fe.lr_id and fe.lr_id in settled_fastag_lr_ids):
             continue
         amt = Decimal(str(fe.amount or "0.00"))
         if fe.lr_id:

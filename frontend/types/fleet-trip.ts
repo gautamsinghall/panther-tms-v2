@@ -218,8 +218,6 @@ export interface FastagExpenseRecord {
   issuing_office_id?: number | null;
   issuing_office_name?: string | null;
   series_id?: number | null;
-  hire_challan_id?: number | null;
-  hc_number?: string | null;
   lr_id?: number | null;
   lr_number?: string | null;
   trip_expense_id?: number | null;
@@ -243,24 +241,6 @@ export interface FastagExpenseRecord {
   lines: FastagExpenseLineItem[];
   created_at?: string;
   updated_at?: string;
-}
-
-export interface FastagEligibleHC {
-  id: number;
-  challan_number: string;
-  challan_date: string;
-  vehicle_number: string;
-  from_location?: string | null;
-  to_location?: string | null;
-  lr_id?: number | null;
-  lr_number?: string | null;
-  trip_no?: string | null;
-  trip_expense_id?: number | null;
-  trip_expense_number?: string | null;
-  trip_expense_date?: string | null;
-  trip_expense_total?: number | string | null;
-  suggested_dr_account_id?: number | null;
-  suggested_cr_account_id?: number | null;
 }
 
 export function numberToIndianWords(num: number): string {

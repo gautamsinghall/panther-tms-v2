@@ -13,12 +13,10 @@ from app.tenant_db.models import (
     Vendor,
     Driver,
     CompanyVehicle,
-    MarketVehicle,
     LR,
     HireChallan,
     PrimaryGroup,
     GroupInPrimary,
-    SubgroupInGroup,
     Account,
     SeriesCategory,
     SeriesMaster,
@@ -89,8 +87,7 @@ async def fastag_session():
         vendor = Vendor(id=1, name="Self Fleet", phone="9999999999", issuing_office_id=1, is_active=True)
         driver = Driver(id=1, name="Ramesh Kumar", phone="9876543210", license_number="DL012020001", is_active=True)
         cv = CompanyVehicle(id=1, vehicle_number="DL1GE0874", vehicle_type="32ft MXL", capacity_mt=Decimal("18.000"), is_active=True)
-        mv = MarketVehicle(id=1, vehicle_number="MH12MK9999", vehicle_type="32ft MXL", capacity_mt=Decimal("18.000"), is_active=True)
-        session.add_all([vendor, driver, cv, mv])
+        session.add_all([vendor, driver, cv])
         await session.flush()
 
         lr1 = LR(
@@ -100,14 +97,7 @@ async def fastag_session():
             driver_name="Ramesh Kumar", total_freight_amount=Decimal("80000.00"),
             issuing_office_id=1, status="DISPATCHED",
         )
-        lr2 = LR(
-            id=2, lr_number="LR-2026-0002", lr_date=date(2026, 4, 11),
-            origin_location_id=1, destination_location_id=2,
-            vehicle_source="MARKET", vehicle_number="MH12MK9999",
-            driver_name="Market Driver", total_freight_amount=Decimal("60000.00"),
-            issuing_office_id=1, status="DISPATCHED",
-        )
-        session.add_all([lr1, lr2])
+        session.add(lr1)
         await session.flush()
 
         hc_company = HireChallan(
@@ -116,19 +106,13 @@ async def fastag_session():
             from_location="Delhi", to_location="Mumbai", hire_rate=Decimal("0.00"),
             issuing_office_id=1, status="ISSUED",
         )
-        hc_market = HireChallan(
-            id=2, challan_number="HC-2026-0002", challan_date=date(2026, 4, 11),
-            lr_id=2, vehicle_number="MH12MK9999", vendor_id=1, driver_name="Market Driver",
-            from_location="Delhi", to_location="Mumbai", hire_rate=Decimal("40000.00"),
-            issuing_office_id=1, status="ISSUED",
-        )
-        session.add_all([hc_company, hc_market])
+        session.add(hc_company)
         await session.commit()
 
         yield {
             "session": session,
+            "lr1": lr1,
             "hc_company": hc_company,
-            "hc_market": hc_market,
             "acc_dr_truck": acc_dr_truck,
             "acc_cr_fastag": acc_cr_fastag,
             "acc_cr_bank": acc_cr_bank,
@@ -136,19 +120,28 @@ async def fastag_session():
 
 
 @pytest.mark.asyncio
-async def test_fastag_expense_full_lifecycle(fastag_session):
+async def test_fastag_expense_full_lifecycle_without_hc(fastag_session):
     session: AsyncSession = fastag_session["session"]
+    lr1 = fastag_session["lr1"]
     hc_company = fastag_session["hc_company"]
     acc_dr_truck = fastag_session["acc_dr_truck"]
     acc_cr_fastag = fastag_session["acc_cr_fastag"]
     acc_cr_bank = fastag_session["acc_cr_bank"]
 
-    # 1. Eligible HCs only include company vehicle HC, with suggested DR/CR accounts
-    eligible = await fleet_service.list_eligible_hcs_for_fastag(session, office_id=1)
-    assert len(eligible) == 1
-    assert eligible[0].challan_number == "HC-2026-0001"
-    assert eligible[0].suggested_dr_account_id == acc_dr_truck.id
-    assert eligible[0].suggested_cr_account_id == acc_cr_fastag.id
+    # 1. Vehicle number is required when no HC link exists
+    with pytest.raises(AppException) as exc_veh:
+        await fleet_service.create_fastag_expense(
+            session,
+            FastagExpenseCreate(
+                expense_date=date(2026, 4, 12),
+                lines=[
+                    FastagExpenseLineInput(account_id=acc_dr_truck.id, dr_cr="DR", amount=Decimal("2500.00")),
+                    FastagExpenseLineInput(account_id=acc_cr_fastag.id, dr_cr="CR", amount=Decimal("2500.00")),
+                ],
+            ),
+            office_id=1,
+        )
+    assert exc_veh.value.error_code == "VEHICLE_REQUIRED"
 
     # 2. Unbalanced lines must fail
     with pytest.raises(AppException) as exc:
@@ -156,7 +149,7 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
             session,
             FastagExpenseCreate(
                 expense_date=date(2026, 4, 12),
-                hire_challan_id=hc_company.id,
+                vehicle_number="DL1GE0874",
                 lines=[
                     FastagExpenseLineInput(account_id=acc_dr_truck.id, dr_cr="DR", amount=Decimal("2500.00")),
                     FastagExpenseLineInput(account_id=acc_cr_fastag.id, dr_cr="CR", amount=Decimal("2000.00")),
@@ -172,7 +165,7 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
             session,
             FastagExpenseCreate(
                 expense_date=date(2026, 4, 12),
-                hire_challan_id=hc_company.id,
+                vehicle_number="DL1GE0874",
                 from_date=date(2026, 4, 10),
                 to_date=date(2026, 4, 9),
                 lines=[
@@ -184,16 +177,21 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
         )
     assert exc_date.value.error_code == "INVALID_DATE_RANGE"
 
-    # 4. Create valid FASTag Expense with split CR rows
+    # 4. Create standalone FASTag Expense directly with vehicle_number & manual fields
     created = await fleet_service.create_fastag_expense(
         session,
         FastagExpenseCreate(
             expense_date=date(2026, 4, 12),
-            hire_challan_id=hc_company.id,
+            vehicle_number="dl1ge0874",
+            lr_id=lr1.id,
+            trip_no="TRIP-001",
+            from_location="Delhi",
+            to_location="Mumbai",
+            from_date=date(2026, 4, 10),
             to_date=date(2026, 4, 14),
             remarks="Delhi-Mumbai Toll",
             lines=[
-                FastagExpenseLineInput(account_id=acc_dr_truck.id, ref_no="HC-1", dr_cr="DR", amount=Decimal("3200.00")),
+                FastagExpenseLineInput(account_id=acc_dr_truck.id, ref_no="TAG-DR", dr_cr="DR", amount=Decimal("3200.00")),
                 FastagExpenseLineInput(account_id=acc_cr_fastag.id, ref_no="TAG-1", dr_cr="CR", amount=Decimal("2200.00")),
                 FastagExpenseLineInput(account_id=acc_cr_bank.id, ref_no="UTR-99", dr_cr="CR", amount=Decimal("1000.00")),
             ],
@@ -203,6 +201,7 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
     )
     assert created.expense_number == "DEL-FE-0001"
     assert created.vehicle_number == "DL1GE0874"
+    assert created.trip_no == "TRIP-001"
     assert created.from_location == "Delhi"
     assert created.to_location == "Mumbai"
     assert created.from_date == date(2026, 4, 10)
@@ -220,32 +219,16 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
     assert sum(r.debit_amount for r in le_rows) == Decimal("3200.00")
     assert sum(r.credit_amount for r in le_rows) == Decimal("3200.00")
 
-    # 5. HC is no longer eligible & duplicate creation is blocked
-    assert await fleet_service.list_eligible_hcs_for_fastag(session, office_id=1) == []
-    with pytest.raises(AppException) as exc_dup:
-        await fleet_service.create_fastag_expense(
-            session,
-            FastagExpenseCreate(
-                expense_date=date(2026, 4, 12),
-                hire_challan_id=hc_company.id,
-                lines=[
-                    FastagExpenseLineInput(account_id=acc_dr_truck.id, dr_cr="DR", amount=Decimal("500.00")),
-                    FastagExpenseLineInput(account_id=acc_cr_fastag.id, dr_cr="CR", amount=Decimal("500.00")),
-                ],
-            ),
-            office_id=1,
-        )
-    assert exc_dup.value.error_code == "HC_ALREADY_BOOKED"
-
-    # 6. Trip context picks up recorded FASTag toll amount from FastagExpense
+    # Multiple FASTag expenses for same truck / HC context work without blocking
     hc_ctx = await fleet_service.get_trip_context_by_hc(session, hc_company.id)
-    assert hc_ctx.recorded_fastag_toll_amount == Decimal("3200.00")
+    assert hc_ctx.recorded_fastag_toll_amount == Decimal("0.00")
 
-    # 7. Create a TripExpense settlement for same HC -> FASTag list shows linked Trip Exp, Trip Date & Total Expense
-    te = await fleet_service.create_trip_expense(
+    # 5. Create TripExpense with fastag_amount on same LR -> Truck P&L must not double-count
+    await fleet_service.create_trip_expense(
         session,
         TripExpenseCreate(
             hire_challan_id=hc_company.id,
+            lr_id=lr1.id,
             vehicle_number="DL1GE0874",
             expense_date=date(2026, 4, 15),
             fastag_amount=Decimal("3200.00"),
@@ -256,24 +239,17 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
         ),
         office_id=1,
     )
-    fe_list = await fleet_service.list_fastag_expenses(session)
-    assert len(fe_list) == 1
-    assert fe_list[0].trip_expense_number == te.expense_number
-    assert fe_list[0].trip_expense_date == date(2026, 4, 15)
-    assert fe_list[0].trip_expense_total == Decimal("15200.00")
-
-    # Truck P&L must not double-count fastag_amount
     pnl = await fleet_service.get_truck_pnl(session, vehicle_number="DL1GE0874")
     assert pnl.vehicles[0].toll_cost == Decimal("3200.00")
 
-    # 8. Edit FASTag Expense -> resyncs Voucher amount
+    # 6. Edit FASTag Expense -> resyncs Voucher amount
     updated = await fleet_service.update_fastag_expense(
         session,
         created.id,
         FastagExpenseUpdate(
             remarks="Updated Toll",
             lines=[
-                FastagExpenseLineInput(account_id=acc_dr_truck.id, ref_no="HC-1", dr_cr="DR", amount=Decimal("3500.00")),
+                FastagExpenseLineInput(account_id=acc_dr_truck.id, ref_no="TAG-DR", dr_cr="DR", amount=Decimal("3500.00")),
                 FastagExpenseLineInput(account_id=acc_cr_fastag.id, ref_no="TAG-1", dr_cr="CR", amount=Decimal("3500.00")),
             ],
         ),
@@ -282,7 +258,7 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
     voucher = await session.get(Voucher, updated.voucher_id)
     assert voucher.total_amount == Decimal("3500.00")
 
-    # 9. Void FASTag Expense -> reverses ledger and makes HC eligible again
+    # 7. Void FASTag Expense -> reverses ledger
     voided = await fleet_service.void_fastag_expense(session, created.id, reason="Duplicate")
     assert voided.is_void is True
     assert voided.status == "VOIDED"
@@ -292,7 +268,3 @@ async def test_fastag_expense_full_lifecycle(fastag_session):
         )
     ).scalars().all()
     assert len(reversals) == 2
-
-    eligible_after_void = await fleet_service.list_eligible_hcs_for_fastag(session, office_id=1)
-    assert len(eligible_after_void) == 1
-    assert eligible_after_void[0].id == hc_company.id

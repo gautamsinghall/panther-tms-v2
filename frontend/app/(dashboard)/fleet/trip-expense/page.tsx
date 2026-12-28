@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Plus,
@@ -1575,14 +1574,6 @@ export default function TripExpensePage() {
                           <span className="text-[11px] font-mono text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 px-2 py-0.5 rounded-md font-semibold">
                             {hcContext.fastag_trips.reduce((s, t) => s + t.toll_count, 0)} plazas
                           </span>
-                        )}
-                        {formData.hire_challan_id && (
-                          <Link
-                            href={`/fleet/fastag-expense?auto_hc=${formData.hire_challan_id}`}
-                            className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                          >
-                            Book FASTag Exp →
-                          </Link>
                         )}
                       </div>
                     </div>

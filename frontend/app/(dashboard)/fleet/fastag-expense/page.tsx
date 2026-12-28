@@ -1,7 +1,6 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import {
   Plus,
   CreditCard,
@@ -37,7 +36,6 @@ import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import {
-  FastagEligibleHC,
   FastagExpenseRecord,
   numberToIndianWords,
 } from "@/types/fleet-trip";
@@ -49,13 +47,7 @@ interface DrCrRow {
   amount: string;
 }
 
-const cleanAlnum = (val?: string | null) =>
-  (val || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-
 function FastagExpenseContent() {
-  const searchParams = useSearchParams();
-  const autoHcHandledRef = useRef(false);
-
   const [data, setData] = useState<FastagExpenseRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -74,7 +66,7 @@ function FastagExpenseContent() {
   const [voidReason, setVoidReason] = useState("Cancelled / Incorrect FASTag entry");
 
   // Lookups
-  const [eligibleHcs, setEligibleHcs] = useState<FastagEligibleHC[]>([]);
+  const [companyVehicles, setCompanyVehicles] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [nextSeriesNumber, setNextSeriesNumber] = useState("");
 
@@ -83,7 +75,6 @@ function FastagExpenseContent() {
   const [formData, setFormData] = useState({
     expense_date: todayStr,
     expense_number: "",
-    hire_challan_id: "",
     lr_id: "",
     trip_expense_id: "",
     trip_no: "",
@@ -120,27 +111,17 @@ function FastagExpenseContent() {
     }
   }, [statusFilter, fromDate, toDate]);
 
-  const fetchEligibleHcs = useCallback(async (excludeId?: number) => {
-    const activeOff = getActiveOffice();
-    const params = new URLSearchParams();
-    if (activeOff?.id) params.append("office_id", String(activeOff.id));
-    if (excludeId) params.append("exclude_id", String(excludeId));
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const hcRes = await apiClient<FastagEligibleHC[]>(`/api/v1/fleet/fastag-expenses/eligible-hcs${qs}`).catch(
-      () => []
-    );
-    const list = Array.isArray(hcRes) ? hcRes : [];
-    setEligibleHcs(list);
-    return list;
-  }, []);
+  const lookupsLoadedRef = useRef(false);
 
-  const accountsLoadedRef = useRef(false);
-
-  const ensureAccountsLoaded = useCallback(async () => {
-    if (accountsLoadedRef.current) return;
-    accountsLoadedRef.current = true;
-    const accRes = await apiClient<any[]>("/api/v1/misc/accounts").catch(() => []);
+  const ensureLookupsLoaded = useCallback(async () => {
+    if (lookupsLoadedRef.current) return;
+    lookupsLoadedRef.current = true;
+    const [accRes, cvRes] = await Promise.all([
+      apiClient<any[]>("/api/v1/misc/accounts").catch(() => []),
+      apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
+    ]);
     setAccounts(Array.isArray(accRes) ? accRes : []);
+    setCompanyVehicles(Array.isArray(cvRes) ? cvRes : []);
   }, []);
 
   useEffect(() => {
@@ -159,7 +140,6 @@ function FastagExpenseContent() {
     setFormData({
       expense_date: new Date().toISOString().split("T")[0],
       expense_number: "",
-      hire_challan_id: "",
       lr_id: "",
       trip_expense_id: "",
       trip_no: "",
@@ -176,105 +156,17 @@ function FastagExpenseContent() {
     ]);
   }, []);
 
-  const autoMatchVehicleAccounts = useCallback(
-    (vehicleNo: string, suggestedDr?: number | null, suggestedCr?: number | null) => {
-      const pureVeh = cleanAlnum(vehicleNo);
-      let drId = suggestedDr ? String(suggestedDr) : "";
-      let crId = suggestedCr ? String(suggestedCr) : "";
-
-      if (pureVeh && accounts.length > 0) {
-        if (!drId) {
-          const drMatch = accounts.find((a) => {
-            const clean = cleanAlnum(a.name);
-            return (clean === `truckpur${pureVeh}` || clean === pureVeh) && !clean.includes("fastag");
-          });
-          if (drMatch) drId = String(drMatch.id);
-        }
-        if (!crId) {
-          const crMatch = accounts.find((a) => {
-            if (String(a.id) === drId) return false;
-            return cleanAlnum(a.name).includes(pureVeh);
-          });
-          if (crMatch) crId = String(crMatch.id);
-        }
-      }
-
-      return { drId, crId };
-    },
-    [accounts]
-  );
-
-  const handleSelectHC = useCallback(
-    async (hcIdStr: string) => {
-      if (!hcIdStr) {
-        setFormData((prev) => ({
-          ...prev,
-          hire_challan_id: "",
-          lr_id: "",
-          trip_expense_id: "",
-          trip_no: "",
-          vehicle_number: "",
-          from_location: "",
-          to_location: "",
-          from_date: "",
-          to_date: "",
-        }));
-        setLines((prev) =>
-          prev.map((row, idx) => (idx <= 1 ? { ...row, account_id: "" } : row))
-        );
-        return;
-      }
-
-      try {
-        const ctx = await apiClient<FastagEligibleHC>(`/api/v1/fleet/fastag-expenses/hc-context/${hcIdStr}`);
-        const { drId, crId } = autoMatchVehicleAccounts(
-          ctx.vehicle_number,
-          ctx.suggested_dr_account_id,
-          ctx.suggested_cr_account_id
-        );
-
-        setFormData((prev) => ({
-          ...prev,
-          hire_challan_id: hcIdStr,
-          lr_id: ctx.lr_id ? String(ctx.lr_id) : "",
-          trip_expense_id: ctx.trip_expense_id ? String(ctx.trip_expense_id) : "",
-          trip_no: ctx.trip_no || "",
-          vehicle_number: ctx.vehicle_number || "",
-          from_location: ctx.from_location || "",
-          to_location: ctx.to_location || "",
-          from_date: ctx.challan_date || "",
-          // Keep End Date blank on fresh HC selection so user fills it manually
-          to_date: editingItem ? prev.to_date : "",
-        }));
-
-        setLines((prev) => {
-          const next = [...prev];
-          if (next.length < 2) {
-            next.push({ account_id: "", ref_no: "", dr_cr: "CR", amount: "" });
-          }
-          next[0] = { ...next[0], account_id: drId || next[0].account_id, dr_cr: "DR" };
-          next[1] = { ...next[1], account_id: crId || next[1].account_id, dr_cr: "CR" };
-          return next;
-        });
-      } catch (err: any) {
-        toast.error(err.message || "Failed to load Hire Challan details.");
-      }
-    },
-    [autoMatchVehicleAccounts, editingItem]
-  );
-
   const openCreateForm = useCallback(async () => {
     resetForm();
     setIsFormOpen(true);
-    await Promise.all([ensureAccountsLoaded(), fetchEligibleHcs(), refreshNextSeries()]);
-  }, [ensureAccountsLoaded, fetchEligibleHcs, refreshNextSeries, resetForm]);
+    await Promise.all([ensureLookupsLoaded(), refreshNextSeries()]);
+  }, [ensureLookupsLoaded, refreshNextSeries, resetForm]);
 
   const openEditForm = async (item: FastagExpenseRecord) => {
     setEditingItem(item);
     setFormData({
       expense_date: item.expense_date,
       expense_number: item.expense_number,
-      hire_challan_id: item.hire_challan_id ? String(item.hire_challan_id) : "",
       lr_id: item.lr_id ? String(item.lr_id) : "",
       trip_expense_id: item.trip_expense_id ? String(item.trip_expense_id) : "",
       trip_no: item.trip_no || item.trip_expense_number || "",
@@ -301,19 +193,8 @@ function FastagExpenseContent() {
       ]);
     }
     setIsFormOpen(true);
-    await Promise.all([ensureAccountsLoaded(), fetchEligibleHcs(item.id)]);
+    await ensureLookupsLoaded();
   };
-
-  // Auto-select HC when navigated with ?auto_hc=<hc_id> (mirrors PHP auto_hc flow)
-  useEffect(() => {
-    const autoHc = searchParams.get("auto_hc");
-    if (autoHc && !autoHcHandledRef.current && accounts.length >= 0) {
-      autoHcHandledRef.current = true;
-      openCreateForm().then(() => {
-        handleSelectHC(autoHc);
-      });
-    }
-  }, [searchParams, accounts.length, openCreateForm, handleSelectHC]);
 
   const handleLineChange = (index: number, patch: Partial<DrCrRow>) => {
     setLines((prev) => {
@@ -347,12 +228,8 @@ function FastagExpenseContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.hire_challan_id) {
-      toast.error("Please select a Company Vehicle Hire Challan (HC No.).");
-      return;
-    }
     if (!formData.vehicle_number.trim()) {
-      toast.error("Vehicle number is required.");
+      toast.error("Truck No. is required.");
       return;
     }
     if (formData.from_date && formData.to_date && formData.to_date < formData.from_date) {
@@ -371,7 +248,6 @@ function FastagExpenseContent() {
 
     const payload: any = {
       expense_date: formData.expense_date,
-      hire_challan_id: Number(formData.hire_challan_id),
       lr_id: formData.lr_id ? Number(formData.lr_id) : null,
       trip_expense_id: formData.trip_expense_id ? Number(formData.trip_expense_id) : null,
       trip_no: formData.trip_no || null,
@@ -411,7 +287,7 @@ function FastagExpenseContent() {
       }
       setIsFormOpen(false);
       resetForm();
-      await Promise.all([fetchData(), fetchEligibleHcs(), refreshNextSeries()]);
+      await Promise.all([fetchData(), refreshNextSeries()]);
       setViewItem(saved);
     } catch (err: any) {
       toast.error(err.message || "Failed to save FASTag Expense.");
@@ -429,7 +305,7 @@ function FastagExpenseContent() {
       });
       toast.success(`FASTag Expense ${voidItem.expense_number} voided.`);
       setVoidItem(null);
-      await Promise.all([fetchData(), fetchEligibleHcs()]);
+      await fetchData();
     } catch (err: any) {
       toast.error(err.message || "Failed to void FASTag Expense.");
     }
@@ -442,7 +318,6 @@ function FastagExpenseContent() {
       (r) =>
         r.expense_number.toLowerCase().includes(q) ||
         r.vehicle_number.toLowerCase().includes(q) ||
-        (r.hc_number || "").toLowerCase().includes(q) ||
         (r.trip_expense_number || "").toLowerCase().includes(q) ||
         (r.trip_no || "").toLowerCase().includes(q) ||
         r.dr_account_names.some((n) => n.toLowerCase().includes(q)) ||
@@ -461,7 +336,6 @@ function FastagExpenseContent() {
       "Amount",
       "Trip Exp",
       "Trip Date",
-      "HC#",
       "DR",
       "Vehicle",
       "CR",
@@ -476,7 +350,6 @@ function FastagExpenseContent() {
       r.amount,
       r.trip_expense_number || r.trip_no || "",
       r.trip_expense_date || "",
-      r.hc_number || "",
       `"${r.dr_account_names.join("; ").replace(/"/g, '""')}"`,
       r.vehicle_number,
       `"${r.cr_account_names.join("; ").replace(/"/g, '""')}"`,
@@ -561,17 +434,6 @@ function FastagExpenseContent() {
       cell: (row) => (
         <span className="text-xs font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
           {row.trip_expense_date ? formatDate(row.trip_expense_date) : "—"}
-        </span>
-      ),
-    },
-    {
-      key: "hc_number",
-      header: "HC#",
-      align: "center",
-      sortable: true,
-      cell: (row) => (
-        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-          {row.hc_number || "—"}
         </span>
       ),
     },
@@ -675,11 +537,22 @@ function FastagExpenseContent() {
     [accounts]
   );
 
+  const companyVehicleOptions = useMemo(
+    () =>
+      companyVehicles
+        .filter((v) => v?.vehicle_number)
+        .map((v) => ({
+          value: String(v.vehicle_number).trim().toUpperCase(),
+          label: `${String(v.vehicle_number).trim().toUpperCase()}${v.vehicle_type ? ` · ${v.vehicle_type}` : ""}`,
+        })),
+    [companyVehicles]
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="FASTag Expense Records"
-        description="Book company vehicle FASTag toll expenses against Hire Challans with balanced double-entry ledger postings."
+        description="Book company vehicle FASTag toll expenses with balanced double-entry ledger postings."
         breadcrumbs={[
           { label: "Fleet", href: "/fleet/trip-expense" },
           { label: "FASTag Expense" },
@@ -735,7 +608,7 @@ function FastagExpenseContent() {
       <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search Fastag Exp #, HC #, Trip Exp #, vehicle, DR/CR..."
+        searchPlaceholder="Search Fastag Exp #, Trip #, vehicle, DR/CR..."
         filters={[
           {
             id: "status",
@@ -799,7 +672,7 @@ function FastagExpenseContent() {
         emptySubtext={
           searchQuery || statusFilter !== "ALL" || fromDate || toDate
             ? "Try broadening your search terms or clearing active date and status filters."
-            : "Book FASTag toll expenses against Company Vehicle Hire Challans."
+            : "Record FASTag toll expenses for your fleet vehicles."
         }
         emptyAction={
           searchQuery || statusFilter !== "ALL" || fromDate || toDate
@@ -831,7 +704,7 @@ function FastagExpenseContent() {
             ? `Edit FASTag Expense · ${editingItem.expense_number}`
             : "FASTag Expense Booking"
         }
-        description="Select an eligible Company Vehicle Hire Challan and post balanced Debit / Credit toll entries."
+        description="Enter vehicle trip details and post balanced Debit / Credit toll entries."
         badge={editingItem ? editingItem.status : nextSeriesNumber || "AUTO"}
         contextLabel={editingItem ? "Edit Voucher" : "FASTag Expense"}
         icon={CreditCard}
@@ -870,7 +743,7 @@ function FastagExpenseContent() {
         }
       >
         <form id="fastag-expense-form" onSubmit={handleSubmit} className="space-y-6">
-          {/* Card 1: Voucher & Hire Challan Details */}
+          {/* Card 1: Voucher & Vehicle Details */}
           <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 shadow-2xs space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-[#27272E] pb-3">
               <div className="flex items-start gap-2.5">
@@ -879,10 +752,10 @@ function FastagExpenseContent() {
                 </span>
                 <div>
                   <h4 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                    Hire Challan &amp; Trip Details
+                    Voucher &amp; Trip Details
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Only Company Vehicle Hire Challans without an existing FASTag Expense are listed.
+                    Specify vehicle, toll date range, route, and voucher remarks.
                   </p>
                 </div>
               </div>
@@ -930,24 +803,20 @@ function FastagExpenseContent() {
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  HC No. <span className="text-rose-500">*</span>
+                  Truck No. <span className="text-rose-500">*</span>
                 </label>
                 <SearchableSelect
                   portal
-                  value={formData.hire_challan_id}
-                  onChange={(val) => handleSelectHC(String(val))}
-                  options={[
-                    { value: "", label: "— Select Company HC —" },
-                    ...eligibleHcs.map((h) => ({
-                      value: String(h.id),
-                      label: `${h.challan_number} · ${h.vehicle_number}`,
-                      subLabel:
-                        h.from_location || h.to_location
-                          ? `${h.from_location || "Origin"} → ${h.to_location || "Dest"}`
-                          : undefined,
-                    })),
-                  ]}
-                  placeholder="Select HC No..."
+                  allowCustom
+                  value={formData.vehicle_number}
+                  onChange={(val) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      vehicle_number: String(val || "").toUpperCase(),
+                    }))
+                  }
+                  options={companyVehicleOptions}
+                  placeholder="Select or enter Truck No..."
                 />
               </div>
 
@@ -957,23 +826,9 @@ function FastagExpenseContent() {
                 </label>
                 <Input
                   value={formData.trip_no}
-                  readOnly
-                  tabIndex={-1}
-                  placeholder="Auto from HC"
-                  className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 font-mono cursor-not-allowed"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  Truck No.
-                </label>
-                <Input
-                  value={formData.vehicle_number}
-                  readOnly
-                  tabIndex={-1}
-                  placeholder="Auto from HC"
-                  className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 font-mono font-bold cursor-not-allowed"
+                  onChange={(e) => setFormData({ ...formData, trip_no: e.target.value })}
+                  placeholder="Enter trip reference (optional)"
+                  className="font-mono"
                 />
               </div>
 
@@ -983,10 +838,8 @@ function FastagExpenseContent() {
                 </label>
                 <Input
                   value={formData.from_location}
-                  readOnly
-                  tabIndex={-1}
-                  placeholder="Auto from HC"
-                  className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 cursor-not-allowed"
+                  onChange={(e) => setFormData({ ...formData, from_location: e.target.value })}
+                  placeholder="Enter origin city / location"
                 />
               </div>
 
@@ -996,23 +849,19 @@ function FastagExpenseContent() {
                 </label>
                 <Input
                   value={formData.to_location}
-                  readOnly
-                  tabIndex={-1}
-                  placeholder="Auto from HC"
-                  className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 cursor-not-allowed"
+                  onChange={(e) => setFormData({ ...formData, to_location: e.target.value })}
+                  placeholder="Enter destination city / location"
                 />
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  Start Date (Auto from HC)
+                  Start Date
                 </label>
                 <Input
                   type="date"
                   value={formData.from_date}
-                  readOnly
-                  tabIndex={-1}
-                  className="bg-slate-100/90 dark:bg-[#151620] text-slate-700 dark:text-slate-300 cursor-not-allowed"
+                  onChange={(e) => setFormData({ ...formData, from_date: e.target.value })}
                 />
               </div>
 
@@ -1028,7 +877,7 @@ function FastagExpenseContent() {
                 />
               </div>
 
-              <div className="sm:col-span-2 lg:col-span-3">
+              <div className="sm:col-span-2 lg:col-span-4">
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                   Remarks
                 </label>
@@ -1040,12 +889,14 @@ function FastagExpenseContent() {
               </div>
             </div>
 
-            {formData.hire_challan_id && (
+            {(formData.vehicle_number || formData.from_location || formData.to_location || formData.trip_no) && (
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200 dark:border-[#2B2E42] flex flex-wrap items-center gap-3 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
-                  <Truck className="w-3.5 h-3.5 text-indigo-500" />
-                  {formData.vehicle_number}
-                </span>
+                {formData.vehicle_number && (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                    <Truck className="w-3.5 h-3.5 text-indigo-500" />
+                    {formData.vehicle_number}
+                  </span>
+                )}
                 {(formData.from_location || formData.to_location) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-medium">
                     <Route className="w-3 h-3" />
@@ -1211,7 +1062,7 @@ function FastagExpenseContent() {
         onClose={() => setVoidItem(null)}
         onConfirm={handleVoid}
         title={`Void FASTag Expense ${voidItem?.expense_number || ""}?`}
-        consequence="This will mark the voucher as VOIDED, post reversing double-entry ledger entries, and free up the Hire Challan."
+        consequence="This will mark the voucher as VOIDED and post reversing double-entry ledger entries."
         confirmLabel="Void Voucher"
         variant="danger"
       >

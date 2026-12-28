@@ -252,9 +252,9 @@
     "semantic_hash": "a54f8ca3614a7b14512f44c017f61f50"
   },
   "backend/app/main.py": {
-    "mtime": 1798288413.3703308,
-    "seen": 1798288576.6936178,
-    "ast_hash": "e46f7dc97d905375b4349066c434f569",
+    "mtime": 1798451752.4559684,
+    "seen": 1798451923.6741927,
+    "ast_hash": "113e0b957dc1306c786617ce63cf671d",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/__init__.py": {
@@ -438,21 +438,21 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/router.py": {
-    "mtime": 1797964027.5707989,
-    "seen": 1797964404.995954,
-    "ast_hash": "99f72f2a69766668e7881bf2165c28d0",
+    "mtime": 1798451752.5252516,
+    "seen": 1798451923.6742296,
+    "ast_hash": "cf72a54b8641dd9cd910d2b449d638e0",
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/schemas.py": {
-    "mtime": 1797672194.430426,
-    "seen": 1797672680.8959234,
-    "ast_hash": "2e79f549cb72b6db1e406286d6cf76cd",
+    "mtime": 1798451752.4860198,
+    "seen": 1798451923.6742306,
+    "ast_hash": "56222d35b4a2bef76eb3566feb618ff8",
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/service.py": {
-    "mtime": 1797964027.5369897,
-    "seen": 1797964404.9959576,
-    "ast_hash": "8354e622cc1cfd8b37d0314c7b1496b6",
+    "mtime": 1798451793.3327346,
+    "seen": 1798451923.6742315,
+    "ast_hash": "1c8ffd86b1bc97f95aea29bd78e073cb",
     "semantic_hash": ""
   },
   "backend/app/modules/general/__init__.py": {
@@ -768,9 +768,9 @@
     "semantic_hash": "1b2de0d7bd38f5b06fe84d2a70b3b4fc"
   },
   "backend/app/tenant_db/models.py": {
-    "mtime": 1798288413.3532155,
-    "seen": 1798288576.6937106,
-    "ast_hash": "f83b2b1097e0da70ed9b20043fffcc25",
+    "mtime": 1798451752.4223921,
+    "seen": 1798451923.6742923,
+    "ast_hash": "8d8d27f4feada7a1c1d25d35787dc230",
     "semantic_hash": ""
   },
   "backend/app/tenant_db/session.py": {
@@ -1392,9 +1392,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense/page.tsx": {
-    "mtime": 1798014054.20741,
-    "seen": 1798014075.5914342,
-    "ast_hash": "0bdfae47c8e448ba7b58c1cb43d2c320",
+    "mtime": 1798451901.1163926,
+    "seen": 1798451923.6744454,
+    "ast_hash": "8efb5274793a34ebb47d683c618341f8",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/truck-pnl/page.tsx": {
@@ -2519,12 +2519,6 @@
     "ast_hash": "0b79a933f1acade5101173b22feff028",
     "semantic_hash": "0b79a933f1acade5101173b22feff028"
   },
-  "frontend/public/panther-logo.jpg": {
-    "mtime": 1792769870.1174796,
-    "seen": 1794640624.0940807,
-    "ast_hash": "8e708ce9b01efc03b2458e6287f60de1",
-    "semantic_hash": "8e708ce9b01efc03b2458e6287f60de1"
-  },
   "frontend/public/panther-tms-mobile-poster.jpg": {
     "mtime": 1793637010.60187,
     "seen": 1794640624.0940816,
@@ -2730,9 +2724,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/trip_service.py": {
-    "mtime": 1798013527.0191345,
-    "seen": 1798013586.6477377,
-    "ast_hash": "11364b528210671db9b48f3bf00623fd",
+    "mtime": 1798451752.558379,
+    "seen": 1798451923.6742332,
+    "ast_hash": "6330161f68079f63f9aaaee1d36d7d1b",
     "semantic_hash": ""
   },
   "backend/tests/test_arrival_reports_vendor_vouchers.py": {
@@ -2772,21 +2766,21 @@
     "semantic_hash": ""
   },
   "frontend/types/fleet-trip.ts": {
-    "mtime": 1796821540.6271644,
-    "seen": 1796821686.3260424,
-    "ast_hash": "979568351c7cd19ce4393a5309576982",
+    "mtime": 1798451808.670328,
+    "seen": 1798451923.6746395,
+    "ast_hash": "0798fe489c5224b18c8e3370b563c8a5",
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/fastag_expense_service.py": {
-    "mtime": 1796843966.757484,
-    "seen": 1796844329.0590541,
-    "ast_hash": "7df2e1858e048fa10cd9fbe9c754a638",
+    "mtime": 1798451793.3767118,
+    "seen": 1798451923.6742275,
+    "ast_hash": "c2c2a3c443e28faec5a2b0a15c3403a9",
     "semantic_hash": ""
   },
   "backend/tests/test_fastag_expense_e2e.py": {
-    "mtime": 1796665110.8956501,
-    "seen": 1796667377.7585523,
-    "ast_hash": "330709932929eac238b86ba54c84b2a1",
+    "mtime": 1798451866.0638897,
+    "seen": 1798451923.6743326,
+    "ast_hash": "f5b48b0d92dd3a26a1ae3e21dc3f30af",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/fastag-ledger/page.tsx": {
@@ -2796,15 +2790,15 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/fastag-expense/page.tsx": {
-    "mtime": 1796820433.0892265,
-    "seen": 1796821686.3256338,
-    "ast_hash": "0aff171dbe22092939342293e67e574c",
+    "mtime": 1798451866.0308812,
+    "seen": 1798451923.674441,
+    "ast_hash": "98cf0aa62745ae356da4193e9b13f130",
     "semantic_hash": ""
   },
   "frontend/components/modals/fastag-expense-view-modal.tsx": {
-    "mtime": 1796665110.8965914,
-    "seen": 1796667377.7587695,
-    "ast_hash": "466417bb5530d9f441f3eea7546abe8c",
+    "mtime": 1798451808.7016342,
+    "seen": 1798451923.6745644,
+    "ast_hash": "f26cee13f29050860b3e730d0d81d284",
     "semantic_hash": ""
   },
   "backend/tests/test_multi_company_isolation_e2e.py": {

@@ -2155,8 +2155,8 @@ class TripAdvanceLine(TenantBase):
 
 class FastagExpense(TenantBase):
     """
-    FASTag Expense Booking Voucher linked to Company Vehicle Hire Challans,
-    Trip Expense settlements, and balanced double-entry accounting lines.
+    FASTag Expense Booking Voucher with Trip Expense references
+    and balanced double-entry accounting lines.
     """
     __tablename__ = "fleet_fastag_expenses"
     __table_args__ = (UniqueConstraint("issuing_office_id", "expense_number", name="uq_fleet_fastag_expenses_office_num"),)
@@ -2166,7 +2166,6 @@ class FastagExpense(TenantBase):
     expense_date = Column(Date, default=date.today, nullable=False, index=True)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
     series_id = Column(Integer, ForeignKey("settings_series_masters.id"), nullable=True)
-    hire_challan_id = Column(Integer, ForeignKey("transport_hire_challans.id"), nullable=True, index=True)
     lr_id = Column(Integer, ForeignKey("transport_lrs.id"), nullable=True, index=True)
     trip_expense_id = Column(Integer, ForeignKey("fleet_trip_expenses.id"), nullable=True, index=True)
     trip_no = Column(String(100), nullable=True)
@@ -2189,7 +2188,6 @@ class FastagExpense(TenantBase):
         nullable=False
     )
 
-    hire_challan = relationship("HireChallan", foreign_keys=[hire_challan_id], lazy="selectin")
     lr = relationship("LR", foreign_keys=[lr_id], lazy="selectin")
     trip_expense = relationship("TripExpense", foreign_keys=[trip_expense_id], lazy="selectin")
     issuing_office = relationship("Branch", foreign_keys=[issuing_office_id], lazy="selectin")
