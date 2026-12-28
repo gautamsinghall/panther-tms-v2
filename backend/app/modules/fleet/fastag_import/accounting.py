@@ -436,6 +436,48 @@ async def _allocate_fastag_claim_number(session: AsyncSession, office_id: Option
     )
 
 
+def _row_needs_vehicle_mapping(row: models.FastagImportRow) -> bool:
+    if row.company_vehicle_id:
+        return False
+    if row.row_type in ("TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"):
+        return bool(row.vehicle_no_norm or row.tag_id)
+    if row.row_type == "RECHARGE":
+        return bool(row.vehicle_no_norm)
+    return False
+
+
+def _row_has_non_vehicle_review_question(row: models.FastagImportRow) -> bool:
+    if row.row_type == "OTHER":
+        return True
+    if row.balance_chain_valid is False:
+        return True
+    if row.row_type in ("TOLL", "REFUND") and row.trip_match_status == "MULTIPLE" and not row.lr_id:
+        return True
+    if row.row_type == "RECHARGE" and not row.recharge_source:
+        return True
+    return False
+
+
+def recompute_batch_review_counts(batch: models.FastagImportBatch) -> None:
+    """Compute plate-level unknown vehicle count and decision-level review count."""
+    unknown_plates = set()
+    non_vehicle_review_rows = 0
+    unassigned_trips = 0
+    for r in batch.rows:
+        if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"):
+            continue
+        if _row_needs_vehicle_mapping(r):
+            plate_key = r.vehicle_no_norm or f"TAG:{normalize_vehicle_number(r.tag_id)}"
+            unknown_plates.add(plate_key)
+        if _row_has_non_vehicle_review_question(r):
+            non_vehicle_review_rows += 1
+        if r.row_type == "TOLL" and not r.lr_id:
+            unassigned_trips += 1
+    batch.unknown_vehicle_count = len(unknown_plates)
+    batch.review_pending_count = len(unknown_plates) + non_vehicle_review_rows
+    batch.unassigned_trip_count = unassigned_trips
+
+
 async def apply_review_decisions(
     session: AsyncSession,
     batch: models.FastagImportBatch,
@@ -443,6 +485,19 @@ async def apply_review_decisions(
     user: Optional[models.User] = None,
 ) -> models.FastagImportBatch:
     rows_by_id = {r.id: r for r in batch.rows}
+    existing_aliases = {
+        (a.alias_type, a.normalized_value)
+        for a in (
+            await session.execute(
+                select(models.FastagVehicleAlias).where(
+                    models.FastagVehicleAlias.issuing_office_id == batch.issuing_office_id
+                )
+            )
+        ).scalars().all()
+    }
+    veh_cache: Dict[int, models.CompanyVehicle] = {}
+    audited_row_ids = set()
+
     for dec in decisions:
         row = rows_by_id.get(dec.row_id)
         if not row or row.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"):
@@ -471,46 +526,51 @@ async def apply_review_decisions(
             row.row_type = nt
 
         if getattr(dec, "company_vehicle_id", None):
-            veh = await session.get(models.CompanyVehicle, dec.company_vehicle_id)
-            if not veh:
-                raise AppException(status_code=404, error_code="VEHICLE_NOT_FOUND", message="Selected vehicle does not exist.")
-            row.company_vehicle_id = veh.id
-            if getattr(dec, "save_vehicle_alias", True):
-                if row.vehicle_no_norm:
-                    existing_a = (await session.execute(
-                        select(models.FastagVehicleAlias).where(
-                            models.FastagVehicleAlias.issuing_office_id == batch.issuing_office_id,
-                            models.FastagVehicleAlias.alias_type == "VEHICLE_NO",
-                            models.FastagVehicleAlias.normalized_value == row.vehicle_no_norm,
-                        )
-                    )).scalars().first()
-                    if not existing_a:
+            veh = veh_cache.get(dec.company_vehicle_id)
+            if veh is None:
+                veh = await session.get(models.CompanyVehicle, dec.company_vehicle_id)
+                if not veh:
+                    raise AppException(status_code=404, error_code="VEHICLE_NOT_FOUND", message="Selected vehicle does not exist.")
+                veh_cache[dec.company_vehicle_id] = veh
+
+            # Propagate plate/tag decision across every matching row in this batch.
+            target_veh_norm = row.vehicle_no_norm
+            target_tag_norm = normalize_vehicle_number(row.tag_id)
+            matching_rows = [
+                r for r in batch.rows
+                if r.status not in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED")
+                and (
+                    r.id == row.id
+                    or (target_veh_norm and r.vehicle_no_norm == target_veh_norm)
+                    or (target_tag_norm and normalize_vehicle_number(r.tag_id) == target_tag_norm)
+                )
+            ]
+            save_alias = getattr(dec, "save_vehicle_alias", True)
+            for mr in matching_rows:
+                mr.company_vehicle_id = veh.id
+                if save_alias:
+                    if mr.vehicle_no_norm and ("VEHICLE_NO", mr.vehicle_no_norm) not in existing_aliases:
+                        existing_aliases.add(("VEHICLE_NO", mr.vehicle_no_norm))
                         session.add(models.FastagVehicleAlias(
                             issuing_office_id=batch.issuing_office_id,
                             company_vehicle_id=veh.id,
                             alias_type="VEHICLE_NO",
-                            normalized_value=row.vehicle_no_norm,
-                            raw_value=row.vehicle_no_raw,
+                            normalized_value=mr.vehicle_no_norm,
+                            raw_value=mr.vehicle_no_raw,
                             created_by_id=user.id if user else None,
                         ))
-                if row.tag_id:
-                    tn = normalize_vehicle_number(row.tag_id)
-                    existing_t = (await session.execute(
-                        select(models.FastagVehicleAlias).where(
-                            models.FastagVehicleAlias.issuing_office_id == batch.issuing_office_id,
-                            models.FastagVehicleAlias.alias_type == "TAG_ID",
-                            models.FastagVehicleAlias.normalized_value == tn,
-                        )
-                    )).scalars().first()
-                    if not existing_t:
-                        session.add(models.FastagVehicleAlias(
-                            issuing_office_id=batch.issuing_office_id,
-                            company_vehicle_id=veh.id,
-                            alias_type="TAG_ID",
-                            normalized_value=tn,
-                            raw_value=row.tag_id,
-                            created_by_id=user.id if user else None,
-                        ))
+                    if mr.tag_id:
+                        tn = normalize_vehicle_number(mr.tag_id)
+                        if tn and ("TAG_ID", tn) not in existing_aliases:
+                            existing_aliases.add(("TAG_ID", tn))
+                            session.add(models.FastagVehicleAlias(
+                                issuing_office_id=batch.issuing_office_id,
+                                company_vehicle_id=veh.id,
+                                alias_type="TAG_ID",
+                                normalized_value=tn,
+                                raw_value=mr.tag_id,
+                                created_by_id=user.id if user else None,
+                            ))
 
         if getattr(dec, "lr_id", None):
             lr = await session.get(models.LR, dec.lr_id)
@@ -570,43 +630,61 @@ async def apply_review_decisions(
                             created_by_id=user.id if user else None,
                         ))
 
-        # Recompute whether row still has an unanswered review question
-        still_needs = False
-        if row.row_type == "OTHER":
-            still_needs = True
-        if row.balance_chain_valid is False:
-            still_needs = True
-        if (row.vehicle_no_norm or row.tag_id) and not row.company_vehicle_id and row.row_type in ("TOLL", "REFUND"):
-            still_needs = True
-        if row.row_type in ("TOLL", "REFUND") and row.trip_match_status == "MULTIPLE" and not row.lr_id:
-            still_needs = True
-        if row.row_type == "RECHARGE" and not row.recharge_source:
-            still_needs = True
+        after = {
+            "row_type": row.row_type,
+            "company_vehicle_id": row.company_vehicle_id,
+            "lr_id": row.lr_id,
+            "recharge_source": row.recharge_source,
+            "status": row.status,
+        }
+        if before != after and row.id not in audited_row_ids:
+            audited_row_ids.add(row.id)
+            await record_audit(
+                session, batch.issuing_office_id, "IMPORT_ROW", row.id, "RESOLVE_REVIEW_ROW", user,
+                before_state=before,
+                after_state=after,
+            )
 
-        row.needs_review = still_needs
-        row.review_resolved = not still_needs
+    # Recompute review state across all active rows (including propagated plate rows)
+    for r in batch.rows:
+        if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"):
+            continue
+        still_needs = _row_needs_vehicle_mapping(r) or _row_has_non_vehicle_review_question(r)
+        r.needs_review = still_needs
+        r.review_resolved = not still_needs
         if not still_needs:
-            row.status = "READY"
-            if not row.review_resolution:
-                row.review_resolution = "MAPPED"
+            r.status = "READY"
+            if not r.review_resolution:
+                r.review_resolution = "MAPPED"
 
-        await record_audit(
-            session, batch.issuing_office_id, "IMPORT_ROW", row.id, "RESOLVE_REVIEW_ROW", user,
-            before_state=before,
-            after_state={
-                "row_type": row.row_type,
-                "company_vehicle_id": row.company_vehicle_id,
-                "lr_id": row.lr_id,
-                "recharge_source": row.recharge_source,
-                "status": row.status,
-            },
-        )
-
-    batch.review_pending_count = sum(1 for r in batch.rows if r.status == "NEEDS_REVIEW")
-    batch.unknown_vehicle_count = sum(1 for r in batch.rows if r.status not in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED") and not r.company_vehicle_id and r.row_type in ("TOLL", "REFUND"))
-    batch.unassigned_trip_count = sum(1 for r in batch.rows if r.status not in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED") and r.row_type == "TOLL" and not r.lr_id)
+    recompute_batch_review_counts(batch)
     await session.flush()
     return batch
+
+
+async def discard_import_batch(
+    session: AsyncSession,
+    batch: models.FastagImportBatch,
+    user: Optional[models.User] = None,
+) -> None:
+    """Discard an unposted preview/mapping batch so abandoned drafts do not pollute workspace."""
+    if batch.status not in ("NEEDS_MAPPING", "IN_REVIEW", "REJECTED"):
+        raise AppException(
+            status_code=400,
+            error_code="CANNOT_DISCARD_BATCH",
+            message=f"Only unposted preview batches can be discarded (current status: {batch.status}).",
+        )
+    batch_id = batch.id
+    batch_number = batch.batch_number
+    prev_status = batch.status
+    office_id = batch.issuing_office_id
+    await session.delete(batch)
+    await session.flush()
+    await record_audit(
+        session, office_id, "IMPORT_BATCH", batch_id, "DISCARD_IMPORT_BATCH", user,
+        before_state={"batch_number": batch_number, "status": prev_status},
+        notes=f"Discarded unposted preview batch {batch_number}",
+    )
 
 
 async def _resolve_bank_credit_account_id(

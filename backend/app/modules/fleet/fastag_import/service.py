@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppException
@@ -76,6 +76,28 @@ async def serialize_batch(
         w_sum = await reports.get_issuer_account_wallet_summary(session, ia)
         wallet_after = w_sum["ledger_balance"]
 
+    if include_rows and "rows" in inspect(b).unloaded:
+        await session.refresh(b, attribute_names=["rows"])
+    rows_list = list(b.rows or []) if "rows" not in inspect(b).unloaded else []
+
+    adj_cr_rows = 0
+    adj_cr_tot = Decimal("0.00")
+    adj_dr_rows = 0
+    adj_dr_tot = Decimal("0.00")
+    for r in rows_list:
+        if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED"):
+            continue
+        if r.row_type not in ("TOLL", "RECHARGE", "REFUND"):
+            amt = Decimal(str(r.amount or "0.00"))
+            if r.dr_cr == "CR":
+                adj_cr_rows += 1
+                adj_cr_tot += amt
+            else:
+                adj_dr_rows += 1
+                adj_dr_tot += amt
+    parsed_cr = Decimal(str(b.parsed_cr_total or "0.00"))
+    parsed_dr = Decimal(str(b.parsed_dr_total or "0.00"))
+
     return schemas.FastagImportBatchResponse(
         id=b.id,
         batch_number=b.batch_number,
@@ -99,8 +121,8 @@ async def serialize_batch(
         expected_closing_balance=Decimal(str(b.expected_closing_balance)) if b.expected_closing_balance is not None else None,
         footer_cr_total=Decimal(str(b.footer_cr_total)) if b.footer_cr_total is not None else None,
         footer_dr_total=Decimal(str(b.footer_dr_total)) if b.footer_dr_total is not None else None,
-        parsed_cr_total=Decimal(str(b.parsed_cr_total or "0.00")),
-        parsed_dr_total=Decimal(str(b.parsed_dr_total or "0.00")),
+        parsed_cr_total=parsed_cr,
+        parsed_dr_total=parsed_dr,
         total_rows=b.total_rows,
         toll_rows=b.toll_rows,
         toll_total=Decimal(str(b.toll_total or "0.00")),
@@ -111,6 +133,11 @@ async def serialize_batch(
         fee_rows=b.fee_rows,
         fee_total=Decimal(str(b.fee_total or "0.00")),
         other_rows=b.other_rows,
+        adjustment_cr_rows=adj_cr_rows,
+        adjustment_cr_total=adj_cr_tot.quantize(Decimal("0.01")),
+        adjustment_dr_rows=adj_dr_rows,
+        adjustment_dr_total=adj_dr_tot.quantize(Decimal("0.01")),
+        statement_net_total=(parsed_cr - parsed_dr).quantize(Decimal("0.01")),
         duplicate_skipped_count=b.duplicate_skipped_count,
         zero_amount_skipped_count=b.zero_amount_skipped_count,
         posted_count=b.posted_count,
@@ -130,7 +157,7 @@ async def serialize_batch(
         sample_raw_rows=sample_raw_rows or [],
         suggested_mapping=suggested_mapping or {},
         wallet_balance_after=wallet_after,
-        rows=[_serialize_row(r) for r in (b.rows or [])] if include_rows else [],
+        rows=[_serialize_row(r) for r in rows_list] if include_rows else [],
     )
 
 
@@ -408,15 +435,14 @@ async def _populate_batch_from_parse(
     batch.other_rows = other_cnt
     batch.duplicate_skipped_count = dup_cnt
     batch.zero_amount_skipped_count = zero_cnt
-    batch.review_pending_count = rev_cnt
-    batch.unknown_vehicle_count = unk_veh_cnt
-    batch.unassigned_trip_count = unass_trip_cnt
     batch.reconciliation_passed = res.reconciliation_passed
     batch.reconciliation_diff = res.reconciliation_diff
     batch.reconciliation_message = res.reconciliation_message
 
     await session.flush()
     await session.refresh(batch, attribute_names=["rows"])
+    accounting.recompute_batch_review_counts(batch)
+    await session.flush()
     return await serialize_batch(
         session, batch, include_rows=True,
         detected_headers=res.headers,

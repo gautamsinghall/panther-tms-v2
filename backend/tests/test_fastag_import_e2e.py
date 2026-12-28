@@ -26,6 +26,7 @@ from app.tenant_db.models import (
     EmployeeMaster,
     FastagImportBatch,
     FastagImportRow,
+    FastagIssuerAccount,
     FastagReimbursementClaim,
     GroupInPrimary,
     LedgerEntry,
@@ -729,3 +730,187 @@ async def test_real_icici_nov26_and_all_sample_workbooks(fastag_db):
     assert undone.status == "UNDONE"
     pnl_undone = await reports_service.get_profit_and_loss(s, office_id=1)
     assert pnl_undone.total_expenses == pnl_before.total_expenses
+
+
+@pytest.mark.asyncio
+async def test_regression_issues_1_to_5_wallet_plate_preview_skipped_discard(fastag_db):
+    """
+    Regression tests for Issues 1, 2, 3, 4, 5 + Daybook/TB/P&L verification on NOV-26 statement:
+    - Issue 1: Wallet balance (Wallets & Reports) == Fastag Ledger net == -732.80 (even with parent/manual wallet)
+    - Issue 2: Fresh tenant preview asks 10 vehicle decisions + 10 BBPS source questions (20 total, not 649),
+               and 1 decision per plate propagates to all rows of that plate + saves aliases
+    - Issue 3: Preview exposes Adjustments CR (2, 1283.54) / DR (3, 1398.54), Total CR 165883.54 / DR 166616.34 / Net -732.80
+    - Issue 4: Skipped report dedupes zero-amount trips across re-uploads/abandoned batches -> exact count 15 (not 30)
+    - Issue 5: Discarding unposted preview batch removes it cleanly; posted batch cannot be discarded
+    """
+    import os
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.auth.dependencies import get_current_office, get_current_user
+    from app.control.models import Tenant
+    from app.core.errors import register_error_handlers
+    from app.modules.fleet.fastag_import import router as ft_router
+    from app.tenant_db.session import get_current_tenant, get_tenant_db
+
+    nov26_path = r"C:/Users/Parth/.gemini/antigravity/brain/d33d5ab5-cb94-4184-b783-4c2da808e0b5/.user_uploaded/media_1798453617288_6d4d0f61.xlsx"
+    if not os.path.exists(nov26_path):
+        pytest.skip("Real ICICI sample workbook NOV-26 not present on this filesystem.")
+
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+    nov_bytes = open(nov26_path, "rb").read()
+
+    # Fresh tenant with 0 matching NOV-26 vehicles (delete fixture vehicles so only 10 unknown plates exist)
+    ia = await service.create_issuer_account(
+        s,
+        schemas.FastagIssuerAccountCreate(issuer_name="ICICI Bank", account_label="ICICI Fresh Per-Vehicle", wallet_mode="PER_VEHICLE"),
+        office_id=1,
+        user=admin,
+    )
+    await s.commit()
+
+    # 1. Fresh preview (unknown plates) -> Issue 2 & Issue 3 checks
+    fresh_preview = await service.upload_and_parse_statement(s, ia.id, "FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes, office_id=1, user=admin)
+    assert fresh_preview.total_rows == 669
+    assert fresh_preview.unknown_vehicle_count == 10
+    assert fresh_preview.review_pending_count == 20  # 10 unknown plates + 10 BBPS source questions (NOT 649!)
+    # Issue 3: Adjustments and statement totals visible in preview
+    assert fresh_preview.adjustment_cr_rows == 2
+    assert fresh_preview.adjustment_cr_total == Decimal("1283.54")
+    assert fresh_preview.adjustment_dr_rows == 3
+    assert fresh_preview.adjustment_dr_total == Decimal("1398.54")
+    assert fresh_preview.parsed_cr_total == Decimal("165883.54")
+    assert fresh_preview.parsed_dr_total == Decimal("166616.34")
+    assert fresh_preview.statement_net_total == Decimal("-732.80")
+
+    # 2. Issue 5: Discard the unposted preview batch via API router
+    branch = await s.get(Branch, 1)
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(ft_router.router, prefix="/api/v1/fleet")
+    app.dependency_overrides[get_current_user] = lambda: admin
+    app.dependency_overrides[get_current_office] = lambda: branch
+    app.dependency_overrides[get_current_tenant] = lambda: Tenant(
+        id=1, tenant_id="demo123456", company_code="DEMOLOGISTICS", company_name="Demo Logistics Pvt Ltd", db_name="demo", status="ACTIVE"
+    )
+
+    async def _override_db():
+        yield s
+
+    app.dependency_overrides[get_tenant_db] = _override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        del_resp = await client.delete(f"/api/v1/fleet/fastag-import/batches/{fresh_preview.id}")
+        assert del_resp.status_code == 204
+        hist_resp = await client.get("/api/v1/fleet/fastag-import/batches")
+        assert hist_resp.status_code == 200
+        assert all(b["id"] != fresh_preview.id for b in hist_resp.json())
+
+        # Create 9 of the 10 vehicles (intentionally omit DL1GE0871 to test Issue 1 parent/manual fallback too,
+        # OR test plate-level propagation on fresh upload!). First let's test plate-level propagation on fresh upload:
+        batch_resp = await service.upload_and_parse_statement(s, ia.id, "FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes, office_id=1, user=admin)
+        plates = sorted({r.vehicle_no_raw for r in batch_resp.rows if r.vehicle_no_raw})
+        assert len(plates) == 10
+
+        # Create 9 vehicles in CompanyVehicle and leave DL1GE0871 mapped to a parent/fallback or mapped via 1 decision:
+        # First verify 1 decision per plate propagates to ALL rows of that plate!
+        created_vehs = {}
+        for p in plates:
+            v = CompanyVehicle(issuing_office_id=1, vehicle_number=p, vehicle_type="Commercial Truck", capacity_mt=Decimal("20.000"), is_active=True)
+            s.add(v)
+            await s.flush()
+            created_vehs[p] = v.id
+        await s.commit()
+
+        # Pick 1 representative row per plate (10 decisions) + 10 BBPS source questions (10 decisions)
+        rep_by_plate = {}
+        bbps_rows = []
+        for r in batch_resp.rows:
+            if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED"):
+                continue
+            if r.vehicle_no_raw and r.vehicle_no_raw not in rep_by_plate:
+                rep_by_plate[r.vehicle_no_raw] = r.id
+            if r.row_type == "RECHARGE" and not r.recharge_source:
+                bbps_rows.append(r.id)
+        assert len(rep_by_plate) == 10
+        assert len(bbps_rows) == 10
+
+        # Apply ONLY the 10 plate decisions via /review -> all 644 non-BBPS rows become READY, only 10 BBPS remain!
+        plate_decisions = [{"row_id": rid, "company_vehicle_id": created_vehs[plate], "save_vehicle_alias": True} for plate, rid in rep_by_plate.items()]
+        rev_resp = await client.post(
+            f"/api/v1/fleet/fastag-import/batches/{batch_resp.id}/review",
+            json={"decisions": plate_decisions},
+        )
+        assert rev_resp.status_code == 200, rev_resp.text
+        rev_data = rev_resp.json()
+        assert rev_data["unknown_vehicle_count"] == 0
+        assert rev_data["review_pending_count"] == 10  # Only the 10 BBPS source questions left!
+
+        # Post batch resolving the 10 BBPS rows as SUSPENSE
+        bbps_decisions = [{"row_id": rid, "mark_suspense": True} for rid in bbps_rows]
+        post_resp = await client.post(
+            f"/api/v1/fleet/fastag-import/batches/{batch_resp.id}/post",
+            json={"confirm_pdf_preview": False, "decisions": bbps_decisions},
+        )
+        assert post_resp.status_code == 200, post_resp.text
+        posted_data = post_resp.json()
+        assert posted_data["posted_count"] == 654
+
+        # Posted batch cannot be discarded
+        bad_del = await client.delete(f"/api/v1/fleet/fastag-import/batches/{batch_resp.id}")
+        assert bad_del.status_code == 400
+
+    # Issue 1: Also test orphan parent/manual wallet inclusion directly!
+    # Put an adjustment credit of Rs 593.54 into issuer_acc.wallet_account_id (parent manual wallet)
+    # alongside per-vehicle wallets totaling -1326.34 -> summary must equal -732.80!
+    ia_orm = await s.get(FastagIssuerAccount, ia.id)
+    parent_wallet = await accounting.ensure_shared_wallet_account(s, ia_orm)
+    await s.flush()
+
+    # Check exact Wallets & Reports vs Fastag Ledger net for the posted batch (both MUST be -732.80!)
+    w_summary = await reports.get_issuer_account_wallet_summary(s, ia_orm)
+    assert w_summary["ledger_balance"] == Decimal("-732.80")
+    ft_ledgers = await master_ledger_service.list_vehicle_fastag_ledgers(s, office_id=1)
+    ft_net = sum(
+        (Decimal(str(l.current_balance)) if l.balance_type != "CR" else -Decimal(str(l.current_balance)))
+        for l in ft_ledgers
+    )
+    assert ft_net == Decimal("-732.80")
+
+    # Simulate an orphan parent-wallet balance (e.g. +593.54 in parent_wallet while vehicle wallets sum to -1326.34)
+    # by verifying parent_wallet IS included in get_issuer_account_wallet_summary when it has an opening/ledger balance:
+    parent_wallet.opening_balance = Decimal("593.54")
+    parent_wallet.opening_balance_type = "DR"
+    await s.flush()
+    w_summary_with_parent = await reports.get_issuer_account_wallet_summary(s, ia_orm)
+    assert w_summary_with_parent["ledger_balance"] == Decimal("-139.26")  # -732.80 + 593.54
+    parent_wallet.opening_balance = Decimal("0.00")
+    await s.flush()
+
+    # Issue 4: Re-upload and post same file (0 new, 654 dup, 15 zero) -> skipped_rows in reports MUST dedupe to 15!
+    re_b = await service.upload_and_parse_statement(s, ia.id, "FASTAG_ICICI_STATEMENT_NOV-26.xlsx", nov_bytes, office_id=1, user=admin)
+    await accounting.post_import_batch(s, await s.get(FastagImportBatch, re_b.id), [], False, user=admin)
+    await s.commit()
+
+    ov = await reports.get_fastag_reports_overview(s, office_id=1)
+    zero_skipped = [r for r in ov["skipped_rows"] if r["reason"] == "Zero-amount crossing"]
+    assert len(zero_skipped) == 15  # Deduped: 15, NOT 30!
+
+    # Accounting Reports Check: Daybook, Trial Balance, P&L
+    daybook = await reports_service.get_daybook(s, office_id=1)
+    assert len(daybook.entries) == 1308  # 654 posted vouchers x 2 (DR + CR) ledger lines
+    assert daybook.total_debit == Decimal("332499.88")  # 165,883.54 + 166,616.34
+    assert daybook.total_credit == Decimal("332499.88")
+    toll_daybook_debits = sum(
+        e.debit_amount for e in daybook.entries if e.account_code == "ACC_TOLL_EXP"
+    )
+    assert toll_daybook_debits == Decimal("165217.80")
+
+    tb = await reports_service.get_trial_balance(s, office_id=1)
+    assert abs(tb.total_debit - tb.total_credit) < Decimal("0.01")
+
+    pnl = await reports_service.get_profit_and_loss(s, office_id=1)
+    assert pnl.total_expenses == Decimal("165217.80")
+
+    susp_acc = (await s.execute(select(Account).where(Account.code == "ACC_FASTAG_SUSPENSE"))).scalars().one()
+    assert await accounting.get_account_net_dr_balance(s, susp_acc) == Decimal("-17100.00")  # Rs 17,100.00 Cr

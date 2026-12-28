@@ -250,9 +250,9 @@ async def match_batch_rows(
                 needs_review = True
                 review_question = f"Classify this row ({pr.activity or pr.description[:60]} — Rs {pr.amount:,.2f})"
 
-            # Unknown vehicle where vehicle info exists & row impacts vehicle/toll
-            if (veh_norm or tag_norm) and matched_veh is None and pr.row_type in ("TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "RECHARGE"):
-                if pr.row_type in ("TOLL", "REFUND") or (pr.row_type == "RECHARGE" and bool(veh_norm)):
+            # Unknown vehicle where vehicle info exists & row impacts vehicle/wallet
+            if (veh_norm or tag_norm) and matched_veh is None and pr.row_type in ("TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED", "RECHARGE"):
+                if pr.row_type in ("TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED") or (pr.row_type == "RECHARGE" and bool(veh_norm)):
                     needs_review = True
                     v_disp = pr.vehicle_no_raw or pr.tag_id
                     q = f"Map unknown vehicle/tag '{v_disp}' to an existing fleet vehicle"

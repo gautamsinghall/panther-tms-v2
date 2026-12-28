@@ -368,6 +368,27 @@ async def undo_posted_batch(
     return await _run_safe(db, "reverse the posted FASTag batch", _do())
 
 
+@router.delete("/batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_unposted_batch(
+    batch_id: int,
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    _perm: User = Depends(require_permission("fleet", "fastag_import", "create")),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    batch = await db.get(FastagImportBatch, batch_id)
+    if not batch:
+        raise AppException(status_code=404, error_code="BATCH_NOT_FOUND", message="Import batch not found.")
+    ensure_record_office_access(batch.issuing_office_id, current_office, current_user)
+
+    async def _do() -> Response:
+        await accounting.discard_import_batch(db, batch, user=current_user)
+        await db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    return await _run_safe(db, "discard unposted preview batch", _do())
+
+
 @router.post("/rows/{row_id}/resolve-suspense", response_model=schemas.FastagImportRowResponse)
 async def resolve_suspense_row(
     row_id: int,

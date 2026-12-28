@@ -15,6 +15,8 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
+  Truck,
   Upload,
   Wallet,
 } from "lucide-react";
@@ -52,6 +54,33 @@ function toPlainError(err: any, fallback: string): string {
     return fallback;
   }
   return msg;
+}
+
+function getRowPlateKey(r: FastagImportRow): string {
+  if (r.vehicle_no_norm) return r.vehicle_no_norm;
+  if (r.tag_id) return `TAG:${r.tag_id.replace(/[^A-Z0-9]/gi, "").toUpperCase()}`;
+  return "";
+}
+
+function rowNeedsVehicleMapping(r: FastagImportRow): boolean {
+  if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
+  if (r.company_vehicle_id) return false;
+  if (["TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"].includes(r.row_type)) {
+    return Boolean(r.vehicle_no_norm || r.tag_id);
+  }
+  if (r.row_type === "RECHARGE") {
+    return Boolean(r.vehicle_no_norm);
+  }
+  return false;
+}
+
+function rowHasNonVehicleQuestion(r: FastagImportRow): boolean {
+  if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
+  if (r.row_type === "OTHER") return true;
+  if (r.balance_chain_valid === false) return true;
+  if (["TOLL", "REFUND"].includes(r.row_type) && r.trip_match_status === "MULTIPLE" && !r.lr_id) return true;
+  if (r.row_type === "RECHARGE" && !r.recharge_source && !r.bank_statement_line_id) return true;
+  return false;
 }
 
 const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
@@ -92,8 +121,20 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const [isPosting, setIsPosting] = useState(false);
   const [pdfPreviewConfirmed, setPdfPreviewConfirmed] = useState(false);
 
-  // Per-row decisions on Review Screen
+  // Per-row decisions & plate-level vehicle decisions on Review Screen
   const [decisions, setDecisions] = useState<Record<number, any>>({});
+  const [plateDecisions, setPlateDecisions] = useState<Record<string, string>>({});
+
+  // Inline Create Vehicle modal/form inside plate-level mapping
+  const [createVehiclePlateKey, setCreateVehiclePlateKey] = useState<string | null>(null);
+  const [newVehicleNumber, setNewVehicleNumber] = useState("");
+  const [newVehicleType, setNewVehicleType] = useState("Commercial Truck");
+  const [newVehicleCapacity, setNewVehicleCapacity] = useState("20");
+  const [isCreatingVehicle, setIsCreatingVehicle] = useState(false);
+
+  // Preview table filter
+  const [previewFilter, setPreviewFilter] = useState<string>("ALL");
+  const [showAllPreviewRows, setShowAllPreviewRows] = useState(false);
 
   // Custom Format Mapping state
   const [mappingProfileName, setMappingProfileName] = useState("");
@@ -152,7 +193,12 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
     loadAll();
   }, [loadAll]);
 
-  const seedDecisionMapFromBatch = (batch: FastagImportBatch) => {
+  const seedDecisionMapFromBatch = (
+    batch: FastagImportBatch,
+    availBanks: Array<{ id: number; bank_name: string; account_number?: string }> = bankAccounts
+  ) => {
+    const defaultBank =
+      availBanks.find((b) => (b.bank_name || "").toUpperCase().includes("ICICI")) || availBanks[0];
     const map: Record<number, any> = {};
     for (const r of batch.rows || []) {
       map[r.id] = {
@@ -163,7 +209,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         lr_id: r.lr_id ?? "",
         mark_trip_unassigned: r.trip_match_status === "UNASSIGNED",
         recharge_source: r.recharge_source ?? "",
-        company_bank_account_id: r.company_bank_account_id ?? "",
+        company_bank_account_id:
+          r.company_bank_account_id ?? (r.recharge_source === "COMPANY_BANK" && defaultBank ? defaultBank.id : ""),
         employee_id: r.employee_id ?? "",
         driver_id: r.driver_id ?? "",
         mark_suspense: r.recharge_source === "SUSPENSE",
@@ -173,6 +220,10 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       };
     }
     setDecisions(map);
+    setPlateDecisions({});
+    setCreateVehiclePlateKey(null);
+    setPreviewFilter("ALL");
+    setShowAllPreviewRows(false);
     setPdfPreviewConfirmed(false);
     if (batch.status === "NEEDS_MAPPING") {
       setColMapping(batch.suggested_mapping || {});
@@ -292,16 +343,28 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
 
   const buildDecisionPayload = () => {
     if (!activeBatch) return [];
-    const payload: any[] = [];
+    const byRowId: Record<number, any> = {};
+
+    // 1. Plate-level vehicle mappings (one representative row per unknown plate; backend propagates across all matching rows)
+    for (const grp of unknownVehiclePlates) {
+      const chosenVehId = plateDecisions[grp.plateKey];
+      if (!chosenVehId) continue;
+      byRowId[grp.representativeRowId] = {
+        row_id: grp.representativeRowId,
+        company_vehicle_id: Number(chosenVehId),
+        save_vehicle_alias: true,
+      };
+    }
+
+    // 2. Row-specific decisions (recharge source, classification, multiple-trip selection, etc.)
     for (const r of activeBatch.rows || []) {
-      if (r.status === "DUPLICATE_SKIPPED" || r.status === "ZERO_SKIPPED" || r.status === "POSTED") continue;
+      if (!rowHasNonVehicleQuestion(r)) continue;
       const d = decisions[r.id];
       if (!d) continue;
-      payload.push({
-        row_id: r.id,
-        row_type: d.row_type || undefined,
-        company_vehicle_id: d.company_vehicle_id ? Number(d.company_vehicle_id) : null,
-        save_vehicle_alias: Boolean(d.save_vehicle_alias),
+      const existing = byRowId[r.id] || { row_id: r.id };
+      byRowId[r.id] = {
+        ...existing,
+        row_type: d.row_type || existing.row_type || undefined,
         lr_id: d.lr_id ? Number(d.lr_id) : null,
         mark_trip_unassigned: Boolean(d.mark_trip_unassigned),
         recharge_source: d.mark_suspense ? "SUSPENSE" : (d.recharge_source || null),
@@ -312,9 +375,77 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         save_payer_alias: Boolean(d.save_payer_alias),
         proof_attachment: d.proof_attachment || null,
         edited_amount: d.edited_amount ? Number(d.edited_amount) : null,
-      });
+      };
     }
-    return payload;
+    return Object.values(byRowId);
+  };
+
+  const handleCreateVehicleForPlate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createVehiclePlateKey || !newVehicleNumber.trim()) {
+      toast.error("Please enter a valid vehicle number.");
+      return;
+    }
+    setIsCreatingVehicle(true);
+    try {
+      const created = await apiClient<{ id: number; vehicle_number: string }>("/api/v1/transport/company-vehicles", {
+        method: "POST",
+        body: JSON.stringify({
+          vehicle_number: newVehicleNumber.trim().toUpperCase(),
+          vehicle_type: newVehicleType.trim() || "Commercial Truck",
+          capacity_mt: Number(newVehicleCapacity || 0),
+        }),
+      });
+      setVehicles((prev) =>
+        prev.some((v) => v.id === created.id) ? prev : [...prev, { id: created.id, vehicle_number: created.vehicle_number }]
+      );
+      setPlateDecisions((prev) => ({ ...prev, [createVehiclePlateKey]: String(created.id) }));
+      setCreateVehiclePlateKey(null);
+      toast.success(`Vehicle ${created.vehicle_number} created and mapped to all matching rows.`);
+    } catch (err: any) {
+      toast.error(toPlainError(err, "Could not create vehicle. Check vehicle number and try again."));
+    } finally {
+      setIsCreatingVehicle(false);
+    }
+  };
+
+  const handleSaveReviewAnswers = async () => {
+    if (!activeBatch) return;
+    const payload = buildDecisionPayload();
+    if (payload.length === 0) {
+      toast.info("Select vehicle mappings or review answers first.");
+      return;
+    }
+    setIsPosting(true);
+    try {
+      const updated = await apiClient<FastagImportBatch>(`/api/v1/fleet/fastag-import/batches/${activeBatch.id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ decisions: payload }),
+      });
+      setActiveBatch(updated);
+      seedDecisionMapFromBatch(updated);
+      await loadAll();
+      toast.success("Review mappings saved and applied across matching rows.");
+    } catch (err: any) {
+      toast.error(toPlainError(err, "Could not save review mappings."));
+    } finally {
+      setIsPosting(false);
+    }
+  };
+
+  const handleDiscardBatch = async (batchId: number) => {
+    try {
+      await apiClient(`/api/v1/fleet/fastag-import/batches/${batchId}`, { method: "DELETE" });
+      if (activeBatch?.id === batchId) {
+        setActiveBatch(null);
+        setDecisions({});
+        setPlateDecisions({});
+      }
+      await loadAll();
+      toast.success("Unposted preview batch discarded.");
+    } catch (err: any) {
+      toast.error(toPlainError(err, "Could not discard batch."));
+    }
   };
 
   const handlePostBatch = async () => {
@@ -362,9 +493,58 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
     }
   };
 
-  const totalPendingReview = batches.reduce((acc, b) => acc + (b.status === "IN_REVIEW" ? b.review_pending_count : 0), 0);
+  const unknownVehiclePlates = React.useMemo(() => {
+    if (!activeBatch || activeBatch.status !== "IN_REVIEW") return [];
+    const map = new Map<
+      string,
+      {
+        plateKey: string;
+        displayLabel: string;
+        rawPlate: string;
+        tagId: string;
+        rowCount: number;
+        totalAmount: number;
+        representativeRowId: number;
+      }
+    >();
+    for (const r of activeBatch.rows || []) {
+      if (!rowNeedsVehicleMapping(r)) continue;
+      const key = getRowPlateKey(r);
+      if (!key) continue;
+      const amt = Number(r.amount || 0);
+      const existing = map.get(key);
+      if (existing) {
+        existing.rowCount += 1;
+        existing.totalAmount += amt;
+      } else {
+        map.set(key, {
+          plateKey: key,
+          displayLabel: r.vehicle_no_raw || r.tag_id || key,
+          rawPlate: r.vehicle_no_raw || "",
+          tagId: r.tag_id || "",
+          rowCount: 1,
+          totalAmount: amt,
+          representativeRowId: r.id,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [activeBatch]);
+
+  const rowSpecificReviewItems = React.useMemo(() => {
+    if (!activeBatch || activeBatch.status !== "IN_REVIEW") return [];
+    return (activeBatch.rows || []).filter((r) => rowHasNonVehicleQuestion(r));
+  }, [activeBatch]);
+
+  const currentPreviewBatch = activeBatch ?? (batches[0]?.status === "IN_REVIEW" ? batches[0] : null);
+  const totalPendingReview =
+    currentPreviewBatch && currentPreviewBatch.status === "IN_REVIEW"
+      ? currentPreviewBatch.review_pending_count
+      : 0;
   const openClaimsCount = claims.filter((c) => c.status === "PENDING_APPROVAL" || c.status === "APPROVED").length;
   const openSuspenseCount = overview?.suspense_aging?.length || 0;
+  const defaultBankAccount =
+    bankAccounts.find((b) => (b.bank_name || "").toUpperCase().includes("ICICI")) || bankAccounts[0] || null;
 
   const newAccountFormPanel = showNewAccForm ? (
     <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#1E1E24] border border-indigo-200 dark:border-indigo-900/60 space-y-3">
@@ -626,14 +806,38 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
           )}
 
           {/* Active Batch Preview, Review Queue & Result Screen */}
-          {activeBatch && activeBatch.status !== "NEEDS_MAPPING" && (
+          {activeBatch && activeBatch.status !== "NEEDS_MAPPING" && (() => {
+            const adjCrTotal = Number(activeBatch.adjustment_cr_total || 0);
+            const adjDrTotal = Number(activeBatch.adjustment_dr_total || 0);
+            const adjRowsCount = (activeBatch.adjustment_cr_rows || 0) + (activeBatch.adjustment_dr_rows || 0);
+            const stmtNetTotal = Number(
+              activeBatch.statement_net_total ??
+                Number(activeBatch.parsed_cr_total || 0) - Number(activeBatch.parsed_dr_total || 0)
+            );
+            const mappedPlateCount = unknownVehiclePlates.filter((p) => Boolean(plateDecisions[p.plateKey])).length;
+            const filteredPreviewRows = (activeBatch.rows || []).filter((r) => {
+              if (previewFilter === "ADJUSTMENTS") return !["TOLL", "RECHARGE", "REFUND"].includes(r.row_type) && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              if (previewFilter === "TOLL") return r.row_type === "TOLL" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              if (previewFilter === "RECHARGE") return r.row_type === "RECHARGE" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              if (previewFilter === "REFUND") return r.row_type === "REFUND" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              if (previewFilter === "NEEDS_REVIEW") return r.status === "NEEDS_REVIEW";
+              if (previewFilter === "SKIPPED") return ["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              return true;
+            });
+
+            return (
             <div className="space-y-5">
               {/* Summary Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-                <KpiCard title="Total Rows" value={activeBatch.total_rows} subtext={`${activeBatch.duplicate_skipped_count} duplicates skipped`} />
+              <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
+                <KpiCard title="Total Rows" value={activeBatch.total_rows} subtext={`${activeBatch.duplicate_skipped_count} dup · ${activeBatch.zero_amount_skipped_count} zero skipped`} />
                 <KpiCard title="Tolls to Post" value={formatCurrency(Number(activeBatch.toll_total))} subtext={`${activeBatch.toll_rows} toll crossings`} />
                 <KpiCard title="Recharges" value={formatCurrency(Number(activeBatch.recharge_total))} subtext={`${activeBatch.recharge_rows} wallet top-ups`} />
                 <KpiCard title="Refunds" value={formatCurrency(Number(activeBatch.refund_total))} subtext={`${activeBatch.refund_rows} credit reversals`} />
+                <KpiCard
+                  title="Adjustments"
+                  value={`${adjRowsCount} rows`}
+                  subtext={`CR ${formatCurrency(adjCrTotal)} · DR ${formatCurrency(adjDrTotal)}`}
+                />
                 <KpiCard
                   title="Needs Review"
                   value={activeBatch.review_pending_count}
@@ -644,6 +848,40 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   value={activeBatch.reconciliation_passed ? "Matched" : "Mismatch"}
                   subtext={activeBatch.reconciliation_message || ""}
                 />
+              </div>
+
+              {/* Statement Totals & Net Reconciliation Bar */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 dark:bg-[#1E1E24] rounded-xl border border-slate-200 dark:border-[#303036] px-4 py-3 text-xs">
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Statement Total Credit (CR)</span>
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                    {formatCurrency(Number(activeBatch.parsed_cr_total))}
+                  </span>
+                  {activeBatch.footer_cr_total !== null && activeBatch.footer_cr_total !== undefined && (
+                    <span className="ml-1.5 text-[10px] text-slate-500">(Footer {formatCurrency(Number(activeBatch.footer_cr_total))})</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Statement Total Debit (DR)</span>
+                  <span className="font-bold text-rose-700 dark:text-rose-400">
+                    {formatCurrency(Number(activeBatch.parsed_dr_total))}
+                  </span>
+                  {activeBatch.footer_dr_total !== null && activeBatch.footer_dr_total !== undefined && (
+                    <span className="ml-1.5 text-[10px] text-slate-500">(Footer {formatCurrency(Number(activeBatch.footer_dr_total))})</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Statement Net (CR − DR)</span>
+                  <span className={cn("font-bold", stmtNetTotal >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
+                    {stmtNetTotal < 0 ? `-${formatCurrency(Math.abs(stmtNetTotal))}` : formatCurrency(stmtNetTotal)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Postable vs Skipped</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {activeBatch.total_rows - activeBatch.duplicate_skipped_count - activeBatch.zero_amount_skipped_count} postable · {activeBatch.zero_amount_skipped_count} zero · {activeBatch.duplicate_skipped_count} dup
+                  </span>
+                </div>
               </div>
 
               {/* Balance Mismatch Stopper */}
@@ -667,7 +905,10 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </div>
                     {activeBatch.wallet_balance_after !== null && activeBatch.wallet_balance_after !== undefined && (
                       <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                        Wallet Balance After Import: {formatCurrency(Number(activeBatch.wallet_balance_after))}
+                        Wallet Balance After Import:{" "}
+                        {Number(activeBatch.wallet_balance_after) < 0
+                          ? `-${formatCurrency(Math.abs(Number(activeBatch.wallet_balance_after)))}`
+                          : formatCurrency(Number(activeBatch.wallet_balance_after))}
                       </div>
                     )}
                   </div>
@@ -694,29 +935,137 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                 </div>
               )}
 
-              {/* Doubtful Rows — Single Review Screen */}
-              {activeBatch.status === "IN_REVIEW" && activeBatch.rows.some((r) => r.status === "NEEDS_REVIEW") && (
-                <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-amber-300 dark:border-amber-800 p-5 space-y-4">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Resolve Doubtful Items Together ({activeBatch.rows.filter((r) => r.status === "NEEDS_REVIEW").length})
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Answer what you know below, or choose &quot;I don&apos;t know / Decide later&quot; so nothing stops you.
-                    </p>
+              {/* Doubtful Items — Plate-Level Vehicle Mapping + Row-Specific Questions */}
+              {activeBatch.status === "IN_REVIEW" && (unknownVehiclePlates.length > 0 || rowSpecificReviewItems.length > 0) && (
+                <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-amber-300 dark:border-amber-800 p-5 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Resolve Doubtful Items ({unknownVehiclePlates.length} vehicle{unknownVehiclePlates.length === 1 ? "" : "s"} · {rowSpecificReviewItems.length} row question{rowSpecificReviewItems.length === 1 ? "" : "s"})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Map each unknown plate once (applies to all its rows and saves for future imports), and answer remaining source/trip questions.
+                      </p>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" disabled={isPosting} onClick={handleSaveReviewAnswers}>
+                      Save Review Decisions
+                    </Button>
                   </div>
 
+                  {/* Section A: Plate-Level Vehicle Mapping */}
+                  {unknownVehiclePlates.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        <span className="flex items-center gap-1.5">
+                          <Truck className="w-4 h-4 text-amber-600" />
+                          Unknown Vehicles / Plates ({unknownVehiclePlates.length} unique · {mappedPlateCount}/{unknownVehiclePlates.length} mapped)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {unknownVehiclePlates.map((grp) => {
+                          const selectedVehId = plateDecisions[grp.plateKey] || "";
+                          const isCreatingThis = createVehiclePlateKey === grp.plateKey;
+                          return (
+                            <div key={grp.plateKey} className="p-3 rounded-xl border border-slate-200 dark:border-[#303036] bg-slate-50/70 dark:bg-[#1E1E24] space-y-2 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-bold text-slate-900 dark:text-white">{grp.displayLabel}</span>
+                                  {grp.tagId && grp.rawPlate && (
+                                    <span className="ml-1.5 text-[10px] text-slate-500">Tag {grp.tagId}</span>
+                                  )}
+                                  <div className="text-[11px] text-slate-500">
+                                    Applies to <span className="font-semibold text-slate-700 dark:text-slate-300">{grp.rowCount}</span> row{grp.rowCount === 1 ? "" : "s"} · {formatCurrency(grp.totalAmount)}
+                                  </div>
+                                </div>
+                                {selectedVehId && (
+                                  <Badge variant="success">Mapped</Badge>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={selectedVehId}
+                                  onChange={(e) => setPlateDecisions((prev) => ({ ...prev, [grp.plateKey]: e.target.value }))}
+                                  className="flex-1 min-w-[160px] h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
+                                >
+                                  <option value="">Map plate to Fleet Vehicle...</option>
+                                  {vehicles.map((v) => (
+                                    <option key={v.id} value={v.id}>{v.vehicle_number}</option>
+                                  ))}
+                                </select>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    if (isCreatingThis) {
+                                      setCreateVehiclePlateKey(null);
+                                    } else {
+                                      setCreateVehiclePlateKey(grp.plateKey);
+                                      setNewVehicleNumber((grp.rawPlate || grp.displayLabel || "").toUpperCase());
+                                      setNewVehicleType("Commercial Truck");
+                                      setNewVehicleCapacity("20");
+                                    }
+                                  }}
+                                >
+                                  <Plus className="w-3.5 h-3.5 mr-1" /> Create Vehicle
+                                </Button>
+                              </div>
+                              {isCreatingThis && (
+                                <div className="p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-900 bg-white dark:bg-[#17171B] space-y-2">
+                                  <div className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                    Quick Add Company Vehicle
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <Input
+                                      value={newVehicleNumber}
+                                      onChange={(e) => setNewVehicleNumber(e.target.value.toUpperCase())}
+                                      placeholder="Vehicle No."
+                                    />
+                                    <Input
+                                      value={newVehicleType}
+                                      onChange={(e) => setNewVehicleType(e.target.value)}
+                                      placeholder="Type (e.g. 32ft MXL)"
+                                    />
+                                    <Input
+                                      type="number"
+                                      step="0.1"
+                                      min="0"
+                                      value={newVehicleCapacity}
+                                      onChange={(e) => setNewVehicleCapacity(e.target.value)}
+                                      placeholder="Capacity MT"
+                                    />
+                                  </div>
+                                  <div className="flex justify-end gap-1.5">
+                                    <Button type="button" size="sm" variant="ghost" onClick={() => setCreateVehiclePlateKey(null)}>
+                                      Cancel
+                                    </Button>
+                                    <Button type="button" size="sm" disabled={isCreatingVehicle} onClick={handleCreateVehicleForPlate}>
+                                      {isCreatingVehicle ? "Creating..." : "Create & Map"}
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Section B: Row-Specific Questions (Recharge Source, Classification, Multi-Trip, Balance Mismatch) */}
+                  {rowSpecificReviewItems.length > 0 && (
                   <div className="space-y-3">
-                    {activeBatch.rows
-                      .filter((r) => r.status === "NEEDS_REVIEW")
-                      .map((r: FastagImportRow) => {
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Row-Specific Questions ({rowSpecificReviewItems.length})
+                    </div>
+                    {rowSpecificReviewItems.map((r: FastagImportRow) => {
                         const d = decisions[r.id] || {};
                         return (
                           <div key={r.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-[#303036] bg-slate-50/70 dark:bg-[#1E1E24] space-y-2.5 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
                                 <span className="font-semibold text-slate-900 dark:text-white">Row #{r.row_number}</span> · {formatDate(r.txn_date || "")} ·{" "}
-                                <span className="font-medium">{r.vehicle_no_raw || r.tag_id || "No Vehicle"}</span> · {r.plaza_code || r.description || r.activity}
+                                <span className="font-medium">{r.matched_vehicle_number || r.vehicle_no_raw || r.tag_id || "No Vehicle"}</span> · {r.plaza_code || r.description || r.activity}
                               </div>
                               <div className="font-bold text-indigo-600 dark:text-indigo-400">
                                 {r.dr_cr} {formatCurrency(Number(r.amount))}
@@ -742,20 +1091,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                 </select>
                               )}
 
-                              {/* Unknown Vehicle Question */}
-                              {!r.company_vehicle_id && (r.vehicle_no_norm || r.tag_id) && (
-                                <select
-                                  value={d.company_vehicle_id || ""}
-                                  onChange={(e) => updateDecision(r.id, { company_vehicle_id: e.target.value, save_vehicle_alias: true })}
-                                  className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                >
-                                  <option value="">Map to Fleet Vehicle...</option>
-                                  {vehicles.map((v) => (
-                                    <option key={v.id} value={v.id}>{v.vehicle_number}</option>
-                                  ))}
-                                </select>
-                              )}
-
                               {/* Multiple Trip Question */}
                               {r.trip_match_status === "MULTIPLE" && (
                                 <select
@@ -776,7 +1111,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                               )}
 
                               {/* Unknown Recharge Source Question (NEVER asked for REFUND!) */}
-                              {r.row_type === "RECHARGE" && !r.bank_statement_line_id && (
+                              {r.row_type === "RECHARGE" && !r.recharge_source && !r.bank_statement_line_id && (
                                 <>
                                   <select
                                     value={d.mark_suspense ? "SUSPENSE" : (d.recharge_source || "")}
@@ -785,6 +1120,10 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                       updateDecision(r.id, {
                                         recharge_source: val,
                                         mark_suspense: val === "SUSPENSE",
+                                        company_bank_account_id:
+                                          val === "COMPANY_BANK" && !d.company_bank_account_id && defaultBankAccount
+                                            ? defaultBankAccount.id
+                                            : d.company_bank_account_id,
                                       });
                                     }}
                                     className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
@@ -800,16 +1139,25 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                   </select>
 
                                   {d.recharge_source === "COMPANY_BANK" && (
-                                    <select
-                                      value={d.company_bank_account_id || ""}
-                                      onChange={(e) => updateDecision(r.id, { company_bank_account_id: e.target.value })}
-                                      className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                    >
-                                      <option value="">Select Bank Account...</option>
-                                      {bankAccounts.map((b) => (
-                                        <option key={b.id} value={b.id}>{b.bank_name}</option>
-                                      ))}
-                                    </select>
+                                    bankAccounts.length > 0 ? (
+                                      <select
+                                        value={d.company_bank_account_id || (defaultBankAccount ? String(defaultBankAccount.id) : "")}
+                                        onChange={(e) => updateDecision(r.id, { company_bank_account_id: e.target.value })}
+                                        className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
+                                      >
+                                        <option value="">Select Bank Account...</option>
+                                        {bankAccounts.map((b) => (
+                                          <option key={b.id} value={b.id}>{b.bank_name}</option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                                        <span>No bank account found (posts to Corporate Bank, or create one).</span>
+                                        <Link href="/accounts/bank-accounts" className="font-semibold text-indigo-600 dark:text-indigo-400 underline shrink-0">
+                                          Create Bank Account →
+                                        </Link>
+                                      </div>
+                                    )
                                   )}
 
                                   {(d.recharge_source === "EMPLOYEE_IMPREST" || d.recharge_source === "EMPLOYEE_OWN_POCKET") && (
@@ -855,6 +1203,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         );
                       })}
                   </div>
+                  )}
                 </div>
               )}
 
@@ -870,7 +1219,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </p>
                   </div>
                   {activeBatch.status === "IN_REVIEW" && (
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       {activeBatch.is_pdf && (
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-300">
                           <input
@@ -881,12 +1230,42 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                           I confirmed all PDF rows &amp; totals
                         </label>
                       )}
+                      <Button type="button" variant="outline" size="sm" onClick={() => handleDiscardBatch(activeBatch.id)}>
+                        <Trash2 className="w-3.5 h-3.5 mr-1 text-rose-600" /> Discard Preview
+                      </Button>
                       <Button onClick={handlePostBatch} disabled={isPosting || !activeBatch.reconciliation_passed}>
                         {isPosting ? "Posting Entries..." : "Post All Entries"}
                         <ArrowRight className="w-4 h-4 ml-1.5" />
                       </Button>
                     </div>
                   )}
+                </div>
+
+                {/* Filter pills */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {[
+                    { id: "ALL", label: `All (${activeBatch.rows.length})` },
+                    { id: "ADJUSTMENTS", label: `Adjustments & Fees (${adjRowsCount})` },
+                    { id: "TOLL", label: `Tolls (${activeBatch.toll_rows})` },
+                    { id: "RECHARGE", label: `Recharges (${activeBatch.recharge_rows})` },
+                    { id: "REFUND", label: `Refunds (${activeBatch.refund_rows})` },
+                    { id: "NEEDS_REVIEW", label: `Needs Review (${activeBatch.rows.filter((r) => r.status === "NEEDS_REVIEW").length})` },
+                    { id: "SKIPPED", label: `Skipped (${activeBatch.duplicate_skipped_count + activeBatch.zero_amount_skipped_count})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => { setPreviewFilter(f.id); setShowAllPreviewRows(false); }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg border font-medium transition-colors",
+                        previewFilter === f.id
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-slate-50 dark:bg-[#1E1E24] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#303036]"
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
 
                 <div className="overflow-x-auto max-h-[420px]">
@@ -904,7 +1283,11 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
-                      {activeBatch.rows.slice(0, 200).map((r) => (
+                      {(showAllPreviewRows ? filteredPreviewRows : filteredPreviewRows.slice(0, 200)).map((r) => {
+                        const pk = getRowPlateKey(r);
+                        const mappedPlateVehId = pk ? plateDecisions[pk] : "";
+                        const mappedPlateVeh = mappedPlateVehId ? vehicles.find((v) => String(v.id) === mappedPlateVehId) : null;
+                        return (
                         <tr
                           key={r.id}
                           className={cn(
@@ -914,7 +1297,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         >
                           <td className="py-2 px-2">{r.row_number}</td>
                           <td className="py-2 px-2 whitespace-nowrap">{formatDate(r.txn_date || "")}</td>
-                          <td className="py-2 px-2 font-medium">{r.matched_vehicle_number || r.vehicle_no_raw || "-"}</td>
+                          <td className="py-2 px-2 font-medium">
+                            {r.matched_vehicle_number || mappedPlateVeh?.vehicle_number || r.vehicle_no_raw || "-"}
+                          </td>
                           <td className="py-2 px-2 max-w-[260px] truncate" title={r.description || r.plaza_code || ""}>
                             {r.plaza_code || r.description || "-"}
                           </td>
@@ -942,13 +1327,22 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                             </Badge>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
+                {!showAllPreviewRows && filteredPreviewRows.length > 200 && (
+                  <div className="flex justify-center pt-1">
+                    <Button type="button" size="sm" variant="outline" onClick={() => setShowAllPreviewRows(true)}>
+                      Show all {filteredPreviewRows.length} rows
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -997,6 +1391,11 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </td>
                     <td className="py-2.5 px-3 text-right space-x-1.5">
                       <Button size="sm" variant="outline" onClick={() => handleOpenBatch(b.id)}>Open</Button>
+                      {["NEEDS_MAPPING", "IN_REVIEW", "REJECTED"].includes(b.status) && (
+                        <Button size="sm" variant="ghost" onClick={() => handleDiscardBatch(b.id)}>
+                          <Trash2 className="w-3.5 h-3.5 mr-1 text-rose-600" /> Discard
+                        </Button>
+                      )}
                       {b.status === "POSTED" && (
                         <Button size="sm" variant="ghost" onClick={() => setUndoBatchTarget(b)}>
                           <RotateCcw className="w-3.5 h-3.5 mr-1 text-rose-600" /> Undo Batch

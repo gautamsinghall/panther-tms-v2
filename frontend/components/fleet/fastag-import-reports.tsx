@@ -286,17 +286,26 @@ export function FastagImportReportsPanel({
               {repayMode === "BANK" && (
                 <div>
                   <label className="block text-xs font-medium mb-1">Bank Account</label>
-                  <select
-                    value={repayBankId}
-                    onChange={(e) => setRepayBankId(e.target.value)}
-                    className="w-full h-9 rounded-lg border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#17171B] px-2.5 text-xs"
-                    required
-                  >
-                    <option value="">Select bank account</option>
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>{b.bank_name} ({b.account_number || b.id})</option>
-                    ))}
-                  </select>
+                  {bankAccounts.length > 0 ? (
+                    <select
+                      value={repayBankId}
+                      onChange={(e) => setRepayBankId(e.target.value)}
+                      className="w-full h-9 rounded-lg border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#17171B] px-2.5 text-xs"
+                      required
+                    >
+                      <option value="">Select bank account</option>
+                      {bankAccounts.map((b) => (
+                        <option key={b.id} value={b.id}>{b.bank_name} ({b.account_number || b.id})</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="h-9 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                      <span>No bank account found.</span>
+                      <Link href="/accounts/bank-accounts" className="font-semibold text-indigo-600 dark:text-indigo-400 underline shrink-0">
+                        Create Bank Account →
+                      </Link>
+                    </div>
+                  )}
                 </div>
               )}
               <div>
@@ -360,7 +369,15 @@ export function FastagImportReportsPanel({
                     <td className="py-2 px-3 text-right font-semibold">{formatCurrency(Number(s.amount))}</td>
                     <td className="py-2 px-3 text-slate-500">{s.voucher_number || "-"}</td>
                     <td className="py-2 px-3 text-right">
-                      <Button size="sm" variant="outline" onClick={() => { setSuspenseRowId(s.row_id); setSuspSource("COMPANY_BANK"); }}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSuspenseRowId(s.row_id);
+                          setSuspSource("COMPANY_BANK");
+                          setSuspBankId(bankAccounts[0] ? String(bankAccounts[0].id) : "");
+                        }}
+                      >
                         Identify Source
                       </Button>
                     </td>
@@ -377,7 +394,17 @@ export function FastagImportReportsPanel({
                 <Button size="sm" variant="ghost" onClick={() => setSuspenseRowId(null)}>Close</Button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <select value={suspSource} onChange={(e) => setSuspSource(e.target.value)} className="h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
+                <select
+                  value={suspSource}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSuspSource(next);
+                    if (next === "COMPANY_BANK" && !suspBankId && bankAccounts[0]) {
+                      setSuspBankId(String(bankAccounts[0].id));
+                    }
+                  }}
+                  className="h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]"
+                >
                   <option value="COMPANY_BANK">Company Bank</option>
                   <option value="COMPANY_CASH">Company Cash</option>
                   <option value="EMPLOYEE_IMPREST">Employee (Imprest / Payable)</option>
@@ -386,10 +413,19 @@ export function FastagImportReportsPanel({
                   <option value="DRIVER_OWN_POCKET">Driver Own Pocket</option>
                 </select>
                 {suspSource === "COMPANY_BANK" && (
-                  <select value={suspBankId} onChange={(e) => setSuspBankId(e.target.value)} className="h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
-                    <option value="">Select Bank Account</option>
-                    {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bank_name}</option>)}
-                  </select>
+                  bankAccounts.length > 0 ? (
+                    <select value={suspBankId} onChange={(e) => setSuspBankId(e.target.value)} className="h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
+                      <option value="">Select Bank Account</option>
+                      {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bank_name}</option>)}
+                    </select>
+                  ) : (
+                    <div className="h-9 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-white dark:bg-[#17171B] px-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                      <span>No bank account configured.</span>
+                      <Link href="/accounts/bank-accounts" className="font-semibold text-indigo-600 dark:text-indigo-400 underline shrink-0">
+                        Create Bank Account →
+                      </Link>
+                    </div>
+                  )
                 )}
                 {(suspSource === "EMPLOYEE_IMPREST" || suspSource === "EMPLOYEE_OWN_POCKET") && (
                   <select value={suspEmpId} onChange={(e) => setSuspEmpId(e.target.value)} className="h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">

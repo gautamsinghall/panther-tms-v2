@@ -234,6 +234,11 @@ class FastagImportBatchResponse(BaseModel):
     fee_rows: int
     fee_total: Decimal
     other_rows: int
+    adjustment_cr_rows: int = 0
+    adjustment_cr_total: Decimal = Decimal("0.00")
+    adjustment_dr_rows: int = 0
+    adjustment_dr_total: Decimal = Decimal("0.00")
+    statement_net_total: Decimal = Decimal("0.00")
     duplicate_skipped_count: int
     zero_amount_skipped_count: int
     posted_count: int

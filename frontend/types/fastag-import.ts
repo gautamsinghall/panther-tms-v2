@@ -18,7 +18,7 @@ export interface FastagIssuerAccount {
   vehicle_wallet_balances: Array<{
     account_id: number;
     account_name: string;
-    vehicle_id: number;
+    vehicle_id?: number | null;
     opening_balance?: number | string;
     opening_balance_type?: string;
     net_movement?: number | string;
@@ -109,6 +109,11 @@ export interface FastagImportBatch {
   fee_rows: number;
   fee_total: number | string;
   other_rows: number;
+  adjustment_cr_rows?: number;
+  adjustment_cr_total?: number | string;
+  adjustment_dr_rows?: number;
+  adjustment_dr_total?: number | string;
+  statement_net_total?: number | string;
   duplicate_skipped_count: number;
   zero_amount_skipped_count: number;
   posted_count: number;
@@ -174,7 +179,7 @@ export interface FastagReportsOverview {
     vehicle_wallet_balances: Array<{
       account_id: number;
       account_name: string;
-      vehicle_id: number;
+      vehicle_id?: number | null;
       opening_balance?: number | string;
       opening_balance_type?: string;
       net_movement?: number | string;

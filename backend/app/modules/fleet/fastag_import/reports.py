@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.tenant_db.models as models
@@ -21,9 +21,13 @@ async def get_issuer_account_wallet_summary(
     veh_wallets: List[Dict[str, Any]] = []
 
     if issuer_acc.wallet_mode == "PER_VEHICLE":
+        # Include every per-vehicle wallet plus any parent/manual fallback wallet linked to this issuer account.
+        wallet_conds = [models.Account.fastag_vehicle_id.isnot(None)]
+        if issuer_acc.wallet_account_id:
+            wallet_conds.append(models.Account.id == issuer_acc.wallet_account_id)
         stmt = select(models.Account).where(
             models.Account.ledger_type == "VEHICLE_FASTAG_LEDGER",
-            models.Account.fastag_vehicle_id.isnot(None),
+            or_(*wallet_conds),
             models.Account.is_active == True,
         )
         if issuer_acc.issuing_office_id is not None:
@@ -35,15 +39,16 @@ async def get_issuer_account_wallet_summary(
             bal = await get_account_net_dr_balance(session, a)
             opening_bal_net += ob_signed
             ledger_bal += bal
-            veh_wallets.append({
-                "account_id": a.id,
-                "account_name": a.name,
-                "vehicle_id": a.fastag_vehicle_id,
-                "opening_balance": ob,
-                "opening_balance_type": (a.opening_balance_type or "DR").upper(),
-                "net_movement": (bal - ob_signed).quantize(Decimal("0.01")),
-                "balance": bal,
-            })
+            if a.fastag_vehicle_id is not None or bal != Decimal("0.00") or ob_signed != Decimal("0.00"):
+                veh_wallets.append({
+                    "account_id": a.id,
+                    "account_name": a.name,
+                    "vehicle_id": a.fastag_vehicle_id,
+                    "opening_balance": ob,
+                    "opening_balance_type": (a.opening_balance_type or "DR").upper(),
+                    "net_movement": (bal - ob_signed).quantize(Decimal("0.01")),
+                    "balance": bal,
+                })
     elif issuer_acc.wallet_account_id:
         acc = await session.get(models.Account, issuer_acc.wallet_account_id)
         if acc:
@@ -98,8 +103,15 @@ async def get_fastag_reports_overview(
             "vehicle_wallet_balances": w_info["vehicle_wallet_balances"],
         })
 
-    # 2. Posted rows within scope
-    row_stmt = select(models.FastagImportRow).where(models.FastagImportRow.status.in_(["POSTED", "DUPLICATE_SKIPPED", "ZERO_SKIPPED"]))
+    # 2. Posted rows within scope (exclude abandoned/undone/rejected batches)
+    row_stmt = (
+        select(models.FastagImportRow)
+        .join(models.FastagImportBatch, models.FastagImportRow.batch_id == models.FastagImportBatch.id)
+        .where(
+            models.FastagImportBatch.status == "POSTED",
+            models.FastagImportRow.status.in_(["POSTED", "DUPLICATE_SKIPPED", "ZERO_SKIPPED"]),
+        )
+    )
     if office_id is not None:
         row_stmt = row_stmt.where(models.FastagImportRow.issuing_office_id == office_id)
     if issuer_account_id:
@@ -117,6 +129,7 @@ async def get_fastag_reports_overview(
     by_trip: Dict[str, Dict[str, Any]] = {}
     unassigned_tolls: List[Dict[str, Any]] = []
     skipped_rows: List[Dict[str, Any]] = []
+    seen_skipped_keys: set = set()
     suspense_rows: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
     bank_unmatched_recharges: List[Dict[str, Any]] = []
@@ -125,6 +138,10 @@ async def get_fastag_reports_overview(
 
     for r in all_rows:
         if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED"):
+            skip_key = (r.status, r.dedup_key or r.fallback_hash or f"ROW:{r.id}")
+            if skip_key in seen_skipped_keys:
+                continue
+            seen_skipped_keys.add(skip_key)
             skipped_rows.append({
                 "row_id": r.id,
                 "batch_id": r.batch_id,
