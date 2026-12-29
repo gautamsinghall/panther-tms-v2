@@ -28,6 +28,7 @@ from app.modules.fleet.router import router as fleet_router
 from app.modules.home.router import router as home_router
 from app.modules.profile.router import router as profile_router
 from app.modules.ai.router import router as ai_router
+from app.modules.internal_wa.router import router as internal_wa_router
 
 logger = logging.getLogger(__name__)
 
@@ -419,5 +420,6 @@ app.include_router(fleet_router, prefix=settings.API_V1_PREFIX)
 app.include_router(home_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_router, prefix=settings.API_V1_PREFIX)
 app.include_router(ai_router, prefix=settings.API_V1_PREFIX)
+app.include_router(internal_wa_router, prefix=settings.API_V1_PREFIX)
 app.include_router(profile_router)
 app.include_router(transport_router)

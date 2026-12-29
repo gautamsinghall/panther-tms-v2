@@ -22,7 +22,7 @@ import {
   Play,
   Phone,
 } from "lucide-react";
-import { login, getStoredAuth } from "@/lib/auth";
+import { login, getStoredAuth, getApiBaseUrl } from "@/lib/auth";
 import { AuthNavbar } from "@/components/layout/auth-navbar";
 import { VideoBackdrop } from "@/components/auth/VideoBackdrop";
 
@@ -37,6 +37,43 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [forgotPasswordMsg, setForgotPasswordMsg] = useState(false);
+  const [waLinkToken, setWaLinkToken] = useState<string | null>(null);
+
+  const isAllowedWaCallback = (rawUrl: string | null): rawUrl is string => {
+    if (!rawUrl) return false;
+    try {
+      const u = new URL(rawUrl);
+      const allowedHosts = new Set(["wa.panthertms.com", "localhost", "127.0.0.1"]);
+      return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && allowedHosts.has(u.hostname);
+    } catch {
+      return false;
+    }
+  };
+
+  const completeWaLinkHandoff = async (
+    accessToken: string,
+    tenantId: string,
+    waToken: string,
+    waCallback: string
+  ): Promise<boolean> => {
+    if (!isAllowedWaCallback(waCallback)) return false;
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/internal/wa/link-handoff`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+        "X-Tenant-ID": tenantId,
+      },
+      body: JSON.stringify({ wa_link_token: waToken }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data?.handoff_token) return false;
+    const target = new URL(waCallback);
+    target.searchParams.set("handoff", data.handoff_token);
+    window.location.href = target.toString();
+    return true;
+  };
 
   // Dynamic neutral pointer reflection for Apple-inspired liquid glass (Desktop)
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
@@ -52,9 +89,19 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
+      const searchParams = new URLSearchParams(window.location.search);
+      const waTokenParam = searchParams.get("wa_link_token");
+      const waCallbackParam = searchParams.get("wa_callback");
+      if (waTokenParam) setWaLinkToken(waTokenParam);
+
       const auth = getStoredAuth();
       if (auth && auth.accessToken) {
-        const searchParams = new URLSearchParams(window.location.search);
+        if (waTokenParam && isAllowedWaCallback(waCallbackParam)) {
+          completeWaLinkHandoff(auth.accessToken, auth.tenantId, waTokenParam, waCallbackParam).then((ok) => {
+            if (!ok) setIsCheckingAuth(false);
+          });
+          return;
+        }
         const redirectParam = searchParams.get("redirect");
         if (redirectParam && redirectParam.startsWith("/")) {
           router.replace(auth.tenantId ? `/${auth.tenantId}${redirectParam}` : redirectParam);
@@ -115,6 +162,12 @@ export default function LoginPage() {
 
       const auth = await login(companyCode, email, password);
       const searchParams = new URLSearchParams(window.location.search);
+      const waTokenParam = searchParams.get("wa_link_token");
+      const waCallbackParam = searchParams.get("wa_callback");
+      if (waTokenParam && isAllowedWaCallback(waCallbackParam)) {
+        const ok = await completeWaLinkHandoff(auth.accessToken, auth.tenantId, waTokenParam, waCallbackParam);
+        if (ok) return;
+      }
       const redirectParam = searchParams.get("redirect");
       if (redirectParam && redirectParam.startsWith("/")) {
         router.push(auth.tenantId ? `/${auth.tenantId}${redirectParam}` : redirectParam);
@@ -198,7 +251,7 @@ export default function LoginPage() {
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.07] border border-white/15 text-white/90">
               <Truck className="w-3.5 h-3.5 text-white shrink-0" />
               <span className="text-[11px] font-semibold tracking-wide">
-                Workspace Access
+                {waLinkToken ? "Link WhatsApp to PantherTMS" : "Workspace Access"}
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
             </div>
