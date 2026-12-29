@@ -43,7 +43,12 @@ export default function LoginPage() {
     if (!rawUrl) return false;
     try {
       const u = new URL(rawUrl);
-      const allowedHosts = new Set(["wa.panthertms.com", "localhost", "127.0.0.1"]);
+      const allowedHosts = new Set([
+        "wa.panthertms.com",
+        "bloomberg-genre-investor-commissioner.trycloudflare.com",
+        "localhost",
+        "127.0.0.1",
+      ]);
       return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && allowedHosts.has(u.hostname);
     } catch {
       return false;
