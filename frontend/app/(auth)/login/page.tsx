@@ -124,7 +124,6 @@ export default function LoginPage() {
       } catch {}
 
       // Extract query params if redirected from signup or direct link
-      const searchParams = new URLSearchParams(window.location.search);
       const codeParam = searchParams.get("company_code") || searchParams.get("code");
       const emailParam = searchParams.get("email");
       if (codeParam) setCompanyCode(codeParam.replace(/[^a-zA-Z]/g, "").toUpperCase());
