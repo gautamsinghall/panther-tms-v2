@@ -282,11 +282,21 @@ def test_permissions_multibranch_driver_and_handoff(wa_internal_app):
         headers={"X-WA-Service-Token": _make_service_token(user_id=2), "X-Tenant-ID": "demo123456", "X-TMS-User-ID": "2"},
     )
     assert ctx_emp.status_code == 200
-    u2 = ctx_emp.json()["user"]
+    ctx_body = ctx_emp.json()
+    u2 = ctx_body["user"]
+    assert u2["role"] == "EMPLOYEE"
     assert u2["custom_role_name"] == "Dispatcher"
+    assert u2["is_admin"] is False
+    assert u2["is_active"] is True
     assert u2["all_branches_access"] is False
     assert u2["allowed_office_ids"] == [101]
+    assert isinstance(u2["allowed_modules"], list)
+    assert isinstance(u2["allowed_features"], list)
     assert len(u2["permissions"]) == 3
+    assert len(u2["assigned_offices"]) == 1
+    assert ctx_body["active_office"]["id"] == 101
+    assert ctx_body["tenant"]["tenant_id"] == "demo123456"
+    assert ctx_body["tms_access_token"]
 
     # 2. Multi-branch staff gets combined authorized branches & single-branch fails unauthorized branch
     res_multi = client.get(
@@ -326,10 +336,37 @@ def test_permissions_multibranch_driver_and_handoff(wa_internal_app):
     assert drv_dup.json()["matched"] is False
     assert drv_dup.json()["reason"] == "DUPLICATE_PHONE"
 
-    # 4. Web login handoff mints short-lived JWT carrying wa_link_token
-    ho = client.post("/api/v1/internal/wa/link-handoff", json={"wa_link_token": "tok_abc123"})
+    # 4. Web login handoff mints short-lived JWT carrying wa_link_token and enforces callback allowlist
+    ho = client.post(
+        "/api/v1/internal/wa/link-handoff",
+        json={
+            "wa_link_token": "tok_abc123",
+            "wa_callback": "https://parthai-api.panthertms.com/link/tok_abc123",
+        },
+    )
     assert ho.status_code == 200
     decoded = jwt.decode(ho.json()["handoff_token"], WA_SECRET, algorithms=["HS256"])
+    assert decoded["iss"] == "panther-tms-login"
+    assert decoded["type"] == "wa_login_handoff"
     assert decoded["wa_link_token"] == "tok_abc123"
     assert decoded["tenant_id"] == "demo123456"
     assert decoded["user_id"] == 1
+    assert "exp" in decoded
+
+    ho_bad_local = client.post(
+        "/api/v1/internal/wa/link-handoff",
+        json={
+            "wa_link_token": "tok_abc123",
+            "wa_callback": "http://localhost:8081/link/tok_abc123",
+        },
+    )
+    assert ho_bad_local.status_code == 403
+
+    ho_bad_evil = client.post(
+        "/api/v1/internal/wa/link-handoff",
+        json={
+            "wa_link_token": "tok_abc123",
+            "wa_callback": "https://parthai-api.panthertms.com/evil/tok_abc123",
+        },
+    )
+    assert ho_bad_evil.status_code == 403

@@ -179,12 +179,20 @@ class Settings(BaseSettings):
         description="Whether conversational Hire Challan creation write operations are enabled. Enabled for Level 2 conversational workflows."
     ) 
 
+    # Panther WhatsApp AI Integration
+    WA_INTERNAL_API_ENABLED: bool = False
+    WA_SERVICE_SECRET: Optional[str] = None
+    WA_PUBLIC_BASE_URL: str = "https://parthai-api.panthertms.com"
+
     # CORS
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://demo.localhost:3000",
         "http://demo.panthertms.local:3000",
+        "https://panthertms.com",
+        "https://app.panthertms.com",
+        "https://parthai-api.panthertms.com",
     ]
 
     model_config = SettingsConfigDict(

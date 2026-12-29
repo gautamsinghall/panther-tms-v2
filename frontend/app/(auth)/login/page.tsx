@@ -39,17 +39,21 @@ export default function LoginPage() {
   const [forgotPasswordMsg, setForgotPasswordMsg] = useState(false);
   const [waLinkToken, setWaLinkToken] = useState<string | null>(null);
 
+  const WA_PUBLIC_BASE_URL = (
+    process.env.NEXT_PUBLIC_WA_PUBLIC_URL || "https://parthai-api.panthertms.com"
+  ).replace(/\/+$/, "");
+
   const isAllowedWaCallback = (rawUrl: string | null): rawUrl is string => {
     if (!rawUrl) return false;
     try {
+      const expected = new URL(WA_PUBLIC_BASE_URL);
       const u = new URL(rawUrl);
-      const allowedHosts = new Set([
-        "wa.panthertms.com",
-        "bloomberg-genre-investor-commissioner.trycloudflare.com",
-        "localhost",
-        "127.0.0.1",
-      ]);
-      return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && allowedHosts.has(u.hostname);
+      const expectedPathPrefix = `${expected.pathname.replace(/\/+$/, "")}/link/`;
+      return (
+        (u.protocol === "https:" || u.protocol === "http:") &&
+        u.origin === expected.origin &&
+        u.pathname.startsWith(expectedPathPrefix)
+      );
     } catch {
       return false;
     }
@@ -62,22 +66,26 @@ export default function LoginPage() {
     waCallback: string
   ): Promise<boolean> => {
     if (!isAllowedWaCallback(waCallback)) return false;
-    const res = await fetch(`${getApiBaseUrl()}/api/v1/internal/wa/link-handoff`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-        "X-Tenant-ID": tenantId,
-      },
-      body: JSON.stringify({ wa_link_token: waToken }),
-    });
-    if (!res.ok) return false;
-    const data = await res.json();
-    if (!data?.handoff_token) return false;
-    const target = new URL(waCallback);
-    target.searchParams.set("handoff", data.handoff_token);
-    window.location.href = target.toString();
-    return true;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/internal/wa/link-handoff`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+          "X-Tenant-ID": tenantId,
+        },
+        body: JSON.stringify({ wa_link_token: waToken, wa_callback: waCallback }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data?.handoff_token) return false;
+      const target = new URL(waCallback);
+      target.searchParams.set("handoff", data.handoff_token);
+      window.location.href = target.toString();
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   // Dynamic neutral pointer reflection for Apple-inspired liquid glass (Desktop)
@@ -168,9 +176,15 @@ export default function LoginPage() {
       const searchParams = new URLSearchParams(window.location.search);
       const waTokenParam = searchParams.get("wa_link_token");
       const waCallbackParam = searchParams.get("wa_callback");
-      if (waTokenParam && isAllowedWaCallback(waCallbackParam)) {
+      if (waTokenParam && waCallbackParam) {
+        if (!isAllowedWaCallback(waCallbackParam)) {
+          setError("Invalid WhatsApp callback URL.");
+          return;
+        }
         const ok = await completeWaLinkHandoff(auth.accessToken, auth.tenantId, waTokenParam, waCallbackParam);
         if (ok) return;
+        setError("Could not complete WhatsApp linking handoff. Please try again.");
+        return;
       }
       const redirectParam = searchParams.get("redirect");
       if (redirectParam && redirectParam.startsWith("/")) {
@@ -585,7 +599,7 @@ export default function LoginPage() {
                           <Building2 className="w-2.5 h-2.5" />
                         </div>
                         <span className="text-[10px] font-bold tracking-wider uppercase font-sans">
-                          WORKSPACE ACCESS
+                          {waLinkToken ? "LINK WHATSAPP TO PANTHERTMS" : "WORKSPACE ACCESS"}
                         </span>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                       </div>

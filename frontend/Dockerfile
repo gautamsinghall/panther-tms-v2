@@ -11,6 +11,8 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_CPU_COUNT=1
 ENV NODE_OPTIONS="--max-old-space-size=1024"
+ARG NEXT_PUBLIC_WA_PUBLIC_URL=https://parthai-api.panthertms.com
+ENV NEXT_PUBLIC_WA_PUBLIC_URL=$NEXT_PUBLIC_WA_PUBLIC_URL
 RUN npm run build
 
 # Stage 2: Ultra-lightweight production runner

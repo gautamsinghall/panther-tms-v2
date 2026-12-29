@@ -110,6 +110,9 @@ services:
       - DEMO_TENANT_NAME=${DEMO_TENANT_NAME:-Demo Logistics Pvt Ltd}
       - DEMO_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL:-admin@demo.com}
       - DEMO_ADMIN_PASSWORD=${DEMO_ADMIN_PASSWORD:-PantherTMS@2026!}
+      - WA_INTERNAL_API_ENABLED=${WA_INTERNAL_API_ENABLED:-false}
+      - WA_SERVICE_SECRET=${WA_SERVICE_SECRET:-}
+      - WA_PUBLIC_BASE_URL=${WA_PUBLIC_BASE_URL:-https://parthai-api.panthertms.com}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
@@ -140,6 +143,7 @@ services:
     environment:
       - NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
       - NEXT_PUBLIC_ROOT_DOMAIN=${NEXT_PUBLIC_ROOT_DOMAIN:-localhost:3000}
+      - NEXT_PUBLIC_WA_PUBLIC_URL=${NEXT_PUBLIC_WA_PUBLIC_URL:-https://parthai-api.panthertms.com}
     ports:
       - "${FRONTEND_PORT:-3001}:3000"
     depends_on:

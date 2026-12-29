@@ -10,6 +10,7 @@ Strictly fail-closed:
 import os
 import re
 from typing import List, Optional, Tuple
+from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,15 +23,50 @@ from app.auth.dependencies import (
     is_admin_user,
 )
 from app.control.models import Tenant
+from app.core.config import settings
 from app.core.errors import ForbiddenException, UnauthorizedException
 from app.services.activity_logger import current_request_office_id, current_request_user
 from app.tenant_db.models import Branch, Role, User, UserOfficeAssignment
 from app.tenant_db.session import get_current_tenant, get_tenant_db
 
 
+def is_wa_internal_enabled() -> bool:
+    raw = os.environ.get("WA_INTERNAL_API_ENABLED")
+    if raw is not None:
+        return raw.lower().strip() in ("1", "true", "yes", "on")
+    return bool(settings.WA_INTERNAL_API_ENABLED)
+
+
+def get_wa_service_secret() -> str:
+    raw = os.environ.get("WA_SERVICE_SECRET")
+    val = raw if raw is not None else (settings.WA_SERVICE_SECRET or "")
+    return val.strip()
+
+
+def get_wa_public_base_url() -> str:
+    raw = os.environ.get("WA_PUBLIC_BASE_URL")
+    val = raw if raw is not None else settings.WA_PUBLIC_BASE_URL
+    return (val or "https://parthai-api.panthertms.com").strip().rstrip("/")
+
+
+def is_allowed_wa_callback(raw_url: Optional[str]) -> bool:
+    if not raw_url:
+        return False
+    try:
+        expected = urlsplit(get_wa_public_base_url())
+        parsed = urlsplit(raw_url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    if parsed.scheme != expected.scheme or parsed.netloc.lower() != expected.netloc.lower():
+        return False
+    expected_prefix = f"{expected.path.rstrip('/')}/link/"
+    return parsed.path.startswith(expected_prefix) and ".." not in parsed.path.split("/")
+
+
 def require_wa_internal_enabled() -> None:
-    enabled = os.environ.get("WA_INTERNAL_API_ENABLED", "false").lower().strip()
-    if enabled not in ("1", "true", "yes", "on"):
+    if not is_wa_internal_enabled():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="WhatsApp internal API is disabled.",
@@ -52,7 +88,7 @@ async def verify_wa_service_token(
     _: None = Depends(require_wa_internal_enabled),
     tenant: Tenant = Depends(get_current_tenant),
 ) -> dict:
-    secret = os.environ.get("WA_SERVICE_SECRET", "").strip()
+    secret = get_wa_service_secret()
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

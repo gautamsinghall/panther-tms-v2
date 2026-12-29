@@ -4,7 +4,6 @@ Prefix: /api/v1/internal/wa (GET-only, no writes, no deletes).
 """
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-import os
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 import jwt
@@ -21,6 +20,8 @@ from app.core.security import create_access_token
 from app.modules.internal_wa.dependencies import (
     get_wa_acting_office,
     get_wa_acting_user,
+    get_wa_service_secret,
+    is_allowed_wa_callback,
     normalize_phone_last10,
     require_wa_internal_enabled,
     require_wa_permission,
@@ -221,6 +222,7 @@ async def get_user_context(
 
 class LinkHandoffRequest(BaseModel):
     wa_link_token: str
+    wa_callback: Optional[str] = None
 
 
 @router.post("/link-handoff")
@@ -232,16 +234,22 @@ async def create_wa_link_handoff(
     current_office: Optional[Branch] = Depends(get_current_office),
 ) -> Dict[str, Any]:
     """Issue a short-lived signed handoff JWT for an authenticated TMS web user linking WhatsApp."""
-    secret = os.environ.get("WA_SERVICE_SECRET", "").strip()
+    secret = get_wa_service_secret()
     if not secret:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="WA_SERVICE_SECRET is not configured.")
     if not current_user.is_active:
         raise ForbiddenException("User account is inactive.")
 
+    wa_link_token = body.wa_link_token.strip()
+    if not wa_link_token:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="wa_link_token is required.")
+    if body.wa_callback is not None and not is_allowed_wa_callback(body.wa_callback):
+        raise ForbiddenException("WhatsApp callback URL is not allowed.")
+
     payload = {
         "iss": "panther-tms-login",
         "type": "wa_login_handoff",
-        "wa_link_token": body.wa_link_token.strip(),
+        "wa_link_token": wa_link_token,
         "tenant_id": tenant.tenant_id,
         "company_code": tenant.company_code,
         "company_name": tenant.company_name,
