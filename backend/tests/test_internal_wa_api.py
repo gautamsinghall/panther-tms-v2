@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from app.auth.dependencies import get_current_office, get_current_user
 from app.control.models import ControlBase, Plan, Tenant
+from app.core.database import get_control_db
 from app.core.errors import register_error_handlers
 from app.modules.internal_wa.router import router as internal_wa_router
 from app.tenant_db.models import (
@@ -39,6 +40,7 @@ def _make_service_token(
     tenant_id: str = "demo123456",
     user_id: int | None = None,
     secret: str = WA_SECRET,
+    scope: str | None = None,
 ) -> str:
     payload = {
         "iss": "panther-whatsapp-ai",
@@ -48,6 +50,8 @@ def _make_service_token(
     }
     if user_id is not None:
         payload["user_id"] = user_id
+    if scope is not None:
+        payload["scope"] = scope
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
@@ -147,6 +151,7 @@ def wa_internal_app(monkeypatch):
 
     app.dependency_overrides[get_current_tenant] = _override_tenant
     app.dependency_overrides[get_tenant_db] = _override_db
+    app.dependency_overrides[get_control_db] = _override_db
     app.dependency_overrides[get_current_user] = _override_curr_user
     app.dependency_overrides[get_current_office] = _override_curr_office
 
@@ -370,3 +375,21 @@ def test_permissions_multibranch_driver_and_handoff(wa_internal_app):
         },
     )
     assert ho_bad_evil.status_code == 403
+
+    # 5. Tenant directory listing requires list_tenants scope and returns tenant metadata only
+    t_forbid = client.get(
+        "/api/v1/internal/wa/context/tenants",
+        headers={"X-WA-Service-Token": _make_service_token(tenant_id="")},
+    )
+    assert t_forbid.status_code == 403
+
+    t_ok = client.get(
+        "/api/v1/internal/wa/context/tenants",
+        headers={"X-WA-Service-Token": _make_service_token(tenant_id="", scope="list_tenants")},
+    )
+    assert t_ok.status_code == 200
+    tenants = t_ok.json()["tenants"]
+    assert len(tenants) == 1
+    assert tenants[0]["tenant_id"] == "demo123456"
+    assert tenants[0]["company_code"] == "DEMOLOGISTICS"
+    assert tenants[0]["company_name"] == "Demo Logistics Pvt Ltd"

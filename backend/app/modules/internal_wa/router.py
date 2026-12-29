@@ -15,6 +15,7 @@ from sqlalchemy.orm import raiseload, selectinload
 from app.auth.dependencies import get_current_office, get_current_user, get_effective_role, is_admin_user, resolve_office_scope
 from app.auth.navigation import build_user_navigation
 from app.control.models import Tenant
+from app.core.database import get_control_db
 from app.core.errors import ForbiddenException
 from app.core.security import create_access_token
 from app.modules.internal_wa.dependencies import (
@@ -26,12 +27,37 @@ from app.modules.internal_wa.dependencies import (
     require_wa_internal_enabled,
     require_wa_permission,
     resolve_wa_office_ids,
+    verify_wa_service_jwt_only,
     verify_wa_service_token,
 )
 from app.tenant_db.models import Branch, Driver, LR, LoadingSlip, PODRecord, Role, User, UserOfficeAssignment
 from app.tenant_db.session import get_current_tenant, get_tenant_db
 
 router = APIRouter(prefix="/internal/wa", tags=["Internal WhatsApp AI"])
+
+
+@router.get("/context/tenants")
+async def list_tenants_for_wa_admin(
+    _token: dict = Depends(verify_wa_service_jwt_only),
+    control_db: AsyncSession = Depends(get_control_db),
+) -> Dict[str, Any]:
+    """Read-only tenant directory for the separate WhatsApp AI Admin Portal."""
+    rows = (
+        await control_db.execute(
+            select(Tenant).where(Tenant.status != "DELETED").order_by(Tenant.id.asc())
+        )
+    ).scalars().all()
+    return {
+        "tenants": [
+            {
+                "tenant_id": t.tenant_id,
+                "company_code": t.company_code,
+                "company_name": t.company_name,
+                "status": t.status,
+            }
+            for t in rows
+        ]
+    }
 
 
 def _serialize_offices(user: User, all_branches: List[Branch]) -> List[Dict[str, Any]]:

@@ -83,11 +83,7 @@ def _extract_service_token(request: Request) -> str:
     raise UnauthorizedException("Missing signed WhatsApp service token.")
 
 
-async def verify_wa_service_token(
-    request: Request,
-    _: None = Depends(require_wa_internal_enabled),
-    tenant: Tenant = Depends(get_current_tenant),
-) -> dict:
+def _decode_wa_service_jwt(request: Request) -> dict:
     secret = get_wa_service_secret()
     if not secret:
         raise HTTPException(
@@ -108,6 +104,26 @@ async def verify_wa_service_token(
 
     if payload.get("iss") != "panther-whatsapp-ai" or payload.get("type") != "wa_service":
         raise UnauthorizedException("Invalid service token issuer or type.")
+    return payload
+
+
+async def verify_wa_service_jwt_only(
+    request: Request,
+    _: None = Depends(require_wa_internal_enabled),
+) -> dict:
+    """Validate service JWT without requiring a single X-Tenant-ID (used by platform tenant list)."""
+    payload = _decode_wa_service_jwt(request)
+    if payload.get("scope") != "list_tenants":
+        raise ForbiddenException("Service token lacks list_tenants scope.")
+    return payload
+
+
+async def verify_wa_service_token(
+    request: Request,
+    _: None = Depends(require_wa_internal_enabled),
+    tenant: Tenant = Depends(get_current_tenant),
+) -> dict:
+    payload = _decode_wa_service_jwt(request)
 
     token_tid = str(payload.get("tenant_id") or "").strip().lower()
     if token_tid:
