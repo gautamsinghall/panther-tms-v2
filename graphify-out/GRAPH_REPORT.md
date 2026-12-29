@@ -1,7 +1,7 @@
 # Graph Report - panther-tms-v2  (2026-12-29)
 
 ## Corpus Check
-- 495 files · ~888,299 words
+- 495 files · ~888,072 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 7, .example 2, .ini 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0a7e75a7`
+- Built from commit: `8287ce65`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -716,7 +716,7 @@ Nodes (47): CreditDebitNoteCreate, GeneralInvoiceCreate, GeneralInvoiceItemCreat
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Branch` connect `Branch` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `excel_import.py`, `test_ai_phase3_lr_creation.py`, `accounting.py`, `test_ai_phase3_lr_creation.py`, `fleet/router.py`, `opening_balance_service.py`, `ai/router.py`, `bank_statement_service.py`, `transport/service.py`, `accounts/router.py`, `profile/service.py`, `AsyncSession`, `field_validator`, `test_issuing_office_system.py`, `test_branch_job_import.py`, `re`, `ForbiddenException`, `SeriesMaster`, `tenant_db/models.py`, `statements/service.py`, `home/service.py`, `LRStatus`, `control/service.py`, `settings/service.py`, `fastag_import/router.py`, `Tenant`, `transport/models.py`, `fastag-import-workspace.tsx`, `auth/dependencies.py`, `statements/router.py`, `misc/service.py`, `settings/router.py`, `fleet/models.py`, `CompanyVehicle`, `fleet/service.py`, `profile/router.py`, `transport/router.py`, `Any`, `get_hc_register`, `Location`, `test_clean_hq_provisioning_and_no_null_rows`, `test_profile_and_notifications_resilience.py`, `tenant_db/models.py`, `test_regression_issues_1_to_5_wallet_plate_preview_skipped_discard`, `update_api_center`, `EmailSetting`, `LR`, `discard_active_lr_draft`, `fastag_import/schemas.py`, `StructuredCard`, `test_internal_wa_api.py`, `Voucher`, `test_performance_optimizations.py`, `CompanySetting`, `test_consignee_consigner_location.py`?**
-  _High betweenness centrality (0.111) - this node is a cross-community bridge._
+  _High betweenness centrality (0.106) - this node is a cross-community bridge._
 - **Are the 653 inferred relationships involving `User` (e.g. with `check_entitlement_limit()` and `ensure_record_office_access()`) actually correct?**
   _`User` has 653 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Razorpay Subscriptions & Webhook Processing`, `Double-Entry Ledger Accounts Model`, `Phase 3: Accounts, Misc & E-Invoicing` to the rest of the system?**
@@ -724,7 +724,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `test_ai_perfect_tms_enhancements.py` be split into smaller, more focused modules?**
   _Cohesion score 0.040825285338015806 - nodes in this community are weakly interconnected._
 - **Why does `User` connect `fleet/router.py` to `test_ai_perfect_tms_enhancements.py`, `accounts/schemas.py`, `test_ai_phase3_lr_creation.py`, `accounting.py`, `test_ai_phase3_lr_creation.py`, `ai/router.py`, `bank_statement_service.py`, `transport/service.py`, `accounts/router.py`, `profile/service.py`, `AsyncSession`, `test_issuing_office_system.py`, `test_branch_job_import.py`, `re`, `Branch`, `ForbiddenException`, `SeriesMaster`, `tenant_db/models.py`, `statements/service.py`, `control/service.py`, `settings/service.py`, `fastag_import/router.py`, `Tenant`, `transport/models.py`, `fastag-import-workspace.tsx`, `auth/dependencies.py`, `accounting.py`, `statements/router.py`, `settings/router.py`, `fleet/models.py`, `fastag_import/service.py`, `CompanyVehicle`, `fleet/service.py`, `profile/router.py`, `transport/router.py`, `get_hc_register`, `Location`, `test_clean_hq_provisioning_and_no_null_rows`, `tenant_db/models.py`, `parser.py`, `update_api_center`, `EmailSetting`, `LR`, `discard_active_lr_draft`, `fastag_import/schemas.py`, `StructuredCard`, `test_internal_wa_api.py`, `test_performance_optimizations.py`, `CompanySetting`, `ai/schemas.py`?**
-  _High betweenness centrality (0.069) - this node is a cross-community bridge._
+  _High betweenness centrality (0.082) - this node is a cross-community bridge._
 - **Are the 633 inferred relationships involving `Branch` (e.g. with `ensure_record_office_access()` and `require_permission()`) actually correct?**
   _`Branch` has 633 INFERRED edges - model-reasoned connections that need verification._
 - **Should `accounts/schemas.py` be split into smaller, more focused modules?**

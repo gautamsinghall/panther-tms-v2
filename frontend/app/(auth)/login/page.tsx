@@ -6,7 +6,6 @@ import Link from "next/link";
 import {
   ShieldCheck,
   AlertCircle,
-  Sparkles,
   Mail,
   Lock,
   Eye,
@@ -19,7 +18,6 @@ import {
   Layers,
   Info,
   Cloud,
-  Play,
   Phone,
 } from "lucide-react";
 import { login, getStoredAuth, getApiBaseUrl } from "@/lib/auth";
@@ -197,13 +195,6 @@ export default function LoginPage() {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const fillDemo = () => {
-    setCompanyCode("DEMOLOGISTICS");
-    setEmail("admin@demo.com");
-    setPassword("PantherTMS@2026!");
-    setError(null);
   };
 
   return (
@@ -416,26 +407,6 @@ export default function LoginPage() {
                 )}
               </button>
             </form>
-
-            {/* Hairline OR Divider */}
-            <div className="relative flex items-center justify-center my-2">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full h-[1px] bg-white/10" />
-              </div>
-              <span className="relative px-3 py-0.5 rounded-full text-[10px] font-bold text-white/50 uppercase tracking-widest bg-[#0D1326] border border-white/10">
-                OR
-              </span>
-            </div>
-
-            {/* Secondary Demo Workspace Pill */}
-            <button
-              type="button"
-              onClick={fillDemo}
-              className="w-full h-11 rounded-xl text-white/90 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/15 text-xs font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer group/demo"
-            >
-              <Play className="w-3.5 h-3.5 fill-white/80 text-white/80 group-hover/demo:fill-white group-hover/demo:text-white transition-colors" />
-              <span>Try Demo Workspace</span>
-            </button>
           </div>
         </main>
 
@@ -755,42 +726,6 @@ export default function LoginPage() {
                       )}
                     </button>
                   </form>
-
-                  {/* Divider */}
-                  <div className="relative flex items-center justify-center my-3.5">
-                    <div className="absolute inset-0 flex items-center">
-                      <div className="w-full h-[1px] bg-white/15" />
-                    </div>
-                    <span className="liquid-glass-pill relative px-3 py-0.5 rounded-full text-[10px] font-bold text-white/50 uppercase tracking-widest">
-                      OR
-                    </span>
-                  </div>
-
-                  {/* Demo Workspace Card */}
-                  <div className="liquid-glass-inset rounded-2xl p-3.5 sm:p-4 max-[800px]:p-2.5 flex items-center justify-between gap-3 min-h-fit overflow-visible">
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center text-white shrink-0">
-                        <Sparkles className="w-4 h-4 text-white" />
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-xs font-bold text-white leading-snug">
-                          Try the demo workspace
-                        </h3>
-                        <p className="text-[11px] text-white/70 leading-normal">
-                          Pre-configured sandbox for evaluation.
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={fillDemo}
-                      className="liquid-glass-pill hover:bg-white/20 text-white px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-white/25 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0 group/demo"
-                    >
-                      <span>Use demo</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover/demo:translate-x-0.5 transition-transform" />
-                    </button>
-                  </div>
                 </div>
               </div>
             </div>

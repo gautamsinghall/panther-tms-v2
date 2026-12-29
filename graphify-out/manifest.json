@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(auth)/login/page.tsx": {
-    "mtime": 1798538303.3401058,
-    "seen": 1798538347.064828,
-    "ast_hash": "ff52cd99327ae43eb5d774baf63ed414",
+    "mtime": 1798547420.630022,
+    "seen": 1798547439.7988338,
+    "ast_hash": "0b646132e3900ddfc82f63eabc85ee79",
     "semantic_hash": ""
   },
   "frontend/app/(auth)/signup/page.tsx": {
