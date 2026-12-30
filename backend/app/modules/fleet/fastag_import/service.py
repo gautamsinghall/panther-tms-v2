@@ -80,22 +80,14 @@ async def serialize_batch(
         await session.refresh(b, attribute_names=["rows"])
     rows_list = list(b.rows or []) if "rows" not in inspect(b).unloaded else []
 
-    adj_cr_rows = 0
-    adj_cr_tot = Decimal("0.00")
     adj_dr_rows = 0
     adj_dr_tot = Decimal("0.00")
     for r in rows_list:
-        if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED"):
+        if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED") or r.dr_cr != "DR":
             continue
-        if r.row_type not in ("TOLL", "RECHARGE", "REFUND"):
-            amt = Decimal(str(r.amount or "0.00"))
-            if r.dr_cr == "CR":
-                adj_cr_rows += 1
-                adj_cr_tot += amt
-            else:
-                adj_dr_rows += 1
-                adj_dr_tot += amt
-    parsed_cr = Decimal(str(b.parsed_cr_total or "0.00"))
+        if r.row_type != "TOLL":
+            adj_dr_rows += 1
+            adj_dr_tot += Decimal(str(r.amount or "0.00"))
     parsed_dr = Decimal(str(b.parsed_dr_total or "0.00"))
 
     return schemas.FastagImportBatchResponse(
@@ -119,25 +111,25 @@ async def serialize_batch(
         opening_balance=Decimal(str(b.opening_balance)) if b.opening_balance is not None else None,
         closing_balance=Decimal(str(b.closing_balance)) if b.closing_balance is not None else None,
         expected_closing_balance=Decimal(str(b.expected_closing_balance)) if b.expected_closing_balance is not None else None,
-        footer_cr_total=Decimal(str(b.footer_cr_total)) if b.footer_cr_total is not None else None,
+        footer_cr_total=None,
         footer_dr_total=Decimal(str(b.footer_dr_total)) if b.footer_dr_total is not None else None,
-        parsed_cr_total=parsed_cr,
+        parsed_cr_total=Decimal("0.00"),
         parsed_dr_total=parsed_dr,
         total_rows=b.total_rows,
         toll_rows=b.toll_rows,
         toll_total=Decimal(str(b.toll_total or "0.00")),
-        recharge_rows=b.recharge_rows,
-        recharge_total=Decimal(str(b.recharge_total or "0.00")),
-        refund_rows=b.refund_rows,
-        refund_total=Decimal(str(b.refund_total or "0.00")),
+        recharge_rows=0,
+        recharge_total=Decimal("0.00"),
+        refund_rows=0,
+        refund_total=Decimal("0.00"),
         fee_rows=b.fee_rows,
         fee_total=Decimal(str(b.fee_total or "0.00")),
         other_rows=b.other_rows,
-        adjustment_cr_rows=adj_cr_rows,
-        adjustment_cr_total=adj_cr_tot.quantize(Decimal("0.01")),
+        adjustment_cr_rows=0,
+        adjustment_cr_total=Decimal("0.00"),
         adjustment_dr_rows=adj_dr_rows,
         adjustment_dr_total=adj_dr_tot.quantize(Decimal("0.01")),
-        statement_net_total=(parsed_cr - parsed_dr).quantize(Decimal("0.01")),
+        statement_net_total=(-parsed_dr).quantize(Decimal("0.01")),
         duplicate_skipped_count=b.duplicate_skipped_count,
         zero_amount_skipped_count=b.zero_amount_skipped_count,
         posted_count=b.posted_count,
@@ -320,18 +312,11 @@ async def _populate_batch_from_parse(
 
     toll_cnt = 0
     toll_tot = Decimal("0.00")
-    rech_cnt = 0
-    rech_tot = Decimal("0.00")
-    ref_cnt = 0
-    ref_tot = Decimal("0.00")
     fee_cnt = 0
     fee_tot = Decimal("0.00")
     other_cnt = 0
     dup_cnt = 0
     zero_cnt = 0
-    rev_cnt = 0
-    unk_veh_cnt = 0
-    unass_trip_cnt = 0
 
     for item in matched:
         pr: parser.ParsedStatementRow = item["parsed"]
@@ -344,24 +329,11 @@ async def _populate_batch_from_parse(
             if pr.row_type == "TOLL":
                 toll_cnt += 1
                 toll_tot += pr.amount
-                if not item["lr_id"]:
-                    unass_trip_cnt += 1
-            elif pr.row_type == "RECHARGE":
-                rech_cnt += 1
-                rech_tot += pr.amount
-            elif pr.row_type == "REFUND":
-                ref_cnt += 1
-                ref_tot += pr.amount
             elif pr.row_type == "FEE":
                 fee_cnt += 1
                 fee_tot += pr.amount
             else:
                 other_cnt += 1
-
-            if (item["veh_norm"] or pr.tag_id) and not item["company_vehicle_id"] and pr.row_type in ("TOLL", "REFUND"):
-                unk_veh_cnt += 1
-            if item["needs_review"]:
-                rev_cnt += 1
 
         row_obj = models.FastagImportRow(
             batch_id=batch.id,
@@ -395,12 +367,6 @@ async def _populate_batch_from_parse(
             own_truck_challan_id=item["own_truck_challan_id"],
             trip_match_status=item["trip_match_status"],
             candidate_trip_ids=item["candidate_trips"],
-            recharge_source=item["recharge_source"],
-            company_bank_account_id=item["company_bank_account_id"],
-            bank_statement_line_id=item["bank_statement_line_id"],
-            employee_id=item["employee_id"],
-            driver_id=item["driver_id"],
-            payer_alias_key=item["payer_alias_key"],
             needs_review=item["needs_review"],
             review_question=item["review_question"],
             review_resolved=not item["needs_review"],
@@ -419,17 +385,17 @@ async def _populate_batch_from_parse(
     batch.opening_balance = res.opening_balance
     batch.closing_balance = res.closing_balance
     batch.expected_closing_balance = res.expected_closing_balance
-    batch.footer_cr_total = res.footer_cr_total
+    batch.footer_cr_total = None
     batch.footer_dr_total = res.footer_dr_total
-    batch.parsed_cr_total = res.parsed_cr_total
+    batch.parsed_cr_total = Decimal("0.00")
     batch.parsed_dr_total = res.parsed_dr_total
-    batch.total_rows = len(res.rows)
+    batch.total_rows = len(matched)
     batch.toll_rows = toll_cnt
     batch.toll_total = toll_tot
-    batch.recharge_rows = rech_cnt
-    batch.recharge_total = rech_tot
-    batch.refund_rows = ref_cnt
-    batch.refund_total = ref_tot
+    batch.recharge_rows = 0
+    batch.recharge_total = Decimal("0.00")
+    batch.refund_rows = 0
+    batch.refund_total = Decimal("0.00")
     batch.fee_rows = fee_cnt
     batch.fee_total = fee_tot
     batch.other_rows = other_cnt
@@ -623,15 +589,15 @@ async def upload_pdf_draft_rows(
         opening_balance=data.opening_balance,
         closing_balance=data.closing_balance,
         expected_closing_balance=exp_close,
-        parsed_cr_total=parsed_cr,
+        parsed_cr_total=Decimal("0.00"),
         parsed_dr_total=parsed_dr,
         reconciliation_passed=recon_ok,
         reconciliation_diff=recon_diff,
-        reconciliation_message="; ".join(msgs) if msgs else "Totals & balance checks passed",
+        reconciliation_message="; ".join(msgs) if msgs else "Debit totals & balance checks passed",
         is_pdf=True,
         is_scanned_pdf=data.is_scanned_pdf,
         requires_preview_confirmation=True,
-        rows=parsed_rows,
+        rows=[r for r in parsed_rows if r.dr_cr == "DR"],
     )
     return await _populate_batch_from_parse(session, batch, issuer_acc, res)
 

@@ -1,6 +1,5 @@
 import logging
 from datetime import date
-from decimal import Decimal
 from typing import Any, Awaitable, List, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -20,10 +19,8 @@ from app.tenant_db.models import (
     Branch,
     FastagAuditLog,
     FastagImportBatch,
-    FastagImportRow,
     FastagIssuerAccount,
     FastagParserProfile,
-    FastagReimbursementClaim,
     User,
 )
 from app.tenant_db.session import get_tenant_db
@@ -51,42 +48,6 @@ async def _run_safe(db: AsyncSession, action_label: str, coro: Awaitable[T]) -> 
             error_code="FASTAG_REQUEST_FAILED",
             message=f"Could not {action_label}. Please try again or contact support.",
         )
-
-
-def _serialize_claim(c: FastagReimbursementClaim) -> schemas.FastagReimbursementClaimResponse:
-    row = getattr(c, "import_row", None)
-    today = date.today()
-    return schemas.FastagReimbursementClaimResponse(
-        id=c.id,
-        claim_number=c.claim_number,
-        issuing_office_id=c.issuing_office_id,
-        import_row_id=c.import_row_id,
-        batch_id=c.batch_id,
-        claimant_type=c.claimant_type,
-        employee_id=c.employee_id,
-        employee_name=c.employee.name if getattr(c, "employee", None) else None,
-        driver_id=c.driver_id,
-        driver_name=c.driver.name if getattr(c, "driver", None) else None,
-        claimant_user_id=c.claimant_user_id,
-        claim_date=c.claim_date,
-        age_days=max(0, (today - c.claim_date).days),
-        recharge_amount=Decimal(str(c.recharge_amount or "0.00")),
-        imprest_deducted_amount=Decimal(str(c.imprest_deducted_amount or "0.00")),
-        payable_amount=Decimal(str(c.payable_amount or "0.00")),
-        paid_amount=Decimal(str(c.paid_amount or "0.00")),
-        proof_attachment=c.proof_attachment,
-        status=c.status,
-        approved_by_id=c.approved_by_id,
-        approved_at=c.approved_at,
-        rejection_reason=c.rejection_reason,
-        accrual_voucher_id=c.accrual_voucher_id,
-        repayment_voucher_id=c.repayment_voucher_id,
-        repayment_voucher_number=c.repayment_voucher.voucher_number if getattr(c, "repayment_voucher", None) else None,
-        txn_id=row.txn_id if row else None,
-        vehicle_no=row.vehicle_no_raw if row else None,
-        description=row.description if row else None,
-        created_at=c.created_at,
-    )
 
 
 @router.get("/issuer-accounts", response_model=List[schemas.FastagIssuerAccountResponse])
@@ -387,129 +348,6 @@ async def discard_unposted_batch(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return await _run_safe(db, "discard unposted preview batch", _do())
-
-
-@router.post("/rows/{row_id}/resolve-suspense", response_model=schemas.FastagImportRowResponse)
-async def resolve_suspense_row(
-    row_id: int,
-    req: schemas.FastagSuspenseResolveRequest,
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    _perm: User = Depends(require_permission("fleet", "fastag_import", "edit")),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    row = await db.get(FastagImportRow, row_id)
-    if not row:
-        raise AppException(status_code=404, error_code="ROW_NOT_FOUND", message="FASTag statement row not found.")
-    ensure_record_office_access(row.issuing_office_id, current_office, current_user)
-
-    async def _do() -> schemas.FastagImportRowResponse:
-        updated = await accounting.resolve_suspense_row(db, row, req, user=current_user)
-        res = service._serialize_row(updated)
-        await db.commit()
-        return res
-
-    return await _run_safe(db, "clear the suspense entry", _do())
-
-
-@router.get("/reimbursements", response_model=List[schemas.FastagReimbursementClaimResponse])
-async def list_reimbursement_claims(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    _perm: User = Depends(require_permission("fleet", "fastag_expense", "view")),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    office_id = resolve_office_scope(current_office, current_user)
-
-    async def _do() -> List[schemas.FastagReimbursementClaimResponse]:
-        stmt = select(FastagReimbursementClaim)
-        if office_id is not None:
-            stmt = stmt.where(FastagReimbursementClaim.issuing_office_id == office_id)
-        if status_filter:
-            stmt = stmt.where(FastagReimbursementClaim.status == status_filter)
-        claims = (await db.execute(stmt.order_by(desc(FastagReimbursementClaim.id)))).scalars().all()
-        return [_serialize_claim(c) for c in claims]
-
-    return await _run_safe(db, "load reimbursement claims", _do())
-
-
-@router.post("/reimbursements/{claim_id}/approve", response_model=schemas.FastagReimbursementClaimResponse)
-async def approve_reimbursement_claim(
-    claim_id: int,
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    _perm: User = Depends(require_permission("fleet", "fastag_reimbursement", "approve")),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    claim = await db.get(FastagReimbursementClaim, claim_id)
-    if not claim:
-        raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
-    ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-
-    async def _do() -> schemas.FastagReimbursementClaimResponse:
-        await accounting.approve_reimbursement_claim(db, claim, user=current_user)
-        res = _serialize_claim(claim)
-        await db.commit()
-        return res
-
-    return await _run_safe(db, "approve reimbursement claim", _do())
-
-
-@router.post("/reimbursements/{claim_id}/reject", response_model=schemas.FastagReimbursementClaimResponse)
-async def reject_reimbursement_claim(
-    claim_id: int,
-    req: schemas.FastagClaimRejectRequest,
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    _perm: User = Depends(require_permission("fleet", "fastag_reimbursement", "approve")),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    claim = await db.get(FastagReimbursementClaim, claim_id)
-    if not claim:
-        raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
-    ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-
-    async def _do() -> schemas.FastagReimbursementClaimResponse:
-        await accounting.reject_reimbursement_claim(db, claim, req.reason, user=current_user)
-        res = _serialize_claim(claim)
-        await db.commit()
-        return res
-
-    return await _run_safe(db, "reject reimbursement claim", _do())
-
-
-@router.post("/reimbursements/{claim_id}/repay", response_model=schemas.FastagReimbursementClaimResponse)
-async def repay_reimbursement_claim(
-    claim_id: int,
-    req: schemas.FastagClaimRepayRequest,
-    current_user: User = Depends(get_current_user),
-    current_office: Optional[Branch] = Depends(get_current_office),
-    _perm: User = Depends(require_permission("fleet", "fastag_reimbursement", "approve")),
-    db: AsyncSession = Depends(get_tenant_db),
-):
-    claim = await db.get(FastagReimbursementClaim, claim_id)
-    if not claim:
-        raise AppException(status_code=404, error_code="CLAIM_NOT_FOUND", message="Reimbursement claim not found.")
-    ensure_record_office_access(claim.issuing_office_id, current_office, current_user)
-
-    async def _do() -> schemas.FastagReimbursementClaimResponse:
-        await accounting.repay_reimbursement_claim(
-            db,
-            claim=claim,
-            payment_date=req.payment_date,
-            payment_mode=req.payment_mode,
-            company_bank_account_id=req.company_bank_account_id,
-            reference_number=req.reference_number,
-            remarks=req.remarks,
-            user=current_user,
-        )
-        await db.refresh(claim, attribute_names=["repayment_voucher"])
-        res = _serialize_claim(claim)
-        await db.commit()
-        return res
-
-    return await _run_safe(db, "record reimbursement payment", _do())
 
 
 @router.get("/reports/overview")

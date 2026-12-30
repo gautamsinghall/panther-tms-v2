@@ -17,7 +17,7 @@ from app.modules.fleet.trip_service import (
     _sync_voucher_ledger,
     _void_linked_voucher,
 )
-from app.modules.fleet.fastag_import.matcher import normalize_payer_pattern, normalize_vehicle_number
+from app.modules.fleet.fastag_import.matcher import normalize_vehicle_number
 
 logger = logging.getLogger(__name__)
 
@@ -242,44 +242,6 @@ async def resolve_wallet_account_for_row(
     return await ensure_shared_wallet_account(session, issuer_acc)
 
 
-async def get_employee_payable_account(
-    session: AsyncSession,
-    emp: models.EmployeeMaster,
-    office_id: Optional[int],
-) -> models.Account:
-    return await _ensure_core_account(
-        session=session,
-        office_id=emp.issuing_office_id or office_id,
-        code=f"EMP_PAY_{emp.id:04d}",
-        name=f"Employee Payable - {emp.name}",
-        opening_type="CR",
-        group_codes=("CL",),
-        subgroup_codes=("CL_OUTSTANDING_EXP", "CL_SUNDRY_CREDITORS"),
-        fallback_group_name="Current Liabilities",
-        fallback_primary_codes=("LIABILITY",),
-        fallback_nature="LIABILITY",
-    )
-
-
-async def get_driver_payable_account(
-    session: AsyncSession,
-    drv: models.Driver,
-    office_id: Optional[int],
-) -> models.Account:
-    return await _ensure_core_account(
-        session=session,
-        office_id=drv.issuing_office_id or office_id,
-        code=f"DRV_PAY_{drv.id:04d}",
-        name=f"Driver Payable - {drv.name}",
-        opening_type="CR",
-        group_codes=("CL",),
-        subgroup_codes=("CL_OUTSTANDING_EXP", "CL_SUNDRY_CREDITORS"),
-        fallback_group_name="Current Liabilities",
-        fallback_primary_codes=("LIABILITY",),
-        fallback_nature="LIABILITY",
-    )
-
-
 async def get_account_net_dr_balance(session: AsyncSession, account: models.Account) -> Decimal:
     open_bal = Decimal(str(account.opening_balance or "0.00"))
     net = open_bal if account.opening_balance_type == "DR" else -open_bal
@@ -299,87 +261,6 @@ async def get_account_net_dr_balance(session: AsyncSession, account: models.Acco
     return net
 
 
-async def _build_employee_or_driver_credit_lines(
-    session: AsyncSession,
-    source_type: str,
-    employee_id: Optional[int],
-    driver_id: Optional[int],
-    amount: Decimal,
-    office_id: Optional[int],
-    narration: str,
-) -> Tuple[List[Tuple[int, Decimal, Decimal, str]], Decimal, Decimal, Optional[int], Optional[int]]:
-    """
-    Implements Section 4 Imprest Split Hard Rule:
-    - Employee Imprest / Driver Advance NEVER goes negative.
-    - Deducts only up to available DR balance; any remainder goes to Employee / Driver Payable.
-    - Returns (credit_lines, imprest_deducted, payable_amount, eff_employee_id, eff_driver_id).
-    """
-    if source_type in ("EMPLOYEE_IMPREST", "EMPLOYEE_OWN_POCKET"):
-        if not employee_id:
-            raise AppException(status_code=400, error_code="EMPLOYEE_REQUIRED", message="Please select an Employee from Employee Master.")
-        emp = await session.get(models.EmployeeMaster, employee_id)
-        if not emp:
-            raise AppException(status_code=404, error_code="EMPLOYEE_NOT_FOUND", message="Selected employee not found.")
-
-        imprest_used = Decimal("0.00")
-        payable_amt = amount
-        lines: List[Tuple[int, Decimal, Decimal, str]] = []
-
-        if source_type == "EMPLOYEE_IMPREST":
-            imp_acc = await master_ledger_service.get_or_create_party_account(
-                session=session,
-                party_type="EMPLOYEE",
-                party_id=emp.id,
-                party_name=emp.name,
-                party_code=f"EMP_IMP_{emp.id:04d}",
-                office_id=emp.issuing_office_id or office_id,
-            )
-            avail = await get_account_net_dr_balance(session, imp_acc)
-            if avail > Decimal("0.00"):
-                imprest_used = min(avail, amount).quantize(Decimal("0.01"))
-                payable_amt = (amount - imprest_used).quantize(Decimal("0.01"))
-                lines.append((imp_acc.id, Decimal("0.00"), imprest_used, f"{narration} [From Employee Imprest]"))
-
-        if payable_amt > Decimal("0.00"):
-            pay_acc = await get_employee_payable_account(session, emp, office_id)
-            lines.append((pay_acc.id, Decimal("0.00"), payable_amt, f"{narration} [Payable to Employee]"))
-
-        return lines, imprest_used, payable_amt, emp.id, None
-
-    if source_type in ("DRIVER_ADVANCE", "DRIVER_OWN_POCKET"):
-        if not driver_id:
-            raise AppException(status_code=400, error_code="DRIVER_REQUIRED", message="Please select a Driver from Driver Master.")
-        drv = await session.get(models.Driver, driver_id)
-        if not drv:
-            raise AppException(status_code=404, error_code="DRIVER_NOT_FOUND", message="Selected driver not found.")
-
-        adv_used = Decimal("0.00")
-        payable_amt = amount
-        lines = []
-
-        if source_type == "DRIVER_ADVANCE":
-            drv_acc = await master_ledger_service.get_or_create_party_account(
-                session=session,
-                party_type="DRIVER",
-                party_id=drv.id,
-                party_name=drv.name,
-                office_id=drv.issuing_office_id or office_id,
-            )
-            avail = await get_account_net_dr_balance(session, drv_acc)
-            if avail > Decimal("0.00"):
-                adv_used = min(avail, amount).quantize(Decimal("0.01"))
-                payable_amt = (amount - adv_used).quantize(Decimal("0.01"))
-                lines.append((drv_acc.id, Decimal("0.00"), adv_used, f"{narration} [From Driver Advance]"))
-
-        if payable_amt > Decimal("0.00"):
-            pay_acc = await get_driver_payable_account(session, drv, office_id)
-            lines.append((pay_acc.id, Decimal("0.00"), payable_amt, f"{narration} [Payable to Driver]"))
-
-        return lines, adv_used, payable_amt, None, drv.id
-
-    raise AppException(status_code=400, error_code="INVALID_RECHARGE_SOURCE", message=f"Unsupported source '{source_type}'.")
-
-
 async def _get_core_ledger_accounts(session: AsyncSession, office_id: Optional[int]) -> Dict[str, models.Account]:
     toll_exp = await _ensure_core_account(
         session, office_id, "ACC_TOLL_EXP", "FASTag & Toll Expense", "DR",
@@ -390,15 +271,6 @@ async def _get_core_ledger_accounts(session: AsyncSession, office_id: Optional[i
         session, office_id, "ACC_BANK_CHARGES_EXP", "Bank & FASTag Charges", "DR",
         ("EXP", "INDIRECT_EXP"), ("EXP_BANK_CHARGES",), "Indirect Expenses", ("EXPENSE",), "EXPENSE",
         alt_codes=("EXP_BANK_CHARGES",),
-    )
-    cash_acc = await _ensure_core_account(
-        session, office_id, "ACC_CASH", "Cash-in-Hand", "DR",
-        ("CA",), ("CA_CASH",), "Current Assets", ("ASSET",), "ASSET",
-        alt_codes=("CASH_IN_HAND",),
-    )
-    suspense_acc = await _ensure_core_account(
-        session, office_id, "ACC_FASTAG_SUSPENSE", "FASTag Recharge Suspense", "CR",
-        ("SUSPENSE", "CL"), (), "Suspense A/c", ("SUSPENSE", "LIABILITY"), "LIABILITY",
     )
     gst_parked = await _ensure_core_account(
         session, office_id, "ACC_FASTAG_GST_PARKED", "FASTag Unclaimed Tax (CA Review)", "DR",
@@ -415,34 +287,17 @@ async def _get_core_ledger_accounts(session: AsyncSession, office_id: Optional[i
     return {
         "toll_exp": toll_exp,
         "bank_charges": bank_charges,
-        "cash": cash_acc,
-        "suspense": suspense_acc,
         "gst_parked": gst_parked,
         "deposit": deposit_acc,
         "xfer_clearing": xfer_clearing,
     }
 
 
-async def _allocate_fastag_claim_number(session: AsyncSession, office_id: Optional[int]) -> str:
-    return await _allocate_trip_number(
-        session,
-        document_type="FASTAG_REIMB",
-        manual_number=None,
-        issuing_office_id=office_id,
-        series_id=None,
-        fallback_prefix="FTR",
-        model_cls=models.FastagReimbursementClaim,
-        number_col=models.FastagReimbursementClaim.claim_number,
-    )
-
-
 def _row_needs_vehicle_mapping(row: models.FastagImportRow) -> bool:
     if row.company_vehicle_id:
         return False
-    if row.row_type in ("TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"):
+    if row.row_type in ("TOLL", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"):
         return bool(row.vehicle_no_norm or row.tag_id)
-    if row.row_type == "RECHARGE":
-        return bool(row.vehicle_no_norm)
     return False
 
 
@@ -451,9 +306,7 @@ def _row_has_non_vehicle_review_question(row: models.FastagImportRow) -> bool:
         return True
     if row.balance_chain_valid is False:
         return True
-    if row.row_type in ("TOLL", "REFUND") and row.trip_match_status == "MULTIPLE" and not row.lr_id:
-        return True
-    if row.row_type == "RECHARGE" and not row.recharge_source:
+    if row.row_type == "TOLL" and row.trip_match_status == "MULTIPLE" and not row.lr_id:
         return True
     return False
 
@@ -507,7 +360,6 @@ async def apply_review_decisions(
             "row_type": row.row_type,
             "company_vehicle_id": row.company_vehicle_id,
             "lr_id": row.lr_id,
-            "recharge_source": row.recharge_source,
             "status": row.status,
         }
 
@@ -519,7 +371,7 @@ async def apply_review_decisions(
             row.balance_chain_error = None
 
         if getattr(dec, "row_type", None) and row.row_type == "OTHER":
-            allowed_types = ("TOLL", "RECHARGE", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED")
+            allowed_types = ("TOLL", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED")
             nt = dec.row_type.upper()
             if nt not in allowed_types:
                 raise AppException(status_code=400, error_code="INVALID_ROW_TYPE", message=f"Invalid row classification '{nt}'.")
@@ -591,50 +443,10 @@ async def apply_review_decisions(
         if getattr(dec, "proof_attachment", None):
             row.proof_attachment = dec.proof_attachment
 
-        if row.row_type == "RECHARGE":
-            if getattr(dec, "mark_suspense", False) or dec.recharge_source == "SUSPENSE":
-                row.recharge_source = "SUSPENSE"
-                row.review_resolution = "SUSPENSE"
-            elif getattr(dec, "recharge_source", None):
-                row.recharge_source = dec.recharge_source
-                row.company_bank_account_id = dec.company_bank_account_id
-                row.employee_id = dec.employee_id
-                row.driver_id = dec.driver_id
-                row.review_resolution = "MAPPED"
-
-                if getattr(dec, "save_payer_alias", False) and row.payer_alias_key:
-                    pa_src = dec.recharge_source
-                    if pa_src in ("EMPLOYEE_OWN_POCKET",):
-                        pa_src = "EMPLOYEE_IMPREST"
-                    if pa_src in ("DRIVER_OWN_POCKET",):
-                        pa_src = "DRIVER_ADVANCE"
-                    existing_pa = (await session.execute(
-                        select(models.FastagPayerAlias).where(
-                            models.FastagPayerAlias.issuing_office_id == batch.issuing_office_id,
-                            models.FastagPayerAlias.normalized_pattern == row.payer_alias_key,
-                        )
-                    )).scalars().first()
-                    if existing_pa:
-                        existing_pa.source_type = pa_src
-                        existing_pa.company_bank_account_id = dec.company_bank_account_id
-                        existing_pa.employee_id = dec.employee_id
-                        existing_pa.driver_id = dec.driver_id
-                    else:
-                        session.add(models.FastagPayerAlias(
-                            issuing_office_id=batch.issuing_office_id,
-                            normalized_pattern=row.payer_alias_key,
-                            source_type=pa_src,
-                            company_bank_account_id=dec.company_bank_account_id,
-                            employee_id=dec.employee_id,
-                            driver_id=dec.driver_id,
-                            created_by_id=user.id if user else None,
-                        ))
-
         after = {
             "row_type": row.row_type,
             "company_vehicle_id": row.company_vehicle_id,
             "lr_id": row.lr_id,
-            "recharge_source": row.recharge_source,
             "status": row.status,
         }
         if before != after and row.id not in audited_row_ids:
@@ -685,40 +497,6 @@ async def discard_import_batch(
         before_state={"batch_number": batch_number, "status": prev_status},
         notes=f"Discarded unposted preview batch {batch_number}",
     )
-
-
-async def _resolve_bank_credit_account_id(
-    session: AsyncSession,
-    office_id: Optional[int],
-    company_bank_account_id: Optional[int],
-    row_number: Optional[int] = None,
-) -> Tuple[int, Optional[int]]:
-    if company_bank_account_id:
-        bank_obj = await session.get(models.CompanyBankAccount, company_bank_account_id)
-        if bank_obj and bank_obj.account_id:
-            return bank_obj.account_id, bank_obj.id
-
-    cba_stmt = select(models.CompanyBankAccount).where(models.CompanyBankAccount.is_active == True)
-    if office_id is not None:
-        cba_stmt = cba_stmt.where(models.CompanyBankAccount.issuing_office_id == office_id)
-    for b in (await session.execute(cba_stmt.order_by(models.CompanyBankAccount.id))).scalars().all():
-        if b.account_id:
-            return b.account_id, b.id
-
-    bank_acc = await _ensure_core_account(
-        session=session,
-        office_id=office_id,
-        code="ACC_BANK_CORP",
-        name="Company Bank Account (Corporate Banking)",
-        opening_type="DR",
-        group_codes=("CA",),
-        subgroup_codes=("CA_BANK",),
-        fallback_group_name="Current Assets",
-        fallback_primary_codes=("ASSET",),
-        fallback_nature="ASSET",
-        alt_codes=("ACC_ICICI_BANK", "ACC_HDFC_BANK", "ACC_BANK"),
-    )
-    return bank_acc.id, company_bank_account_id
 
 
 async def post_import_batch(
@@ -789,10 +567,9 @@ async def post_import_batch(
         existing_tokens_map: Dict[str, int] = {tok: rid for tok, rid in existing_token_rows if tok}
         veh_cache: Dict[int, models.CompanyVehicle] = {}
         wallet_cache: Dict[Optional[int], models.Account] = {}
-        bank_cache: Dict[Optional[int], Tuple[int, Optional[int]]] = {}
 
         for row in batch.rows:
-            if row.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "REVERSED", "POSTED"):
+            if row.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "REVERSED", "POSTED") or row.dr_cr != "DR":
                 continue
 
             # Race-safe duplicate check right before posting
@@ -914,136 +691,6 @@ async def post_import_batch(
                     row.voucher_id = voucher.id
                 row.fastag_expense_id = fe.id
 
-            elif row.row_type == "REFUND":
-                jv_no = await _allocate_trip_number(
-                    session, "GENERAL_VOUCHER", None, office_id, None, "JV",
-                    models.Voucher, models.Voucher.voucher_number,
-                )
-                voucher = await _sync_voucher_ledger(
-                    session=session,
-                    existing_voucher_id=None,
-                    voucher_number=jv_no,
-                    voucher_type=models.VoucherType.JOURNAL_VOUCHER.value,
-                    voucher_date=txn_date,
-                    party_name=veh_label,
-                    party_type="COMPANY_VEHICLE",
-                    reference_number=ref_no[:100],
-                    total_amount=amt,
-                    narration=base_narr,
-                    issuing_office_id=office_id,
-                    lr_id=row.lr_id,
-                    hire_challan_id=None,
-                    vendor_id=None,
-                    driver_id=None,
-                    account_id=wallet_acc.id,
-                    company_bank_account_id=None,
-                    ledger_lines=[
-                        (wallet_acc.id, amt, Decimal("0.00"), base_narr),
-                        (core_accs["toll_exp"].id, Decimal("0.00"), amt, base_narr),
-                    ],
-                    own_truck_challan_id=row.own_truck_challan_id,
-                    company_vehicle_id=row.company_vehicle_id,
-                    cost_center=normalize_vehicle_number(veh_label),
-                )
-                if voucher:
-                    row.voucher_id = voucher.id
-
-            elif row.row_type == "RECHARGE":
-                src = row.recharge_source or "SUSPENSE"
-                cr_lines: List[Tuple[int, Decimal, Decimal, str]] = []
-                v_type = models.VoucherType.CONTRA_VOUCHER.value
-                v_prefix = "CN"
-                doc_type = "CONTRA_VOUCHER"
-                bank_acc_id = row.company_bank_account_id
-                imprest_used = Decimal("0.00")
-                payable_amt = Decimal("0.00")
-                eff_emp_id: Optional[int] = None
-                eff_drv_id: Optional[int] = None
-
-                if src in ("COMPANY_BANK", "AUTO_BANK_MATCHED"):
-                    b_cache_hit = bank_cache.get(row.company_bank_account_id)
-                    if b_cache_hit is None:
-                        b_cache_hit = await _resolve_bank_credit_account_id(
-                            session, office_id, row.company_bank_account_id, row.row_number
-                        )
-                        bank_cache[row.company_bank_account_id] = b_cache_hit
-                    bank_ledger_id, bank_acc_id = b_cache_hit
-                    cr_lines.append((bank_ledger_id, Decimal("0.00"), amt, base_narr))
-                elif src == "COMPANY_CASH":
-                    cr_lines.append((core_accs["cash"].id, Decimal("0.00"), amt, base_narr))
-                elif src in ("EMPLOYEE_IMPREST", "EMPLOYEE_OWN_POCKET", "DRIVER_ADVANCE", "DRIVER_OWN_POCKET"):
-                    v_type = models.VoucherType.JOURNAL_VOUCHER.value
-                    v_prefix = "JV"
-                    doc_type = "GENERAL_VOUCHER"
-                    cr_lines, imprest_used, payable_amt, eff_emp_id, eff_drv_id = await _build_employee_or_driver_credit_lines(
-                        session, src, row.employee_id, row.driver_id, amt, office_id, base_narr
-                    )
-                else:
-                    v_type = models.VoucherType.JOURNAL_VOUCHER.value
-                    v_prefix = "JV"
-                    doc_type = "GENERAL_VOUCHER"
-                    cr_lines.append((core_accs["suspense"].id, Decimal("0.00"), amt, f"{base_narr} [Recharge Source Suspense]"))
-
-                v_no = await _allocate_trip_number(
-                    session, doc_type, None, office_id, None, v_prefix,
-                    models.Voucher, models.Voucher.voucher_number,
-                )
-                ledger_lines = [(wallet_acc.id, amt, Decimal("0.00"), base_narr), *cr_lines]
-                voucher = await _sync_voucher_ledger(
-                    session=session,
-                    existing_voucher_id=None,
-                    voucher_number=v_no,
-                    voucher_type=v_type,
-                    voucher_date=txn_date,
-                    party_name=veh_label,
-                    party_type="EMPLOYEE" if eff_emp_id else ("DRIVER" if eff_drv_id else "OTHER"),
-                    reference_number=ref_no[:100],
-                    total_amount=amt,
-                    narration=base_narr,
-                    issuing_office_id=office_id,
-                    lr_id=None,
-                    hire_challan_id=None,
-                    vendor_id=None,
-                    driver_id=eff_drv_id,
-                    account_id=wallet_acc.id,
-                    company_bank_account_id=bank_acc_id,
-                    ledger_lines=ledger_lines,
-                    company_vehicle_id=row.company_vehicle_id,
-                    cost_center=normalize_vehicle_number(veh_label),
-                )
-                if voucher:
-                    row.voucher_id = voucher.id
-                    if row.bank_statement_line_id:
-                        bl = await session.get(models.BankStatementLine, row.bank_statement_line_id)
-                        if bl and bl.matched_voucher_id is None:
-                            bl.matched_voucher_id = voucher.id
-                            bl.matched_voucher_number = voucher.voucher_number
-                            bl.status = "MATCHED"
-
-                # Automatically create Reimbursement Claim whenever Employee/Driver has > 0 Payable
-                if payable_amt > Decimal("0.00") and (eff_emp_id or eff_drv_id):
-                    claim_no = await _allocate_fastag_claim_number(session, office_id)
-                    session.add(
-                        models.FastagReimbursementClaim(
-                            claim_number=claim_no[:50],
-                            issuing_office_id=office_id,
-                            import_row_id=row.id,
-                            batch_id=batch.id,
-                            claimant_type="EMPLOYEE" if eff_emp_id else "DRIVER",
-                            employee_id=eff_emp_id,
-                            driver_id=eff_drv_id,
-                            claimant_user_id=user.id if user else None,
-                            claim_date=txn_date,
-                            recharge_amount=amt,
-                            imprest_deducted_amount=imprest_used,
-                            payable_amount=payable_amt,
-                            paid_amount=Decimal("0.00"),
-                            proof_attachment=row.proof_attachment,
-                            status="PENDING_APPROVAL",
-                            accrual_voucher_id=voucher.id if voucher else None,
-                        )
-                    )
-
             elif row.row_type == "FEE":
                 jv_no = await _allocate_trip_number(
                     session, "GENERAL_VOUCHER", None, office_id, None, "JV",
@@ -1083,11 +730,10 @@ async def post_import_batch(
                         session, "GENERAL_VOUCHER", None, office_id, None, "JV",
                         models.Voucher, models.Voucher.voucher_number,
                     )
-                    lines_xfer = (
-                        [(wallet_acc.id, amt, Decimal("0.00"), base_narr), (core_accs["xfer_clearing"].id, Decimal("0.00"), amt, base_narr)]
-                        if row.dr_cr == "CR"
-                        else [(core_accs["xfer_clearing"].id, amt, Decimal("0.00"), base_narr), (wallet_acc.id, Decimal("0.00"), amt, base_narr)]
-                    )
+                    lines_xfer = [
+                        (core_accs["xfer_clearing"].id, amt, Decimal("0.00"), base_narr),
+                        (wallet_acc.id, Decimal("0.00"), amt, base_narr),
+                    ]
                     voucher = await _sync_voucher_ledger(
                         session=session,
                         existing_voucher_id=None,
@@ -1119,11 +765,10 @@ async def post_import_batch(
                     session, "GENERAL_VOUCHER", None, office_id, None, "JV",
                     models.Voucher, models.Voucher.voucher_number,
                 )
-                lines_dep = (
-                    [(target_acc_id, amt, Decimal("0.00"), base_narr), (wallet_acc.id, Decimal("0.00"), amt, base_narr)]
-                    if row.dr_cr == "DR"
-                    else [(wallet_acc.id, amt, Decimal("0.00"), base_narr), (target_acc_id, Decimal("0.00"), amt, base_narr)]
-                )
+                lines_dep = [
+                    (target_acc_id, amt, Decimal("0.00"), base_narr),
+                    (wallet_acc.id, Decimal("0.00"), amt, base_narr),
+                ]
                 voucher = await _sync_voucher_ledger(
                     session=session,
                     existing_voucher_id=None,
@@ -1220,25 +865,6 @@ async def undo_import_batch(
     if batch.status != "POSTED":
         raise AppException(status_code=400, error_code="CANNOT_UNDO_BATCH", message="Only posted batches can be undone.")
 
-    # Guard against undoing batches whose reimbursement claims have already been approved or repaid
-    claims = (await session.execute(
-        select(models.FastagReimbursementClaim).where(models.FastagReimbursementClaim.batch_id == batch.id)
-    )).scalars().all()
-    for c in claims:
-        if c.status in ("APPROVED", "PAID") or c.repayment_voucher_id is not None:
-            raise AppException(
-                status_code=400,
-                error_code="UNDO_BLOCKED_BY_SETTLED_CLAIM",
-                message=f"Cannot undo batch: reimbursement claim {c.claim_number} is already {c.status}. Reverse downstream repayment first.",
-            )
-
-    # Also guard if suspense was already cleared into a downstream voucher
-    for r in batch.rows:
-        if r.suspense_cleared and r.suspense_cleared_voucher_id:
-            v_clr = await session.get(models.Voucher, r.suspense_cleared_voucher_id)
-            if v_clr and not v_clr.is_void:
-                await _void_linked_voucher(session, v_clr.id, f"Batch Undo ({batch.batch_number}): {reason}")
-
     async with session.begin_nested():
         for r in batch.rows:
             if r.status != "POSTED":
@@ -1255,19 +881,8 @@ async def undo_import_batch(
             if r.voucher_id:
                 await _void_linked_voucher(session, r.voucher_id, f"FASTag Import Undo ({batch.batch_number}): {reason}")
 
-            if r.bank_statement_line_id:
-                bl = await session.get(models.BankStatementLine, r.bank_statement_line_id)
-                if bl and bl.matched_voucher_id == r.voucher_id:
-                    bl.matched_voucher_id = None
-                    bl.matched_voucher_number = None
-                    bl.status = "NEEDS_DECISION"
-
             r.active_dedup_token = None
             r.status = "REVERSED"
-
-        for c in claims:
-            c.status = "REVERSED"
-            c.rejection_reason = f"Batch undone: {reason}"
 
         batch.status = "UNDONE"
         batch.undone_by_id = user.id if user else None
@@ -1283,322 +898,3 @@ async def undo_import_batch(
 
     await session.flush()
     return batch
-
-
-async def resolve_suspense_row(
-    session: AsyncSession,
-    row: models.FastagImportRow,
-    req: Any,
-    user: Optional[models.User] = None,
-) -> models.FastagImportRow:
-    if row.status != "POSTED" or row.row_type != "RECHARGE" or row.recharge_source != "SUSPENSE" or row.suspense_cleared:
-        raise AppException(status_code=400, error_code="NOT_OPEN_SUSPENSE", message="This row is not an open FASTag Recharge Suspense item.")
-
-    office_id = row.issuing_office_id
-    core_accs = await _get_core_ledger_accounts(session, office_id)
-    amt = Decimal(str(row.amount or "0.00")).quantize(Decimal("0.01"))
-    clr_date = date.today()
-    narr = f"Clear FASTag Suspense Row #{row.id} ({row.txn_id or row.description or ''})"[:450]
-
-    cr_lines: List[Tuple[int, Decimal, Decimal, str]] = []
-    imprest_used = Decimal("0.00")
-    payable_amt = Decimal("0.00")
-    eff_emp_id: Optional[int] = None
-    eff_drv_id: Optional[int] = None
-
-    if req.recharge_source == "COMPANY_BANK":
-        bank_ledger_id, _ = await _resolve_bank_credit_account_id(
-            session, office_id, req.company_bank_account_id
-        )
-        cr_lines.append((bank_ledger_id, Decimal("0.00"), amt, narr))
-    elif req.recharge_source == "COMPANY_CASH":
-        cr_lines.append((core_accs["cash"].id, Decimal("0.00"), amt, narr))
-    elif req.recharge_source in ("EMPLOYEE_IMPREST", "EMPLOYEE_OWN_POCKET", "DRIVER_ADVANCE", "DRIVER_OWN_POCKET"):
-        cr_lines, imprest_used, payable_amt, eff_emp_id, eff_drv_id = await _build_employee_or_driver_credit_lines(
-            session, req.recharge_source, req.employee_id, req.driver_id, amt, office_id, narr
-        )
-    else:
-        raise AppException(status_code=400, error_code="INVALID_SOURCE", message="Invalid identified recharge source.")
-
-    jv_no = await _allocate_trip_number(
-        session, "GENERAL_VOUCHER", None, office_id, None, "JV",
-        models.Voucher, models.Voucher.voucher_number,
-    )
-    voucher = await _sync_voucher_ledger(
-        session=session,
-        existing_voucher_id=None,
-        voucher_number=jv_no,
-        voucher_type=models.VoucherType.JOURNAL_VOUCHER.value,
-        voucher_date=clr_date,
-        party_name=row.vehicle_no_raw or "FASTag Suspense",
-        party_type="EMPLOYEE" if eff_emp_id else ("DRIVER" if eff_drv_id else "OTHER"),
-        reference_number=(row.txn_id or f"FTROW-{row.id}")[:100],
-        total_amount=amt,
-        narration=narr,
-        issuing_office_id=office_id,
-        lr_id=None,
-        hire_challan_id=None,
-        vendor_id=None,
-        driver_id=eff_drv_id,
-        account_id=core_accs["suspense"].id,
-        company_bank_account_id=req.company_bank_account_id,
-        ledger_lines=[(core_accs["suspense"].id, amt, Decimal("0.00"), narr), *cr_lines],
-    )
-    if voucher and row.voucher_id:
-        voucher.against_voucher_id = row.voucher_id
-
-    row.recharge_source = req.recharge_source
-    row.company_bank_account_id = req.company_bank_account_id
-    row.employee_id = eff_emp_id
-    row.driver_id = eff_drv_id
-    row.proof_attachment = req.proof_attachment or row.proof_attachment
-    row.suspense_cleared = True
-    row.suspense_cleared_voucher_id = voucher.id if voucher else None
-
-    if payable_amt > Decimal("0.00") and (eff_emp_id or eff_drv_id):
-        existing_claim = (await session.execute(
-            select(models.FastagReimbursementClaim).where(models.FastagReimbursementClaim.import_row_id == row.id)
-        )).scalars().first()
-        if not existing_claim:
-            claim_no = await _allocate_fastag_claim_number(session, office_id)
-            session.add(
-                models.FastagReimbursementClaim(
-                    claim_number=claim_no[:50],
-                    issuing_office_id=office_id,
-                    import_row_id=row.id,
-                    batch_id=row.batch_id,
-                    claimant_type="EMPLOYEE" if eff_emp_id else "DRIVER",
-                    employee_id=eff_emp_id,
-                    driver_id=eff_drv_id,
-                    claimant_user_id=user.id if user else None,
-                    claim_date=clr_date,
-                    recharge_amount=amt,
-                    imprest_deducted_amount=imprest_used,
-                    payable_amount=payable_amt,
-                    paid_amount=Decimal("0.00"),
-                    proof_attachment=row.proof_attachment,
-                    status="PENDING_APPROVAL",
-                    accrual_voucher_id=voucher.id if voucher else None,
-                )
-            )
-
-    if getattr(req, "save_payer_alias", False) and row.payer_alias_key:
-        pa_src = req.recharge_source
-        if pa_src == "EMPLOYEE_OWN_POCKET":
-            pa_src = "EMPLOYEE_IMPREST"
-        if pa_src == "DRIVER_OWN_POCKET":
-            pa_src = "DRIVER_ADVANCE"
-        existing_pa = (await session.execute(
-            select(models.FastagPayerAlias).where(
-                models.FastagPayerAlias.issuing_office_id == office_id,
-                models.FastagPayerAlias.normalized_pattern == row.payer_alias_key,
-            )
-        )).scalars().first()
-        if not existing_pa:
-            session.add(models.FastagPayerAlias(
-                issuing_office_id=office_id,
-                normalized_pattern=row.payer_alias_key,
-                source_type=pa_src,
-                company_bank_account_id=req.company_bank_account_id,
-                employee_id=eff_emp_id,
-                driver_id=eff_drv_id,
-                created_by_id=user.id if user else None,
-            ))
-
-    await record_audit(
-        session, office_id, "IMPORT_ROW", row.id, "CLEAR_SUSPENSE", user,
-        before_state={"recharge_source": "SUSPENSE", "suspense_cleared": False},
-        after_state={"recharge_source": req.recharge_source, "suspense_cleared": True, "clearing_voucher_id": voucher.id if voucher else None},
-    )
-    await session.flush()
-    return row
-
-
-async def create_manual_claim_for_row(
-    session: AsyncSession,
-    row_id: int,
-    claimant_type: str,
-    employee_id: Optional[int],
-    driver_id: Optional[int],
-    claim_amount: Optional[Decimal] = None,
-    proof_attachment: Optional[str] = None,
-    user: Optional[models.User] = None,
-) -> models.FastagReimbursementClaim:
-    row = await session.get(models.FastagImportRow, row_id)
-    if not row or row.status != "POSTED" or row.row_type != "RECHARGE":
-        raise AppException(status_code=400, error_code="INVALID_CLAIM_SOURCE", message="Claims can only be filed against a posted FASTag recharge row.")
-
-    existing = (await session.execute(
-        select(models.FastagReimbursementClaim).where(models.FastagReimbursementClaim.import_row_id == row.id)
-    )).scalars().first()
-    if existing:
-        raise AppException(status_code=400, error_code="DUPLICATE_REIMBURSEMENT_CLAIM", message=f"Recharge row already has reimbursement claim {existing.claim_number}.")
-
-    req_amt = Decimal(str(claim_amount if claim_amount is not None else row.amount)).quantize(Decimal("0.01"))
-    if req_amt <= Decimal("0.00") or req_amt > Decimal(str(row.amount)):
-        raise AppException(status_code=400, error_code="INVALID_CLAIM_AMOUNT", message="Claim amount must be > 0 and cannot exceed the recharge row amount.")
-
-    claim_no = await _allocate_fastag_claim_number(session, row.issuing_office_id)
-    claim = models.FastagReimbursementClaim(
-        claim_number=claim_no[:50],
-        issuing_office_id=row.issuing_office_id,
-        import_row_id=row.id,
-        batch_id=row.batch_id,
-        claimant_type=claimant_type,
-        employee_id=employee_id,
-        driver_id=driver_id,
-        claimant_user_id=user.id if user else None,
-        claim_date=row.txn_date or date.today(),
-        recharge_amount=row.amount,
-        imprest_deducted_amount=Decimal("0.00"),
-        payable_amount=req_amt,
-        paid_amount=Decimal("0.00"),
-        proof_attachment=proof_attachment or row.proof_attachment,
-        status="PENDING_APPROVAL",
-        accrual_voucher_id=row.voucher_id,
-    )
-    session.add(claim)
-    await session.flush()
-    return claim
-
-
-async def approve_reimbursement_claim(
-    session: AsyncSession,
-    claim: models.FastagReimbursementClaim,
-    user: models.User,
-) -> models.FastagReimbursementClaim:
-    if claim.status != "PENDING_APPROVAL":
-        raise AppException(status_code=400, error_code="INVALID_CLAIM_STATUS", message=f"Claim {claim.claim_number} is {claim.status}, not pending approval.")
-    if claim.claimant_user_id and user.id == claim.claimant_user_id:
-        raise AppException(
-            status_code=403,
-            error_code="SELF_APPROVAL_BLOCKED",
-            message="Maker-checker rule: You cannot approve your own reimbursement claim.",
-        )
-
-    claim.status = "APPROVED"
-    claim.approved_by_id = user.id
-    claim.approved_at = datetime.now(timezone.utc)
-    await record_audit(
-        session, claim.issuing_office_id, "REIMBURSEMENT_CLAIM", claim.id, "APPROVE_CLAIM", user,
-        before_state={"status": "PENDING_APPROVAL"},
-        after_state={"status": "APPROVED"},
-    )
-    await session.flush()
-    return claim
-
-
-async def reject_reimbursement_claim(
-    session: AsyncSession,
-    claim: models.FastagReimbursementClaim,
-    reason: str,
-    user: models.User,
-) -> models.FastagReimbursementClaim:
-    if claim.status not in ("PENDING_APPROVAL", "APPROVED"):
-        raise AppException(status_code=400, error_code="INVALID_CLAIM_STATUS", message=f"Cannot reject claim in status {claim.status}.")
-    claim.status = "REJECTED"
-    claim.rejection_reason = reason
-    claim.approved_by_id = user.id
-    claim.approved_at = datetime.now(timezone.utc)
-    await record_audit(
-        session, claim.issuing_office_id, "REIMBURSEMENT_CLAIM", claim.id, "REJECT_CLAIM", user,
-        after_state={"status": "REJECTED", "reason": reason},
-    )
-    await session.flush()
-    return claim
-
-
-async def repay_reimbursement_claim(
-    session: AsyncSession,
-    claim: models.FastagReimbursementClaim,
-    payment_date: date,
-    payment_mode: str,
-    company_bank_account_id: Optional[int],
-    reference_number: Optional[str],
-    remarks: Optional[str],
-    user: models.User,
-) -> models.FastagReimbursementClaim:
-    if claim.status != "APPROVED":
-        raise AppException(status_code=400, error_code="CLAIM_NOT_APPROVED", message="Claim must be approved before repayment.")
-    if claim.repayment_voucher_id is not None:
-        raise AppException(status_code=400, error_code="ALREADY_REPAID", message="Reimbursement claim has already been paid.")
-
-    office_id = claim.issuing_office_id
-    pay_amt = Decimal(str(claim.payable_amount or "0.00")).quantize(Decimal("0.01"))
-    if pay_amt <= Decimal("0.00"):
-        raise AppException(status_code=400, error_code="ZERO_PAYABLE", message="Claim payable amount is zero.")
-
-    if claim.claimant_type == "EMPLOYEE" and claim.employee_id:
-        emp = await session.get(models.EmployeeMaster, claim.employee_id)
-        if not emp:
-            raise AppException(status_code=404, error_code="EMPLOYEE_NOT_FOUND", message="Claimant employee not found.")
-        payable_acc = await get_employee_payable_account(session, emp, office_id)
-        party_name = emp.name
-    elif claim.driver_id:
-        drv = await session.get(models.Driver, claim.driver_id)
-        if not drv:
-            raise AppException(status_code=404, error_code="DRIVER_NOT_FOUND", message="Claimant driver not found.")
-        payable_acc = await get_driver_payable_account(session, drv, office_id)
-        party_name = drv.name
-    else:
-        raise AppException(status_code=400, error_code="NO_CLAIMANT", message="Claim has no linked employee or driver.")
-
-    core_accs = await _get_core_ledger_accounts(session, office_id)
-    if (payment_mode or "BANK").upper() == "BANK":
-        bank_obj = await session.get(models.CompanyBankAccount, company_bank_account_id) if company_bank_account_id else None
-        if not bank_obj or not bank_obj.account_id:
-            raise AppException(status_code=400, error_code="BANK_REQUIRED", message="Select a Company Bank Account with a linked ledger for Bank repayment.")
-        credit_acc_id = bank_obj.account_id
-    else:
-        credit_acc_id = core_accs["cash"].id
-
-    pv_no = await _allocate_trip_number(
-        session, "PAYMENT_VOUCHER", None, office_id, None, "PV",
-        models.Voucher, models.Voucher.voucher_number,
-    )
-    row = await session.get(models.FastagImportRow, claim.import_row_id)
-    narr = (
-        f"FASTag Reimbursement Payment ({claim.claim_number}) to {party_name}"
-        + (f" | Recharge Row #{row.row_number} Ref: {row.txn_id or '-'}" if row else "")
-        + (f" | {remarks}" if remarks else "")
-    )[:450]
-
-    voucher = await _sync_voucher_ledger(
-        session=session,
-        existing_voucher_id=None,
-        voucher_number=pv_no,
-        voucher_type=models.VoucherType.PAYMENT_VOUCHER.value,
-        voucher_date=payment_date,
-        party_name=party_name,
-        party_type=claim.claimant_type,
-        reference_number=(reference_number or claim.claim_number)[:100],
-        total_amount=pay_amt,
-        narration=narr,
-        issuing_office_id=office_id,
-        lr_id=None,
-        hire_challan_id=None,
-        vendor_id=None,
-        driver_id=claim.driver_id,
-        account_id=payable_acc.id,
-        company_bank_account_id=company_bank_account_id if (payment_mode or "BANK").upper() == "BANK" else None,
-        ledger_lines=[
-            (payable_acc.id, pay_amt, Decimal("0.00"), narr),
-            (credit_acc_id, Decimal("0.00"), pay_amt, narr),
-        ],
-    )
-    if voucher and claim.accrual_voucher_id:
-        voucher.against_voucher_id = claim.accrual_voucher_id
-
-    claim.paid_amount = pay_amt
-    claim.status = "PAID"
-    claim.repayment_voucher_id = voucher.id if voucher else None
-    claim.repaid_by_id = user.id
-    claim.repaid_at = datetime.now(timezone.utc)
-
-    await record_audit(
-        session, office_id, "REIMBURSEMENT_CLAIM", claim.id, "REPAY_CLAIM", user,
-        before_state={"status": "APPROVED", "paid_amount": "0.00"},
-        after_state={"status": "PAID", "paid_amount": str(pay_amt), "repayment_voucher_id": claim.repayment_voucher_id},
-    )
-    await session.flush()
-    return claim

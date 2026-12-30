@@ -103,12 +103,13 @@ async def get_fastag_reports_overview(
             "vehicle_wallet_balances": w_info["vehicle_wallet_balances"],
         })
 
-    # 2. Posted rows within scope (exclude abandoned/undone/rejected batches)
+    # 2. Posted DR rows within scope (exclude abandoned/undone/rejected batches and any CR rows)
     row_stmt = (
         select(models.FastagImportRow)
         .join(models.FastagImportBatch, models.FastagImportRow.batch_id == models.FastagImportBatch.id)
         .where(
             models.FastagImportBatch.status == "POSTED",
+            models.FastagImportRow.dr_cr == "DR",
             models.FastagImportRow.status.in_(["POSTED", "DUPLICATE_SKIPPED", "ZERO_SKIPPED"]),
         )
     )
@@ -130,11 +131,7 @@ async def get_fastag_reports_overview(
     unassigned_tolls: List[Dict[str, Any]] = []
     skipped_rows: List[Dict[str, Any]] = []
     seen_skipped_keys: set = set()
-    suspense_rows: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
-    bank_unmatched_recharges: List[Dict[str, Any]] = []
-
-    today = date.today()
 
     for r in all_rows:
         if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED"):
@@ -175,9 +172,7 @@ async def get_fastag_reports_overview(
                 "company_vehicle_id": r.company_vehicle_id,
                 "toll_count": 0,
                 "toll_amount": Decimal("0.00"),
-                "refund_amount": Decimal("0.00"),
                 "net_toll_expense": Decimal("0.00"),
-                "recharge_amount": Decimal("0.00"),
             }
         if r.row_type == "TOLL":
             by_vehicle[v_key]["toll_count"] += 1
@@ -215,90 +210,6 @@ async def get_fastag_reports_overview(
                     "alert_flags": r.alert_flags or [],
                 })
 
-        elif r.row_type == "REFUND":
-            by_vehicle[v_key]["refund_amount"] += Decimal(str(r.amount))
-            by_vehicle[v_key]["net_toll_expense"] -= Decimal(str(r.amount))
-        elif r.row_type == "RECHARGE":
-            by_vehicle[v_key]["recharge_amount"] += Decimal(str(r.amount))
-            if r.recharge_source == "SUSPENSE" and not r.suspense_cleared:
-                age = (today - (r.txn_date or today)).days
-                suspense_rows.append({
-                    "row_id": r.id,
-                    "batch_id": r.batch_id,
-                    "txn_date": r.txn_date,
-                    "age_days": max(0, age),
-                    "age_bucket": "0-7 days" if age <= 7 else ("8-30 days" if age <= 30 else "30+ days"),
-                    "vehicle_number": v_key,
-                    "txn_id": r.txn_id,
-                    "description": r.description,
-                    "amount": r.amount,
-                    "voucher_number": r.voucher.voucher_number if r.voucher else None,
-                })
-            if r.recharge_source not in ("AUTO_BANK_MATCHED",) and not r.bank_statement_line_id:
-                bank_unmatched_recharges.append({
-                    "row_id": r.id,
-                    "txn_date": r.txn_date,
-                    "vehicle_number": v_key,
-                    "txn_id": r.txn_id,
-                    "amount": r.amount,
-                    "recharge_source": r.recharge_source,
-                    "description": r.description,
-                })
-
-    # Unmatched Bank Statement FASTag debits (the other side of two-way bank reconciliation!)
-    bs_stmt = select(models.BankStatementLine).where(
-        models.BankStatementLine.cr_dr == "DR",
-        models.BankStatementLine.matched_voucher_id.is_(None),
-        models.BankStatementLine.created_voucher_id.is_(None),
-        models.BankStatementLine.status.notin_(["IGNORED", "SKIPPED"]),
-    )
-    if office_id is not None:
-        bs_stmt = bs_stmt.where(models.BankStatementLine.issuing_office_id == office_id)
-    unmatched_bank_debits: List[Dict[str, Any]] = []
-    for bl in (await session.execute(bs_stmt)).scalars().all():
-        du = (bl.description or "").upper()
-        if any(k in du for k in ("FASTAG", "NETC", "TOLL", "IHMCL", "CIB")):
-            unmatched_bank_debits.append({
-                "bank_line_id": bl.id,
-                "date": bl.value_date,
-                "description": bl.description,
-                "amount": bl.amount,
-                "transaction_id": bl.transaction_id,
-            })
-
-    # Pending / Aged Reimbursement Claims
-    cl_stmt = select(models.FastagReimbursementClaim).where(
-        models.FastagReimbursementClaim.status.in_(["PENDING_APPROVAL", "APPROVED"])
-    )
-    if office_id is not None:
-        cl_stmt = cl_stmt.where(models.FastagReimbursementClaim.issuing_office_id == office_id)
-    pending_claims = []
-    for c in (await session.execute(cl_stmt.order_by(models.FastagReimbursementClaim.claim_date))).scalars().all():
-        age = max(0, (today - c.claim_date).days)
-        pending_claims.append({
-            "id": c.id,
-            "claim_number": c.claim_number,
-            "claimant_type": c.claimant_type,
-            "claimant_name": c.employee.name if c.employee else (c.driver.name if c.driver else "-"),
-            "claim_date": c.claim_date,
-            "age_days": age,
-            "payable_amount": c.payable_amount,
-            "status": c.status,
-        })
-
-    # Staff Imprest Balances summary
-    imp_stmt = select(models.Account).where(models.Account.code.like("EMP_IMP_%"), models.Account.is_active == True)
-    if office_id is not None:
-        imp_stmt = imp_stmt.where(models.Account.issuing_office_id == office_id)
-    imprest_balances = []
-    for imp_acc in (await session.execute(imp_stmt.order_by(models.Account.name))).scalars().all():
-        imprest_balances.append({
-            "account_id": imp_acc.id,
-            "account_code": imp_acc.code,
-            "employee_name": imp_acc.employee.name if imp_acc.employee else imp_acc.name,
-            "balance": await get_account_net_dr_balance(session, imp_acc),
-        })
-
     return {
         "wallets": wallets,
         "vehicle_tolls": sorted(by_vehicle.values(), key=lambda x: x["toll_amount"], reverse=True),
@@ -306,14 +217,7 @@ async def get_fastag_reports_overview(
         "trip_tolls": sorted(by_trip.values(), key=lambda x: x["toll_amount"], reverse=True),
         "unassigned_tolls": unassigned_tolls,
         "skipped_rows": skipped_rows,
-        "suspense_aging": suspense_rows,
-        "pending_reimbursements": pending_claims,
-        "imprest_balances": imprest_balances,
         "alerts": alerts,
-        "bank_reconciliation": {
-            "unmatched_fastag_recharges": bank_unmatched_recharges,
-            "unmatched_bank_fastag_debits": unmatched_bank_debits,
-        },
     }
 
 

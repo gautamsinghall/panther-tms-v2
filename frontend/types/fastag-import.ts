@@ -39,7 +39,7 @@ export interface FastagImportRow {
   activity?: string | null;
   description?: string | null;
   txn_id?: string | null;
-  row_type: "TOLL" | "RECHARGE" | "REFUND" | "FEE" | "TRANSFER" | "DEPOSIT" | "TAX_PARKED" | "OTHER";
+  row_type: "TOLL" | "FEE" | "TRANSFER" | "DEPOSIT" | "TAX_PARKED" | "OTHER";
   sub_type?: string | null;
   dr_cr: "DR" | "CR";
   amount: number | string;
@@ -136,32 +136,6 @@ export interface FastagImportBatch {
   rows: FastagImportRow[];
 }
 
-export interface FastagReimbursementClaim {
-  id: number;
-  claim_number: string;
-  import_row_id: number;
-  batch_id: number;
-  claimant_type: "EMPLOYEE" | "DRIVER";
-  employee_id?: number | null;
-  employee_name?: string | null;
-  driver_id?: number | null;
-  driver_name?: string | null;
-  claimant_user_id?: number | null;
-  claim_date: string;
-  age_days: number;
-  recharge_amount: number | string;
-  imprest_deducted_amount: number | string;
-  payable_amount: number | string;
-  paid_amount: number | string;
-  proof_attachment?: string | null;
-  status: "PENDING_APPROVAL" | "APPROVED" | "PAID" | "REJECTED" | "REVERSED";
-  repayment_voucher_number?: string | null;
-  txn_id?: string | null;
-  vehicle_no?: string | null;
-  description?: string | null;
-  rejection_reason?: string | null;
-}
-
 export interface FastagReportsOverview {
   wallets: Array<{
     issuer_account_id: number;
@@ -191,12 +165,5 @@ export interface FastagReportsOverview {
   trip_tolls: Array<any>;
   unassigned_tolls: Array<any>;
   skipped_rows: Array<any>;
-  suspense_aging: Array<any>;
-  pending_reimbursements: Array<any>;
-  imprest_balances: Array<any>;
   alerts: Array<any>;
-  bank_reconciliation: {
-    unmatched_fastag_recharges: Array<any>;
-    unmatched_bank_fastag_debits: Array<any>;
-  };
 }

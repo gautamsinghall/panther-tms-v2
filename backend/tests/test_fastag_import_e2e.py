@@ -228,39 +228,42 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
     batch_resp = await service.upload_and_parse_statement(s, ia.id, "OnlineStatement_Sep26.xlsx", xlsx_bytes, office_id=1, user=admin)
     assert batch_resp.status == "IN_REVIEW"
     assert batch_resp.reconciliation_passed is True
-    assert batch_resp.total_rows == 7
-    assert batch_resp.parsed_cr_total == Decimal("3150.00")
+    assert batch_resp.total_rows == 4  # Only DR rows (500, 0, 100, 18); all 3 CR rows ignored
+    assert batch_resp.parsed_cr_total == Decimal("0.00")
     assert batch_resp.parsed_dr_total == Decimal("618.00")
+    assert batch_resp.recharge_rows == 0
+    assert batch_resp.refund_rows == 0
     assert batch_resp.zero_amount_skipped_count == 1
-    assert batch_resp.review_pending_count == 0  # Recharges auto-matched Bank CIB998877, refund never asks!
+    assert batch_resp.review_pending_count == 0
+    assert all(r.dr_cr == "DR" for r in batch_resp.rows)
 
     batch = await s.get(FastagImportBatch, batch_resp.id)
     posted = await accounting.post_import_batch(s, batch, [], False, user=admin)
     await s.commit()
 
     assert posted.status == "POSTED"
-    assert posted.posted_count == 6
+    assert posted.posted_count == 3
 
     # Check Ledger & Report Effects
     tb_after = await reports_service.get_trial_balance(s, office_id=1)
     assert abs(tb_after.total_debit - tb_after.total_credit) < Decimal("0.01")
 
     pnl_after = await reports_service.get_profit_and_loss(s, office_id=1)
-    # Net Toll Expense (500 - 150 = 350) + Bank/FASTag Fee (100) = 450 Expense! Recharge (3000) & Parked GST (18) are NOT expense!
-    assert pnl_after.total_expenses == Decimal("450.00")
+    # Toll Expense (500) + Bank/FASTag Fee (100) = 600 Expense! Parked GST (18) is NOT expense; CR rows were ignored.
+    assert pnl_after.total_expenses == Decimal("600.00")
 
-    # Check Bank Statement Line linked and Bank balance decreased by 3000
+    # Bank balance stays untouched (CR recharges from FASTag statement are not recorded)
     bank_ledger = await reports_service.get_account_ledger(s, account_id=1, office_id=1)
-    assert bank_ledger.closing_balance == Decimal("97000.00")
+    assert bank_ledger.closing_balance == Decimal("100000.00")
 
-    # Check Wallet balance = +3000 + 150 - 500 - 100 - 18 = 2532.00
+    # Check Wallet balance = -(500 + 100 + 18) = -618.00
     wallet_summary = await reports.get_issuer_account_wallet_summary(s, await s.get(type(batch.issuer_account), ia.id))
-    assert wallet_summary["ledger_balance"] == Decimal("2532.00")
+    assert wallet_summary["ledger_balance"] == Decimal("-618.00")
 
-    # Check Trip Profitability (LR-2026-101 gets +500 toll - 150 refund = 350 toll_cost!)
+    # Check Trip Profitability (LR-2026-101 gets +500 toll_cost)
     trip_prof = await fleet_service.get_trip_profitability_report(s, office_id=1)
     lr1_item = next(t for t in trip_prof.items if t.lr_id == 1)
-    assert lr1_item.toll_cost == Decimal("350.00")
+    assert lr1_item.toll_cost == Decimal("500.00")
 
     # Check Company Vehicle Master Ledger includes Toll Expense voucher
     veh_detail = await master_ledger_service.get_company_vehicle_ledger_detail(s, 1, office_id=1)
@@ -272,26 +275,25 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
 
     # Daybook verification
     daybook = await reports_service.get_daybook(s, office_id=1)
-    assert len(daybook.entries) >= 6
+    assert len(daybook.entries) >= 3
 
     # Balance Sheet balanced
     bs = await reports_service.get_balance_sheet(s, office_id=1)
     assert abs(bs.total_assets - bs.total_liabilities_and_equity) < Decimal("0.01")
 
-    # DUPLICATE GUARD: Re-upload exact same file -> 0 new entries, 7/6 skipped cleanly!
+    # DUPLICATE GUARD: Re-upload exact same file -> 0 new entries, 3 DR + 1 zero skipped cleanly!
     dup_batch = await service.upload_and_parse_statement(s, ia.id, "OnlineStatement_Sep26.xlsx", xlsx_bytes, office_id=1, user=admin)
-    assert dup_batch.duplicate_skipped_count == 6
+    assert dup_batch.duplicate_skipped_count == 3
     assert dup_batch.zero_amount_skipped_count == 1
     posted_dup = await accounting.post_import_batch(s, await s.get(FastagImportBatch, dup_batch.id), [], False, user=admin)
     assert posted_dup.posted_count == 0
 
 
 @pytest.mark.asyncio
-async def test_imprest_split_maker_checker_repayment_and_suspense(fastag_db):
+async def test_credit_transactions_completely_ignored_in_fastag_import(fastag_db):
     s: AsyncSession = fastag_db["session"]
     admin = fastag_db["admin"]
     clerk = fastag_db["clerk"]
-    checker = fastag_db["checker"]
 
     ia = await service.create_issuer_account(
         s,
@@ -305,68 +307,27 @@ async def test_imprest_split_maker_checker_repayment_and_suspense(fastag_db):
     )
     await s.commit()
 
-    # Recharge 1: Rs 2,000 (by clerk using employee imprest -> Rs 500 imprest + Rs 1500 payable!)
-    # Recharge 2: Rs 800 (unknown source -> Suspense!)
+    # Upload file containing ONLY CR rows (UPI recharge, IMPS recharge, Chargeback credit) -> all ignored!
     xlsx_bytes = _build_icici_xlsx([
         ["2026-09-14 10:00:00", "2026-09-14 10:00:00", "MH43BP6879", "TAG1", "G1", "PAYMENT", "-", "UPI/SURESH/FASTAG", "UPI-101", 2000, 0],
         ["2026-09-14 11:00:00", "2026-09-14 11:00:00", "MH43BY2249", "TAG2", "G1", "PAYMENT", "-", "IMPS/UNKNOWN/991", "IMPS-202", 800, 0],
+        ["2026-09-14 12:00:00", "2026-09-14 12:00:00", "MH43BP6879", "TAG1", "G1", "ADJUSTMENT", "-", "Chargeback Credit Adjustment", "CB-303", 150, 0],
     ])
-    b_resp = await service.upload_and_parse_statement(s, ia.id, "recharges.xlsx", xlsx_bytes, office_id=1, user=clerk)
-    assert b_resp.review_pending_count == 2  # Both need source answer!
+    b_resp = await service.upload_and_parse_statement(s, ia.id, "recharges_only.xlsx", xlsx_bytes, office_id=1, user=clerk)
+    assert b_resp.total_rows == 0
+    assert b_resp.review_pending_count == 0
+    assert b_resp.parsed_cr_total == Decimal("0.00")
+    assert b_resp.rows == []
 
     batch = await s.get(FastagImportBatch, b_resp.id)
-    r1, r2 = batch.rows[0], batch.rows[1]
-    posted = await accounting.post_import_batch(
-        s,
-        batch,
-        req_decisions=[
-            schemas.FastagImportRowDecision(row_id=r1.id, recharge_source="EMPLOYEE_IMPREST", employee_id=1, save_payer_alias=True),
-            schemas.FastagImportRowDecision(row_id=r2.id, mark_suspense=True),
-        ],
-        confirm_pdf_preview=False,
-        user=clerk,
-    )
+    posted = await accounting.post_import_batch(s, batch, [], False, user=clerk)
     await s.commit()
-    assert posted.posted_count == 2
+    assert posted.posted_count == 0
 
-    # 1. Employee Imprest MUST NOT GO NEGATIVE! Balance was 500 -> becomes 0.00!
-    imp_acc = await s.get(Account, 3)
-    assert await accounting.get_account_net_dr_balance(s, imp_acc) == Decimal("0.00")
-
-    # 2. Employee Payable MUST be 1,500.00 CR!
-    pay_acc = (await s.execute(select(Account).where(Account.code == "EMP_PAY_0001"))).scalars().one()
-    assert await accounting.get_account_net_dr_balance(s, pay_acc) == Decimal("-1500.00")
-
-    # 3. Single claim created for r1; second claim MUST be blocked!
-    claim = (await s.execute(select(FastagReimbursementClaim).where(FastagReimbursementClaim.import_row_id == r1.id))).scalars().one()
-    assert claim.payable_amount == Decimal("1500.00")
-    assert claim.imprest_deducted_amount == Decimal("500.00")
-
-    with pytest.raises(AppException) as dup_cl_err:
-        await accounting.create_manual_claim_for_row(s, r1.id, "EMPLOYEE", 1, None, user=clerk)
-    assert dup_cl_err.value.error_code == "DUPLICATE_REIMBURSEMENT_CLAIM"
-
-    # 4. Maker-checker: claimant (clerk) CANNOT approve own claim!
-    with pytest.raises(AppException) as self_app:
-        await accounting.approve_reimbursement_claim(s, claim, user=clerk)
-    assert self_app.value.error_code == "SELF_APPROVAL_BLOCKED"
-
-    # 5. Checker approves + repays -> clears Employee Payable to 0.00!
-    await accounting.approve_reimbursement_claim(s, claim, user=checker)
-    await accounting.repay_reimbursement_claim(s, claim, date(2026, 9, 15), "BANK", 1, "UTR-REPAY-1", "Settled", user=checker)
-    await s.commit()
-    assert claim.status == "PAID"
-    assert await accounting.get_account_net_dr_balance(s, pay_acc) == Decimal("0.00")
-
-    # 6. Suspense aging shows r2 (Rs 800); clearing it into Company Cash clears Suspense account to 0.00!
-    ov = await reports.get_fastag_reports_overview(s, office_id=1)
-    assert len(ov["suspense_aging"]) == 1
-    assert ov["suspense_aging"][0]["row_id"] == r2.id
-
-    await accounting.resolve_suspense_row(s, r2, schemas.FastagSuspenseResolveRequest(recharge_source="COMPANY_CASH"), user=checker)
-    await s.commit()
-    susp_acc = (await s.execute(select(Account).where(Account.code == "ACC_FASTAG_SUSPENSE"))).scalars().one()
-    assert await accounting.get_account_net_dr_balance(s, susp_acc) == Decimal("0.00")
+    claims = (await s.execute(select(FastagReimbursementClaim))).scalars().all()
+    assert len(claims) == 0
+    susp_acc = (await s.execute(select(Account).where(Account.code == "ACC_FASTAG_SUSPENSE"))).scalars().first()
+    assert susp_acc is None
 
 
 @pytest.mark.asyncio

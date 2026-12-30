@@ -7,7 +7,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
-  CreditCard,
   ExternalLink,
   FileSpreadsheet,
   History,
@@ -33,11 +32,10 @@ import type {
   FastagImportBatch,
   FastagImportRow,
   FastagIssuerAccount,
-  FastagReimbursementClaim,
   FastagReportsOverview,
 } from "@/types/fastag-import";
 
-type WorkspaceTab = "upload" | "history" | "reimbursements" | "suspense" | "reports" | "accounts";
+type WorkspaceTab = "upload" | "history" | "unassigned" | "reports" | "accounts";
 
 function toPlainError(err: any, fallback: string): string {
   const msg = String(err?.message || "").trim();
@@ -65,11 +63,8 @@ function getRowPlateKey(r: FastagImportRow): string {
 function rowNeedsVehicleMapping(r: FastagImportRow): boolean {
   if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
   if (r.company_vehicle_id) return false;
-  if (["TOLL", "REFUND", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"].includes(r.row_type)) {
+  if (["TOLL", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED"].includes(r.row_type)) {
     return Boolean(r.vehicle_no_norm || r.tag_id);
-  }
-  if (r.row_type === "RECHARGE") {
-    return Boolean(r.vehicle_no_norm);
   }
   return false;
 }
@@ -78,8 +73,7 @@ function rowHasNonVehicleQuestion(r: FastagImportRow): boolean {
   if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
   if (r.row_type === "OTHER") return true;
   if (r.balance_chain_valid === false) return true;
-  if (["TOLL", "REFUND"].includes(r.row_type) && r.trip_match_status === "MULTIPLE" && !r.lr_id) return true;
-  if (r.row_type === "RECHARGE" && !r.recharge_source && !r.bank_statement_line_id) return true;
+  if (r.row_type === "TOLL" && r.trip_match_status === "MULTIPLE" && !r.lr_id) return true;
   return false;
 }
 
@@ -91,7 +85,7 @@ const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
   { key: "activity", label: "Transaction Type / Activity" },
   { key: "description", label: "Description / Remarks" },
   { key: "txn_id", label: "Transaction / Reference ID" },
-  { key: "cr_amount", label: "Credit Amount (CR)" },
+  { key: "cr_amount", label: "Credit Amount (CR - Ignored)" },
   { key: "dr_amount", label: "Debit Amount (DR)" },
   { key: "amount", label: "Single Amount Column" },
   { key: "dr_cr", label: "Dr / Cr Indicator" },
@@ -105,13 +99,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const [selectedAccountId, setSelectedAccountId] = useState<string>("");
   const [batches, setBatches] = useState<FastagImportBatch[]>([]);
   const [activeBatch, setActiveBatch] = useState<FastagImportBatch | null>(null);
-  const [claims, setClaims] = useState<FastagReimbursementClaim[]>([]);
   const [overview, setOverview] = useState<FastagReportsOverview | null>(null);
 
   const [vehicles, setVehicles] = useState<Array<{ id: number; vehicle_number: string }>>([]);
-  const [employees, setEmployees] = useState<Array<{ id: number; name: string }>>([]);
-  const [drivers, setDrivers] = useState<Array<{ id: number; name: string }>>([]);
-  const [bankAccounts, setBankAccounts] = useState<Array<{ id: number; bank_name: string; account_number?: string }>>([]);
 
   // Upload state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -160,15 +150,11 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
 
   const loadAll = useCallback(async () => {
     try {
-      const [accs, batchList, claimList, ov, vehs, emps, drvs, banks] = await Promise.all([
+      const [accs, batchList, ov, vehs] = await Promise.all([
         apiClient<FastagIssuerAccount[]>("/api/v1/fleet/fastag-import/issuer-accounts").catch(() => []),
         apiClient<FastagImportBatch[]>("/api/v1/fleet/fastag-import/batches").catch(() => []),
-        apiClient<FastagReimbursementClaim[]>("/api/v1/fleet/fastag-import/reimbursements").catch(() => []),
         apiClient<FastagReportsOverview>("/api/v1/fleet/fastag-import/reports/overview").catch(() => null),
         apiClient<any[]>("/api/v1/transport/company-vehicles").catch(() => []),
-        apiClient<any[]>("/api/v1/misc/employees").catch(() => []),
-        apiClient<any[]>("/api/v1/transport/drivers").catch(() => []),
-        apiClient<any[]>("/api/v1/accounts/bank-accounts").catch(() => []),
       ]);
       setIssuerAccounts(accs || []);
       if ((accs || []).length > 0 && !selectedAccountId) {
@@ -178,12 +164,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         setShowNewAccForm(true);
       }
       setBatches(batchList || []);
-      setClaims(claimList || []);
       setOverview(ov);
       setVehicles(vehs || []);
-      setEmployees(emps || []);
-      setDrivers(drvs || []);
-      setBankAccounts(banks || []);
     } catch {
       toast.error("Failed to load FASTag import data.");
     }
@@ -193,12 +175,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
     loadAll();
   }, [loadAll]);
 
-  const seedDecisionMapFromBatch = (
-    batch: FastagImportBatch,
-    availBanks: Array<{ id: number; bank_name: string; account_number?: string }> = bankAccounts
-  ) => {
-    const defaultBank =
-      availBanks.find((b) => (b.bank_name || "").toUpperCase().includes("ICICI")) || availBanks[0];
+  const seedDecisionMapFromBatch = (batch: FastagImportBatch) => {
     const map: Record<number, any> = {};
     for (const r of batch.rows || []) {
       map[r.id] = {
@@ -208,13 +185,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         save_vehicle_alias: true,
         lr_id: r.lr_id ?? "",
         mark_trip_unassigned: r.trip_match_status === "UNASSIGNED",
-        recharge_source: r.recharge_source ?? "",
-        company_bank_account_id:
-          r.company_bank_account_id ?? (r.recharge_source === "COMPANY_BANK" && defaultBank ? defaultBank.id : ""),
-        employee_id: r.employee_id ?? "",
-        driver_id: r.driver_id ?? "",
-        mark_suspense: r.recharge_source === "SUSPENSE",
-        save_payer_alias: false,
         proof_attachment: r.proof_attachment ?? "",
         edited_amount: "",
       };
@@ -356,7 +326,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       };
     }
 
-    // 2. Row-specific decisions (recharge source, classification, multiple-trip selection, etc.)
+    // 2. Row-specific decisions (classification, multiple-trip selection, etc.)
     for (const r of activeBatch.rows || []) {
       if (!rowHasNonVehicleQuestion(r)) continue;
       const d = decisions[r.id];
@@ -367,12 +337,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         row_type: d.row_type || existing.row_type || undefined,
         lr_id: d.lr_id ? Number(d.lr_id) : null,
         mark_trip_unassigned: Boolean(d.mark_trip_unassigned),
-        recharge_source: d.mark_suspense ? "SUSPENSE" : (d.recharge_source || null),
-        company_bank_account_id: d.company_bank_account_id ? Number(d.company_bank_account_id) : null,
-        employee_id: d.employee_id ? Number(d.employee_id) : null,
-        driver_id: d.driver_id ? Number(d.driver_id) : null,
-        mark_suspense: Boolean(d.mark_suspense),
-        save_payer_alias: Boolean(d.save_payer_alias),
         proof_attachment: d.proof_attachment || null,
         edited_amount: d.edited_amount ? Number(d.edited_amount) : null,
       };
@@ -541,10 +505,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
     currentPreviewBatch && currentPreviewBatch.status === "IN_REVIEW"
       ? currentPreviewBatch.review_pending_count
       : 0;
-  const openClaimsCount = claims.filter((c) => c.status === "PENDING_APPROVAL" || c.status === "APPROVED").length;
-  const openSuspenseCount = overview?.suspense_aging?.length || 0;
-  const defaultBankAccount =
-    bankAccounts.find((b) => (b.bank_name || "").toUpperCase().includes("ICICI")) || bankAccounts[0] || null;
+  const unassignedTollsCount = overview?.unassigned_tolls?.length || 0;
 
   const newAccountFormPanel = showNewAccForm ? (
     <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#1E1E24] border border-indigo-200 dark:border-indigo-900/60 space-y-3">
@@ -629,8 +590,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         {[
           { id: "upload", label: "Upload & Review", icon: Upload },
           { id: "history", label: `Import History (${batches.length})`, icon: History },
-          { id: "reimbursements", label: `Reimbursements (${openClaimsCount})`, icon: CreditCard },
-          { id: "suspense", label: `Suspense & Unassigned (${openSuspenseCount})`, icon: Clock },
+          { id: "unassigned", label: `Unassigned & Skipped (${unassignedTollsCount})`, icon: Clock },
           { id: "reports", label: "Wallets & Reports", icon: Wallet },
           { id: "accounts", label: "Issuer Accounts", icon: ShieldCheck },
         ].map((t) => {
@@ -674,7 +634,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   Step 1: Select FASTag Account &amp; Upload Issuer Statement
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Upload only the FASTag portal statement (ICICI / HDFC / IDFC / SBI / Paytm etc.) here. Bank statements belong in Bank Reconciliation. Excel / CSV is best; PDF requires one preview confirmation.
+                  Upload only the FASTag portal statement (ICICI / HDFC / IDFC / SBI / Paytm etc.) here. Only Dr. (toll/debit) transactions are recorded; Cr. recharge entries are ignored. Excel / CSV is best; PDF requires one preview confirmation.
                 </p>
               </div>
               <Button type="button" size="sm" variant="outline" onClick={() => setShowNewAccForm((v) => !v)}>
@@ -807,19 +767,12 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
 
           {/* Active Batch Preview, Review Queue & Result Screen */}
           {activeBatch && activeBatch.status !== "NEEDS_MAPPING" && (() => {
-            const adjCrTotal = Number(activeBatch.adjustment_cr_total || 0);
             const adjDrTotal = Number(activeBatch.adjustment_dr_total || 0);
-            const adjRowsCount = (activeBatch.adjustment_cr_rows || 0) + (activeBatch.adjustment_dr_rows || 0);
-            const stmtNetTotal = Number(
-              activeBatch.statement_net_total ??
-                Number(activeBatch.parsed_cr_total || 0) - Number(activeBatch.parsed_dr_total || 0)
-            );
+            const adjRowsCount = activeBatch.adjustment_dr_rows || 0;
             const mappedPlateCount = unknownVehiclePlates.filter((p) => Boolean(plateDecisions[p.plateKey])).length;
             const filteredPreviewRows = (activeBatch.rows || []).filter((r) => {
-              if (previewFilter === "ADJUSTMENTS") return !["TOLL", "RECHARGE", "REFUND"].includes(r.row_type) && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
+              if (previewFilter === "ADJUSTMENTS") return r.row_type !== "TOLL" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
               if (previewFilter === "TOLL") return r.row_type === "TOLL" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
-              if (previewFilter === "RECHARGE") return r.row_type === "RECHARGE" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
-              if (previewFilter === "REFUND") return r.row_type === "REFUND" && !["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
               if (previewFilter === "NEEDS_REVIEW") return r.status === "NEEDS_REVIEW";
               if (previewFilter === "SKIPPED") return ["DUPLICATE_SKIPPED", "ZERO_SKIPPED"].includes(r.status);
               return true;
@@ -828,15 +781,13 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
             return (
             <div className="space-y-5">
               {/* Summary Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
-                <KpiCard title="Total Rows" value={activeBatch.total_rows} subtext={`${activeBatch.duplicate_skipped_count} dup · ${activeBatch.zero_amount_skipped_count} zero skipped`} />
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+                <KpiCard title="Total Dr. Rows" value={activeBatch.total_rows} subtext={`${activeBatch.duplicate_skipped_count} dup · ${activeBatch.zero_amount_skipped_count} zero skipped`} />
                 <KpiCard title="Tolls to Post" value={formatCurrency(Number(activeBatch.toll_total))} subtext={`${activeBatch.toll_rows} toll crossings`} />
-                <KpiCard title="Recharges" value={formatCurrency(Number(activeBatch.recharge_total))} subtext={`${activeBatch.recharge_rows} wallet top-ups`} />
-                <KpiCard title="Refunds" value={formatCurrency(Number(activeBatch.refund_total))} subtext={`${activeBatch.refund_rows} credit reversals`} />
                 <KpiCard
-                  title="Adjustments"
+                  title="Fees & Other Dr."
                   value={`${adjRowsCount} rows`}
-                  subtext={`CR ${formatCurrency(adjCrTotal)} · DR ${formatCurrency(adjDrTotal)}`}
+                  subtext={`DR ${formatCurrency(adjDrTotal)}`}
                 />
                 <KpiCard
                   title="Needs Review"
@@ -850,19 +801,10 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                 />
               </div>
 
-              {/* Statement Totals & Net Reconciliation Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 dark:bg-[#1E1E24] rounded-xl border border-slate-200 dark:border-[#303036] px-4 py-3 text-xs">
+              {/* Statement Debit Totals Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-[#1E1E24] rounded-xl border border-slate-200 dark:border-[#303036] px-4 py-3 text-xs">
                 <div>
-                  <span className="text-slate-500 block text-[11px]">Statement Total Credit (CR)</span>
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                    {formatCurrency(Number(activeBatch.parsed_cr_total))}
-                  </span>
-                  {activeBatch.footer_cr_total !== null && activeBatch.footer_cr_total !== undefined && (
-                    <span className="ml-1.5 text-[10px] text-slate-500">(Footer {formatCurrency(Number(activeBatch.footer_cr_total))})</span>
-                  )}
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Statement Total Debit (DR)</span>
+                  <span className="text-slate-500 block text-[11px]">Statement Total Debit (DR) to Record</span>
                   <span className="font-bold text-rose-700 dark:text-rose-400">
                     {formatCurrency(Number(activeBatch.parsed_dr_total))}
                   </span>
@@ -871,13 +813,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   )}
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[11px]">Statement Net (CR − DR)</span>
-                  <span className={cn("font-bold", stmtNetTotal >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400")}>
-                    {stmtNetTotal < 0 ? `-${formatCurrency(Math.abs(stmtNetTotal))}` : formatCurrency(stmtNetTotal)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[11px]">Postable vs Skipped</span>
+                  <span className="text-slate-500 block text-[11px]">Postable vs Skipped (Cr. rows ignored)</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {activeBatch.total_rows - activeBatch.duplicate_skipped_count - activeBatch.zero_amount_skipped_count} postable · {activeBatch.zero_amount_skipped_count} zero · {activeBatch.duplicate_skipped_count} dup
                   </span>
@@ -1052,7 +988,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </div>
                   )}
 
-                  {/* Section B: Row-Specific Questions (Recharge Source, Classification, Multi-Trip, Balance Mismatch) */}
+                  {/* Section B: Row-Specific Questions (Classification, Multi-Trip, Balance Mismatch) */}
                   {rowSpecificReviewItems.length > 0 && (
                   <div className="space-y-3">
                     <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -1083,8 +1019,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                 >
                                   <option value="OTHER">Classify Row...</option>
                                   <option value="TOLL">Toll Expense</option>
-                                  <option value="RECHARGE">Wallet Recharge</option>
-                                  <option value="REFUND">Toll Refund / Reversal</option>
                                   <option value="FEE">Issuer Fee / Charges</option>
                                   <option value="TRANSFER">Inter-Vehicle Transfer</option>
                                   <option value="DEPOSIT">Security Deposit</option>
@@ -1108,95 +1042,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                   ))}
                                   <option value="__UNASSIGNED__">I don&apos;t know / Leave Unassigned</option>
                                 </select>
-                              )}
-
-                              {/* Unknown Recharge Source Question (NEVER asked for REFUND!) */}
-                              {r.row_type === "RECHARGE" && !r.recharge_source && !r.bank_statement_line_id && (
-                                <>
-                                  <select
-                                    value={d.mark_suspense ? "SUSPENSE" : (d.recharge_source || "")}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      updateDecision(r.id, {
-                                        recharge_source: val,
-                                        mark_suspense: val === "SUSPENSE",
-                                        company_bank_account_id:
-                                          val === "COMPANY_BANK" && !d.company_bank_account_id && defaultBankAccount
-                                            ? defaultBankAccount.id
-                                            : d.company_bank_account_id,
-                                      });
-                                    }}
-                                    className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                  >
-                                    <option value="">Who paid this recharge?</option>
-                                    <option value="COMPANY_BANK">Company Bank</option>
-                                    <option value="COMPANY_CASH">Company Cash</option>
-                                    <option value="EMPLOYEE_IMPREST">Employee (Imprest / Pocket)</option>
-                                    <option value="EMPLOYEE_OWN_POCKET">Employee (Own Pocket Only)</option>
-                                    <option value="DRIVER_ADVANCE">Driver (Trip Advance / Pocket)</option>
-                                    <option value="DRIVER_OWN_POCKET">Driver (Own Pocket Only)</option>
-                                    <option value="SUSPENSE">I don&apos;t know / Decide later (Suspense)</option>
-                                  </select>
-
-                                  {d.recharge_source === "COMPANY_BANK" && (
-                                    bankAccounts.length > 0 ? (
-                                      <select
-                                        value={d.company_bank_account_id || (defaultBankAccount ? String(defaultBankAccount.id) : "")}
-                                        onChange={(e) => updateDecision(r.id, { company_bank_account_id: e.target.value })}
-                                        className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                      >
-                                        <option value="">Select Bank Account...</option>
-                                        {bankAccounts.map((b) => (
-                                          <option key={b.id} value={b.id}>{b.bank_name}</option>
-                                        ))}
-                                      </select>
-                                    ) : (
-                                      <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
-                                        <span>No bank account found (posts to Corporate Bank, or create one).</span>
-                                        <Link href="/accounts/bank-accounts" className="font-semibold text-indigo-600 dark:text-indigo-400 underline shrink-0">
-                                          Create Bank Account →
-                                        </Link>
-                                      </div>
-                                    )
-                                  )}
-
-                                  {(d.recharge_source === "EMPLOYEE_IMPREST" || d.recharge_source === "EMPLOYEE_OWN_POCKET") && (
-                                    <select
-                                      value={d.employee_id || ""}
-                                      onChange={(e) => updateDecision(r.id, { employee_id: e.target.value })}
-                                      className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                    >
-                                      <option value="">Select Employee...</option>
-                                      {employees.map((emp) => (
-                                        <option key={emp.id} value={emp.id}>{emp.name}</option>
-                                      ))}
-                                    </select>
-                                  )}
-
-                                  {(d.recharge_source === "DRIVER_ADVANCE" || d.recharge_source === "DRIVER_OWN_POCKET") && (
-                                    <select
-                                      value={d.driver_id || ""}
-                                      onChange={(e) => updateDecision(r.id, { driver_id: e.target.value })}
-                                      className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                    >
-                                      <option value="">Select Driver...</option>
-                                      {drivers.map((drv) => (
-                                        <option key={drv.id} value={drv.id}>{drv.name}</option>
-                                      ))}
-                                    </select>
-                                  )}
-
-                                  {d.recharge_source && d.recharge_source !== "SUSPENSE" && (
-                                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
-                                      <input
-                                        type="checkbox"
-                                        checked={Boolean(d.save_payer_alias)}
-                                        onChange={(e) => updateDecision(r.id, { save_payer_alias: e.target.checked })}
-                                      />
-                                      Remember payer for next time
-                                    </label>
-                                  )}
-                                </>
                               )}
                             </div>
                           </div>
@@ -1245,10 +1090,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   {[
                     { id: "ALL", label: `All (${activeBatch.rows.length})` },
-                    { id: "ADJUSTMENTS", label: `Adjustments & Fees (${adjRowsCount})` },
                     { id: "TOLL", label: `Tolls (${activeBatch.toll_rows})` },
-                    { id: "RECHARGE", label: `Recharges (${activeBatch.recharge_rows})` },
-                    { id: "REFUND", label: `Refunds (${activeBatch.refund_rows})` },
+                    { id: "ADJUSTMENTS", label: `Fees & Other Dr. (${adjRowsCount})` },
                     { id: "NEEDS_REVIEW", label: `Needs Review (${activeBatch.rows.filter((r) => r.status === "NEEDS_REVIEW").length})` },
                     { id: "SKIPPED", label: `Skipped (${activeBatch.duplicate_skipped_count + activeBatch.zero_amount_skipped_count})` },
                   ].map((f) => (
@@ -1278,7 +1121,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         <th className="py-2 px-2">Plaza / Description</th>
                         <th className="py-2 px-2">Type</th>
                         <th className="py-2 px-2 text-right">Amount</th>
-                        <th className="py-2 px-2">Trip / Source</th>
+                        <th className="py-2 px-2">Trip</th>
                         <th className="py-2 px-2">Status</th>
                       </tr>
                     </thead>
@@ -1308,7 +1151,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                             {r.dr_cr} {formatCurrency(Number(r.amount))}
                           </td>
                           <td className="py-2 px-2 text-slate-600">
-                            {r.matched_lr_number || r.recharge_source?.replace(/_/g, " ") || (r.trip_match_status === "UNASSIGNED" ? "Unassigned Trip" : "-")}
+                            {r.matched_lr_number || (r.trip_match_status === "UNASSIGNED" ? "Unassigned Trip" : "-")}
                             {r.voucher_number && <div className="text-[10px] text-indigo-600">{r.voucher_number}</div>}
                           </td>
                           <td className="py-2 px-2">
@@ -1363,7 +1206,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   <th className="py-2.5 px-3">Account &amp; File</th>
                   <th className="py-2.5 px-3">Uploaded By</th>
                   <th className="py-2.5 px-3 text-right">Tolls</th>
-                  <th className="py-2.5 px-3 text-right">Recharges</th>
                   <th className="py-2.5 px-3 text-right">Posted / Skipped</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
@@ -1371,7 +1213,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
                 {batches.length === 0 && (
-                  <tr><td colSpan={8} className="py-8 text-center text-slate-500">No statements uploaded yet.</td></tr>
+                  <tr><td colSpan={7} className="py-8 text-center text-slate-500">No statements uploaded yet.</td></tr>
                 )}
                 {batches.map((b) => (
                   <tr key={b.id}>
@@ -1382,7 +1224,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </td>
                     <td className="py-2.5 px-3">{b.uploaded_by_name || "-"}</td>
                     <td className="py-2.5 px-3 text-right">{formatCurrency(Number(b.toll_total))}</td>
-                    <td className="py-2.5 px-3 text-right">{formatCurrency(Number(b.recharge_total))}</td>
                     <td className="py-2.5 px-3 text-right">{b.posted_count} / {b.duplicate_skipped_count} dup</td>
                     <td className="py-2.5 px-3">
                       <Badge variant={b.status === "POSTED" ? "success" : b.status === "UNDONE" ? "secondary" : b.status === "REJECTED" ? "danger" : "warning"}>
@@ -1410,16 +1251,11 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         </div>
       )}
 
-      {/* TABS 3, 4, 5: REIMBURSEMENTS, SUSPENSE/UNASSIGNED, WALLETS/REPORTS */}
-      {(activeTab === "reimbursements" || activeTab === "suspense" || activeTab === "reports") && (
+      {/* TABS 3, 4: UNASSIGNED/SKIPPED, WALLETS/REPORTS */}
+      {(activeTab === "unassigned" || activeTab === "reports") && (
         <FastagImportReportsPanel
           activeSection={activeTab}
           overview={overview}
-          claims={claims}
-          bankAccounts={bankAccounts}
-          employees={employees}
-          drivers={drivers}
-          onRefresh={loadAll}
         />
       )}
 

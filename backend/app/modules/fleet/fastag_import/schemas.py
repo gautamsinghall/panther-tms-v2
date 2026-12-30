@@ -82,14 +82,8 @@ class FastagImportRowDecision(BaseModel):
     save_vehicle_alias: bool = True
     lr_id: Optional[int] = None
     mark_trip_unassigned: bool = False
-    recharge_source: Optional[str] = None  # COMPANY_BANK, COMPANY_CASH, EMPLOYEE_IMPREST, EMPLOYEE_OWN_POCKET, DRIVER_ADVANCE, DRIVER_OWN_POCKET, SUSPENSE
-    company_bank_account_id: Optional[int] = None
-    employee_id: Optional[int] = None
-    driver_id: Optional[int] = None
     target_account_id: Optional[int] = None  # For CA-confirmed TAX_PARKED or DEPOSIT override
     proof_attachment: Optional[str] = None
-    save_payer_alias: bool = False
-    mark_suspense: bool = False
     edited_amount: Optional[Decimal] = None
     edited_running_balance: Optional[Decimal] = None
 
@@ -105,27 +99,6 @@ class FastagPostBatchRequest(BaseModel):
 
 class FastagUndoBatchRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=500)
-
-
-class FastagSuspenseResolveRequest(BaseModel):
-    recharge_source: str  # COMPANY_BANK, COMPANY_CASH, EMPLOYEE_IMPREST, EMPLOYEE_OWN_POCKET, DRIVER_ADVANCE, DRIVER_OWN_POCKET
-    company_bank_account_id: Optional[int] = None
-    employee_id: Optional[int] = None
-    driver_id: Optional[int] = None
-    proof_attachment: Optional[str] = None
-    save_payer_alias: bool = False
-
-
-class FastagClaimRejectRequest(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=500)
-
-
-class FastagClaimRepayRequest(BaseModel):
-    payment_date: date
-    payment_mode: str = Field(default="BANK")  # BANK or CASH
-    company_bank_account_id: Optional[int] = None
-    reference_number: Optional[str] = Field(None, max_length=100)
-    remarks: Optional[str] = Field(None, max_length=300)
 
 
 class FastagPdfDraftRowInput(BaseModel):
@@ -259,35 +232,3 @@ class FastagImportBatchResponse(BaseModel):
     suggested_mapping: Dict[str, str] = Field(default_factory=dict)
     wallet_balance_after: Optional[Decimal] = None
     rows: List[FastagImportRowResponse] = Field(default_factory=list)
-
-
-class FastagReimbursementClaimResponse(BaseModel):
-    id: int
-    claim_number: str
-    issuing_office_id: Optional[int] = None
-    import_row_id: int
-    batch_id: int
-    claimant_type: str
-    employee_id: Optional[int] = None
-    employee_name: Optional[str] = None
-    driver_id: Optional[int] = None
-    driver_name: Optional[str] = None
-    claimant_user_id: Optional[int] = None
-    claim_date: date
-    age_days: int = 0
-    recharge_amount: Decimal
-    imprest_deducted_amount: Decimal
-    payable_amount: Decimal
-    paid_amount: Decimal
-    proof_attachment: Optional[str] = None
-    status: str
-    approved_by_id: Optional[int] = None
-    approved_at: Optional[datetime] = None
-    rejection_reason: Optional[str] = None
-    accrual_voucher_id: Optional[int] = None
-    repayment_voucher_id: Optional[int] = None
-    repayment_voucher_number: Optional[str] = None
-    txn_id: Optional[str] = None
-    vehicle_no: Optional[str] = None
-    description: Optional[str] = None
-    created_at: datetime

@@ -228,40 +228,24 @@ def classify_fastag_row(activity: str, description: str, plaza: str, dr_cr: str,
     plz = clean_cell_text(plaza).upper()
 
     # 1. Exact Toll Crossing
-    if act.startswith("TRIP") or "RRN NO" in act or "TOLL" in desc and "CHARGEBACK" not in desc and "DEPOSIT" not in desc and "TRANSFER" not in desc:
-        if dr_cr == "DR":
-            return "TOLL", "TOLL_TRIP"
-        if dr_cr == "CR" and amount > 0:
-            return "REFUND", "TOLL_REVERSAL"
+    if act.startswith("TRIP") or "RRN NO" in act or ("TOLL" in desc and "CHARGEBACK" not in desc and "DEPOSIT" not in desc and "TRANSFER" not in desc):
+        return "TOLL", "TOLL_TRIP"
 
-    # 2. Explicit Recharge / Wallet Top-up Credits
-    if act in ("PAYMENT", "RECHARGE", "TOPUP", "TOP-UP", "WALLET LOAD") or (
-        dr_cr == "CR" and any(k in desc for k in (
-            "RECEIVED PAYMENT", "CORPORATE INTERNET BANKING", "BHARAT BILL PAY",
-            "NEFT", "RTGS", "IMPS", "UPI", "WALLET RECHARGE", "TOP UP", "TOP-UP", "ONLINE PAYMENT",
-        ))
-    ):
-        if dr_cr == "CR":
-            return "RECHARGE", "PAYMENT_CREDIT"
-
-    # 3. Adjustments, Chargebacks, Fees, Tax, Inter-Vehicle Transfers
+    # 2. Adjustments, Chargebacks, Fees, Tax, Inter-Vehicle Transfers
     if "GOODS AND SERVICES TAX" in desc or "IGST" in desc or "CGST" in desc or "SGST" in desc or "GST(" in desc:
         return "TAX_PARKED", "GST_PARKED"
 
-    if "CHARGEBACK" in desc or "DISPUTE CREDIT" in desc or "REVERSAL" in desc or "REFUND" in desc or "CASHBACK" in desc:
-        if dr_cr == "CR":
-            return "REFUND", "CHARGEBACK_CREDIT"
+    if "CHARGEBACK" in desc or "DISPUTE" in desc or "REVERSAL" in desc:
         return "TOLL", "CHARGEBACK_DEBIT"
 
     if "BALANCE RECEIVED FROM VEHICLE" in desc or "BALANCE TRANSFERRED TO VEHICLE" in desc or "OUTSTANDING AMOUNT RECOVERED FOR OTHER VEHICLE" in desc:
-        return "TRANSFER", "WALLET_TRANSFER_IN" if dr_cr == "CR" else "WALLET_TRANSFER_OUT"
+        return "TRANSFER", "WALLET_TRANSFER_OUT"
 
     if "TRANSFERRED TAG DEPOSIT" in desc or "SECURITY DEPOSIT" in desc:
         return "DEPOSIT", "TAG_DEPOSIT"
 
     if any(k in desc for k in ("ISSUANCE FEE", "TAG FEE", "ANNUAL FEE", "REPLACEMENT FEE", "CHARGES", "PENALTY")):
-        if dr_cr == "DR":
-            return "FEE", "TAG_FEE"
+        return "FEE", "TAG_FEE"
 
     # Fallback: if debit with a toll plaza code present
     if dr_cr == "DR" and plz and not act:
@@ -777,12 +761,15 @@ def parse_fastag_statement_file(
                 f"Balance mismatch: Opening ({open_bal:,.2f}) + Credits ({parsed_cr:,.2f}) - Debits ({parsed_dr:,.2f}) = {expected_closing:,.2f}, file Closing = {close_bal:,.2f} (diff Rs {diff:+,.2f})"
             )
 
-    # 3. Row-wise running balance chain check
+    # 3. Row-wise running balance chain check across all statement rows before filtering out CR rows
     chain_ok, _, chain_msg = validate_running_balance_chain(parsed_rows, open_bal)
     if not chain_ok:
         recon_passed = False
         if chain_msg:
             recon_msgs.append(chain_msg)
+
+    # Record only Dr. (toll/debit) transactions; ignore all Cr. (recharge/credit) transactions
+    dr_only_rows = [r for r in parsed_rows if r.dr_cr == "DR"]
 
     return StatementParseResult(
         file_type=file_type,
@@ -796,17 +783,17 @@ def parse_fastag_statement_file(
         opening_balance=open_bal,
         closing_balance=close_bal,
         expected_closing_balance=expected_closing,
-        footer_cr_total=footer_cr,
+        footer_cr_total=None,
         footer_dr_total=footer_dr,
-        parsed_cr_total=parsed_cr.quantize(Decimal("0.01")),
+        parsed_cr_total=Decimal("0.00"),
         parsed_dr_total=parsed_dr.quantize(Decimal("0.01")),
         reconciliation_passed=recon_passed,
         reconciliation_diff=recon_diff,
-        reconciliation_message="; ".join(recon_msgs) if recon_msgs else "Totals & balance checks passed",
+        reconciliation_message="; ".join(recon_msgs) if recon_msgs else "Debit totals & balance checks passed",
         is_pdf=is_pdf,
         is_scanned_pdf=False,
         requires_preview_confirmation=is_pdf,
         sample_raw_rows=sample_raw_rows,
         suggested_mapping=suggest_column_mapping(headers),
-        rows=parsed_rows,
+        rows=dr_only_rows,
     )
