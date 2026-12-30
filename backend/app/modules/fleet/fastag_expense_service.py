@@ -1,8 +1,9 @@
+import re
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, selectinload
 
@@ -316,6 +317,41 @@ async def list_fastag_expenses(
 
     rows = list((await session.execute(stmt)).scalars().all())
     return [_serialize_fastag_expense(r) for r in rows]
+
+
+async def get_fastag_expense_summary(
+    session: AsyncSession,
+    vehicle_number: str,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    office_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Sum active FastagExpense vouchers for a vehicle within an optional date range."""
+    norm_veh = re.sub(r"[^A-Z0-9]", "", (vehicle_number or "").upper())
+    if not norm_veh or (from_date and to_date and to_date < from_date):
+        return {"total_amount": Decimal("0.00"), "count": 0}
+
+    norm_col = func.replace(func.replace(func.upper(models.FastagExpense.vehicle_number), " ", ""), "-", "")
+    stmt = select(
+        func.coalesce(func.sum(models.FastagExpense.amount), Decimal("0.00")),
+        func.count(models.FastagExpense.id),
+    ).where(
+        models.FastagExpense.is_void == False,
+        models.FastagExpense.status != "VOIDED",
+        norm_col == norm_veh,
+    )
+    if office_id is not None:
+        stmt = stmt.where(models.FastagExpense.issuing_office_id == office_id)
+    if from_date is not None:
+        stmt = stmt.where(models.FastagExpense.expense_date >= from_date)
+    if to_date is not None:
+        stmt = stmt.where(models.FastagExpense.expense_date <= to_date)
+
+    total_amt, cnt = (await session.execute(stmt)).one()
+    return {
+        "total_amount": Decimal(str(total_amt or "0.00")).quantize(Decimal("0.01")),
+        "count": int(cnt or 0),
+    }
 
 
 async def update_fastag_expense(

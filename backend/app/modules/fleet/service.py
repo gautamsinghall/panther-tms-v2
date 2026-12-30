@@ -102,6 +102,7 @@ from app.modules.fleet.trip_service import (
 from app.modules.fleet.fastag_expense_service import (
     create_fastag_expense,
     get_fastag_expense,
+    get_fastag_expense_summary,
     list_fastag_expenses,
     update_fastag_expense,
     void_fastag_expense,

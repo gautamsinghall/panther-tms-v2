@@ -120,6 +120,8 @@ export default function TripExpensePage() {
   const [hcContext, setHcContext] = useState<TripContextByHC | null>(null);
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState<number[]>([]);
   const [autoSettleAdvances, setAutoSettleAdvances] = useState(true);
+  const [fastagSyncInfo, setFastagSyncInfo] = useState<{ count: number; loading: boolean } | null>(null);
+  const skipEditFastagKeyRef = useRef<string | null>(null);
 
   const todayStr = new Date().toISOString().split("T")[0];
 
@@ -211,6 +213,8 @@ export default function TripExpensePage() {
     setHcContext(null);
     setSelectedAdvanceIds([]);
     setAutoSettleAdvances(true);
+    setFastagSyncInfo(null);
+    skipEditFastagKeyRef.current = null;
     setFormData({
       expense_date: todayStr,
       expense_number: "",
@@ -277,10 +281,7 @@ export default function TripExpensePage() {
         driver_name: ctx.driver_name || prev.driver_name,
         driver_account_id: ctx.driver_account_id ? String(ctx.driver_account_id) : prev.driver_account_id,
         from_date: ctx.challan_date || prev.from_date,
-        fastag_amount:
-          prev.fastag_amount && Number(prev.fastag_amount) > 0
-            ? prev.fastag_amount
-            : String(ctx.recorded_fastag_toll_amount || 0),
+        fastag_amount: excludeExpenseId ? prev.fastag_amount : String(ctx.recorded_fastag_toll_amount || 0),
       }));
 
       if (populateLines) {
@@ -309,6 +310,13 @@ export default function TripExpensePage() {
     setEditingItem(exp);
     const mode: "SETTLEMENT" | "QUICK" = exp.is_settlement || (exp.lines && exp.lines.length > 0) ? "SETTLEMENT" : "QUICK";
     setEntryMode(mode);
+    const initFromDate = exp.from_date || exp.expense_date;
+    const initToDate = exp.to_date || exp.expense_date;
+    skipEditFastagKeyRef.current =
+      Number(exp.fastag_amount || 0) > 0
+        ? `${(exp.vehicle_number || "").trim().toUpperCase()}|${initFromDate}|${initToDate}`
+        : null;
+    setFastagSyncInfo(null);
     setFormData({
       expense_date: exp.expense_date,
       expense_number: exp.expense_number,
@@ -431,10 +439,7 @@ export default function TripExpensePage() {
         driver_name: ctx.driver_name || prev.driver_name,
         driver_account_id: ctx.driver_account_id ? String(ctx.driver_account_id) : prev.driver_account_id,
         from_date: ctx.challan_date || prev.from_date,
-        fastag_amount:
-          prev.fastag_amount && Number(prev.fastag_amount) > 0
-            ? prev.fastag_amount
-            : String(ctx.recorded_fastag_toll_amount || 0),
+        fastag_amount: excludeExpenseId ? prev.fastag_amount : String(ctx.recorded_fastag_toll_amount || 0),
       }));
 
       if (populateLines) {
@@ -484,6 +489,57 @@ export default function TripExpensePage() {
     openCreateForm("SETTLEMENT");
     handleSelectOTC(otcParam, undefined, true);
   }, [searchParams]);
+
+  // Automatically calculate & autofill FASTag Toll Amount from FastagExpense by Vehicle No, From Date & To Date
+  useEffect(() => {
+    if (!isFormOpen || entryMode !== "SETTLEMENT") return;
+    const veh = formData.vehicle_number.trim().toUpperCase();
+    if (!veh) {
+      setFastagSyncInfo(null);
+      return;
+    }
+
+    const syncKey = `${veh}|${formData.from_date}|${formData.to_date}`;
+    if (skipEditFastagKeyRef.current === syncKey) {
+      skipEditFastagKeyRef.current = null;
+      return;
+    }
+    skipEditFastagKeyRef.current = null;
+
+    if (formData.from_date && formData.to_date && formData.to_date < formData.from_date) {
+      setFastagSyncInfo({ count: 0, loading: false });
+      setFormData((prev) => ({ ...prev, fastag_amount: "0" }));
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setFastagSyncInfo((prev) => ({ count: prev?.count ?? 0, loading: true }));
+      try {
+        const params = new URLSearchParams({ vehicle_number: veh });
+        if (formData.from_date) params.append("from_date", formData.from_date);
+        if (formData.to_date) params.append("to_date", formData.to_date);
+        const res = await apiClient<{ total_amount: string | number; count: number }>(
+          `/api/v1/fleet/fastag-expenses/summary?${params.toString()}`,
+          { skipCache: true }
+        );
+        if (cancelled) return;
+        const totalNum = Number(res?.total_amount || 0);
+        setFastagSyncInfo({ count: Number(res?.count || 0), loading: false });
+        setFormData((prev) => ({
+          ...prev,
+          fastag_amount: totalNum > 0 ? totalNum.toFixed(2) : "0",
+        }));
+      } catch {
+        if (!cancelled) setFastagSyncInfo(null);
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isFormOpen, entryMode, formData.vehicle_number, formData.from_date, formData.to_date]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1589,6 +1645,15 @@ export default function TripExpensePage() {
                         onChange={(e) => setFormData({ ...formData, fastag_amount: e.target.value })}
                         className="font-mono font-semibold text-right"
                       />
+                      {fastagSyncInfo && (
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          {fastagSyncInfo.loading
+                            ? "Calculating from FASTag Expenses..."
+                            : fastagSyncInfo.count > 0
+                            ? `Auto-filled from ${fastagSyncInfo.count} FASTag expense${fastagSyncInfo.count === 1 ? "" : "s"}`
+                            : "No FASTag expenses for this vehicle & date range"}
+                        </p>
+                      )}
                     </div>
                     {hcContext?.fastag_trips && hcContext.fastag_trips.length > 0 && (
                       <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400 max-h-24 overflow-y-auto pt-1">

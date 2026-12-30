@@ -1233,6 +1233,32 @@ async def create_fastag_expense(
 
 
 @router.get(
+    "/fastag-expenses/summary",
+    summary="Calculate total FASTag Expense amount for a vehicle and date range",
+)
+async def get_fastag_expense_summary(
+    vehicle_number: str = Query(..., min_length=1),
+    from_date: Optional[date] = Query(None),
+    to_date: Optional[date] = Query(None),
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    office_id = resolve_office_scope(current_office, current_user)
+    summary = await fleet_service.get_fastag_expense_summary(
+        session=db,
+        vehicle_number=vehicle_number,
+        from_date=from_date,
+        to_date=to_date,
+        office_id=office_id,
+    )
+    return {
+        "total_amount": str(summary["total_amount"]),
+        "count": summary["count"],
+    }
+
+
+@router.get(
     "/fastag-expenses/{fastag_expense_id}",
     response_model=FastagExpenseResponse,
     summary="Get single FASTag Expense voucher",

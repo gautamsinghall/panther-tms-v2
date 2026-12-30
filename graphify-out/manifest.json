@@ -438,9 +438,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/router.py": {
-    "mtime": 1798483810.7166421,
-    "seen": 1798538221.3260121,
-    "ast_hash": "8afe0c33e28c225c2035323ebbf2f9cd",
+    "mtime": 1798654451.1652722,
+    "seen": 1798654931.069419,
+    "ast_hash": "04dde6596b8cfe2ed8dc27b464d50c86",
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/schemas.py": {
@@ -450,9 +450,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/service.py": {
-    "mtime": 1798483810.7176433,
-    "seen": 1798538221.326016,
-    "ast_hash": "f9f3758fcd20d53c547b9b9870690982",
+    "mtime": 1798654451.1440434,
+    "seen": 1798654931.0694208,
+    "ast_hash": "00f064a74f4b0f2b6822690b1ee5a22a",
     "semantic_hash": ""
   },
   "backend/app/modules/general/__init__.py": {
@@ -1392,9 +1392,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense/page.tsx": {
-    "mtime": 1798451901.1163926,
-    "seen": 1798451923.6744454,
-    "ast_hash": "8efb5274793a34ebb47d683c618341f8",
+    "mtime": 1798654462.937588,
+    "seen": 1798654931.0696266,
+    "ast_hash": "1f5f56fe184bb0bb1e8857902bf7ad44",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/truck-pnl/page.tsx": {
@@ -2724,8 +2724,8 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/trip_service.py": {
-    "mtime": 1798451752.558379,
-    "seen": 1798451923.6742332,
+    "mtime": 1798654907.9372742,
+    "seen": 1798654931.069422,
     "ast_hash": "6330161f68079f63f9aaaee1d36d7d1b",
     "semantic_hash": ""
   },
@@ -2772,9 +2772,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/fleet/fastag_expense_service.py": {
-    "mtime": 1798451793.3767118,
-    "seen": 1798451923.6742275,
-    "ast_hash": "c2c2a3c443e28faec5a2b0a15c3403a9",
+    "mtime": 1798654451.1238518,
+    "seen": 1798654931.069407,
+    "ast_hash": "76ddbd97c0f8cfbe91711557777ea9bc",
     "semantic_hash": ""
   },
   "backend/tests/test_fastag_expense_e2e.py": {
@@ -3075,6 +3075,12 @@
     "mtime": 1798647478.2171266,
     "seen": 1798647520.2717912,
     "ast_hash": "a7c7d6adf67921c81153cfbbf11c8f7a",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_fastag_expense_summary.py": {
+    "mtime": 1798654907.9653997,
+    "seen": 1798654931.0695198,
+    "ast_hash": "f5ef104a744500578c7fa143785024a4",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
