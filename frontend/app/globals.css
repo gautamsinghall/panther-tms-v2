@@ -434,6 +434,55 @@ div.show-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #4f46e5 !important;
 }
 
+/* Guarantee 100%-opaque sticky columns across default, hover, and selected states */
+html:not(.dark) th.panther-sticky-th,
+html:not(.dark) .panther-sticky-th {
+  background-color: #f8fafc !important;
+}
+html:not(.dark) td.panther-sticky-left,
+html:not(.dark) td.panther-sticky-right {
+  background-color: #ffffff !important;
+}
+html:not(.dark) tbody tr:hover td.panther-sticky-left,
+html:not(.dark) tbody tr:hover td.panther-sticky-right {
+  background-color: #f8fafc !important;
+}
+html:not(.dark) tbody tr[data-selected="true"] td.panther-sticky-left,
+html:not(.dark) tbody tr[data-selected="true"] td.panther-sticky-right {
+  background-color: #eef2ff !important;
+}
+
+html.dark th.panther-sticky-th,
+html.dark .panther-sticky-th {
+  background-color: #131317 !important;
+}
+html.dark td.panther-sticky-left,
+html.dark td.panther-sticky-right {
+  background-color: #17171b !important;
+}
+html.dark tbody tr:hover td.panther-sticky-left,
+html.dark tbody tr:hover td.panther-sticky-right {
+  background-color: #20222e !important;
+}
+html.dark tbody tr[data-selected="true"] td.panther-sticky-left,
+html.dark tbody tr[data-selected="true"] td.panther-sticky-right {
+  background-color: #1e2035 !important;
+}
+
+/* Guarantee high-contrast indigo hover/focus state on LR booking mode cards in both themes */
+html:not(.dark) button.panther-choice-card:hover,
+html:not(.dark) button.panther-choice-card:focus-visible,
+html.dark button.panther-choice-card:hover,
+html.dark button.panther-choice-card:focus-visible {
+  background-color: #4f46e5 !important;
+  border-color: #4f46e5 !important;
+  color: #ffffff !important;
+}
+button.panther-choice-card:hover *,
+button.panther-choice-card:focus-visible * {
+  color: #ffffff !important;
+}
+
 /* ==========================================================================
    Global Button UI - Matches Create Trip Order Primary CTA
    ========================================================================== */

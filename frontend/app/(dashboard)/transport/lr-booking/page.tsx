@@ -2570,10 +2570,53 @@ export default function LRBookingPage() {
 
   const columns: ColumnDef<LRRecord>[] = [
     {
+      key: "lr_number",
+      header: "LR / GR Number",
+      sortable: true,
+      sticky: "left",
+      nowrap: true,
+      minWidth: "145px",
+      defaultVisible: true,
+      cell: (row) => (
+        <div className="whitespace-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedLrForView(row);
+                setIsViewModalOpen(true);
+              }}
+              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors text-xs text-left cursor-pointer whitespace-nowrap"
+              title={`LR ${row.lr_number} — Click to view and print Lorry Receipt`}
+            >
+              {row.lr_number}
+            </button>
+            {row.lr_type && row.lr_type !== "TRANSPORT" && (
+              <span
+                className={cn(
+                  "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border whitespace-nowrap",
+                  row.lr_type === "WAREHOUSE"
+                    ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                    : "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
+                )}
+              >
+                {row.lr_type}
+              </span>
+            )}
+          </div>
+          <div className="2xl:hidden text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 whitespace-nowrap">
+            {formatDate(row.dispatch_date || row.lr_date)}
+          </div>
+        </div>
+      ),
+    },
+    {
       key: "lr_date",
       header: "Dispatch Date",
       sortable: true,
-      minWidth: "115px",
+      nowrap: true,
+      minWidth: "105px",
+      hideBelow: "2xl",
       defaultVisible: true,
       cell: (row) => (
         <span className="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
@@ -2582,44 +2625,12 @@ export default function LRBookingPage() {
       ),
     },
     {
-      key: "lr_number",
-      header: "LR / GR Number",
-      sortable: true,
-      minWidth: "140px",
-      defaultVisible: true,
-      cell: (row) => (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedLrForView(row);
-              setIsViewModalOpen(true);
-            }}
-            className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
-            title="Click to view and print Lorry Receipt"
-          >
-            {row.lr_number}
-          </button>
-          {row.lr_type && row.lr_type !== "TRANSPORT" && (
-            <span
-              className={cn(
-                "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border",
-                row.lr_type === "WAREHOUSE"
-                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                  : "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
-              )}
-            >
-              {row.lr_type}
-            </span>
-          )}
-        </div>
-      ),
-    },
-    {
       key: "vehicle_number",
       header: "Truck Number",
       sortable: true,
-      minWidth: "130px",
+      nowrap: true,
+      minWidth: "110px",
+      hideBelow: "2xl",
       defaultVisible: true,
       cell: (row) => (
         <VehiclePlate vehicleNumber={row.vehicle_number} source={row.vehicle_source as any} />
@@ -2629,10 +2640,11 @@ export default function LRBookingPage() {
       key: "billing_customer_name",
       header: "Billing Customer",
       sortable: true,
-      minWidth: "185px",
+      minWidth: "145px",
+      maxWidth: "175px",
       defaultVisible: true,
       cell: (row) => (
-        <div className="min-w-[160px] max-w-[235px]">
+        <div className="min-w-[125px] max-w-[165px]">
           <FullValueText
             text={row.billing_customer_name}
             maxLines={2}
@@ -2646,10 +2658,12 @@ export default function LRBookingPage() {
       key: "origin_city",
       header: "Origin",
       sortable: true,
-      minWidth: "130px",
+      minWidth: "100px",
+      maxWidth: "130px",
+      hideBelow: "2xl",
       defaultVisible: true,
       cell: (row) => (
-        <div className="min-w-[110px] max-w-[180px]">
+        <div className="min-w-[85px] max-w-[120px]">
           <FullValueText
             text={row.origin_location_display || row.origin_city}
             maxLines={2}
@@ -2663,10 +2677,11 @@ export default function LRBookingPage() {
       key: "destination_city",
       header: "Destination",
       sortable: true,
-      minWidth: "130px",
+      minWidth: "105px",
+      maxWidth: "135px",
       defaultVisible: true,
       cell: (row) => (
-        <div className="min-w-[110px] max-w-[180px]">
+        <div className="min-w-[88px] max-w-[125px]">
           <FullValueText
             text={row.destination_location_display || row.destination_city}
             maxLines={2}
@@ -2680,7 +2695,8 @@ export default function LRBookingPage() {
       key: "shipment_status",
       header: "Shipment Status",
       sortable: true,
-      minWidth: "185px",
+      minWidth: "120px",
+      maxWidth: "160px",
       defaultVisible: true,
       cell: (row) => {
         const sStatus = row.shipment_status || "Pending";
@@ -2692,7 +2708,7 @@ export default function LRBookingPage() {
             : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
         return (
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={cn("inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border", badgeColor)}>
+            <span className={cn("inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap", badgeColor)}>
               {sStatus}
             </span>
             <button
@@ -2705,7 +2721,7 @@ export default function LRBookingPage() {
               title={`Update Shipment Status for LR #${row.lr_number}`}
             >
               <RefreshCw className="w-3 h-3" />
-              <span>Update Status</span>
+              <span>Update</span>
             </button>
           </div>
         );
@@ -2715,8 +2731,8 @@ export default function LRBookingPage() {
       key: "fastag_tracking",
       header: "FASTag Tracking",
       align: "center",
-      minWidth: "140px",
-      defaultVisible: true,
+      minWidth: "130px",
+      defaultVisible: false,
       cell: (row) => {
         if (!row.vehicle_number) {
           return <span className="text-xs text-slate-400 italic">No vehicle</span>;
@@ -2739,18 +2755,20 @@ export default function LRBookingPage() {
     },
     {
       key: "linkage",
-      header: "Linked Status",
-      minWidth: "215px",
+      header: "Linked Documents",
+      minWidth: "195px",
+      maxWidth: "220px",
       defaultVisible: true,
       cell: (row) => {
         const hasJob = Boolean(row.job_number || row.job_id);
         const hasChallan = Boolean(row.challan_number || row.challan_id);
         const hasInvoice = Boolean(row.invoice_number || row.invoice_id);
+        const jobLabel = `Job #${row.job_number || row.job_id}`;
 
         return (
-          <div className="flex flex-col gap-1 items-start min-w-[190px]">
+          <div className="flex flex-col gap-1 items-start min-w-[175px] max-w-[205px]">
             {/* Primary Document: Job Order + 360 trace icon */}
-            <div className="flex items-center gap-1.5 w-full">
+            <div className="flex items-center gap-1.5 w-full min-w-0">
               {hasJob ? (
                 <button
                   type="button"
@@ -2758,11 +2776,11 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenJobPrint(row.job_id, row.job_number);
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                  title={row.job_number ? `Click to open Job Order #${row.job_number} print preview` : "Click to open Job Order print preview"}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer min-w-0 max-w-[170px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title={row.job_number ? `${jobLabel} — Click to open Job Order print preview` : "Click to open Job Order print preview"}
                 >
                   <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="font-mono">Job #{row.job_number || row.job_id}</span>
+                  <span className="font-mono truncate">{jobLabel}</span>
                 </button>
               ) : (
                 <span
@@ -2781,7 +2799,7 @@ export default function LRBookingPage() {
                   router.push(`/transport/consignment-360?q=${encodeURIComponent(row.lr_number)}`);
                 }}
                 className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                title="Open 360° Traceability Lifecycle"
+                title={`Open 360° Traceability Lifecycle for ${row.lr_number}`}
                 aria-label={`Open 360 traceability for ${row.lr_number}`}
               >
                 <ScanSearch className="w-3.5 h-3.5" />
@@ -2789,7 +2807,7 @@ export default function LRBookingPage() {
             </div>
 
             {/* Downstream Chain: Challan & Invoice */}
-            <div className="flex items-center gap-1 w-full flex-wrap">
+            <div className="flex items-center gap-1 w-full flex-wrap min-w-0">
               {hasChallan && (
                 <button
                   type="button"
@@ -2797,11 +2815,11 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenChallanPrint(row.challan_id, row.challan_number);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
-                  title={row.challan_number ? `Click to open Hire Challan #${row.challan_number} print preview` : "Click to open Hire Challan print preview"}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.challan_number ? `Hire Challan #${row.challan_number} — Click to open print preview` : "Click to open Hire Challan print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span>{row.challan_number ? `HC #${row.challan_number}` : "Challan"}</span>
+                  <span className="truncate">{row.challan_number ? `HC #${row.challan_number}` : "Challan"}</span>
                 </button>
               )}
 
@@ -2812,11 +2830,11 @@ export default function LRBookingPage() {
                     e.stopPropagation();
                     handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.id);
                   }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer whitespace-nowrap"
-                  title={row.invoice_number ? `Click to open Freight Invoice #${row.invoice_number} print preview` : "Click to open Freight Invoice print preview"}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.invoice_number ? `Freight Invoice #${row.invoice_number} — Click to open print preview` : "Click to open Freight Invoice print preview"}
                 >
                   <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
-                  <span>{row.invoice_number ? `Inv #${row.invoice_number}` : "Invoiced"}</span>
+                  <span className="truncate">{row.invoice_number ? `Inv #${row.invoice_number}` : "Invoiced"}</span>
                 </button>
               )}
 
@@ -3412,13 +3430,13 @@ export default function LRBookingPage() {
                     setEwbFetchError(null);
                     setBookingModeStep("ewb");
                   }}
-                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-indigo-500/25 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:text-white dark:hover:border-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] focus-visible:bg-indigo-600 focus-visible:text-white focus-visible:border-indigo-600 text-indigo-950 dark:text-indigo-100 transition-all cursor-pointer text-left group"
+                  className="panther-choice-card flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-indigo-500/25 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] text-indigo-950 dark:text-indigo-100 transition-all cursor-pointer text-left group"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <span className="font-bold text-sm">E-Way Bill</span>
-                    <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-300 group-hover:text-white group-focus-visible:text-white shrink-0" />
+                    <span className="font-bold text-sm text-indigo-950 dark:text-indigo-100">E-Way Bill</span>
+                    <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
                   </div>
-                  <span className="text-xs text-indigo-900/80 dark:text-indigo-200/90 group-hover:text-indigo-50 group-focus-visible:text-indigo-50 leading-relaxed">
+                  <span className="text-xs text-indigo-900/80 dark:text-indigo-200/90 leading-relaxed">
                     Enter E-Way Bill Number to automatically fetch invoice, cargo, route, and vehicle details.
                   </span>
                 </button>
@@ -3429,13 +3447,13 @@ export default function LRBookingPage() {
                     setIsBookingModePromptOpen(false);
                     openCreateDrawer();
                   }}
-                  className="flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-slate-100/70 dark:bg-[#1A1D2B] hover:bg-indigo-600 hover:text-white hover:border-indigo-600 dark:hover:bg-indigo-600 dark:hover:text-white dark:hover:border-indigo-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] focus-visible:bg-indigo-600 focus-visible:text-white focus-visible:border-indigo-600 text-slate-900 dark:text-slate-100 transition-all cursor-pointer text-left group"
+                  className="panther-choice-card flex flex-col items-start gap-2 p-4 rounded-xl border-2 border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#1A1D2B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#12131A] text-slate-900 dark:text-slate-100 transition-all cursor-pointer text-left group"
                 >
                   <div className="flex items-center justify-between w-full">
-                    <span className="font-bold text-sm">Manual</span>
-                    <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300 group-hover:text-white group-focus-visible:text-white shrink-0" />
+                    <span className="font-bold text-sm text-slate-900 dark:text-slate-100">Manual</span>
+                    <Edit className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
                   </div>
-                  <span className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-indigo-50 group-focus-visible:text-indigo-50 leading-relaxed">
+                  <span className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     Open the standard LR Booking form and enter all consignment details manually.
                   </span>
                 </button>

@@ -23,6 +23,14 @@ import { DataState, DataStateKind } from "@/components/ui/data-state";
 import { useIsAllOfficesViewOnly, isMutatingActionNode } from "@/lib/auth";
 import { ColumnDef, RowAction, SortDirection, TableDensity } from "@/types/table";
 
+const HIDE_BELOW_CLASSES: Record<NonNullable<ColumnDef<any>["hideBelow"]>, string> = {
+  sm: "hidden sm:table-cell",
+  md: "hidden md:table-cell",
+  lg: "hidden lg:table-cell",
+  xl: "hidden xl:table-cell",
+  "2xl": "hidden 2xl:table-cell",
+};
+
 export interface BulkActionDef<T> {
   key: string;
   label: string;
@@ -217,6 +225,12 @@ export function DataTable<T extends Record<string, any>>({
     if (!enableColumnToggle) return colsWithKey;
     return colsWithKey.filter((col) => visibleColumns[col._stableKey] !== false);
   }, [columns, visibleColumns, enableColumnToggle]);
+
+  const hasLeftStickyCol = useMemo(
+    () => activeColumns.some((c) => c.sticky === "left"),
+    [activeColumns]
+  );
+  const hasStickyActions = actions.length > 0;
 
 
   const resolveRowId = (row: T, index: number): string | number => {
@@ -634,14 +648,27 @@ export function DataTable<T extends Record<string, any>>({
           </div>
         )}
 
-        <div ref={tableContainerRef} className="overflow-x-auto [webkit-overflow-scrolling:touch] custom-scrollbar">
+        <div
+          ref={tableContainerRef}
+          style={{
+            scrollPaddingLeft: hasLeftStickyCol ? (selectable ? "196px" : "152px") : undefined,
+            scrollPaddingRight: hasStickyActions ? (actionLayout === "inline" ? "118px" : "84px") : undefined,
+          }}
+          className="overflow-x-auto [webkit-overflow-scrolling:touch] show-scrollbar"
+        >
           <table className={cn("w-full text-left border-separate border-spacing-0", tableClassName)}>
             {/* Sticky Header */}
-            <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-[#17171B]/95 border-b border-slate-200/80 dark:border-[#2B2C37] backdrop-blur-xs">
+            <thead className="sticky top-0 z-30 bg-[#F8FAFC] dark:bg-[#131317] border-b border-slate-200/90 dark:border-[#2B2C37]">
               <tr>
                 {/* Select All Checkbox Column */}
                 {selectable && (
-                  <th className={cn("w-9 text-center border-b border-slate-200/80 dark:border-[#2B2C37]", checkboxPaddingClass)}>
+                  <th
+                    className={cn(
+                      "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th",
+                      hasLeftStickyCol && "sticky left-0 z-40 panther-sticky-left",
+                      checkboxPaddingClass
+                    )}
+                  >
                     <input
                       type="checkbox"
                       checked={allCurrentPageSelected}
@@ -656,34 +683,48 @@ export function DataTable<T extends Record<string, any>>({
                   const colKey = col._stableKey || (col.key || col.id || `col-${cIdx}`) as string;
                   const isSorted = sortKey === colKey;
                   const isActionsCol =
+                    col.sticky === "right" ||
                     col.key === "actions" ||
                     col.key === "action" ||
                     (typeof col.header === "string" && col.header.toLowerCase() === "actions") ||
                     (typeof (col as any).label === "string" && (col as any).label.toLowerCase() === "actions");
+                  const isStickyLeft = col.sticky === "left";
+                  const headerText = col.header || col.label || "";
+                  const responsiveHideClass = col.hideBelow ? HIDE_BELOW_CLASSES[col.hideBelow] : "";
                   return (
                     <th
                       key={colKey}
-                      style={{ width: col.width, minWidth: isActionsCol ? (col.minWidth || "80px") : (col.minWidth || col.width) }}
+                      title={typeof headerText === "string" ? headerText : undefined}
+                      style={{
+                        width: col.width,
+                        minWidth: isActionsCol ? (col.minWidth || "76px") : (col.minWidth || col.width),
+                        maxWidth: col.maxWidth,
+                        left: isStickyLeft ? (selectable ? "44px" : "0px") : undefined,
+                      }}
                       className={cn(
-                        "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none whitespace-nowrap border-b border-slate-200/80 dark:border-[#2B2C37]",
+                        "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none whitespace-normal leading-tight border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th",
                         cellPaddingClass,
+                        responsiveHideClass,
                         col.align === "right" || col.isNumeric ? "text-right" : "",
                         col.align === "center" ? "text-center" : "",
                         col.sortable ? "cursor-pointer hover:text-slate-900 dark:hover:text-white" : "",
-                        isActionsCol && canScrollHorizontally && "sm:sticky sm:right-0 sm:z-20 bg-slate-50 dark:bg-[#17171B] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)]"
+                        isStickyLeft && "sticky z-40 panther-sticky-left border-r border-slate-200/90 dark:border-[#303036]",
+                        isStickyLeft && canScrollHorizontally && scrollPosition > 2 && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.16)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.65)]",
+                        isActionsCol && "sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036]",
+                        isActionsCol && canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]"
                       )}
                       onClick={() => col.sortable && handleSort(colKey)}
                     >
                       <div
                         className={cn(
-                          "inline-flex items-center gap-1.5",
+                          "inline-flex items-center gap-1 max-w-full",
                           col.align === "right" || col.isNumeric ? "justify-end w-full" : "",
                           col.align === "center" ? "justify-center w-full" : ""
                         )}
                       >
-                        <span>{col.header || col.label}</span>
+                        <span className="line-clamp-2">{headerText}</span>
                         {col.sortable && (
-                          <span className="text-slate-400">
+                          <span className="text-slate-400 shrink-0 w-3.5 inline-flex items-center justify-center">
                             {isSorted && sortDirection === "asc" && (
                               <ChevronUp className="w-3.5 h-3.5 text-indigo-600" />
                             )}
@@ -701,11 +742,12 @@ export function DataTable<T extends Record<string, any>>({
                 {/* Actions Column */}
                 {actions.length > 0 && (
                   <th
+                    title="Actions"
                     className={cn(
-                      "text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#17171B] border-b border-slate-200/80 dark:border-[#2B2C37]",
-                      canScrollHorizontally && "sm:sticky sm:right-0 sm:z-20 border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)]",
+                      "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036]",
+                      canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]",
                       cellPaddingClass,
-                      actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right"
+                      actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
                     )}
                   >
                     Actions
@@ -719,25 +761,37 @@ export function DataTable<T extends Record<string, any>>({
               {/* 1. Loading Skeleton State */}
               {isLoading &&
                 Array.from({ length: 5 }).map((_, idx) => (
-                  <tr key={`skel-${idx}`} className="bg-white dark:bg-[#111219]">
+                  <tr key={`skel-${idx}`} className="bg-white dark:bg-[#17171B]">
                     {selectable && (
-                      <td className={cn("text-center border-b border-slate-100 dark:border-[#22232E]", checkboxPaddingClass)}>
+                      <td
+                        className={cn(
+                          "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle",
+                          hasLeftStickyCol && "sticky left-0 z-20 panther-sticky-left",
+                          checkboxPaddingClass
+                        )}
+                      >
                         <Skeleton className="w-4 h-4 rounded mx-auto" />
                       </td>
                     )}
                     {activeColumns.map((c, idx) => {
                       const isActionsCol =
+                        c.sticky === "right" ||
                         c.key === "actions" ||
                         c.key === "action" ||
                         (typeof c.header === "string" && c.header.toLowerCase() === "actions") ||
                         (typeof (c as any).label === "string" && (c as any).label.toLowerCase() === "actions");
+                      const isStickyLeft = c.sticky === "left";
+                      const responsiveHideClass = c.hideBelow ? HIDE_BELOW_CLASSES[c.hideBelow] : "";
                       return (
                         <td
                           key={c._stableKey || (c.key || c.id || `col-${idx}`) as string}
+                          style={{ left: isStickyLeft ? (selectable ? "44px" : "0px") : undefined }}
                           className={cn(
                             cellPaddingClass,
-                            "border-b border-slate-100 dark:border-[#22232E]",
-                            isActionsCol && canScrollHorizontally && "sm:sticky sm:right-0 bg-white dark:bg-[#17171B] sm:z-10 border-l border-slate-200/80 dark:border-[#2B2C37]"
+                            responsiveHideClass,
+                            "border-b border-slate-100 dark:border-[#22232E] align-middle",
+                            isStickyLeft && "sticky z-20 panther-sticky-left border-r border-slate-200/80 dark:border-[#303036]",
+                            isActionsCol && "sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]"
                           )}
                         >
                           <Skeleton className="h-4 w-3/4 rounded" />
@@ -745,7 +799,13 @@ export function DataTable<T extends Record<string, any>>({
                       );
                     })}
                     {actions.length > 0 && (
-                      <td className={cn(cellPaddingClass, "bg-white dark:bg-[#17171B] border-b border-slate-100 dark:border-[#22232E]", canScrollHorizontally && "sm:sticky sm:right-0 sm:z-10 border-l border-slate-200/80 dark:border-[#2B2C37]", actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right")}>
+                      <td
+                        className={cn(
+                          cellPaddingClass,
+                          "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",
+                          actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
+                        )}
+                      >
                         <Skeleton className={cn("h-4 rounded", actionLayout === "inline" ? "w-16 mx-auto" : "w-6 ml-auto")} />
                       </td>
                     )}
@@ -831,6 +891,7 @@ export function DataTable<T extends Record<string, any>>({
                   return (
                     <tr
                       key={rowId}
+                      data-selected={isSelected ? "true" : undefined}
                       className={cn(
                         "group transition-colors",
                         isSelected
@@ -840,7 +901,13 @@ export function DataTable<T extends Record<string, any>>({
                     >
                       {/* Checkbox Column */}
                       {selectable && (
-                        <td className={cn("w-9 text-center border-b border-slate-100 dark:border-[#22232E]", checkboxPaddingClass)}>
+                        <td
+                          className={cn(
+                            "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle",
+                            hasLeftStickyCol && "sticky left-0 z-20 panther-sticky-left",
+                            checkboxPaddingClass
+                          )}
+                        >
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -855,21 +922,34 @@ export function DataTable<T extends Record<string, any>>({
                       {activeColumns.map((col, cIdx) => {
                         const colKey = col._stableKey || (col.key || col.id || `col-${cIdx}`) as string;
                         const isActionsCol =
+                          col.sticky === "right" ||
                           col.key === "actions" ||
                           col.key === "action" ||
                           (typeof col.header === "string" && col.header.toLowerCase() === "actions") ||
                           (typeof (col as any).label === "string" && (col as any).label.toLowerCase() === "actions");
+                        const isStickyLeft = col.sticky === "left";
+                        const responsiveHideClass = col.hideBelow ? HIDE_BELOW_CLASSES[col.hideBelow] : "";
                         return (
                           <td
                             key={colKey}
-                            style={{ width: col.width, minWidth: isActionsCol ? (col.minWidth || "80px") : (col.minWidth || col.width) }}
+                            style={{
+                              width: col.width,
+                              minWidth: isActionsCol ? (col.minWidth || "76px") : (col.minWidth || col.width),
+                              maxWidth: col.maxWidth,
+                              left: isStickyLeft ? (selectable ? "44px" : "0px") : undefined,
+                            }}
                             className={cn(
-                              "text-xs sm:text-[13px] text-slate-800 dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E] align-top",
+                              "text-xs sm:text-[13px] text-slate-800 dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E] align-middle",
                               cellPaddingClass,
+                              responsiveHideClass,
+                              col.nowrap && "whitespace-nowrap",
                               col.align === "right" || col.isNumeric ? "text-right tabular-nums" : "",
                               col.align === "center" ? "text-center" : "",
-                              isActionsCol && canScrollHorizontally &&
-                                "sm:sticky sm:right-0 sm:z-10 bg-white dark:bg-[#17171B] group-hover:bg-slate-50/90 dark:group-hover:bg-[#20222E] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)]"
+                              !isStickyLeft && !isActionsCol && "relative z-0",
+                              isStickyLeft && "sticky z-20 panther-sticky-left border-r border-slate-200/80 dark:border-[#303036]",
+                              isStickyLeft && canScrollHorizontally && scrollPosition > 2 && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.6)]",
+                              isActionsCol && "sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",
+                              isActionsCol && canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.6)]"
                             )}
                           >
                             {col.cell ? col.cell(row, rIndex) : col.render ? col.render(row, rIndex) : (row[colKey] ?? "-")}
@@ -882,9 +962,9 @@ export function DataTable<T extends Record<string, any>>({
                         <td
                           className={cn(
                             cellPaddingClass,
-                            "bg-white dark:bg-[#111219] group-hover:bg-slate-50/90 dark:group-hover:bg-[#1B1D27] border-b border-slate-100 dark:border-[#22232E] align-top",
-                            canScrollHorizontally && "sm:sticky sm:right-0 sm:z-10 dark:bg-[#17171B] dark:group-hover:bg-[#20222E] border-l border-slate-200/80 dark:border-[#2B2C37] shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.10)]",
-                            actionLayout === "inline" ? "w-28 text-center" : "w-20 min-w-[80px] text-right"
+                            "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",
+                            canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.6)]",
+                            actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
                           )}
                         >
                           {actionLayout === "inline" ? (

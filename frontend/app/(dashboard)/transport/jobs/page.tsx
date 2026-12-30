@@ -353,7 +353,9 @@ export default function JobsPage() {
       key: "job_number",
       header: "Job Number",
       sortable: true,
-      minWidth: "120px",
+      sticky: "left",
+      nowrap: true,
+      minWidth: "150px",
       cell: (row) => (
         <div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -381,9 +383,10 @@ export default function JobsPage() {
       key: "billing_party",
       header: "Billing Client",
       sortable: true,
-      minWidth: "180px",
+      minWidth: "150px",
+      maxWidth: "195px",
       cell: (row) => (
-        <div className="min-w-[160px] max-w-[240px]">
+        <div className="min-w-[130px] max-w-[185px]">
           <FullValueText
             text={row.billing_client_name || row.billing_party}
             maxLines={2}
@@ -394,15 +397,196 @@ export default function JobsPage() {
       ),
     },
     {
+      key: "route",
+      header: "Origin → Destination",
+      minWidth: "130px",
+      maxWidth: "170px",
+      cell: (row) => {
+        if (row.job_type === "PACKING") {
+          return (
+            <div className="flex items-center gap-1 text-xs text-slate-800 dark:text-slate-200 font-medium max-w-[165px]">
+              <span className="truncate" title={row.packing_location_name || ""}>{row.packing_location_name || "—"}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate" title={row.pickup_location_name || ""}>{row.pickup_location_name || "—"}</span>
+            </div>
+          );
+        }
+        const origin = row.origin_city?.trim();
+        const dest = row.destination_city?.trim();
+        const isSameCity = Boolean(origin && dest && origin.toLowerCase() === dest.toLowerCase());
+
+        if (isSameCity) {
+          return (
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[115px]" title={origin}>{origin}</span>
+              <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded shrink-0">
+                Local
+              </span>
+            </div>
+          );
+        }
+
+        return (
+          <div className="flex items-center gap-1 text-xs text-slate-800 dark:text-slate-200 font-medium max-w-[165px]">
+            <span className="truncate" title={origin || ""}>{origin || "—"}</span>
+            <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="truncate" title={dest || ""}>{dest || "—"}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: "vehicle_number",
+      header: "Vehicle",
+      minWidth: "95px",
+      maxWidth: "120px",
+      hideBelow: "2xl",
+      cell: (row) => (
+        <div className="max-w-[115px]">
+          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs whitespace-nowrap">
+            {(row.job_type === "PACKING" ? row.vehicle_type : row.vehicle_number) || "—"}
+          </span>
+          {row.driver_name && row.job_type !== "PACKING" && (
+            <FullValueText
+              text={row.driver_name}
+              maxLines={1}
+              popoverTitle="Driver"
+              className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[115px]"
+            />
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      header: "Trip Status",
+      align: "center",
+      nowrap: true,
+      minWidth: "100px",
+      cell: (row) => <StatusBadge status={row.status} />,
+    },
+    {
+      key: "linkage",
+      header: "Linked Documents",
+      minWidth: "195px",
+      maxWidth: "225px",
+      cell: (row) => {
+        if (row.job_type === "PACKING") {
+          return (
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                <Package className="w-3 h-3 text-amber-600 shrink-0" />
+                Packing (No LR)
+              </span>
+            </div>
+          );
+        }
+        const hasLr = Boolean(row.lr_number || row.lr_id || (row.linked_lrs && row.linked_lrs.length > 0));
+        const lrDisplay = row.lr_number || (row.linked_lrs && row.linked_lrs[0]);
+        const hasChallan = Boolean(row.challan_number || row.challan_id);
+        const hasInvoice = Boolean(row.is_invoiced || row.invoice_number);
+
+        return (
+          <div className="flex flex-col gap-1 items-start min-w-[175px] max-w-[210px]">
+            {/* Primary Document: LR + 360 trace icon */}
+            <div className="flex items-center gap-1.5 w-full min-w-0">
+              {hasLr ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenLrPrint(row.lr_id, row.lr_number);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer min-w-0 max-w-[172px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title={`LR #${lrDisplay} — Click to open LR print preview`}
+                >
+                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="font-mono truncate">LR #{lrDisplay}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    router.push(`/transport/lr-booking?job_id=${row.id}`);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  title={`No LR linked to ${row.job_number} — Click to book LR`}
+                >
+                  <Plus className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span>Book LR</span>
+                </button>
+              )}
+
+              {/* 360 Traceability Shortcut */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  router.push(`/transport/consignment-360?q=${encodeURIComponent(row.job_number)}`);
+                }}
+                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                title={`Open 360° Traceability Lifecycle for ${row.job_number}`}
+                aria-label={`Open 360 traceability for ${row.job_number}`}
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Downstream Chain: Challan & Invoice */}
+            <div className="flex items-center gap-1 w-full flex-wrap min-w-0">
+              {hasChallan && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenChallanPrint(row.challan_id, row.challan_number);
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.challan_number ? `Hire Challan #${row.challan_number} — Click to open print preview` : "Click to open Hire Challan print preview"}
+                >
+                  <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">{row.challan_number ? `HC #${row.challan_number}` : "Challan"}</span>
+                </button>
+              )}
+
+              {hasInvoice && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.lr_id);
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.invoice_number ? `Freight Invoice #${row.invoice_number} — Click to open print preview` : "Click to open Freight Invoice print preview"}
+                >
+                  <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                  <span className="truncate">{row.invoice_number ? `Inv #${row.invoice_number}` : "Invoiced"}</span>
+                </button>
+              )}
+
+              {!hasChallan && !hasInvoice && (
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                  {hasLr ? "Pending dispatch" : "Draft trip"}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
       key: "parties",
       header: "Consignor → Consignee",
-      minWidth: "190px",
+      minWidth: "155px",
+      maxWidth: "195px",
+      hideBelow: "2xl",
       cell: (row) => {
         if (row.job_type === "PACKING") {
           const pcsText = row.packing_pcs ? `${row.packing_pcs} pcs` : null;
           const palText = row.expected_pallets ? `${row.expected_pallets} pallets` : null;
           return (
-            <div className="min-w-[165px] max-w-[230px]">
+            <div className="min-w-[135px] max-w-[185px]">
               <FullValueText
                 text={row.module_product || "Packing Consignment"}
                 maxLines={2}
@@ -438,7 +622,7 @@ export default function JobsPage() {
 
         if (isSameConsignerConsignee) {
           return (
-            <div className="min-w-[165px] max-w-[230px]">
+            <div className="min-w-[135px] max-w-[185px]">
               <FullValueText
                 text={consigner || `Party #${row.consigner_id}`}
                 maxLines={2}
@@ -453,7 +637,7 @@ export default function JobsPage() {
         }
 
         return (
-          <div className="min-w-[165px] max-w-[230px] space-y-0.5">
+          <div className="min-w-[135px] max-w-[185px] space-y-0.5">
             <FullValueText
               text={consigner || `Consignor #${row.consigner_id}`}
               maxLines={1}
@@ -474,68 +658,12 @@ export default function JobsPage() {
       },
     },
     {
-      key: "route",
-      header: "Origin → Destination",
-      minWidth: "155px",
-      cell: (row) => {
-        if (row.job_type === "PACKING") {
-          return (
-            <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-200 font-medium whitespace-nowrap">
-              <span>{row.packing_location_name || "—"}</span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>{row.pickup_location_name || "—"}</span>
-            </div>
-          );
-        }
-        const origin = row.origin_city?.trim();
-        const dest = row.destination_city?.trim();
-        const isSameCity = Boolean(origin && dest && origin.toLowerCase() === dest.toLowerCase());
-
-        if (isSameCity) {
-          return (
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="font-medium text-slate-900 dark:text-slate-100">{origin}</span>
-              <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
-                Local
-              </span>
-            </div>
-          );
-        }
-
-        return (
-          <div className="flex items-center gap-1.5 text-xs text-slate-800 dark:text-slate-200 font-medium whitespace-nowrap">
-            <span>{origin || "—"}</span>
-            <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>{dest || "—"}</span>
-          </div>
-        );
-      },
-    },
-    {
-      key: "vehicle_number",
-      header: "Vehicle",
-      minWidth: "110px",
-      cell: (row) => (
-        <div>
-          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 block text-xs whitespace-nowrap">
-            {(row.job_type === "PACKING" ? row.vehicle_type : row.vehicle_number) || "—"}
-          </span>
-          {row.driver_name && row.job_type !== "PACKING" && (
-            <FullValueText
-              text={row.driver_name}
-              maxLines={1}
-              popoverTitle="Driver"
-              className="text-[11px] text-slate-500 dark:text-slate-400 max-w-[130px]"
-            />
-          )}
-        </div>
-      ),
-    },
-    {
       key: "cargo",
       header: "Est. Weight",
       isNumeric: true,
-      minWidth: "95px",
+      nowrap: true,
+      minWidth: "90px",
+      hideBelow: "2xl",
       cell: (row) => {
         const wt = row.estimated_weight_mt ? parseFloat(String(row.estimated_weight_mt)) : 0;
         const pkgs = row.estimated_packages ? Number(row.estimated_packages) : 0;
@@ -550,122 +678,6 @@ export default function JobsPage() {
                 {pkgs} pkgs
               </span>
             )}
-          </div>
-        );
-      },
-    },
-    {
-      key: "status",
-      header: "Trip Status",
-      align: "center",
-      minWidth: "105px",
-      cell: (row) => <StatusBadge status={row.status} />,
-    },
-    {
-      key: "linkage",
-      header: "Linked Documents",
-      minWidth: "225px",
-      cell: (row) => {
-        if (row.job_type === "PACKING") {
-          return (
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                <Package className="w-3 h-3 text-amber-600 shrink-0" />
-                Packing (No LR)
-              </span>
-            </div>
-          );
-        }
-        const hasLr = Boolean(row.lr_number || row.lr_id || (row.linked_lrs && row.linked_lrs.length > 0));
-        const lrDisplay = row.lr_number || (row.linked_lrs && row.linked_lrs[0]);
-        const hasChallan = Boolean(row.challan_number || row.challan_id);
-        const hasInvoice = Boolean(row.is_invoiced || row.invoice_number);
-
-        return (
-          <div className="flex flex-col gap-1 items-start min-w-[200px]">
-            {/* Primary Document: LR + 360 trace icon */}
-            <div className="flex items-center gap-1.5 w-full">
-              {hasLr ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenLrPrint(row.lr_id, row.lr_number);
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                  title="Click to open LR print preview"
-                >
-                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="font-mono">LR #{lrDisplay}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    router.push(`/transport/lr-booking?job_id=${row.id}`);
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-                  title="No LR linked. Click to book LR for this trip"
-                >
-                  <Plus className="w-3 h-3 text-amber-600 shrink-0" />
-                  <span>Book LR</span>
-                </button>
-              )}
-
-              {/* 360 Traceability Shortcut */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  router.push(`/transport/consignment-360?q=${encodeURIComponent(row.job_number)}`);
-                }}
-                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                title="Open 360° Traceability Lifecycle"
-                aria-label={`Open 360 traceability for ${row.job_number}`}
-              >
-                <ScanSearch className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Downstream Chain: Challan & Invoice */}
-            <div className="flex items-center gap-1 w-full flex-wrap">
-              {hasChallan && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenChallanPrint(row.challan_id, row.challan_number);
-                  }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
-                  title={row.challan_number ? `Click to open Hire Challan #${row.challan_number} print preview` : "Click to open Hire Challan print preview"}
-                >
-                  <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span>{row.challan_number ? `HC #${row.challan_number}` : "Challan"}</span>
-                </button>
-              )}
-
-              {hasInvoice && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.lr_id);
-                  }}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer whitespace-nowrap"
-                  title={row.invoice_number ? `Click to open Freight Invoice #${row.invoice_number} print preview` : "Click to open Freight Invoice print preview"}
-                >
-                  <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
-                  <span>{row.invoice_number ? `Inv #${row.invoice_number}` : "Invoiced"}</span>
-                </button>
-              )}
-
-              {!hasChallan && !hasInvoice && (
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                  {hasLr ? "Pending dispatch" : "Draft trip"}
-                </span>
-              )}
-            </div>
           </div>
         );
       },

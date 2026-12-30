@@ -12,6 +12,10 @@ export interface ColumnDef<T> {
   isNumeric?: boolean; // Uses tabular-nums formatting
   width?: string;
   minWidth?: string;
+  maxWidth?: string;
+  nowrap?: boolean;
+  sticky?: "left" | "right";
+  hideBelow?: "sm" | "md" | "lg" | "xl" | "2xl";
   defaultVisible?: boolean;
   cell?: (row: T, index: number) => React.ReactNode;
   render?: (row: T, index: number) => React.ReactNode; // alias for cell
