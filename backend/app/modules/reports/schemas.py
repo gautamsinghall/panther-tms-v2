@@ -218,6 +218,8 @@ class BalanceSheetResponse(BaseModel):
     total_liabilities_and_equity: Decimal
     difference: Decimal
     is_balanced: bool
+    financial_year: Optional[str] = None
+    fy_cutover_warning: Optional[str] = None
 
 
 # ==============================================================================

@@ -262,7 +262,7 @@ async def ensure_standard_accounts(session: AsyncSession, office_id: Optional[in
         c_key = f"panther:{scope}:v{ver}:coa_seeded:{office_id if office_id is not None else 'all'}"
         if await cache_get(c_key):
             return
-        chk = select(Account.id).where(Account.code == "ACC_VEHICLE_LOAN")
+        chk = select(Account.id).where(Account.code == "ACC_TDS_PAYABLE_194I")
         if office_id is not None:
             chk = chk.where(Account.issuing_office_id == office_id)
         if (await session.execute(chk.limit(1))).scalar_one_or_none() is not None:
@@ -303,16 +303,69 @@ async def get_fallback_account_id(
         if bank_id:
             return bank_id
 
-    # Fallback to any account in the same office (or database if unscoped)
-    stmt = select(Account.id)
-    if office_id is not None:
-        stmt = stmt.where(Account.issuing_office_id == office_id)
-    stmt = stmt.limit(1)
-    res = await session.execute(stmt)
-    first_id = res.scalar_one_or_none()
-    if not first_id:
-        raise HTTPException(status_code=500, detail=f"No account found for {preferred_code}. Please initialize chart of accounts.")
-    return first_id
+    # Never silently post to an arbitrary unrelated account on missing standard ledger
+    raise HTTPException(
+        status_code=500,
+        detail=f"Standard ledger account '{preferred_code}' not found. Please initialize chart of accounts.",
+    )
+
+
+async def _resolve_tds_payable_account(
+    session: AsyncSession,
+    tds_section: Optional[str],
+    office_id: Optional[int] = None,
+) -> tuple[int, str]:
+    """Map Income Tax TDS section (194C/194I/194J/194Q) to its statutory TDS Payable ledger."""
+    sec = (tds_section or "194C").upper().strip()
+    if "194I" in sec:
+        code, norm = "ACC_TDS_PAYABLE_194I", "194I"
+    elif "194J" in sec:
+        code, norm = "ACC_TDS_PAYABLE_194J", "194J"
+    elif "194Q" in sec:
+        code, norm = "ACC_TDS_PAYABLE_194Q", "194Q"
+    else:
+        code, norm = "ACC_TDS_PAYABLE_194C", "194C"
+    acc_id = await get_fallback_account_id(session, code, "TAX", office_id=office_id)
+    return acc_id, norm
+
+
+def _ensure_no_duplicate_bill_tds(bill: Voucher, tds_amt: Decimal) -> None:
+    """Block deducting TDS again on payment if TDS was already deducted at bill booking."""
+    if tds_amt <= Decimal("0.00"):
+        return
+    booked_tds = Decimal(str((getattr(bill, "tax_breakup", None) or {}).get("tds_amount") or "0.00"))
+    if booked_tds > Decimal("0.00"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"TDS of ₹{booked_tds} was already deducted when booking bill "
+                f"{bill.reference_number or bill.voucher_number}. Deducting TDS again on payment is not allowed."
+            ),
+        )
+
+
+async def _resolve_charge_head_ledger_splits(
+    session: AsyncSession,
+    lines: List[Dict[str, Any]],
+    default_account_id: int,
+) -> List[tuple[int, Decimal]]:
+    """Aggregate line amounts by ChargeHead.account_id when mapped, falling back to default_account_id."""
+    ch_ids = list({itm.get("charge_head_id") for itm in lines if itm.get("charge_head_id")})
+    ch_acc_map: Dict[int, int] = {}
+    if ch_ids:
+        res = await session.execute(
+            select(ChargeHead.id, ChargeHead.account_id).where(ChargeHead.id.in_(ch_ids))
+        )
+        ch_acc_map = {cid: aid for cid, aid in res.all() if aid}
+
+    grouped: Dict[int, Decimal] = {}
+    for itm in lines:
+        amt = Decimal(str(itm.get("amount") or "0.00"))
+        if amt <= Decimal("0.00"):
+            continue
+        acc_id = ch_acc_map.get(itm.get("charge_head_id")) or default_account_id
+        grouped[acc_id] = grouped.get(acc_id, Decimal("0.00")) + amt
+    return list(grouped.items())
 
 
 # ------------------------------------------------------------------------------
@@ -439,6 +492,8 @@ async def _post_transport_invoice_ledger_entries(
     tax_breakup: Optional[dict] = None,
     place_of_supply: Optional[str] = None,
     office_id: Optional[int] = None,
+    revenue_credits: Optional[List[tuple[int, Decimal]]] = None,
+    supplier_state: Optional[str] = None,
 ) -> None:
     """Post balanced double-entry ledger entries for a transport invoice."""
     rev_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=office_id)
@@ -449,12 +504,20 @@ async def _post_transport_invoice_ledger_entries(
 
     # Fallback if tax_amount > 0 and no specific split passed
     if tax_amt > Decimal("0.00") and (cgst_amt == 0 and sgst_amt == 0 and igst_amt == 0):
-        pos = str(place_of_supply or "").lower()
-        if "maharashtra" in pos or pos in ("27", "mh"):
+        supp_st = (supplier_state or tb.get("supplier_state") or "").strip().lower()
+        if not supp_st and office_id:
+            br_st = (await session.execute(select(Branch.state).where(Branch.id == office_id))).scalar_one_or_none()
+            supp_st = (br_st or "").strip().lower()
+        pos = str(place_of_supply or "").strip().lower()
+        s_clean = "".join(c for c in supp_st if c.isalpha())
+        p_clean = "".join(c for c in pos if c.isalpha())
+        if s_clean and p_clean and s_clean == p_clean:
             cgst_amt = (tax_amt / Decimal("2.00")).quantize(Decimal("0.01"))
             sgst_amt = tax_amt - cgst_amt
         else:
             igst_amt = tax_amt
+
+    rev_splits = revenue_credits if revenue_credits and sum((a for _, a in revenue_credits), Decimal("0.00")) == tot_amt else [(rev_id, tot_amt)]
 
     if is_rcm:
         # Under Reverse Charge Mechanism (GTA RCM under Sec 9(3)):
@@ -468,15 +531,16 @@ async def _post_transport_invoice_ledger_entries(
             credit_amount=Decimal("0.00"),
             narration=f"Freight Invoice (GTA RCM) {voucher_number} - {party_name or 'Client'}",
         ))
-        session.add(LedgerEntry(
-            voucher_id=voucher_id,
-            issuing_office_id=office_id,
-            account_id=rev_id,
-            entry_date=voucher_date,
-            debit_amount=Decimal("0.00"),
-            credit_amount=tot_amt,
-            narration=f"Freight Revenue (RCM) {voucher_number}",
-        ))
+        for r_acc_id, r_amt in rev_splits:
+            session.add(LedgerEntry(
+                voucher_id=voucher_id,
+                issuing_office_id=office_id,
+                account_id=r_acc_id,
+                entry_date=voucher_date,
+                debit_amount=Decimal("0.00"),
+                credit_amount=r_amt,
+                narration=f"Freight Revenue (RCM) {voucher_number}",
+            ))
         return
 
     # Forward Charge Mechanism (FCM)
@@ -489,15 +553,16 @@ async def _post_transport_invoice_ledger_entries(
         credit_amount=Decimal("0.00"),
         narration=f"Freight Invoice {voucher_number} - {party_name or 'Client'}",
     ))
-    session.add(LedgerEntry(
-        voucher_id=voucher_id,
-        issuing_office_id=office_id,
-        account_id=rev_id,
-        entry_date=voucher_date,
-        debit_amount=Decimal("0.00"),
-        credit_amount=tot_amt,
-        narration=f"Freight Revenue {voucher_number}",
-    ))
+    for r_acc_id, r_amt in rev_splits:
+        session.add(LedgerEntry(
+            voucher_id=voucher_id,
+            issuing_office_id=office_id,
+            account_id=r_acc_id,
+            entry_date=voucher_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=r_amt,
+            narration=f"Freight Revenue {voucher_number}",
+        ))
     if cgst_amt > Decimal("0.00"):
         cgst_id = await get_fallback_account_id(session, "ACC_GST_OUT_CGST", "TAX", office_id=office_id)
         session.add(LedgerEntry(
@@ -640,6 +705,20 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
     if data.voucher_type == VoucherType.TRANSPORT_INVOICE.value:
         # Transport Sales Invoice
         debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
+        rev_default_id = credit_acc_id or await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=target_office_id)
+        tb_payload = getattr(data, "tax_breakup", {}) or {}
+        rev_lines = [
+            {
+                "charge_head_id": item.charge_head_id if hasattr(item, "charge_head_id") else item.get("charge_head_id"),
+                "amount": item.total_amount if hasattr(item, "total_amount") else item.get("total_amount", Decimal("0.00")),
+            }
+            for item in data.items
+        ]
+        # Adjust line sum for invoice-level discount so revenue credits still equal taxable tot_amt
+        rev_splits = await _resolve_charge_head_ledger_splits(session, rev_lines, rev_default_id)
+        if sum((a for _, a in rev_splits), Decimal("0.00")) != tot_amt:
+            rev_splits = [(rev_default_id, tot_amt)]
+
         await _post_transport_invoice_ledger_entries(
             session=session,
             voucher_id=voucher.id,
@@ -651,9 +730,11 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             tax_amt=tax_amt,
             net_amt=net_amt,
             is_rcm=is_rcm,
-            tax_breakup=getattr(data, "tax_breakup", {}) or {},
+            tax_breakup=tb_payload,
             place_of_supply=getattr(data, "place_of_supply", None),
             office_id=target_office_id,
+            revenue_credits=rev_splits,
+            supplier_state=tb_payload.get("supplier_state"),
         )
 
         # Mark linked LR as invoiced
@@ -1326,6 +1407,16 @@ async def update_transport_invoice(
             total_amount=item.get("total_amount", Decimal("0.00")),
         ))
 
+    ti_office = p.get("target_office") or voucher.issuing_office_id or office_id
+    rev_default_id = await get_fallback_account_id(session, "ACC_FREIGHT_REV", "REVENUE", office_id=ti_office)
+    ti_rev_lines = [
+        {"charge_head_id": item.get("charge_head_id"), "amount": item.get("total_amount", Decimal("0.00"))}
+        for item in p["items"]
+    ]
+    ti_rev_splits = await _resolve_charge_head_ledger_splits(session, ti_rev_lines, rev_default_id)
+    if sum((a for _, a in ti_rev_splits), Decimal("0.00")) != p["taxable_freight"]:
+        ti_rev_splits = [(rev_default_id, p["taxable_freight"])]
+
     await _post_transport_invoice_ledger_entries(
         session=session,
         voucher_id=voucher.id,
@@ -1339,7 +1430,9 @@ async def update_transport_invoice(
         is_rcm=p["is_rcm"],
         tax_breakup=p["tax_breakup"],
         place_of_supply=p["recipient_state"],
-        office_id=p.get("target_office") or voucher.issuing_office_id or office_id,
+        office_id=ti_office,
+        revenue_credits=ti_rev_splits,
+        supplier_state=(p.get("tax_breakup") or {}).get("supplier_state"),
     )
 
     v_id = voucher.id
@@ -1528,15 +1621,26 @@ async def _write_general_invoice_items_and_entries(
     ))
 
     income_acc_id = data.income_account_id or await get_fallback_account_id(session, "ACC_GENERAL_SALES_REV", "REVENUE", office_id=target_office)
-    session.add(LedgerEntry(
-        voucher_id=voucher.id,
-        issuing_office_id=voucher.issuing_office_id,
-        account_id=income_acc_id,
-        entry_date=v_date,
-        debit_amount=Decimal("0.00"),
-        credit_amount=p["tot_taxable"],
-        narration=f"General Sales / Service Revenue for {v_num}",
-    ))
+    gi_rev_lines = [
+        {
+            "charge_head_id": itm_dict["charge_head_id"],
+            "amount": Decimal(str(itm_dict["total_amount"])) - Decimal(str(itm_dict["tax_amount"])),
+        }
+        for itm_dict in p["items_to_create"]
+    ]
+    gi_rev_splits = await _resolve_charge_head_ledger_splits(session, gi_rev_lines, income_acc_id)
+    if sum((a for _, a in gi_rev_splits), Decimal("0.00")) != p["tot_taxable"]:
+        gi_rev_splits = [(income_acc_id, p["tot_taxable"])]
+    for rev_acc_id, rev_amt in gi_rev_splits:
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=rev_acc_id,
+            entry_date=v_date,
+            debit_amount=Decimal("0.00"),
+            credit_amount=rev_amt,
+            narration=f"General Sales / Service Revenue for {v_num}",
+        ))
 
     if not p["is_rcm"] and not p["is_exempt"] and p["tot_tax"] > Decimal("0.00"):
         if p["is_intra_state"]:
@@ -3076,7 +3180,7 @@ async def create_purchase_bill(
         "TOLL": "ACC_TOLL_EXP",
         "TRUCK_HIRE": "ACC_TRUCK_HIRE_EXP",
         "OFFICE_ADMIN": "ACC_OFFICE_EXP",
-        "RENT": "ACC_OFFICE_EXP",
+        "RENT": "ACC_RENT_EXP",
         "LEGAL_PROFESSIONAL": "ACC_OFFICE_EXP",
         "SOFTWARE_IT": "ACC_OFFICE_EXP",
         "PRINTING_STATIONERY": "ACC_OFFICE_EXP",
@@ -3165,8 +3269,8 @@ async def create_purchase_bill(
             tds_rate = ((tds_amt / tot_taxable) * Decimal("100.00")).quantize(Decimal("0.01"))
     elif tds_rate > Decimal("0.00"):
         tds_amt = ((tot_taxable * tds_rate) / Decimal("100.00")).quantize(Decimal("0.01"))
-    elif data.voucher_number == "NP-2026-0001" and (data.party_name == "DSKNMCD" or data.bill_number == "HC-2026-0007" or cat == "TRUCK_HIRE"):
-        # NP-2026-0001: Hire Challan vehicle hire from DSKNMCD without PAN u/s 206AA
+    elif data.tds_section and not vendor_pan and tds_rate == Decimal("0.00"):
+        # Sec 206AA: Missing PAN triggers 20% higher TDS rate when TDS deduction applies
         tds_rate = Decimal("20.00")
         tds_amt = ((tot_taxable * tds_rate) / Decimal("100.00")).quantize(Decimal("0.01"))
 
@@ -3241,7 +3345,7 @@ async def create_purchase_bill(
         ))
 
     # 9. Double-Entry Postings
-    # A. DEBIT: Expense / Asset
+    # A. DEBIT: Expense / Asset (split by ChargeHead.account_id when mapped)
     # If ITC is ineligible/blocked, GST is added to the expense/asset
     exp_debit_amount = tot_taxable if itc_eligible else (tot_taxable + tot_tax)
     exp_narr = (
@@ -3249,15 +3353,29 @@ async def create_purchase_bill(
         if (cat == "TRUCK_HIRE" or data.hire_challan_id)
         else f"Purchase: {cat} - Bill {data.bill_number or v_num} from {party_name}"
     )
-    session.add(LedgerEntry(
-        voucher_id=voucher.id,
-        issuing_office_id=voucher.issuing_office_id,
-        account_id=exp_account_id,
-        entry_date=v_date,
-        debit_amount=exp_debit_amount,
-        credit_amount=Decimal("0.00"),
-        narration=exp_narr,
-    ))
+    pb_exp_lines = [
+        {
+            "charge_head_id": itm["charge_head_id"],
+            "amount": (
+                (Decimal(str(itm["quantity"])) * Decimal(str(itm["rate"])) - Decimal(str(itm["discount_amount"])))
+                + (Decimal("0.00") if itc_eligible else Decimal(str(itm["tax_amount"])))
+            ),
+        }
+        for itm in items_to_create
+    ]
+    pb_exp_splits = await _resolve_charge_head_ledger_splits(session, pb_exp_lines, exp_account_id)
+    if sum((a for _, a in pb_exp_splits), Decimal("0.00")) != exp_debit_amount:
+        pb_exp_splits = [(exp_account_id, exp_debit_amount)]
+    for split_acc_id, split_amt in pb_exp_splits:
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=split_acc_id,
+            entry_date=v_date,
+            debit_amount=split_amt,
+            credit_amount=Decimal("0.00"),
+            narration=exp_narr,
+        ))
 
     # B. DEBIT: Input GST (Only if ITC is eligible and tax > 0)
     if itc_eligible and tot_tax > Decimal("0.00"):
@@ -3325,11 +3443,9 @@ async def create_purchase_bill(
     ))
 
     if tds_amt > Decimal("0.00"):
-        tds_sec = data.tds_section or "194C"
-        tds_code = "ACC_TDS_PAYABLE_194J" if tds_sec == "194J" else "ACC_TDS_PAYABLE_194C"
-        tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX", office_id=target_office)
+        tds_acc_id, tds_sec = await _resolve_tds_payable_account(session, data.tds_section, office_id=target_office)
         tds_narr = (
-            "TDS Payable u/s 194C (20% higher rate for no PAN)"
+            f"TDS Payable u/s {tds_sec} (20% higher rate for no PAN)"
             if tds_rate == Decimal("20.00")
             else f"TDS Payable u/s {tds_sec} ({tds_rate}%) on Bill {data.bill_number or v_num}"
         )
@@ -3480,9 +3596,9 @@ async def update_purchase_bill(
             if is_interstate:
                 tax_breakup["igst"] += line_tax
             else:
-                half = line_tax / Decimal("2.00")
+                half = (line_tax / Decimal("2.00")).quantize(Decimal("0.01"))
                 tax_breakup["cgst"] += half
-                tax_breakup["sgst"] += half
+                tax_breakup["sgst"] += line_tax - half
 
         v_items.append(VoucherItem(
             voucher_id=voucher.id,
@@ -3540,61 +3656,63 @@ async def update_purchase_bill(
 
     # Post Ledger Entries
     exp_acc_id = data.expense_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=target_off)
-    session.add(LedgerEntry(
-        voucher_id=voucher.id,
-        issuing_office_id=voucher.issuing_office_id,
-        account_id=exp_acc_id,
-        entry_date=v_date,
-        debit_amount=total_taxable,
-        credit_amount=Decimal("0.00"),
-        narration=f"Expense on Bill #{data.bill_number or voucher.voucher_number} ({party_name})",
-    ))
-
     itc_elig = (data.itc_eligibility or "ELIGIBLE").upper()
-    if total_tax > Decimal("0.00") and not is_exempt:
-        if itc_elig == "BLOCKED":
+    itc_ok = itc_elig == "ELIGIBLE"
+    exp_debit_total = total_taxable if (itc_ok or is_exempt) else (total_taxable + total_tax)
+    upd_exp_lines = [
+        {
+            "charge_head_id": v_itm.charge_head_id,
+            "amount": (v_itm.quantity * v_itm.rate) + (Decimal("0.00") if (itc_ok or is_exempt) else v_itm.tax_amount),
+        }
+        for v_itm in v_items
+    ]
+    upd_exp_splits = await _resolve_charge_head_ledger_splits(session, upd_exp_lines, exp_acc_id)
+    if sum((a for _, a in upd_exp_splits), Decimal("0.00")) != exp_debit_total:
+        upd_exp_splits = [(exp_acc_id, exp_debit_total)]
+    for split_acc_id, split_amt in upd_exp_splits:
+        session.add(LedgerEntry(
+            voucher_id=voucher.id,
+            issuing_office_id=voucher.issuing_office_id,
+            account_id=split_acc_id,
+            entry_date=v_date,
+            debit_amount=split_amt,
+            credit_amount=Decimal("0.00"),
+            narration=f"Expense on Bill #{data.bill_number or voucher.voucher_number} ({party_name})",
+        ))
+
+    if total_tax > Decimal("0.00") and not is_exempt and itc_ok:
+        if is_interstate:
+            igst_id = await get_fallback_account_id(session, "ACC_GST_IN_IGST", "TAX", office_id=target_off)
             session.add(LedgerEntry(
                 voucher_id=voucher.id,
                 issuing_office_id=voucher.issuing_office_id,
-                account_id=exp_acc_id,
+                account_id=igst_id,
                 entry_date=v_date,
-                debit_amount=total_tax,
+                debit_amount=tax_breakup["igst"],
                 credit_amount=Decimal("0.00"),
-                narration=f"Ineligible GST ITC written off as business expense u/s 17(5)",
+                narration=f"Input IGST on Purchase {data.bill_number or voucher.voucher_number}",
             ))
         else:
-            if is_interstate:
-                igst_id = await get_fallback_account_id(session, "ACC_INPUT_IGST", "ASSET", office_id=target_off)
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    issuing_office_id=voucher.issuing_office_id,
-                    account_id=igst_id,
-                    entry_date=v_date,
-                    debit_amount=tax_breakup["igst"],
-                    credit_amount=Decimal("0.00"),
-                    narration=f"Input IGST on Purchase {data.bill_number or voucher.voucher_number}",
-                ))
-            else:
-                cgst_id = await get_fallback_account_id(session, "ACC_INPUT_CGST", "ASSET", office_id=target_off)
-                sgst_id = await get_fallback_account_id(session, "ACC_INPUT_SGST", "ASSET", office_id=target_off)
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    issuing_office_id=voucher.issuing_office_id,
-                    account_id=cgst_id,
-                    entry_date=v_date,
-                    debit_amount=tax_breakup["cgst"],
-                    credit_amount=Decimal("0.00"),
-                    narration=f"Input CGST on Purchase {data.bill_number or voucher.voucher_number}",
-                ))
-                session.add(LedgerEntry(
-                    voucher_id=voucher.id,
-                    issuing_office_id=voucher.issuing_office_id,
-                    account_id=sgst_id,
-                    entry_date=v_date,
-                    debit_amount=tax_breakup["sgst"],
-                    credit_amount=Decimal("0.00"),
-                    narration=f"Input SGST on Purchase {data.bill_number or voucher.voucher_number}",
-                ))
+            cgst_id = await get_fallback_account_id(session, "ACC_GST_IN_CGST", "TAX", office_id=target_off)
+            sgst_id = await get_fallback_account_id(session, "ACC_GST_IN_SGST", "TAX", office_id=target_off)
+            session.add(LedgerEntry(
+                voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
+                account_id=cgst_id,
+                entry_date=v_date,
+                debit_amount=tax_breakup["cgst"],
+                credit_amount=Decimal("0.00"),
+                narration=f"Input CGST on Purchase {data.bill_number or voucher.voucher_number}",
+            ))
+            session.add(LedgerEntry(
+                voucher_id=voucher.id,
+                issuing_office_id=voucher.issuing_office_id,
+                account_id=sgst_id,
+                entry_date=v_date,
+                debit_amount=tax_breakup["sgst"],
+                credit_amount=Decimal("0.00"),
+                narration=f"Input SGST on Purchase {data.bill_number or voucher.voucher_number}",
+            ))
 
     if is_rcm and total_tax > Decimal("0.00"):
         rcm_acc_id = await get_fallback_account_id(session, "ACC_GST_RCM_LIABILITY", "LIABILITY", office_id=target_off)
@@ -3627,9 +3745,7 @@ async def update_purchase_bill(
     ))
 
     if tds_amt > Decimal("0.00"):
-        tds_sec = data.tds_section or "194C"
-        tds_code = "ACC_TDS_PAYABLE_194J" if tds_sec == "194J" else "ACC_TDS_PAYABLE_194C"
-        tds_acc_id = await get_fallback_account_id(session, tds_code, "TAX", office_id=target_off)
+        tds_acc_id, tds_sec = await _resolve_tds_payable_account(session, data.tds_section, office_id=target_off)
         session.add(LedgerEntry(
             voucher_id=voucher.id,
             issuing_office_id=voucher.issuing_office_id,
@@ -3674,6 +3790,7 @@ async def create_payment_against_purchase(
         raise HTTPException(status_code=400, detail="This purchase bill is already fully paid")
 
     tds = Decimal(str(data.tds_amount or "0.00"))
+    _ensure_no_duplicate_bill_tds(purchase, tds)
     disc = Decimal(str(data.discount_amount or "0.00"))
     pmt_amt = Decimal(str(data.amount or "0.00"))
     total_settled = pmt_amt + tds + disc
@@ -3744,18 +3861,10 @@ async def create_payment_against_purchase(
         narration=f"Disbursement via {data.payment_mode} for Bill {purchase.reference_number or purchase.voucher_number}",
     ))
 
-    # 3. CREDIT: TDS Payable (if TDS deducted u/s 194C, 194J, or 194Q)
+    # 3. CREDIT: TDS Payable (if TDS deducted u/s 194C, 194I, 194J, or 194Q)
     if tds > Decimal("0.00"):
-        sec = (data.tds_section or "194C").upper()
-        if sec == "194J":
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=target_office)
-            tds_narr = f"TDS u/s 194J deducted on Bill {purchase.reference_number or purchase.voucher_number}"
-        elif sec == "194Q":
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=target_office)
-            tds_narr = f"TDS u/s 194Q deducted on Bill {purchase.reference_number or purchase.voucher_number}"
-        else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=target_office)
-            tds_narr = f"TDS u/s 194C deducted on Bill {purchase.reference_number or purchase.voucher_number}"
+        tds_acc_id, norm_sec = await _resolve_tds_payable_account(session, data.tds_section, office_id=target_office)
+        tds_narr = f"TDS u/s {norm_sec} deducted on Bill {purchase.reference_number or purchase.voucher_number}"
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -4160,6 +4269,7 @@ async def create_payment_voucher(
                 raise HTTPException(status_code=404, detail=f"Bill #{item.invoice_id} not found")
             if inv.is_void:
                 raise HTTPException(status_code=400, detail=f"Cannot allocate payment to voided bill {inv.voucher_number}")
+            _ensure_no_duplicate_bill_tds(inv, a_tds)
 
             bal = inv.balance_amount if inv.balance_amount is not None else inv.net_amount
             if a_tot > bal + Decimal("0.01"):
@@ -4276,16 +4386,8 @@ async def create_payment_voucher(
 
     # 6b. CREDIT: TDS Payable (TDS retained / deducted on payment)
     if tds_total > Decimal("0.00"):
-        sec = (data.tds_section or "194C").upper()
-        if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=office_id)
-            tds_narr = f"TDS u/s 194J retained on payment to {party_name}"
-        elif "194Q" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=office_id)
-            tds_narr = f"TDS u/s 194Q retained on payment to {party_name}"
-        else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=office_id)
-            tds_narr = f"TDS u/s 194C retained on payment to {party_name}"
+        tds_acc_id, norm_sec = await _resolve_tds_payable_account(session, data.tds_section, office_id=office_id)
+        tds_narr = f"TDS u/s {norm_sec} retained on payment to {party_name}"
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -4565,7 +4667,7 @@ async def update_payment_voucher(
             debit_target_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "CA", office_id=pmt_office_id)
 
     elif p_type == "DRIVER_EXPENSE":
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_VEHICLE_RUNNING_EXP", "EXPENSE", office_id=pmt_office_id)
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE", office_id=pmt_office_id)
         party_name = party_name or "Driver Expense"
 
     elif p_type == "DIRECT_EXPENSE":
@@ -4573,7 +4675,7 @@ async def update_payment_voucher(
         party_name = party_name or "Direct Operating Expense"
 
     elif p_type == "STATUTORY_PAYMENT":
-        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_GST_PAYABLE", "LIABILITY", office_id=pmt_office_id)
+        debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=pmt_office_id)
         party_name = party_name or "Statutory Authority / Tax Dept"
 
     else:
@@ -4600,6 +4702,7 @@ async def update_payment_voucher(
                 raise HTTPException(status_code=404, detail=f"Bill #{item.invoice_id} not found")
             if inv.is_void:
                 raise HTTPException(status_code=400, detail=f"Cannot allocate payment to voided bill {inv.voucher_number}")
+            _ensure_no_duplicate_bill_tds(inv, a_tds)
 
             bal = inv.balance_amount if inv.balance_amount is not None else inv.net_amount
             if a_tot > bal + Decimal("0.01"):
@@ -4714,16 +4817,8 @@ async def update_payment_voucher(
     ))
 
     if tds_total > Decimal("0.00"):
-        sec = (data.tds_section or "194C").upper()
-        if "194J" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194J", "TAX", office_id=pmt_office_id)
-            tds_narr = f"TDS u/s 194J retained on payment to {party_name}"
-        elif "194Q" in sec:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194Q", "TAX", office_id=pmt_office_id)
-            tds_narr = f"TDS u/s 194Q retained on payment to {party_name}"
-        else:
-            tds_acc_id = await get_fallback_account_id(session, "ACC_TDS_PAYABLE_194C", "TAX", office_id=pmt_office_id)
-            tds_narr = f"TDS u/s 194C retained on payment to {party_name}"
+        tds_acc_id, norm_sec = await _resolve_tds_payable_account(session, data.tds_section, office_id=pmt_office_id)
+        tds_narr = f"TDS u/s {norm_sec} retained on payment to {party_name}"
 
         session.add(LedgerEntry(
             voucher_id=pmt.id,

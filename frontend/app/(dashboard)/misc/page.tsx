@@ -37,6 +37,13 @@ export default function MiscOverviewPage() {
       badge: "Sub-hierarchy",
     },
     {
+      title: "Ledger / Account",
+      desc: "General Chart of Accounts: Revenue, Expense, Tax (GST/TDS), Cash, Loan, and Asset ledgers.",
+      href: "/misc/account",
+      icon: <Users className="w-5 h-5 text-emerald-600" />,
+      badge: "Ledger Heads",
+    },
+    {
       title: "Charge Head",
       desc: "Billable freight additions and deductions: Basic Freight, Hamali, Demurrage, Tolls.",
       href: "/misc/charge-head",

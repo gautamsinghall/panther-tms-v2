@@ -22,6 +22,8 @@ interface BalanceSheetResponse {
   total_liabilities_and_equity: number;
   difference: number;
   is_balanced: boolean;
+  financial_year?: string;
+  fy_cutover_warning?: string;
 }
 
 export default function BalanceSheetPage() {
@@ -127,6 +129,13 @@ export default function BalanceSheetPage() {
           <div className="text-xs font-semibold">
             <span>As of: {bsData.as_of_date}</span>
           </div>
+        </div>
+      )}
+
+      {bsData?.fy_cutover_warning && (
+        <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <span>{bsData.fy_cutover_warning}</span>
         </div>
       )}
 

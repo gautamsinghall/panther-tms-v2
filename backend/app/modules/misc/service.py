@@ -595,17 +595,40 @@ DEFAULT_CHARGE_HEADS = [
 DEFAULT_CHARGE_HEAD_CODES = {c["code"] for c in DEFAULT_CHARGE_HEADS}
 
 
+async def _validate_charge_head_account(session: AsyncSession, account_id: Optional[int]) -> None:
+    if account_id is None:
+        return
+    stmt = (
+        select(Account)
+        .options(selectinload(Account.group).selectinload(GroupInPrimary.primary_group))
+        .where(Account.id == account_id)
+    )
+    acc = (await session.execute(stmt)).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mapped ledger account not found")
+    pg_code = (acc.group.primary_group.code if acc.group and acc.group.primary_group else "").upper()
+    if pg_code not in ("INCOME", "EXPENSE"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Charge Head must map to an Income or Expense ledger (Balance Sheet / Tax accounts are not allowed).",
+        )
+
+
 async def ensure_default_charge_heads(
     session: AsyncSession,
     office_id: Optional[int] = None,
     auto_commit: bool = True,
+    sync_missing: bool = False,
 ) -> List[ChargeHead]:
-    stmt = select(ChargeHead).options(selectinload(ChargeHead.tax_category)).order_by(ChargeHead.id)
+    stmt = select(ChargeHead).options(
+        selectinload(ChargeHead.tax_category),
+        selectinload(ChargeHead.account),
+    ).order_by(ChargeHead.id)
     if office_id is not None:
         stmt = stmt.where(ChargeHead.issuing_office_id == office_id)
     items = list((await session.execute(stmt)).scalars().all())
 
-    if not items or not any(c.code in DEFAULT_CHARGE_HEAD_CODES for c in items):
+    if sync_missing or not items or not any(c.code in DEFAULT_CHARGE_HEAD_CODES for c in items):
         target_office_id = office_id
         if target_office_id is None:
             target_office_id = (
@@ -641,7 +664,10 @@ async def get_charge_heads(
     return await ensure_default_charge_heads(session, office_id=office_id, auto_commit=True)
 
 async def get_charge_head_by_id(session: AsyncSession, item_id: int) -> ChargeHead:
-    stmt = select(ChargeHead).options(selectinload(ChargeHead.tax_category)).where(ChargeHead.id == item_id)
+    stmt = select(ChargeHead).options(
+        selectinload(ChargeHead.tax_category),
+        selectinload(ChargeHead.account),
+    ).where(ChargeHead.id == item_id)
     res = await session.execute(stmt)
     item = res.scalar_one_or_none()
     if not item:
@@ -651,6 +677,7 @@ async def get_charge_head_by_id(session: AsyncSession, item_id: int) -> ChargeHe
 async def create_charge_head(
     session: AsyncSession, data: ChargeHeadCreate, office_id: Optional[int] = None
 ) -> ChargeHead:
+    await _validate_charge_head_account(session, data.account_id)
     stmt = select(ChargeHead).where(ChargeHead.code == data.code)
     if office_id is not None:
         stmt = stmt.where(ChargeHead.issuing_office_id == office_id)
@@ -669,6 +696,8 @@ async def create_charge_head(
 async def update_charge_head(session: AsyncSession, item_id: int, data: ChargeHeadUpdate) -> ChargeHead:
     item = await get_charge_head_by_id(session, item_id)
     update_data = data.model_dump(exclude_unset=True)
+    if "account_id" in update_data:
+        await _validate_charge_head_account(session, update_data["account_id"])
     for field, value in update_data.items():
         setattr(item, field, value)
     await session.commit()

@@ -126,8 +126,8 @@ export default function GSTInputStatementPage() {
       align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs font-semibold text-[#027A48]">
-          {formatCurrency(Number(row.total_tax))}
+        <span className={`font-mono text-xs font-semibold ${row.itc_eligible ? "text-[#027A48]" : "text-[#667085]"}`}>
+          {formatCurrency(row.itc_eligible ? Number(row.total_tax) : 0)}
         </span>
       ),
     },
@@ -146,8 +146,12 @@ export default function GSTInputStatementPage() {
       key: "itc_eligible",
       header: "Status",
       cell: (row) => (
-        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#ECFDF3] text-[#027A48] border border-[#A6F4C5]">
-          {row.itc_remarks || "Eligible ITC"}
+        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+          row.itc_eligible
+            ? "bg-[#ECFDF3] text-[#027A48] border-[#A6F4C5]"
+            : "bg-amber-50 text-amber-800 border-amber-200"
+        }`}>
+          {row.itc_remarks || (row.itc_eligible ? "Eligible ITC" : "Ineligible")}
         </span>
       ),
     },

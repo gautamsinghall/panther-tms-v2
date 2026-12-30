@@ -95,9 +95,17 @@ async def get_gst_output(
     tot_inv_val = Decimal("0.00")
 
     for v in vouchers:
-        taxable = Decimal(str(v.total_amount or "0.00"))
-        v_tax = Decimal(str(v.tax_amount or "0.00"))
-        inv_val = Decimal(str(v.net_amount or "0.00"))
+        v_tb = getattr(v, "tax_breakup", None) or {}
+        note_cat = str(v_tb.get("note_category") or "").upper()
+        is_note = v.voucher_type in (VoucherType.CREDIT_NOTE.value, VoucherType.DEBIT_NOTE.value)
+        if is_note and (v.party_type == "VENDOR" or note_cat.startswith("PURCHASE_")):
+            continue
+
+        # Sales Credit Notes reduce outward taxable supply & GST liability (GSTR-1 Table 9B)
+        sign = Decimal("-1") if v.voucher_type == VoucherType.CREDIT_NOTE.value else Decimal("1")
+        taxable = Decimal(str(v.total_amount or "0.00")) * sign
+        v_tax = Decimal(str(v.tax_amount or "0.00")) * sign
+        inv_val = Decimal(str(v.net_amount or "0.00")) * sign
 
         cgst = Decimal("0.00")
         sgst = Decimal("0.00")
@@ -119,52 +127,58 @@ async def get_gst_output(
             gstin = v.lr.consigner.gstin
             pos = v.lr.consigner.state
 
-        if getattr(v, "tax_breakup", None):
-            tb = v.tax_breakup or {}
-            if tb.get("is_rcm"):
+        if v_tb:
+            if v_tb.get("is_rcm") or (v.gst_treatment or "").upper() == "RCM":
                 is_rcm = True
-            if tb.get("cgst_amount"):
-                cgst = Decimal(str(tb["cgst_amount"]))
-                cgst_r = Decimal(str(tb.get("cgst_rate", 6)))
-            if tb.get("sgst_amount"):
-                sgst = Decimal(str(tb["sgst_amount"]))
-                sgst_r = Decimal(str(tb.get("sgst_rate", 6)))
-            if tb.get("igst_amount"):
-                igst = Decimal(str(tb["igst_amount"]))
-                igst_r = Decimal(str(tb.get("igst_rate", 12)))
+            if v_tb.get("cgst_amount"):
+                cgst = Decimal(str(v_tb["cgst_amount"])) * sign
+                cgst_r = Decimal(str(v_tb.get("cgst_rate", 6)))
+            if v_tb.get("sgst_amount"):
+                sgst = Decimal(str(v_tb["sgst_amount"])) * sign
+                sgst_r = Decimal(str(v_tb.get("sgst_rate", 6)))
+            if v_tb.get("igst_amount"):
+                igst = Decimal(str(v_tb["igst_amount"])) * sign
+                igst_r = Decimal(str(v_tb.get("igst_rate", 12)))
 
-        for itm in v.items:
-            t_amt = Decimal(str(itm.tax_amount or "0.00"))
-            tc = itm.tax_category
-            if tc:
-                if tc.is_rcm:
-                    is_rcm = True
-                if tc.igst_rate and tc.igst_rate > 0 and (tc.cgst_rate == 0 or tc.cgst_rate is None):
-                    igst += t_amt
-                    igst_r = Decimal(str(tc.igst_rate))
-                else:
-                    half = (t_amt / Decimal("2.00")).quantize(Decimal("0.01"))
-                    cgst += half
-                    sgst += half
-                    if tc.cgst_rate:
-                        cgst_r = Decimal(str(tc.cgst_rate))
-                    if tc.sgst_rate:
-                        sgst_r = Decimal(str(tc.sgst_rate))
+        if (cgst + sgst + igst) == Decimal("0.00"):
+            for itm in v.items:
+                t_amt = Decimal(str(itm.tax_amount or "0.00")) * sign
+                tc = itm.tax_category
+                if tc:
+                    if tc.is_rcm:
+                        is_rcm = True
+                    if tc.igst_rate and tc.igst_rate > 0 and (tc.cgst_rate == 0 or tc.cgst_rate is None):
+                        igst += t_amt
+                        igst_r = Decimal(str(tc.igst_rate))
+                    else:
+                        half = (t_amt / Decimal("2.00")).quantize(Decimal("0.01"))
+                        cgst += half
+                        sgst += t_amt - half
+                        if tc.cgst_rate:
+                            cgst_r = Decimal(str(tc.cgst_rate))
+                        if tc.sgst_rate:
+                            sgst_r = Decimal(str(tc.sgst_rate))
 
-        if v_tax > 0 and (cgst + sgst + igst) == 0:
-            cgst = (v_tax / Decimal("2.00")).quantize(Decimal("0.01"))
-            sgst = (v_tax / Decimal("2.00")).quantize(Decimal("0.01"))
+        if v_tax != Decimal("0.00") and (cgst + sgst + igst) == Decimal("0.00"):
+            half = (v_tax / Decimal("2.00")).quantize(Decimal("0.01"))
+            cgst = half
+            sgst = v_tax - half
             cgst_r = Decimal("6.00")
             sgst_r = Decimal("6.00")
 
-        inv_type = "RCM" if is_rcm else ("B2B" if gstin else "B2C")
+        if is_note:
+            inv_type = v.voucher_type
+        else:
+            inv_type = "RCM" if is_rcm else ("B2B" if gstin else "B2C")
 
         if is_rcm:
-            rcm_count += 1
+            if not is_note:
+                rcm_count += 1
             rcm_taxable += taxable
             rcm_tax += v_tax
-        elif inv_type == "B2B":
-            b2b_count += 1
+        elif inv_type == "B2B" or (is_note and gstin):
+            if not is_note:
+                b2b_count += 1
             b2b_taxable += taxable
             b2b_tax += v_tax
 
@@ -230,6 +244,8 @@ async def get_gst_input(
     inward_types = [
         VoucherType.NORMAL_PURCHASE.value,
         VoucherType.GENERAL_PURCHASE.value,
+        VoucherType.CREDIT_NOTE.value,
+        VoucherType.DEBIT_NOTE.value,
         VoucherType.PAYMENT_ATH.value,
         VoucherType.PAYMENT_BTH.value,
     ]
@@ -264,24 +280,68 @@ async def get_gst_input(
     tot_itc = Decimal("0.00")
 
     for v in vouchers:
-        taxable = Decimal(str(v.total_amount or "0.00"))
-        v_tax = Decimal(str(v.tax_amount or "0.00"))
-        v_net = Decimal(str(v.net_amount or "0.00"))
+        v_tb = getattr(v, "tax_breakup", None) or {}
+        note_cat = str(v_tb.get("note_category") or "").upper()
+        is_note = v.voucher_type in (VoucherType.CREDIT_NOTE.value, VoucherType.DEBIT_NOTE.value)
+        if is_note and (v.party_type == "CUSTOMER" or note_cat.startswith("SALES_")):
+            continue
+
+        # Purchase Debit Note / Purchase Return reduces inward ITC (Sec 34(2) CGST Act)
+        sign = Decimal("-1") if (is_note and v.voucher_type == VoucherType.DEBIT_NOTE.value) else Decimal("1")
+        taxable = Decimal(str(v.total_amount or "0.00")) * sign
+        v_tax = Decimal(str(v.tax_amount or "0.00")) * sign
+        v_net = Decimal(str(v.net_amount or "0.00")) * sign
 
         cgst = Decimal("0.00")
         sgst = Decimal("0.00")
         igst = Decimal("0.00")
 
-        for itm in v.items:
-            t_amt = Decimal(str(itm.tax_amount or "0.00"))
-            tc = itm.tax_category
-            if tc:
-                if tc.igst_rate and tc.igst_rate > 0 and (tc.cgst_rate == 0 or tc.cgst_rate is None):
-                    igst += t_amt
-                else:
-                    half = (t_amt / Decimal("2.00")).quantize(Decimal("0.01"))
-                    cgst += half
-                    sgst += half
+        if v_tb.get("cgst_amount") or v_tb.get("sgst_amount") or v_tb.get("igst_amount") or v_tb.get("cgst") or v_tb.get("sgst") or v_tb.get("igst"):
+            cgst = Decimal(str(v_tb.get("cgst_amount") if v_tb.get("cgst_amount") is not None else (v_tb.get("cgst") or 0))) * sign
+            sgst = Decimal(str(v_tb.get("sgst_amount") if v_tb.get("sgst_amount") is not None else (v_tb.get("sgst") or 0))) * sign
+            igst = Decimal(str(v_tb.get("igst_amount") if v_tb.get("igst_amount") is not None else (v_tb.get("igst") or 0))) * sign
+        else:
+            for itm in v.items:
+                t_amt = Decimal(str(itm.tax_amount or "0.00")) * sign
+                tc = itm.tax_category
+                if tc:
+                    if tc.igst_rate and tc.igst_rate > 0 and (tc.cgst_rate == 0 or tc.cgst_rate is None):
+                        igst += t_amt
+                    else:
+                        half = (t_amt / Decimal("2.00")).quantize(Decimal("0.01"))
+                        cgst += half
+                        sgst += t_amt - half
+
+        if v_tax != Decimal("0.00") and (cgst + sgst + igst) == Decimal("0.00"):
+            if v_tb.get("is_interstate"):
+                igst = v_tax
+            else:
+                half = (v_tax / Decimal("2.00")).quantize(Decimal("0.01"))
+                cgst = half
+                sgst = v_tax - half
+
+        is_advance_pmt = v.voucher_type in (VoucherType.PAYMENT_ATH.value, VoucherType.PAYMENT_BTH.value)
+        elig_flag = (getattr(v, "itc_eligibility", None) or v_tb.get("itc_eligibility") or "ELIGIBLE").upper()
+        is_rcm = (getattr(v, "gst_treatment", None) or "").upper() == "RCM" or bool(v_tb.get("is_rcm"))
+
+        if is_advance_pmt and v_tax == Decimal("0.00"):
+            itc_ok = False
+            itc_remarks = "Hire / Advance Payment (No GST Tax Invoice)"
+        elif elig_flag != "ELIGIBLE":
+            itc_ok = False
+            itc_remarks = "Ineligible / Blocked ITC u/s 17(5)"
+        elif v_tax == Decimal("0.00"):
+            itc_ok = False
+            itc_remarks = "Exempt / Zero GST (No ITC)"
+        elif is_rcm:
+            itc_ok = True
+            itc_remarks = "RCM ITC (Claimable after GSTR-3B Cash Payment)"
+        elif is_note:
+            itc_ok = True
+            itc_remarks = "ITC Reversal (Purchase Debit Note u/s 34(2))" if sign < 0 else "Eligible ITC (Purchase Credit Note)"
+        else:
+            itc_ok = True
+            itc_remarks = "Eligible ITC"
 
         tot_taxable += taxable
         tot_cgst += cgst
@@ -289,7 +349,8 @@ async def get_gst_input(
         tot_igst += igst
         tot_tax += v_tax
         tot_amount += v_net
-        tot_itc += v_tax
+        if itc_ok:
+            tot_itc += v_tax
 
         records.append(
             GSTInputItem(
@@ -297,7 +358,7 @@ async def get_gst_input(
                 voucher_number=v.voucher_number,
                 voucher_date=v.voucher_date,
                 supplier_name=v.party_name,
-                supplier_gstin=None,
+                supplier_gstin=getattr(v, "party_gstin", None),
                 reference_number=v.reference_number,
                 reference_date=v.reference_date,
                 taxable_value=taxable,
@@ -306,8 +367,8 @@ async def get_gst_input(
                 igst_amount=igst,
                 total_tax=v_tax,
                 total_amount=v_net,
-                itc_eligible=True,
-                itc_remarks="Eligible ITC (Transport Inward)",
+                itc_eligible=itc_ok,
+                itc_remarks=itc_remarks,
             )
         )
 

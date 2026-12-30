@@ -36,9 +36,9 @@
     "semantic_hash": ""
   },
   "backend/app/auth/navigation.py": {
-    "mtime": 1798484498.7724247,
-    "seen": 1798538221.3258429,
-    "ast_hash": "06b204bb8d0f4be2357cb958fe063145",
+    "mtime": 1798657513.3307607,
+    "seen": 1798657663.576736,
+    "ast_hash": "42f85fd02f98899dca57ec8e63c0f4ae",
     "semantic_hash": ""
   },
   "backend/app/auth/router.py": {
@@ -252,9 +252,9 @@
     "semantic_hash": "a54f8ca3614a7b14512f44c017f61f50"
   },
   "backend/app/main.py": {
-    "mtime": 1798538170.7999878,
-    "seen": 1798538221.3259294,
-    "ast_hash": "cd746bd2209db22d5222657d7382ec81",
+    "mtime": 1798657401.367295,
+    "seen": 1798657663.5767813,
+    "ast_hash": "9d8f8730db00bfe262378519680e833a",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/__init__.py": {
@@ -288,9 +288,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/service.py": {
-    "mtime": 1798286059.6849904,
-    "seen": 1798286948.927629,
-    "ast_hash": "c1f5d612fa3669241bf983dc75edc113",
+    "mtime": 1798657471.2837574,
+    "seen": 1798657663.5767906,
+    "ast_hash": "1e02dc79f6e138cfa1d00a7a0848634d",
     "semantic_hash": ""
   },
   "backend/app/modules/ai/__init__.py": {
@@ -528,27 +528,27 @@
     "semantic_hash": "74b66518f37f23b9c3db6051cc0fcd4a"
   },
   "backend/app/modules/misc/router.py": {
-    "mtime": 1797964215.6362054,
-    "seen": 1797964404.995987,
-    "ast_hash": "eae13b7a325140ded74a248e3b87446a",
+    "mtime": 1798657401.414111,
+    "seen": 1798657663.5768511,
+    "ast_hash": "8efe119069108ece648567d47716a27c",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/schemas.py": {
-    "mtime": 1796823606.9065351,
-    "seen": 1796823625.974571,
-    "ast_hash": "23769b99a6d1c90c0bbed398e74dae43",
+    "mtime": 1798657401.382186,
+    "seen": 1798657663.5768526,
+    "ast_hash": "8eeec1aeeb588b102734e19c145ebb8b",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/service.py": {
-    "mtime": 1798647426.7774894,
-    "seen": 1798647520.2717214,
-    "ast_hash": "f9f276cb9c940e33cd5ba75026191b68",
+    "mtime": 1798657401.40141,
+    "seen": 1798657663.5768535,
+    "ast_hash": "e6db210841291c24da16fd8ea3917d85",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/tally_chart_of_accounts.py": {
-    "mtime": 1798010833.665681,
-    "seen": 1798011624.683071,
-    "ast_hash": "ac194e4644bab485a98bd452eec79532",
+    "mtime": 1798657359.022761,
+    "seen": 1798657663.5768545,
+    "ast_hash": "0bde17b765b062f6d55698cc0f2ee28a",
     "semantic_hash": ""
   },
   "backend/app/modules/profile/__init__.py": {
@@ -600,15 +600,15 @@
     "semantic_hash": ""
   },
   "backend/app/modules/reports/schemas.py": {
-    "mtime": 1797927121.8826914,
-    "seen": 1797927586.0496037,
-    "ast_hash": "0f4f1e23044c94d74924f9dd8a6fd777",
+    "mtime": 1798657527.9950466,
+    "seen": 1798657663.5768642,
+    "ast_hash": "e4cec5c3b1a354cb86c42b9367ca30a0",
     "semantic_hash": ""
   },
   "backend/app/modules/reports/service.py": {
-    "mtime": 1798010920.81181,
-    "seen": 1798011624.6830912,
-    "ast_hash": "e083c17a5ddbbef72dbb8ee1482d7aaa",
+    "mtime": 1798657528.022363,
+    "seen": 1798657663.576865,
+    "ast_hash": "33e07a8e5042e7e68d2a657a7b7fa1c8",
     "semantic_hash": ""
   },
   "backend/app/modules/settings/__init__.py": {
@@ -672,9 +672,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/statements/service.py": {
-    "mtime": 1798010920.7531497,
-    "seen": 1798011624.683117,
-    "ast_hash": "bdfff12b9052df27a8130c6d9032fae1",
+    "mtime": 1798657350.1764665,
+    "seen": 1798657663.576879,
+    "ast_hash": "7f6546d90f1f18a9bab8fee6c4368bc0",
     "semantic_hash": ""
   },
   "backend/app/modules/transport/__init__.py": {
@@ -768,9 +768,9 @@
     "semantic_hash": "1b2de0d7bd38f5b06fe84d2a70b3b4fc"
   },
   "backend/app/tenant_db/models.py": {
-    "mtime": 1798483810.7196414,
-    "seen": 1798538221.3261404,
-    "ast_hash": "11974604617085ba7ed9651b2959e09d",
+    "mtime": 1798657401.3536758,
+    "seen": 1798657663.5768988,
+    "ast_hash": "8dbfdd2ac618d680dc10c2a0f2ca4b45",
     "semantic_hash": ""
   },
   "backend/app/tenant_db/session.py": {
@@ -1488,9 +1488,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/misc/charge-head/page.tsx": {
-    "mtime": 1798647426.8476639,
-    "seen": 1798647520.271929,
-    "ast_hash": "0fc0fd1f7271fb9640518470f9d2f239",
+    "mtime": 1798657513.424351,
+    "seen": 1798657663.577083,
+    "ast_hash": "bc5cee53216ff406f25a2297cb9a01a0",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/misc/group-in-primary/page.tsx": {
@@ -1500,9 +1500,9 @@
     "semantic_hash": "b8d79659f8de9122ba10455d6a8d2ea6"
   },
   "frontend/app/(dashboard)/misc/page.tsx": {
-    "mtime": 1795529330.4059353,
-    "seen": 1795529384.1124787,
-    "ast_hash": "73076d46e4651063399f49ac0850fba4",
+    "mtime": 1798657513.37593,
+    "seen": 1798657663.5770853,
+    "ast_hash": "911ebaa836e82ae63c21bfc5b89693b2",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/misc/primary-group/page.tsx": {
@@ -1566,9 +1566,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/reports/balance-sheet/page.tsx": {
-    "mtime": 1797927121.890737,
-    "seen": 1797927586.0498378,
-    "ast_hash": "a6d363da86f28fb43a4c0315681430fb",
+    "mtime": 1798657528.0532193,
+    "seen": 1798657663.577099,
+    "ast_hash": "4ff8d4bf29e4486a23f941797efb7fa5",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/reports/bank-reconciliation/page.tsx": {
@@ -1650,15 +1650,15 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/statements/gst-input/page.tsx": {
-    "mtime": 1792350480.34762,
-    "seen": 1794640624.0939558,
-    "ast_hash": "59810092e8bdde4841c7e997146d2dcb",
-    "semantic_hash": "59810092e8bdde4841c7e997146d2dcb"
+    "mtime": 1798657350.1880548,
+    "seen": 1798657663.5771153,
+    "ast_hash": "59069344e83e2df217f3b9b552b63a5f",
+    "semantic_hash": ""
   },
   "frontend/app/(dashboard)/statements/gst-output/page.tsx": {
-    "mtime": 1795615059.3227484,
-    "seen": 1795615864.098291,
-    "ast_hash": "a35889c2ff1360bdae108d98f024a309",
+    "mtime": 1798657350.2039523,
+    "seen": 1798657663.5771163,
+    "ast_hash": "64674f41d8fa5f94787538d440b15b1f",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/statements/opening-balance/page.tsx": {
@@ -1944,9 +1944,9 @@
     "semantic_hash": ""
   },
   "frontend/components/layout/sidebar.tsx": {
-    "mtime": 1798484498.7784245,
-    "seen": 1798538221.3266883,
-    "ast_hash": "499f77a45eefaa673d7bf8bf124d6df6",
+    "mtime": 1798657513.351861,
+    "seen": 1798657663.5771801,
+    "ast_hash": "2a02591dcfca02e8eaa338dfb4b5b433",
     "semantic_hash": ""
   },
   "frontend/components/layout/workspace-tab-bar.tsx": {
@@ -3081,6 +3081,18 @@
     "mtime": 1798654907.9653997,
     "seen": 1798654931.0695198,
     "ast_hash": "f5ef104a744500578c7fa143785024a4",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_indian_accounting_compliance.py": {
+    "mtime": 1798657636.4852893,
+    "seen": 1798657663.5769536,
+    "ast_hash": "e8c03cd27dde97efcaa46c818a59d7f5",
+    "semantic_hash": ""
+  },
+  "frontend/app/(dashboard)/misc/account/page.tsx": {
+    "mtime": 1798657513.3927515,
+    "seen": 1798657663.577082,
+    "ast_hash": "b0fafd6ae04455378bbecd58aac54249",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

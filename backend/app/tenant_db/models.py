@@ -1716,6 +1716,7 @@ class ChargeHead(TenantBase):
     charge_type = Column(String(20), default="ADDITION", nullable=False)  # ADDITION, DEDUCTION
     default_rate = Column(Numeric(12, 2), default=0.00, nullable=False)
     tax_category_id = Column(Integer, ForeignKey("misc_tax_categories.id"), nullable=True)
+    account_id = Column(Integer, ForeignKey("misc_accounts.id"), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(
@@ -1726,6 +1727,7 @@ class ChargeHead(TenantBase):
     )
 
     tax_category = relationship("TaxCategory", lazy="selectin")
+    account = relationship("Account", foreign_keys=[account_id], lazy="selectin")
 
 
 class TaxCategory(TenantBase):

@@ -2,7 +2,7 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect } from "react";
-import { Plus, Receipt, Trash2 } from "lucide-react";
+import { Plus, Sparkles, Trash2, Pencil } from "lucide-react";
 import { DataTable } from "@/components/tables/data-table";
 import { Form } from "@/components/forms/form";
 import { Button } from "@/components/ui/button";
@@ -22,15 +22,21 @@ interface ChargeHeadRecord {
   default_rate: number;
   tax_category_id?: number;
   tax_category_name?: string;
+  account_id?: number;
+  account_name?: string;
+  account_code?: string;
   is_active: boolean;
 }
 
 export default function ChargeHeadPage() {
   const [data, setData] = useState<ChargeHeadRecord[]>([]);
   const [taxCategories, setTaxCategories] = useState<{ label: string; value: string }[]>([]);
+  const [pnlAccounts, setPnlAccounts] = useState<{ label: string; value: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<ChargeHeadRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Delete confirmation state
@@ -41,19 +47,48 @@ export default function ChargeHeadPage() {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const [charges, taxes] = await Promise.all([
+      const [charges, taxes, accounts, groups, primaryGroups] = await Promise.all([
         apiClient<ChargeHeadRecord[]>("/api/v1/misc/charge-heads"),
         apiClient<any[]>("/api/v1/misc/tax-categories"),
+        apiClient<any[]>("/api/v1/misc/accounts").catch(() => []),
+        apiClient<any[]>("/api/v1/misc/groups-in-primary").catch(() => []),
+        apiClient<any[]>("/api/v1/misc/primary-groups").catch(() => []),
       ]);
       setData(charges);
       setTaxCategories([
         { label: "None / Exempt", value: "" },
         ...taxes.map((t) => ({ label: `${t.name} (${t.code})`, value: String(t.id) })),
       ]);
+      const pgCodeById = new Map(primaryGroups.map((p: any) => [p.id, String(p.code || "").toUpperCase()]));
+      const grpPgCode = new Map(groups.map((g: any) => [g.id, pgCodeById.get(g.primary_group_id) || ""]));
+      const eligibleAccounts = accounts.filter((a: any) => {
+        const nat = grpPgCode.get(a.group_id) || "";
+        return nat === "INCOME" || nat === "EXPENSE";
+      });
+      setPnlAccounts([
+        { label: "Auto by Invoice / Purchase Type", value: "" },
+        ...eligibleAccounts.map((a: any) => ({
+          label: `${a.name} (${a.code})`,
+          value: String(a.id),
+        })),
+      ]);
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to load charge heads.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleSyncDefaults = async () => {
+    setIsSyncing(true);
+    try {
+      await apiClient("/api/v1/misc/charge-heads/sync-defaults", { method: "POST" });
+      toast.success("Default billing charge heads synced.");
+      await loadData();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to sync default charge heads");
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -116,6 +151,15 @@ export default function ChargeHeadPage() {
       ),
     },
     {
+      key: "account",
+      header: "Mapped P&L Ledger",
+      cell: (row) => (
+        <span className="text-xs text-text-secondary">
+          {row.account_name ? `${row.account_name} (${row.account_code})` : "Auto by Bill"}
+        </span>
+      ),
+    },
+    {
       key: "default_rate",
       header: "Default Rate (₹)",
       align: "right",
@@ -139,6 +183,14 @@ export default function ChargeHeadPage() {
 
   const actions: RowAction<ChargeHeadRecord>[] = [
     {
+      label: "Edit",
+      icon: <Pencil className="w-3.5 h-3.5" />,
+      onClick: (row) => {
+        setEditTarget(row);
+        setIsDrawerOpen(true);
+      },
+    },
+    {
       label: "Delete",
       icon: <Trash2 className="w-3.5 h-3.5" />,
       variant: "danger",
@@ -156,6 +208,7 @@ export default function ChargeHeadPage() {
           label: "Charge Head Name",
           type: "text",
           required: true,
+          defaultValue: editTarget?.name || "",
           placeholder: "e.g. Loading Hamali, Detention Charges",
         },
         {
@@ -163,6 +216,7 @@ export default function ChargeHeadPage() {
           label: "Code",
           type: "text",
           required: true,
+          defaultValue: editTarget?.code || "",
           placeholder: "e.g. HAMALI",
         },
         {
@@ -170,7 +224,7 @@ export default function ChargeHeadPage() {
           label: "Charge Effect",
           type: "select",
           required: true,
-          defaultValue: "ADDITION",
+          defaultValue: editTarget?.charge_type || "ADDITION",
           options: [
             { label: "ADDITION (Increases Invoice Amount)", value: "ADDITION" },
             { label: "DEDUCTION (Discount, Shortage Deduction)", value: "DEDUCTION" },
@@ -180,12 +234,21 @@ export default function ChargeHeadPage() {
           name: "tax_category_id",
           label: "GST Tax Category",
           type: "select",
+          defaultValue: editTarget?.tax_category_id ? String(editTarget.tax_category_id) : "",
           options: taxCategories,
+        },
+        {
+          name: "account_id",
+          label: "Mapped P&L Ledger (Income / Expense)",
+          type: "select",
+          defaultValue: editTarget?.account_id ? String(editTarget.account_id) : "",
+          options: pnlAccounts,
         },
         {
           name: "default_rate",
           label: "Default Unit Rate (₹)",
           type: "number",
+          defaultValue: editTarget ? String(editTarget.default_rate) : "",
           placeholder: "0.00",
         },
       ],
@@ -196,15 +259,25 @@ export default function ChargeHeadPage() {
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      await apiClient("/api/v1/misc/charge-heads", {
-        method: "POST",
-        body: JSON.stringify({
-          ...values,
-          default_rate: parseFloat(values.default_rate || "0"),
-          tax_category_id: values.tax_category_id ? parseInt(values.tax_category_id, 10) : null,
-        }),
+      const body = JSON.stringify({
+        ...values,
+        default_rate: parseFloat(values.default_rate || "0"),
+        tax_category_id: values.tax_category_id ? parseInt(values.tax_category_id, 10) : null,
+        account_id: values.account_id ? parseInt(values.account_id, 10) : null,
       });
+      if (editTarget) {
+        await apiClient(`/api/v1/misc/charge-heads/${editTarget.id}`, {
+          method: "PUT",
+          body,
+        });
+      } else {
+        await apiClient("/api/v1/misc/charge-heads", {
+          method: "POST",
+          body,
+        });
+      }
       setIsDrawerOpen(false);
+      setEditTarget(null);
       loadData();
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to save charge head.");
@@ -225,8 +298,20 @@ export default function ChargeHeadPage() {
         primaryAction={{
           label: "Add Charge Head",
           icon: <Plus className="w-4 h-4" />,
-          onClick: () => setIsDrawerOpen(true),
+          onClick: () => {
+            setEditTarget(null);
+            setIsDrawerOpen(true);
+          },
         }}
+        secondaryActions={[
+          {
+            label: isSyncing ? "Syncing..." : "Sync Defaults",
+            icon: <Sparkles className="w-4 h-4" />,
+            variant: "outline",
+            onClick: handleSyncDefaults,
+            disabled: isSyncing,
+          },
+        ]}
       />
 
       {errorMessage && (
@@ -251,17 +336,24 @@ export default function ChargeHeadPage() {
 
       <EntityDrawer
         isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
-        title="New Charge Head"
+        onClose={() => {
+          setIsDrawerOpen(false);
+          setEditTarget(null);
+        }}
+        title={editTarget ? "Edit Charge Head" : "New Charge Head"}
         description="Define billable line items for freight, handling, and supplementary charges."
         size="md"
       >
         <Form
+          key={editTarget ? `edit-${editTarget.id}` : "new-ch"}
           sections={formSections}
           onSubmit={handleSubmit}
-          onCancel={() => setIsDrawerOpen(false)}
+          onCancel={() => {
+            setIsDrawerOpen(false);
+            setEditTarget(null);
+          }}
           isSubmitting={isSubmitting}
-          submitLabel="Create Charge Head"
+          submitLabel={editTarget ? "Save Changes" : "Create Charge Head"}
         />
       </EntityDrawer>
 

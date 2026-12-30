@@ -436,6 +436,14 @@ async def delete_employee(
 # ------------------------------------------------------------------------------
 # Charge Head Endpoints
 # ------------------------------------------------------------------------------
+def _format_charge_head(item: Any) -> schemas.ChargeHeadResponse:
+    resp = schemas.ChargeHeadResponse.model_validate(item)
+    resp.tax_category_name = item.tax_category.name if item.tax_category else None
+    resp.account_name = item.account.name if getattr(item, "account", None) else None
+    resp.account_code = item.account.code if getattr(item, "account", None) else None
+    return resp
+
+
 @router.get("/charge-heads", response_model=List[schemas.ChargeHeadResponse])
 async def list_charge_heads(
     current_office: Optional[Branch] = Depends(get_current_office),
@@ -457,12 +465,18 @@ async def list_charge_heads(
 
     office_id = resolve_office_scope(current_office, current_user)
     items = await service.get_charge_heads(session, office_id=office_id)
-    result = []
-    for i in items:
-        resp = schemas.ChargeHeadResponse.model_validate(i)
-        resp.tax_category_name = i.tax_category.name if i.tax_category else None
-        result.append(resp)
-    return result
+    return [_format_charge_head(i) for i in items]
+
+@router.post("/charge-heads/sync-defaults", response_model=List[schemas.ChargeHeadResponse])
+async def sync_default_charge_heads_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_tenant_db),
+    _perm: bool = Depends(require_permission("misc", "charge_head", "create")),
+):
+    office_id = resolve_write_office_id(current_office, None, current_user)
+    items = await service.ensure_default_charge_heads(session, office_id=office_id, auto_commit=True, sync_missing=True)
+    return [_format_charge_head(i) for i in items]
 
 @router.get("/charge-heads/{item_id}", response_model=schemas.ChargeHeadResponse)
 async def get_charge_head(
@@ -474,9 +488,7 @@ async def get_charge_head(
 ):
     item = await service.get_charge_head_by_id(session, item_id)
     ensure_record_office_access(item.issuing_office_id, current_office, current_user)
-    resp = schemas.ChargeHeadResponse.model_validate(item)
-    resp.tax_category_name = item.tax_category.name if item.tax_category else None
-    return resp
+    return _format_charge_head(item)
 
 @router.post("/charge-heads", response_model=schemas.ChargeHeadResponse, status_code=status.HTTP_201_CREATED)
 async def create_charge_head(
@@ -488,9 +500,7 @@ async def create_charge_head(
 ):
     office_id = resolve_write_office_id(current_office, None, current_user)
     item = await service.create_charge_head(session, data, office_id=office_id)
-    resp = schemas.ChargeHeadResponse.model_validate(item)
-    resp.tax_category_name = item.tax_category.name if item.tax_category else None
-    return resp
+    return _format_charge_head(item)
 
 @router.put("/charge-heads/{item_id}", response_model=schemas.ChargeHeadResponse)
 async def update_charge_head(
@@ -504,9 +514,7 @@ async def update_charge_head(
     existing = await service.get_charge_head_by_id(session, item_id)
     ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     item = await service.update_charge_head(session, item_id, data)
-    resp = schemas.ChargeHeadResponse.model_validate(item)
-    resp.tax_category_name = item.tax_category.name if item.tax_category else None
-    return resp
+    return _format_charge_head(item)
 
 @router.delete("/charge-heads/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_charge_head(

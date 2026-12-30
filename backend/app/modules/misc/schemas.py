@@ -213,6 +213,7 @@ class ChargeHeadBase(BaseModel):
     charge_type: str = Field(default="ADDITION", description="ADDITION or DEDUCTION")
     default_rate: Decimal = Field(default=Decimal("0.00"))
     tax_category_id: Optional[int] = None
+    account_id: Optional[int] = None
     is_active: bool = True
 
 class ChargeHeadCreate(ChargeHeadBase):
@@ -224,11 +225,14 @@ class ChargeHeadUpdate(BaseModel):
     charge_type: Optional[str] = None
     default_rate: Optional[Decimal] = None
     tax_category_id: Optional[int] = None
+    account_id: Optional[int] = None
     is_active: Optional[bool] = None
 
 class ChargeHeadResponse(ChargeHeadBase):
     id: int
     tax_category_name: Optional[str] = None
+    account_name: Optional[str] = None
+    account_code: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

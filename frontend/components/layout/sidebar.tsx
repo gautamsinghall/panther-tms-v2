@@ -235,6 +235,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
       { feature: "primary_group", title: "Primary Group", href: "/misc/primary-group" },
       { feature: "group_in_primary", title: "Group in Primary", href: "/misc/group-in-primary" },
       { feature: "subgroup", title: "Subgroup in Group", href: "/misc/subgroup" },
+      { feature: "account", title: "Ledger / Account", href: "/misc/account" },
       { feature: "charge_head", title: "Charge Head", href: "/misc/charge-head" },
       { feature: "tax_category", title: "Tax Category", href: "/misc/tax-category" },
     ],

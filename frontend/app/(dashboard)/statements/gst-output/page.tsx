@@ -121,7 +121,9 @@ export default function GSTOutputStatementPage() {
       header: "Category",
       cell: (row) => (
         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-          row.is_rcm
+          row.invoice_type === "CREDIT_NOTE"
+            ? "bg-rose-50 text-rose-700 border border-rose-200"
+            : row.is_rcm
             ? "bg-purple-50 text-purple-700 border border-purple-200"
             : row.invoice_type === "B2B"
             ? "bg-blue-50 text-blue-700 border border-blue-200"

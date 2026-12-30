@@ -711,12 +711,14 @@ async def get_balance_sheet(
     office_id: Optional[int] = None,
     _preloaded: Optional[Tuple[List[Account], Dict[int, Tuple[Decimal, Decimal]]]] = None,
 ) -> BalanceSheetResponse:
-    from app.core.fy import derive_financial_year
+    from app.core.fy import derive_financial_year, fy_date_bounds
     from app.modules.statements.opening_balance_service import get_fy_opening_snapshot
 
     effective_date = as_of_date or date.today()
+    effective_fy = derive_financial_year(effective_date)
+    fy_start_bound, _ = fy_date_bounds(effective_fy)
     _, _, bs_has_carried, _, bs_ob_map = await get_fy_opening_snapshot(
-        session, financial_year=derive_financial_year(effective_date), office_id=office_id
+        session, financial_year=effective_fy, office_id=office_id
     )
 
     # Load ledger snapshot once and share across P&L and Balance Sheet
@@ -838,6 +840,29 @@ async def get_balance_sheet(
     difference = abs(total_assets - total_liabilities_and_equity)
     is_balanced = difference == Decimal("0.00")
 
+    fy_cutover_warning: Optional[str] = None
+    if not bs_has_carried and fy_start_bound:
+        prior_nominal_stmt = (
+            select(LedgerEntry.id)
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .join(Account, LedgerEntry.account_id == Account.id)
+            .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
+            .join(PrimaryGroup, GroupInPrimary.primary_group_id == PrimaryGroup.id)
+            .where(
+                Voucher.is_void == False,
+                LedgerEntry.entry_date < fy_start_bound,
+                PrimaryGroup.code.in_(["INCOME", "REVENUE", "EXPENSE", "EXPENSES"]),
+            )
+            .limit(1)
+        )
+        if office_id is not None:
+            prior_nominal_stmt = prior_nominal_stmt.where(Voucher.issuing_office_id == office_id)
+        if (await session.execute(prior_nominal_stmt)).scalar_one_or_none() is not None:
+            fy_cutover_warning = (
+                f"Prior-FY Income/Expense entries before {fy_start_bound.isoformat()} are included in Net Profit "
+                f"because FY {effective_fy} opening balances have not been closed/carried forward to Retained Earnings."
+            )
+
     return BalanceSheetResponse(
         as_of_date=effective_date,
         asset_groups=asset_groups,
@@ -850,6 +875,8 @@ async def get_balance_sheet(
         total_liabilities_and_equity=total_liabilities_and_equity,
         difference=difference,
         is_balanced=is_balanced,
+        financial_year=effective_fy,
+        fy_cutover_warning=fy_cutover_warning,
     )
 
 

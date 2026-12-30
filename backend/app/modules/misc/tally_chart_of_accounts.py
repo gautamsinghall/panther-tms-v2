@@ -652,6 +652,7 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_GST_IN_IGST", "name": "GST Input IGST", "group": "TAX", "subgroup": "TAX_GST_INPUT", "opening_balance_type": "DR"},
     {"code": "ACC_GST_RCM_LIABILITY", "name": "GST RCM Output Liability (GTA 5%)", "group": "TAX", "subgroup": "TAX_GST_RCM", "opening_balance_type": "CR"},
     {"code": "ACC_TDS_PAYABLE_194C", "name": "TDS Payable u/s 194C (Transporters/Contractors)", "group": "TAX", "subgroup": "TAX_TDS_PAYABLE", "opening_balance_type": "CR"},
+    {"code": "ACC_TDS_PAYABLE_194I", "name": "TDS Payable u/s 194I (Rent)", "group": "TAX", "subgroup": "TAX_TDS_PAYABLE", "opening_balance_type": "CR"},
     {"code": "ACC_TDS_PAYABLE_194J", "name": "TDS Payable u/s 194J (Professional/Technical)", "group": "TAX", "subgroup": "TAX_TDS_PAYABLE", "opening_balance_type": "CR"},
     {"code": "ACC_TDS_PAYABLE_194Q", "name": "TDS Payable u/s 194Q (Purchase of Goods)", "group": "TAX", "subgroup": "TAX_TDS_PAYABLE", "opening_balance_type": "CR"},
     {"code": "ACC_TCS_PAYABLE", "name": "TCS Payable u/s 206C", "group": "TAX", "subgroup": "TAX_TCS_PAYABLE", "opening_balance_type": "CR"},
@@ -696,6 +697,7 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     # --- Indirect Administration Overheads ---
     {"code": "ACC_DISCOUNT_ALLOWED", "name": "Consignment Discount Allowed", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_OFFICE_EXP", "name": "Office Supplies & Admin Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_PRINTING_STATIONERY", "opening_balance_type": "DR"},
+    {"code": "ACC_RENT_EXP", "name": "Rent, Rates & Office Premises Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_OFFICE_RENT", "opening_balance_type": "DR"},
     {"code": "ACC_BANK_CHARGES_EXP", "name": "Bank Charges & Commission Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_LOAN_INTEREST_EXP", "name": "Vehicle Loan Interest Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_VEHICLE_INSURANCE_EXP", "name": "Vehicle Insurance Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
