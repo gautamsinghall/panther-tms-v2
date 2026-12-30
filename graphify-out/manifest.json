@@ -84,9 +84,9 @@
     "semantic_hash": "6ca6e8ae7d4576d1a387b9435304a3ab"
   },
   "backend/app/control/service.py": {
-    "mtime": 1798025396.407522,
-    "seen": 1798025425.0086327,
-    "ast_hash": "ad67cbde5159c5300486b4a8691c6661",
+    "mtime": 1798647426.7993014,
+    "seen": 1798647520.2716234,
+    "ast_hash": "654136231e879aec6b3d6161a32a998e",
     "semantic_hash": ""
   },
   "backend/app/control/update_demo_plan.py": {
@@ -540,9 +540,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/misc/service.py": {
-    "mtime": 1796843954.3182275,
-    "seen": 1796844329.0590756,
-    "ast_hash": "bc61b8f5b5655a7493731480dedf44ca",
+    "mtime": 1798647426.7774894,
+    "seen": 1798647520.2717214,
+    "ast_hash": "f9f276cb9c940e33cd5ba75026191b68",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/tally_chart_of_accounts.py": {
@@ -576,9 +576,9 @@
     "semantic_hash": ""
   },
   "backend/app/modules/profile/service.py": {
-    "mtime": 1798286906.5376992,
-    "seen": 1798286948.9276793,
-    "ast_hash": "68f1b05acf204e8ef2332b177bec9c25",
+    "mtime": 1798647426.8252409,
+    "seen": 1798647520.2717276,
+    "ast_hash": "f01f394b106ffee3d60e07f3aaeb1f2f",
     "semantic_hash": ""
   },
   "backend/app/modules/reports/__init__.py": {
@@ -1488,10 +1488,10 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/misc/charge-head/page.tsx": {
-    "mtime": 1792350480.3345222,
-    "seen": 1794640624.0939329,
-    "ast_hash": "99b64ae72fc4cefc7be1e723add03b9b",
-    "semantic_hash": "99b64ae72fc4cefc7be1e723add03b9b"
+    "mtime": 1798647426.8476639,
+    "seen": 1798647520.271929,
+    "ast_hash": "0fc0fd1f7271fb9640518470f9d2f239",
+    "semantic_hash": ""
   },
   "frontend/app/(dashboard)/misc/group-in-primary/page.tsx": {
     "mtime": 1792597810.5630221,
@@ -3069,6 +3069,12 @@
     "mtime": 1798484498.779424,
     "seen": 1798538221.3269222,
     "ast_hash": "8e708ce9b01efc03b2458e6287f60de1",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_charge_heads_default_seed.py": {
+    "mtime": 1798647478.2171266,
+    "seen": 1798647520.2717912,
+    "ast_hash": "a7c7d6adf67921c81153cfbbf11c8f7a",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

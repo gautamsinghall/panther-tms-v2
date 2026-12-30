@@ -118,6 +118,9 @@ async def _ensure_office_settings_and_coa(db: AsyncSession, branch: Branch) -> N
     if pg_res.scalar_one_or_none() is None:
         await seed_tally_chart_of_accounts_for_office(db, office_id=office_id)
 
+    from app.modules.misc.service import ensure_default_charge_heads
+    await ensure_default_charge_heads(db, office_id=office_id, auto_commit=False)
+
 
 async def create_branch(db: AsyncSession, data: BranchCreate) -> Branch:
     code = data.code.upper().strip()

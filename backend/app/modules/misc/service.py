@@ -6,6 +6,7 @@ from sqlalchemy.orm import load_only, raiseload, selectinload
 from app.tenant_db.models import CompanyBankAccount
 from fastapi import HTTPException, status
 from app.tenant_db.models import (
+    Branch,
     PrimaryGroup,
     GroupInPrimary,
     SubgroupInGroup,
@@ -569,14 +570,75 @@ async def delete_employee(session: AsyncSession, item_id: int) -> bool:
 # ------------------------------------------------------------------------------
 # Charge Head Service
 # ------------------------------------------------------------------------------
-async def get_charge_heads(
-    session: AsyncSession, office_id: Optional[int] = None
+DEFAULT_CHARGE_HEADS = [
+    # Transport Bills / Invoices & LR Booking
+    {"code": "FREIGHT", "name": "Basic Freight", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "FREIGHT_CHARGES", "name": "Freight Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "LORRY_FREIGHT", "name": "Lorry Freight / Carriage", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "HAMALI_LOADING", "name": "Hamali / Loading Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "LOADING", "name": "Loading Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "HAMALI", "name": "Hamali Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "UNLOADING", "name": "Unloading Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "DETENTION", "name": "Detention / Halting Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "TOLL", "name": "Toll Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "TOLL_OCTROI", "name": "Toll & Octroi", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "LABOUR", "name": "Labour Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "CRANE", "name": "Crane Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "FORKLIFT", "name": "Forklift Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "CARTAGE", "name": "Cartage", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "WARFAGE", "name": "Warfage Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "WAREHOUSING", "name": "Warehousing & Storage Services", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "OTHER_CHARGES", "name": "Other Surcharges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "OTHER_OPERATIONAL", "name": "Other Operational Charges", "charge_type": "ADDITION", "default_rate": Decimal("0.00")},
+    {"code": "DISCOUNT", "name": "Discount", "charge_type": "DEDUCTION", "default_rate": Decimal("0.00")},
+]
+DEFAULT_CHARGE_HEAD_CODES = {c["code"] for c in DEFAULT_CHARGE_HEADS}
+
+
+async def ensure_default_charge_heads(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+    auto_commit: bool = True,
 ) -> List[ChargeHead]:
     stmt = select(ChargeHead).options(selectinload(ChargeHead.tax_category)).order_by(ChargeHead.id)
     if office_id is not None:
         stmt = stmt.where(ChargeHead.issuing_office_id == office_id)
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    items = list((await session.execute(stmt)).scalars().all())
+
+    if not items or not any(c.code in DEFAULT_CHARGE_HEAD_CODES for c in items):
+        target_office_id = office_id
+        if target_office_id is None:
+            target_office_id = (
+                await session.execute(
+                    select(Branch.id).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1)
+                )
+            ).scalar_one_or_none()
+
+        existing_codes = {
+            c.code
+            for c in items
+            if c.issuing_office_id == target_office_id
+        }
+        added = False
+        for ch_data in DEFAULT_CHARGE_HEADS:
+            if ch_data["code"] not in existing_codes:
+                session.add(ChargeHead(issuing_office_id=target_office_id, is_active=True, **ch_data))
+                added = True
+
+        if added:
+            if auto_commit:
+                await session.commit()
+            else:
+                await session.flush()
+            items = list((await session.execute(stmt)).scalars().all())
+
+    return items
+
+
+async def get_charge_heads(
+    session: AsyncSession, office_id: Optional[int] = None
+) -> List[ChargeHead]:
+    return await ensure_default_charge_heads(session, office_id=office_id, auto_commit=True)
 
 async def get_charge_head_by_id(session: AsyncSession, item_id: int) -> ChargeHead:
     stmt = select(ChargeHead).options(selectinload(ChargeHead.tax_category)).where(ChargeHead.id == item_id)

@@ -241,6 +241,7 @@ export default function ChargeHeadPage() {
         columns={columns}
         actions={actions}
         isLoading={isLoading}
+        initialPageSize={25}
         searchPlaceholder="Search charge heads..."
         searchColumn="name"
         emptyMessage="No charge heads configured"

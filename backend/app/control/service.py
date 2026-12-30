@@ -514,6 +514,13 @@ async def initialize_tenant_schema_and_admin(
         except Exception as e:
             logger.warning(f"Could not initialize default chart of accounts for {db_name}: {e}")
 
+        # Seed default billing Charge Heads for HQ branch
+        try:
+            from app.modules.misc.service import ensure_default_charge_heads
+            await ensure_default_charge_heads(session, office_id=hq_branch.id, auto_commit=False)
+        except Exception as e:
+            logger.warning(f"Could not initialize default charge heads for {db_name}: {e}")
+
         await session.commit()
         await seed_default_locations(session)
     await engine.dispose()
