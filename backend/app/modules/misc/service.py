@@ -375,6 +375,7 @@ async def get_employee_by_id(session: AsyncSession, item_id: int) -> EmployeeMas
             selectinload(EmployeeMaster.imprest_account),
         )
         .where(EmployeeMaster.id == item_id)
+        .execution_options(populate_existing=True)
     )
     res = await session.execute(stmt)
     item = res.scalar_one_or_none()
@@ -550,13 +551,13 @@ async def activate_employee_imprest(
         if opening_balance > Decimal("0.00"):
             account.opening_balance = opening_balance
             account.opening_balance_type = bal_type
+        await session.flush()
 
     employee.is_imprest_active = True
     employee.imprest_limit = imprest_limit
     employee.imprest_account_id = account.id
-    employee.imprest_account = account
     await session.commit()
-    return await get_employee_by_id(session, employee.id)
+    return await get_employee_by_id(session, item_id)
 
 async def deactivate_employee_imprest(session: AsyncSession, item_id: int) -> EmployeeMaster:
     employee = await get_employee_by_id(session, item_id)

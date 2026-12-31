@@ -1699,7 +1699,12 @@ class EmployeeMaster(TenantBase):
         nullable=False
     )
 
-    imprest_account = relationship("Account", foreign_keys=[imprest_account_id], lazy="selectin")
+    imprest_account = relationship(
+        "Account",
+        foreign_keys=[imprest_account_id],
+        post_update=True,
+        lazy="selectin",
+    )
 
 
 class ChargeHead(TenantBase):
