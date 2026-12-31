@@ -119,6 +119,7 @@ export function FastagExpenseViewModal({
       isOpen={isOpen}
       onClose={onClose}
       onEdit={onEdit && !expense.is_void ? () => onEdit(expense) : undefined}
+      editLabel="Edit Expense"
       topBarTitle="FASTag Expense"
       subBarText={`FASTag Expense Voucher #${expense.id} · Dated ${formatDateDMY(expense.expense_date)}`}
       docNumber={expense.expense_number}

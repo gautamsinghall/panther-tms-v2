@@ -181,6 +181,7 @@ export function OwnTruckChallanViewModal({
       onEdit={
         onEdit && !isClosed && !isCancelled ? () => onEdit(challan) : undefined
       }
+      editLabel="Edit Challan"
       topBarTitle="Own Truck Challan"
       subBarText={`Company Fleet Dispatch #${challan.id} · Dated ${formatDateDMY(challan.otc_date)}`}
       docNumber={challan.otc_number}

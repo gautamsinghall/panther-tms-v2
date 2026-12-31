@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { createPortal } from "react-dom";
-import { Printer, X, Edit } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import React, { useState, useEffect, useRef } from "react";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
+import { toast } from "@/lib/toast";
+import {
+  PrintPreviewModalShell,
+  downloadPrintDocumentPdf,
+} from "./print-preview-modal-shell";
 
 export interface GeneralInvoicePrintModalProps {
   isOpen: boolean;
@@ -186,16 +188,13 @@ export function GeneralInvoicePrintModal({
   onEdit,
   isProforma = false,
 }: GeneralInvoicePrintModalProps) {
-  const [mounted, setMounted] = useState(false);
   const [company, setCompany] = useState<any>(propCompany || null);
   const [branches, setBranches] = useState<any[]>(propBranches || []);
   const [bankAccounts, setBankAccounts] = useState<any[]>(propBankAccounts || []);
   const [resolvedClient, setResolvedClient] = useState<any>(propClient || null);
   const [selectedCopy, setSelectedCopy] = useState<string>("ORIGINAL FOR RECIPIENT");
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -241,7 +240,7 @@ export function GeneralInvoicePrintModal({
     }
   }, [isOpen, invoice, propCompany, propBranches, propBankAccounts, propClient]);
 
-  if (!mounted || !isOpen || !invoice) return null;
+  if (!isOpen || !invoice) return null;
 
   const auth = getStoredAuth();
   const activeOffice = getActiveOffice();
@@ -474,80 +473,127 @@ export function GeneralInvoicePrintModal({
     company?.city ||
     (companyGstin.startsWith("07") ? "Delhi" : companyGstin.startsWith("27") ? "Mumbai" : "Head Office");
 
-  return createPortal(
-    <div className="general-invoice-modal-portal fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 overflow-y-auto print:p-0 print:m-0 print:static print:overflow-visible print:block print:inset-auto">
-      {/* Backdrop */}
+  const officeCode = issuingBranch?.code || activeOffice?.code || "";
+
+  const handleDownloadPdf = async () => {
+    setIsDownloadingPdf(true);
+    const safeNo = String(invoiceNo || "invoice").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const prefix = isProformaDoc ? "Proforma_Invoice" : "General_Tax_Invoice";
+    const ok = await downloadPrintDocumentPdf(printRef.current, `${prefix}_${safeNo}.pdf`);
+    if (ok) toast.success(`${isProformaDoc ? "Proforma" : "General"} Invoice ${invoiceNo} PDF downloaded.`);
+    setIsDownloadingPdf(false);
+  };
+
+  return (
+    <PrintPreviewModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isProformaDoc ? "Proforma Invoice" : "General Tax Invoice"}
+      docNumber={invoiceNo}
+      officeBadge={
+        officeCode ? (
+          <span className="text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800 hidden sm:inline-block">
+            {officeCode} - {issuingOfficeName}
+          </span>
+        ) : undefined
+      }
+      copyOptions={[
+        { id: "ORIGINAL FOR RECIPIENT", label: "Original" },
+        { id: "DUPLICATE FOR SUPPLIER", label: "Duplicate" },
+        { id: "TRIPLICATE FOR BUYER", label: "Triplicate" },
+      ]}
+      selectedCopy={selectedCopy}
+      onSelectCopy={setSelectedCopy}
+      onPrint={() => window.print()}
+      onDownloadPdf={handleDownloadPdf}
+      isDownloadingPdf={isDownloadingPdf}
+      onEdit={onEdit ? () => { onClose(); onEdit(invoice); } : undefined}
+      editLabel={isProformaDoc ? "Edit Proforma" : "Edit Invoice"}
+      editTitle={isProformaDoc ? "Edit this proforma invoice" : "Edit this general invoice"}
+      issuingOfficeName={issuingOfficeName}
+      portalClassName="general-invoice-modal-portal z-[100]"
+      backdropClassName="general-invoice-backdrop"
+      containerClassName="general-invoice-container"
+      extraStyles={
+        <style jsx global>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 6mm;
+          }
+          html,
+          body {
+            margin: 0 !important;
+            padding: 0 !important;
+            height: auto !important;
+            min-height: 0 !important;
+            background: #ffffff !important;
+            overflow: visible !important;
+          }
+          body > *:not(.general-invoice-modal-portal) {
+            display: none !important;
+          }
+          body * {
+            visibility: hidden;
+          }
+          .general-invoice-modal-portal,
+          .general-invoice-modal-portal * {
+            visibility: visible;
+          }
+          .no-print,
+          .no-print *,
+          .general-invoice-backdrop {
+            display: none !important;
+            visibility: hidden !important;
+          }
+          .general-invoice-modal-portal {
+            position: static !important;
+            display: block !important;
+            width: 100% !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            inset: auto !important;
+            z-index: auto !important;
+          }
+          .general-invoice-container {
+            position: static !important;
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            max-height: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: 0 !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+          }
+          #printable-tax-invoice {
+            position: static !important;
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            margin: 0 auto !important;
+            padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+        }
+      `}</style>
+      }
+    >
+      {/* Printable Document Sheet (Exact A4 Styling) */}
       <div
-        className="general-invoice-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity print:hidden"
-        onClick={onClose}
-      />
-
-      {/* Modal Container */}
-      <div className="general-invoice-container relative w-full max-w-5xl my-auto bg-white dark:bg-[#111217] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#22232E] overflow-hidden z-10 flex flex-col print:h-auto print:max-h-none print:shadow-none print:border-none print:w-full print:rounded-none">
-        {/* Controls Bar (Hidden in Print) */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-slate-50 dark:bg-[#161722] border-b border-slate-200 dark:border-[#22232E]">
-          <div className="flex items-center gap-3">
-            <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">
-              {isProformaDoc ? "Proforma Invoice Preview" : "General Tax Invoice Preview"}
-            </span>
-            <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-medium">
-              {[
-                "ORIGINAL FOR RECIPIENT",
-                "DUPLICATE FOR SUPPLIER",
-                "TRIPLICATE FOR BUYER",
-              ].map((copy) => (
-                <button
-                  key={copy}
-                  onClick={() => setSelectedCopy(copy)}
-                  className={`px-2.5 py-1 rounded-md transition-all ${
-                    selectedCopy === copy
-                      ? "bg-white dark:bg-[#2A2B36] text-indigo-700 dark:text-indigo-400 font-bold shadow-xs"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {copy.split(" ")[0]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {onEdit && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onEdit(invoice)}
-                className="gap-1.5 bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-900/60 shadow-xs cursor-pointer"
-                title="Edit this general invoice"
-              >
-                <Edit className="w-3.5 h-3.5" /> Edit Invoice
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => window.print()}
-              className="gap-1.5 shadow-sm bg-blue-600 hover:bg-blue-700 text-white"
-            >
-              <Printer className="w-4 h-4" /> Print / Save PDF
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onClose}
-              className="h-8 w-8 p-0 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-            >
-              <X className="w-4 h-4" />
-            </Button>
-          </div>
-        </div>
-
-        {/* Scrollable Document Area in Modal */}
-        <div className="max-h-[calc(100dvh-7rem)] overflow-y-auto overflow-x-auto p-3 sm:p-8 bg-slate-100 dark:bg-[#0B0B0E] [webkit-overflow-scrolling:touch] print:p-0 print:bg-white print:overflow-visible print:max-h-none">
-          {/* Printable Document Sheet (Exact A4 Styling) */}
-          <div
-            id="printable-tax-invoice"
-            className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[210mm] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-md print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
-          >
+        id="printable-tax-invoice"
+        ref={printRef}
+        className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-sm print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
+      >
             <div className="bg-transparent">
               {/* Header: Logo, Company Name, Contact, TAX INVOICE title */}
               <div className="flex items-start justify-between gap-4">
@@ -1076,83 +1122,7 @@ export function GeneralInvoicePrintModal({
               </span>
               <span>Page 1 of 1</span>
             </div>
-          </div>
-        </div>
       </div>
-
-      {/* Global CSS for Print */}
-      <style jsx global>{`
-        @media print {
-          @page {
-            size: A4 portrait;
-            margin: 6mm;
-          }
-          html,
-          body {
-            margin: 0 !important;
-            padding: 0 !important;
-            height: auto !important;
-            min-height: 0 !important;
-            background: #ffffff !important;
-            overflow: visible !important;
-          }
-          body > *:not(.general-invoice-modal-portal) {
-            display: none !important;
-          }
-          body * {
-            visibility: hidden;
-          }
-          .general-invoice-modal-portal,
-          .general-invoice-modal-portal * {
-            visibility: visible;
-          }
-          .no-print,
-          .no-print *,
-          .general-invoice-backdrop {
-            display: none !important;
-            visibility: hidden !important;
-          }
-          .general-invoice-modal-portal {
-            position: static !important;
-            display: block !important;
-            width: 100% !important;
-            height: auto !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            overflow: visible !important;
-            inset: auto !important;
-            z-index: auto !important;
-          }
-          .general-invoice-container {
-            position: static !important;
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            max-height: none !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            border: none !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
-            overflow: visible !important;
-            background: #ffffff !important;
-          }
-          #printable-tax-invoice {
-            position: static !important;
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            margin: 0 auto !important;
-            padding: 0 !important;
-            border: none !important;
-            box-shadow: none !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-        }
-      `}</style>
-    </div>,
-    document.body
+    </PrintPreviewModalShell>
   );
 }

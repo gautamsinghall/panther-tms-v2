@@ -2145,6 +2145,14 @@ function TransportInvoiceContent() {
           onClose={() => setPrintInvoice(null)}
           invoice={printInvoice}
           linkedLr={lrs.find((l) => l.id === printInvoice.lr_id || l.lr_number === printInvoice.lr_number)}
+          onEdit={
+            isInvoiceEditable(printInvoice)
+              ? (inv) => {
+                  setPrintInvoice(null);
+                  handleOpenEdit(inv as VoucherRecord);
+                }
+              : undefined
+          }
         />
       )}
 

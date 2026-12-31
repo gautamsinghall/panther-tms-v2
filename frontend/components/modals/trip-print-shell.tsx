@@ -1,20 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import {
-  Printer,
-  X,
-  Pencil,
-  Download,
-  Loader2,
-  FileText,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { toast } from "@/lib/toast";
 import { numberToIndianWords } from "@/types/fleet-trip";
+import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface CompanySettingData {
   company_name?: string | null;
@@ -74,6 +65,7 @@ export interface TripPrintShellProps {
   isOpen: boolean;
   onClose: () => void;
   onEdit?: () => void;
+  editLabel?: string;
   topBarTitle: string;
   subBarText: string;
   docNumber: string;
@@ -179,6 +171,7 @@ export function TripPrintShell({
   isOpen,
   onClose,
   onEdit,
+  editLabel = "Edit",
   topBarTitle,
   subBarText,
   docNumber,
@@ -335,17 +328,53 @@ export function TripPrintShell({
   };
 
   const kpiColSpans = ["col-span-3", "col-span-2", "col-span-2", "col-span-2"];
+  const officeCode = issuingBranch?.code || activeOffice?.code || "";
 
-  const modalContent = (
-    <div
-      className="trip-print-modal-portal fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
-      role="dialog"
-      aria-modal="true"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <style>{`
+  return (
+    <PrintPreviewModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title={topBarTitle}
+      docNumber={docNumber}
+      officeBadge={
+        officeCode ? (
+          <span className="text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800 hidden sm:inline-block">
+            {officeCode} - {officeName}
+          </span>
+        ) : undefined
+      }
+      badges={
+        <>
+          {statusBadge}
+          {referencePill}
+        </>
+      }
+      toolbarLeftExtra={
+        subBarText ? (
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {subBarText}
+          </span>
+        ) : undefined
+      }
+      onPrint={handlePrint}
+      onDownloadPdf={handleDownloadPdf}
+      isDownloadingPdf={isDownloading}
+      onEdit={
+        onEdit
+          ? () => {
+              onClose();
+              onEdit();
+            }
+          : undefined
+      }
+      editLabel={editLabel}
+      issuingOfficeName={officeName}
+      bodyRef={modalBodyRef}
+      portalClassName="trip-print-modal-portal"
+      containerClassName="trip-modal-container"
+      bodyClassName="trip-modal-body p-2 sm:p-4"
+      extraStyles={
+        <style>{`
         @media print {
           @page { size: A4 portrait; margin: 6mm; }
           html, body {
@@ -424,100 +453,17 @@ export function TripPrintShell({
           }
         }
       `}</style>
-
-      {/* Centered Modal Container matching Job Order Modal */}
-      <div
-        className="trip-modal-container relative w-full max-w-4xl h-[94dvh] sm:h-[88dvh] bg-white dark:bg-[#12131A] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#22232E] overflow-hidden z-10 animate-in zoom-in-95 duration-150 flex flex-col focus:outline-none"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Control Bar */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#22232E] bg-slate-50/90 dark:bg-[#161722] flex flex-wrap items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-indigo-600/10 dark:bg-indigo-950/40 border border-indigo-600/20 dark:border-indigo-800 flex items-center justify-center text-indigo-700 dark:text-indigo-400 shrink-0">
-              <FileText className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {topBarTitle}: {docNumber}
-                </h3>
-                {statusBadge}
-                {referencePill}
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                {subBarText}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {onEdit ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onEdit}
-                className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Edit</span>
-              </Button>
-            ) : null}
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handlePrint}
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              <span>Print</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isDownloading}
-              onClick={handleDownloadPdf}
-              title="Download PDF"
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-            >
-              {isDownloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600 dark:text-slate-300" />
-              ) : (
-                <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              )}
-              <span>PDF</span>
-            </Button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/10 rounded-lg transition-colors ml-1 cursor-pointer"
-              title="Close dialog (Esc)"
-              aria-label="Close dialog"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Scrollable Sheet Body */}
+      }
+    >
+      <div id="trip-print-wrapper" className="w-full min-w-fit">
         <div
-          ref={modalBodyRef}
-          className="trip-modal-body overflow-y-auto overflow-x-auto flex-1 bg-slate-50/60 dark:bg-[#0B0B0E] [webkit-overflow-scrolling:touch]"
-        >
-          <div id="trip-print-wrapper" className="p-2 sm:p-6 w-full min-w-fit">
-            <div
-              id="trip-printable-document"
-              data-printable-sheet="true"
-              data-printable-document="true"
-              className="printable-paper-sheet printable-document-sheet min-w-[660px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white border border-slate-300 text-black font-sans select-text shadow-sm print:min-w-0"
-              style={{
-                fontFamily: "Arial, Helvetica, sans-serif",
-                backgroundColor: "#ffffff",
+          id="trip-printable-document"
+          data-printable-sheet="true"
+          data-printable-document="true"
+          className="printable-paper-sheet printable-document-sheet min-w-[660px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white border border-slate-300 text-black font-sans select-text shadow-sm print:min-w-0"
+          style={{
+            fontFamily: "Arial, Helvetica, sans-serif",
+            backgroundColor: "#ffffff",
                 color: "#0f172a",
               }}
             >
@@ -751,36 +697,7 @@ export function TripPrintShell({
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Modal Bottom Bar */}
-        <div className="px-6 py-3 border-t border-slate-200 dark:border-[#22232E] bg-slate-50 dark:bg-[#161722] flex items-center justify-between shrink-0 no-print">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>{topBarTitle}:</span>
-            <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-              {docNumber}
-            </span>
-            <span>·</span>
-            <span>Status:</span>
-            {statusBadge}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onClose}
-              className="text-xs font-semibold px-4 cursor-pointer dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837]"
-            >
-              Close
-            </Button>
-          </div>
-        </div>
       </div>
-    </div>
+    </PrintPreviewModalShell>
   );
-
-  return createPortal(modalContent, document.body);
 }

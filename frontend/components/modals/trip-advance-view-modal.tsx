@@ -163,6 +163,7 @@ export function TripAdvanceViewModal({
       isOpen={isOpen}
       onClose={onClose}
       onEdit={onEdit && !advance.is_void ? () => onEdit(advance) : undefined}
+      editLabel="Edit Advance"
       topBarTitle="Trip Advance"
       subBarText={`Advance Voucher #${advance.id} · Dated ${formatDateDMY(advance.advance_date)}`}
       docNumber={advance.advance_number}

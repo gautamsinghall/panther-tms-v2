@@ -1098,7 +1098,10 @@ function FastagExpenseContent() {
         isOpen={Boolean(viewItem)}
         expense={viewItem}
         onClose={() => setViewItem(null)}
-        onEdit={(exp) => openEditForm(exp)}
+        onEdit={(exp) => {
+          setViewItem(null);
+          openEditForm(exp);
+        }}
       />
 
       {/* Void Confirmation */}

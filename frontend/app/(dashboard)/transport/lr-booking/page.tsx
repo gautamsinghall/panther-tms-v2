@@ -3924,6 +3924,11 @@ export default function LRBookingPage() {
           setIsViewModalOpen(false);
           setSelectedLrForView(null);
         }}
+        onEdit={(lr) => {
+          setIsViewModalOpen(false);
+          setSelectedLrForView(null);
+          openEditDrawer(lr as any);
+        }}
       />
 
       {/* Mass LR Excel Import Modal */}

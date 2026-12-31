@@ -5,7 +5,6 @@ import { Truck, Package, Warehouse, Lock, CheckCircle2, AlertCircle, Loader2, Sa
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { CompanyNavTabs } from "@/components/company/company-nav-tabs";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -82,8 +81,6 @@ export default function CompanyNaturePage() {
           { label: "Company Nature" },
         ]}
       />
-
-      <CompanyNavTabs />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">

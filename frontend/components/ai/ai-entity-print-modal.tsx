@@ -481,7 +481,14 @@ export function AIEntityPrintModal({ target, onClose }: AIEntityPrintModalProps)
         />
       );
     case "hire_challan":
-      return <HireChallanViewModal isOpen challan={record} onClose={onClose} />;
+      return (
+        <HireChallanViewModal
+          isOpen
+          challan={record}
+          onClose={onClose}
+          onEdit={() => navigateFallback("/transport/hire-challan")}
+        />
+      );
     case "job":
       return (
         <JobOrderViewModal
@@ -498,10 +505,18 @@ export function AIEntityPrintModal({ target, onClose }: AIEntityPrintModalProps)
           onClose={onClose}
           invoice={record}
           linkedLr={linkedLr}
+          onEdit={() => navigateFallback("/accounts/transport-invoice")}
         />
       );
     case "general_invoice":
-      return <GeneralInvoicePrintModal isOpen onClose={onClose} invoice={record} />;
+      return (
+        <GeneralInvoicePrintModal
+          isOpen
+          onClose={onClose}
+          invoice={record}
+          onEdit={() => navigateFallback("/accounts/general-invoice")}
+        />
+      );
     case "voucher": {
       const vt = String(record.voucher_type || "").toUpperCase();
       const voucherTitles: Record<string, string> = {

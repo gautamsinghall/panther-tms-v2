@@ -1,24 +1,17 @@
 "use client";
-import { toast } from "@/lib/toast";
-
 import React, { useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { toast } from "@/lib/toast";
 import {
-  X,
-  Printer,
-  Download,
   FileText,
-  Loader2,
   Building2,
   Phone,
   Mail,
-  Edit,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
 import { formatCurrency } from "@/lib/utils";
+import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface LRViewRecord {
   id: number;
@@ -1106,19 +1099,48 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
     );
   };
 
-  const modalNode = (
-    <div
-      className={`lr-modal-portal fixed inset-0 z-[85] flex items-center justify-center p-2 sm:p-3 overflow-y-auto print:p-0 print:m-0 print:static print:overflow-visible print:block print:inset-auto ${
+  return (
+    <PrintPreviewModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title="LR / Consignment Note"
+      docNumber={lr.lr_number}
+      officeBadge={
+        officeCode ? (
+          <span className="text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800">
+            {officeCode} - {officeName}
+          </span>
+        ) : undefined
+      }
+      copyOptions={ALL_COPIES.map((copy) => ({ id: copy, label: copy }))}
+      selectedCopy={selectedCopy}
+      onSelectCopy={(copy) => setSelectedCopy(copy as "Consignor" | "Consignee" | "Driver" | "Office")}
+      onPrint={handlePrint}
+      onPrintAll={handlePrintAll}
+      onDownloadPdf={handleDownloadPdf}
+      isDownloadingPdf={isDownloadingPdf}
+      onDownloadAllPdf={handleDownloadAllPdf}
+      isDownloadingAllPdf={isDownloadingAllPdf}
+      onEdit={() => {
+        if (onEdit) {
+          onEdit(activeLr);
+        } else if (activeLr?.id) {
+          router.push(`/transport/lr-booking?id=${activeLr.id}`);
+        }
+        onClose();
+      }}
+      editLabel="Edit LR"
+      editTitle="Edit this LR booking"
+      issuingOfficeName={officeName}
+      bodyRef={modalBodyRef}
+      portalClassName={`lr-modal-portal z-[85] ${
         printMode === "all" ? "print-mode-all" : "print-mode-single"
       }`}
-    >
-      <div
-        className="lr-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in print:hidden"
-        onClick={onClose}
-      />
-
-      {/* Print Style Injector for 1-page A4 output or 4-page All Copies output */}
-      <style jsx global>{`
+      backdropClassName="lr-modal-backdrop bg-slate-900/60 animate-in fade-in"
+      containerClassName="lr-modal-container"
+      bodyClassName="lr-modal-body p-2 sm:p-3"
+      extraStyles={
+        <style jsx global>{`
         @media print {
           @page {
             size: A4 portrait;
@@ -1256,193 +1278,36 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           }
         }
       `}</style>
-
-      {/* Modal Dialog Container */}
-      <div className="lr-modal-container relative w-full max-w-4xl max-h-[94dvh] sm:max-h-[92dvh] my-auto bg-white dark:bg-[#12131A] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#22232E] overflow-hidden z-10 animate-in zoom-in-95 duration-150 flex flex-col print:h-auto print:max-h-none print:shadow-none print:border-none print:w-full print:rounded-none">
-        {/* Top Header Bar: Document Title & Close Button */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200 dark:border-[#22232E] bg-slate-50 dark:bg-[#161722] flex items-center justify-between shrink-0 no-print gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
-              LR / Consignment Note
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="font-mono text-sm font-bold text-blue-700 dark:text-blue-400">
-              {lr.lr_number}
-            </span>
-            {officeCode && (
-              <span className="text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800">
-                {officeCode} - {officeName}
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
-            title="Close modal"
-            aria-label="Close modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Top Control Toolbar: Copy Selector & Actions */}
-        <div className="px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-[#22232E] bg-white dark:bg-[#12131A] flex items-center justify-between shrink-0 no-print flex-wrap gap-2">
-          {/* Copy Selector */}
-          <div className="flex bg-slate-100 dark:bg-[#1E1F2B] border border-slate-200 dark:border-[#2B2D3D] rounded-lg p-0.5 text-xs font-semibold">
-            {ALL_COPIES.map((copy) => (
-              <button
-                key={copy}
-                type="button"
-                onClick={() => setSelectedCopy(copy)}
-                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  selectedCopy === copy
-                    ? "bg-white dark:bg-[#2B2D3D] text-slate-900 dark:text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {copy}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            {/* Print Current Copy */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handlePrint}
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-              title={`Print current ${selectedCopy} copy (1 page)`}
-            >
-              <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              <span>Print</span>
-            </Button>
-
-            {/* Print All 4 Copies */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handlePrintAll}
-              className="text-xs font-semibold h-8 gap-1.5 bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300 dark:hover:bg-indigo-900/60 shadow-2xs cursor-pointer"
-              title="Print all 4 copies (Consignor, Consignee, Driver, Office) in one 4-page print job"
-            >
-              <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>Print All</span>
-            </Button>
-
-            {/* Download Current Copy PDF */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isDownloadingPdf || isDownloadingAllPdf}
-              onClick={handleDownloadPdf}
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-              title={`Download current ${selectedCopy} copy as single-page PDF`}
-            >
-              {isDownloadingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600 dark:text-slate-300" />
-              ) : (
-                <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              )}
-              <span>Download PDF</span>
-            </Button>
-
-            {/* Download All 4 Copies as Single PDF */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isDownloadingPdf || isDownloadingAllPdf}
-              onClick={handleDownloadAllPdf}
-              className="text-xs font-semibold h-8 gap-1.5 bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/40 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-900/60 shadow-2xs cursor-pointer"
-              title="Download single PDF containing all 4 copies across 4 pages"
-            >
-              {isDownloadingAllPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
-              ) : (
-                <Download className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              )}
-              <span>{isDownloadingAllPdf ? "Downloading..." : "Download All"}</span>
-            </Button>
-
-            {/* Edit LR Option (Matching Reference UI) */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (onEdit) {
-                  onEdit(activeLr);
-                } else if (activeLr?.id) {
-                  router.push(`/transport/lr-booking?id=${activeLr.id}`);
-                }
-                onClose();
-              }}
-              className="text-xs font-semibold h-8 gap-1.5 bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-900/60 shadow-2xs cursor-pointer ml-0.5"
-              title="Edit this LR booking"
-            >
-              <Edit className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-              <span>Edit LR</span>
-            </Button>
-          </div>
-        </div>
-
-        {/* Modal Printable Body - Clean A4 Goods Receipt / Consignment Note */}
-        <div ref={modalBodyRef} className="lr-modal-body p-2 sm:p-3 bg-slate-100 dark:bg-[#0B0B0E] overflow-y-auto overflow-x-auto flex-1 [webkit-overflow-scrolling:touch]">
-          {/* 1. Single View (Active Copy on screen, and printed when printMode === 'single') */}
-          <div
-            id="lr-single-print-wrapper"
-            className={`w-full min-w-fit ${
-              printMode === "all" ? "print:hidden" : ""
-            }`}
-          >
-            {renderLRDocument(selectedCopy, false)}
-          </div>
-
-          {/* 2. All 4 Copies (Hidden on screen, rendered in DOM for html2canvas & Print All) */}
-          <div
-            id="lr-all-copies-wrapper"
-            className={`w-full ${
-              printMode === "all"
-                ? "print:block print:w-full print:static"
-                : "fixed left-0 top-0 pointer-events-none opacity-0 z-[-50] print:hidden"
-            }`}
-            style={
-              printMode === "all"
-                ? undefined
-                : { width: "780px", maxWidth: "780px" }
-            }
-          >
-            {ALL_COPIES.map((copy) =>
-              renderLRDocument(copy, true)
-            )}
-          </div>
-        </div>
-
-        {/* Modal Bottom Bar */}
-        <div className="px-6 py-2 border-t border-slate-200 dark:border-[#22232E] bg-slate-50 dark:bg-[#161722] flex items-center justify-between shrink-0 no-print">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            Issuing Office: <span className="font-semibold text-slate-800 dark:text-slate-200">{officeName}</span>
-          </div>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onClose}
-            className="text-xs cursor-pointer dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837]"
-          >
-            Close
-          </Button>
-        </div>
+      }
+    >
+      {/* 1. Single View (Active Copy on screen, and printed when printMode === 'single') */}
+      <div
+        id="lr-single-print-wrapper"
+        className={`w-full min-w-fit ${
+          printMode === "all" ? "print:hidden" : ""
+        }`}
+      >
+        {renderLRDocument(selectedCopy, false)}
       </div>
-    </div>
-  );
 
-  return createPortal(modalNode, document.body);
+      {/* 2. All 4 Copies (Hidden on screen, rendered in DOM for html2canvas & Print All) */}
+      <div
+        id="lr-all-copies-wrapper"
+        className={`w-full ${
+          printMode === "all"
+            ? "print:block print:w-full print:static"
+            : "fixed left-0 top-0 pointer-events-none opacity-0 z-[-50] print:hidden"
+        }`}
+        style={
+          printMode === "all"
+            ? undefined
+            : { width: "780px", maxWidth: "780px" }
+        }
+      >
+        {ALL_COPIES.map((copy) =>
+          renderLRDocument(copy, true)
+        )}
+      </div>
+    </PrintPreviewModalShell>
+  );
 }

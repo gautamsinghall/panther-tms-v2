@@ -1,15 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { createPortal } from "react-dom";
 import {
-  X,
-  Printer,
-  Download,
-  Pencil,
   Truck,
   Loader2,
-  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
@@ -17,6 +11,7 @@ import { getStoredAuth, getActiveOffice } from "@/lib/auth";
 import { formatDate } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/badge";
 import { toast } from "@/lib/toast";
+import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface JobViewRecord {
   id: number;
@@ -442,23 +437,91 @@ export function JobOrderViewModal({
     ? `${parseFloat(String(job.estimated_weight_mt)).toFixed(3)} MT`
     : "— (Not Specified)";
 
-  const modalNode = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="job-order-dialog-title"
-      aria-describedby="job-order-dialog-description"
-      className="job-order-modal-portal fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:p-0 print:m-0 print:static print:overflow-visible print:block print:inset-auto"
-    >
-      {/* Accessible Backdrop */}
-      <div
-        className="job-order-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in print:hidden"
-        onClick={onClose}
-        aria-hidden="true"
-      />
+  const extraJobActions =
+    job.job_type !== "PACKING" && job.lr_number ? (
+      <Button
+        type="button"
+        variant="primary"
+        size="sm"
+        onClick={() => {
+          onClose();
+          if (typeof window !== "undefined") {
+            window.location.href = `/transport/lr-booking?search=${encodeURIComponent(job.lr_number!)}`;
+          }
+        }}
+        className="text-xs font-semibold h-8 gap-1.5 shadow-xs cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700"
+      >
+        <Truck className="w-3.5 h-3.5" />
+        <span>View LR #{job.lr_number}</span>
+      </Button>
+    ) : job.job_type !== "PACKING" && job.status === "OPEN" && onBookLR ? (
+      <Button
+        ref={primaryActionRef}
+        type="button"
+        variant="primary"
+        size="sm"
+        onClick={() => {
+          onClose();
+          onBookLR(job.id);
+        }}
+        className="text-xs font-semibold h-8 gap-1.5 shadow-xs cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700"
+      >
+        <Truck className="w-3.5 h-3.5" />
+        <span>Book GR/LR</span>
+      </Button>
+    ) : null;
 
-      {/* Print Style Injector for 1-page A4 output */}
-      <style jsx global>{`
+  return (
+    <PrintPreviewModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Job Order"
+      docNumber={job.job_number}
+      officeBadge={
+        officeCode ? (
+          <span className="text-xs px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800 hidden sm:inline-block">
+            {officeCode} - {officeName}
+          </span>
+        ) : undefined
+      }
+      badges={
+        <>
+          <StatusBadge status={job.status} />
+          {job.lr_number && (
+            <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+              LR #{job.lr_number}
+            </span>
+          )}
+        </>
+      }
+      toolbarLeftExtra={
+        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          Trip Indent #{job.id} · Created {formatDate(job.job_date || job.created_at)}
+        </span>
+      }
+      onPrint={handlePrint}
+      onDownloadPdf={handleDownloadPdf}
+      isDownloadingPdf={isDownloadingPdf || isLoadingDetails}
+      extraActions={extraJobActions}
+      onEdit={
+        onEdit
+          ? () => {
+              onClose();
+              onEdit(job);
+            }
+          : undefined
+      }
+      editLabel="Edit Job Order"
+      editTitle="Edit this job order"
+      issuingOfficeName={officeName}
+      bodyRef={modalBodyRef}
+      modalRef={modalRef}
+      portalClassName="job-order-modal-portal z-[85]"
+      backdropClassName="job-order-modal-backdrop bg-slate-900/60 animate-in fade-in"
+      containerClassName="job-order-modal-container"
+      bodyClassName="job-order-modal-body p-2 sm:p-4"
+      extraStyles={
+        <style jsx global>{`
         @media print {
           @page {
             size: A4 portrait;
@@ -564,150 +627,22 @@ export function JobOrderViewModal({
           }
         }
       `}</style>
-
-      {/* Modal Dialog Container */}
-      <div
-        ref={modalRef}
-        tabIndex={-1}
-        className="job-order-modal-container relative w-full max-w-4xl h-[94dvh] sm:h-[88dvh] bg-white dark:bg-[#12131A] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#22232E] overflow-hidden z-10 animate-in zoom-in-95 duration-150 flex flex-col focus:outline-none print:h-auto print:max-h-none print:shadow-none print:border-none print:w-full print:rounded-none"
-      >
-        {/* Top Control Bar (Hidden in Print) */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#22232E] bg-slate-50/90 dark:bg-[#161722] flex flex-wrap items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-indigo-600/10 dark:bg-indigo-950/40 border border-indigo-600/20 dark:border-indigo-800 flex items-center justify-center text-indigo-700 dark:text-indigo-400 shrink-0">
-              <FileText className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 id="job-order-dialog-title" className="font-mono text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  Job Order: {job.job_number}
-                </h3>
-                <StatusBadge status={job.status} />
-                {job.lr_number && (
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                    LR #{job.lr_number}
-                  </span>
-                )}
-              </div>
-              <p id="job-order-dialog-description" className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Trip Indent #{job.id} · Created {formatDate(job.job_date || job.created_at)}
-              </p>
-            </div>
-          </div>
-
-          {/* Action Group: Secondary Actions, Primary Action, and Close */}
-          <div className="flex items-center gap-2 flex-wrap">
-
-            {/* Secondary: Edit */}
-            {onEdit && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onEdit(job);
-                }}
-                className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Edit</span>
-              </Button>
-            )}
-
-            {/* Secondary: Print */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handlePrint}
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              <span>Print</span>
-            </Button>
-
-            {/* Secondary: Download PDF */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isDownloadingPdf || isLoadingDetails}
-              onClick={handleDownloadPdf}
-              title="Download Job Order PDF"
-              className="text-xs font-medium h-8 gap-1.5 bg-white border-slate-300 text-slate-700 hover:bg-slate-100 dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837] shadow-2xs cursor-pointer"
-            >
-              {isDownloadingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600 dark:text-slate-300" />
-              ) : (
-                <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
-              )}
-              <span>PDF</span>
-            </Button>
-
-            {/* Prioritized Primary Action: View LR if linked, otherwise Book GR/LR (Transport Jobs only) */}
-            {job.job_type !== "PACKING" && job.lr_number ? (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  if (typeof window !== "undefined") {
-                    window.location.href = `/transport/lr-booking?search=${encodeURIComponent(job.lr_number!)}`;
-                  }
-                }}
-                className="text-xs font-semibold h-8 gap-1.5 shadow-xs cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700"
-              >
-                <Truck className="w-3.5 h-3.5" />
-                <span>View LR #{job.lr_number}</span>
-              </Button>
-            ) : job.job_type !== "PACKING" && job.status === "OPEN" && onBookLR ? (
-              <Button
-                ref={primaryActionRef}
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onBookLR(job.id);
-                }}
-                className="text-xs font-semibold h-8 gap-1.5 shadow-xs cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700"
-              >
-                <Truck className="w-3.5 h-3.5" />
-                <span>Book GR/LR</span>
-              </Button>
-            ) : null}
-
-            {/* Dialog Close Button */}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/10 rounded-lg transition-colors ml-1 cursor-pointer"
-              title="Close Job Order dialog (Esc)"
-              aria-label="Close dialog"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+      }
+    >
+      {isLoadingDetails ? (
+        <div className="min-h-[420px] flex flex-col items-center justify-center p-8 space-y-3">
+          <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+          <p className="text-xs font-medium text-slate-500 font-mono">
+            Loading Trip Order details & branch profile...
+          </p>
         </div>
-
-        {/* Modal Scrollable Body */}
-        <div ref={modalBodyRef} className="job-order-modal-body overflow-y-auto overflow-x-auto flex-1 bg-slate-50/60 dark:bg-[#0B0B0E] [webkit-overflow-scrolling:touch]">
-          {isLoadingDetails ? (
-            <div className="min-h-[420px] flex flex-col items-center justify-center p-8 space-y-3">
-              <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
-              <p className="text-xs font-medium text-slate-500 font-mono">
-                Loading Trip Order details & branch profile...
-              </p>
-            </div>
-          ) : (
+      ) : (
+        <div
+          id="job-order-voucher-wrapper"
+          className="w-full min-w-fit"
+        >
             <div
-              id="job-order-voucher-wrapper"
-              className="p-2 sm:p-6 w-full min-w-fit"
-            >
-                <div
-                  id="job-order-printable-document"
+              id="job-order-printable-document"
                   ref={printRef}
                   className="min-w-[660px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white border border-slate-300 text-black font-sans select-text shadow-sm printable-paper-sheet printable-document-sheet print:min-w-0"
                   style={{
@@ -1138,33 +1073,6 @@ export function JobOrderViewModal({
                 </div>
               </div>
           )}
-        </div>
-
-        {/* Modal Bottom Bar (Hidden in Print) */}
-        <div className="px-6 py-3 border-t border-slate-200 dark:border-[#22232E] bg-slate-50 dark:bg-[#161722] flex items-center justify-between shrink-0 no-print">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>Trip Order:</span>
-            <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{job.job_number}</span>
-            <span>·</span>
-            <span>Status:</span>
-            <StatusBadge status={job.status} />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onClose}
-              className="text-xs font-semibold px-4 cursor-pointer dark:bg-[#1F202B] dark:border-[#2B2D3D] dark:text-slate-200 dark:hover:bg-[#262837]"
-            >
-              Close
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </PrintPreviewModalShell>
   );
-
-  return createPortal(modalNode, document.body);
 }

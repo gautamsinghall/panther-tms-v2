@@ -2665,6 +2665,10 @@ export default function HireChallansPage() {
         isOpen={selectedChallanDetail !== null}
         challan={selectedChallanDetail}
         onClose={() => setSelectedChallanDetail(null)}
+        onEdit={(hc) => {
+          setSelectedChallanDetail(null);
+          openEditDrawer(hc as any);
+        }}
       />
     </div>
   );

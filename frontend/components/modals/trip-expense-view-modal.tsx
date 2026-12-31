@@ -219,6 +219,7 @@ export function TripExpenseViewModal({
       isOpen={isOpen}
       onClose={onClose}
       onEdit={onEdit && !expense.is_void ? () => onEdit(expense) : undefined}
+      editLabel={isSettlement ? "Edit Settlement" : "Edit Expense"}
       topBarTitle={isSettlement ? "Trip Settlement" : "Trip Expense"}
       subBarText={`${isSettlement ? "Settlement Sheet" : "Expense Voucher"} #${expense.id} · Dated ${formatDateDMY(expense.expense_date)}`}
       docNumber={expense.expense_number}

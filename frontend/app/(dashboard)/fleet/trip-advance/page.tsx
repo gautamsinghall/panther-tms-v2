@@ -1757,7 +1757,10 @@ export default function TripAdvancePage() {
         isOpen={Boolean(viewItem)}
         advance={viewItem}
         onClose={() => setViewItem(null)}
-        onEdit={(adv) => openEditForm(adv)}
+        onEdit={(adv) => {
+          setViewItem(null);
+          openEditForm(adv);
+        }}
       />
 
       {/* Void Confirmation */}
