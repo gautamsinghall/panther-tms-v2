@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { apiClient } from "@/lib/api-client";
-import { getActiveOffice } from "@/lib/auth";
+import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { formatCurrency, formatDateDMY } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
@@ -342,18 +342,19 @@ export function AccountVoucherPrintModal({
 
   if (!mounted || !isOpen || !voucher) return null;
 
-  // Resolve Company / Branch info
-  const companyName = company?.company_name || "PANTHER LOGISTICS & TRANSPORT";
-  const officeName = issuingBranch?.name || voucher.issuing_office_name || company?.issuing_office || "Head Office";
-  const officeCode = issuingBranch?.code || voucher.issuing_office_code || "";
-  const officeAddress = issuingBranch?.address || company?.address || "Corporate Logistics Hub";
-  const officeCity = issuingBranch?.city || company?.city || "Mumbai";
-  const officeState = issuingBranch?.state || company?.state || "Maharashtra";
-  const officePincode = issuingBranch?.pincode || company?.pincode || "";
-  const officePhone = issuingBranch?.phone || company?.phone || "+91 98765 43210";
-  const officeEmail = issuingBranch?.email || company?.email || "accounts@pantherlogistics.com";
-  const officeGstin = issuingBranch?.gstin || company?.gstin || "27AABCP1234M1Z5";
-  const officePan = extractPan(officeGstin, issuingBranch?.pan || company?.pan);
+  // Resolve Company / Branch info cleanly without fake placeholder values
+  const auth = getStoredAuth();
+  const companyName = company?.company_name?.trim() || auth?.tenantName || "—";
+  const officeName = issuingBranch?.name?.trim() || voucher.issuing_office_name?.trim() || company?.issuing_office?.trim() || "Head Office";
+  const officeCode = issuingBranch?.code?.trim() || voucher.issuing_office_code?.trim() || "";
+  const officeAddress = issuingBranch?.address?.trim() || company?.address?.trim() || "—";
+  const officeCity = issuingBranch?.city?.trim() || company?.city?.trim() || "";
+  const officeState = issuingBranch?.state?.trim() || company?.state?.trim() || "";
+  const officePincode = issuingBranch?.pincode?.trim() || company?.pincode?.trim() || "";
+  const officePhone = issuingBranch?.phone?.trim() || company?.phone?.trim() || "—";
+  const officeEmail = issuingBranch?.email?.trim() || company?.email?.trim() || "—";
+  const officeGstin = issuingBranch?.gstin?.trim() || company?.gstin?.trim() || "—";
+  const officePan = extractPan(officeGstin === "—" ? undefined : officeGstin, issuingBranch?.pan || company?.pan);
 
   // Derive Type, Title & Subtitles
   const vType = (voucher.voucher_type || "").toUpperCase();
@@ -429,12 +430,27 @@ export function AccountVoucherPrintModal({
     (voucher.gst_treatment ? `GST: ${voucher.gst_treatment}` : null) ||
     "STANDARD";
 
-  // Derived Status
+  // Derived Status (receipts/payments/contras/journals are cash/adjustment movements, never "UNPAID")
+  const rawPayStatus = (voucher.payment_status || "").toUpperCase();
+  const isCashOrSettlementVoucher =
+    vType.includes("RECEIPT") || vType.includes("PAYMENT") || vType.includes("CONTRA") || vType.includes("JOURNAL");
   const statusDisplay = voucher.is_void
     ? "REVERSED / VOID"
-    : voucher.payment_status
-    ? voucher.payment_status.toUpperCase()
-    : "POSTED";
+    : isCashOrSettlementVoucher && (!rawPayStatus || rawPayStatus === "UNPAID")
+    ? "POSTED"
+    : rawPayStatus || "POSTED";
+
+  // Derive real Cash/Bank account label from tax_breakup or actual posted journal entries
+  const entryAccountForPayment = isCashOrSettlementVoucher
+    ? effectiveLedgerEntries.find((le) => {
+        if (le.is_reversal) return false;
+        const dr = parseFloat(String(le.debit_amount)) || 0;
+        const cr = parseFloat(String(le.credit_amount)) || 0;
+        return vType.includes("RECEIPT") ? dr > 0 : cr > 0;
+      })?.account_name
+    : undefined;
+  const resolvedAccountHeadLabel =
+    tb.payment_account_name || tb.bank_account_name || entryAccountForPayment || "Cash / Bank Account";
 
   // Signatures 3rd party label
   let thirdColTitle = "Beneficiary / Payee";
@@ -625,7 +641,7 @@ export function AccountVoucherPrintModal({
                     {officeAddress}
                   </div>
                   <div className="text-[10.5px] text-slate-600 font-normal leading-tight">
-                    {officeCity}, {officeState} {officePincode ? `- ${officePincode}` : ""}
+                    {[officeCity, officeState].filter(Boolean).join(", ")}{officePincode ? ` - ${officePincode}` : ""}
                   </div>
                   <div className="text-[10.5px] text-slate-600 font-normal leading-tight">
                     Phone: {officePhone} | Email: {officeEmail}
@@ -649,7 +665,7 @@ export function AccountVoucherPrintModal({
                     <span className="font-mono">{officePan}</span>
                   </div>
                   <div className="text-[10px] text-slate-500 italic mt-1">
-                    Subject to {officeCity} Jurisdiction
+                    {officeCity ? `Subject to ${officeCity} Jurisdiction` : "Subject to Registered Jurisdiction"}
                   </div>
                 </div>
               </div>
@@ -1005,7 +1021,7 @@ export function AccountVoucherPrintModal({
                           <div>
                             <span className="text-slate-500 font-medium">Debited From (Bank/Cash): </span>
                             <span className="font-semibold text-slate-900">
-                              {tb.payment_account_name || tb.bank_account_name || "Disbursement Account Head"}
+                              {resolvedAccountHeadLabel}
                             </span>
                           </div>
                           {Number(tb.tds_amount || 0) > 0 && (
@@ -1034,7 +1050,7 @@ export function AccountVoucherPrintModal({
                           <div>
                             <span className="text-slate-500 font-medium">Credited To (Bank/Cash): </span>
                             <span className="font-semibold text-slate-900">
-                              {tb.payment_account_name || tb.bank_account_name || "Inflow Account Head"}
+                              {resolvedAccountHeadLabel}
                             </span>
                           </div>
                           {Number(tb.tds_amount || 0) > 0 && (

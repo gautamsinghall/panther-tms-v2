@@ -1431,7 +1431,8 @@ export default function HireChallansPage() {
       key: "challan_number",
       header: "Challan Number",
       sortable: true,
-      minWidth: "140px",
+      sticky: "left",
+      minWidth: "135px",
       defaultVisible: true,
       cell: (row) => (
         <button
@@ -1461,7 +1462,7 @@ export default function HireChallansPage() {
       header: "Issuing Office",
       sortable: true,
       minWidth: "120px",
-      defaultVisible: true,
+      defaultVisible: false,
       cell: (row) => (
         row.issuing_office_code || row.issuing_office_name ? (
           <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded text-[10px] font-semibold border border-slate-200 dark:border-slate-700">
@@ -1482,7 +1483,7 @@ export default function HireChallansPage() {
       key: "vehicle_number",
       header: "Vehicle Number",
       sortable: true,
-      minWidth: "130px",
+      minWidth: "115px",
       defaultVisible: true,
       cell: (row) => (
         <span className="font-mono font-bold uppercase text-slate-900 dark:text-white text-xs">
@@ -1494,7 +1495,8 @@ export default function HireChallansPage() {
       key: "vendor_name",
       header: "Vendor / Owner",
       sortable: true,
-      minWidth: "160px",
+      minWidth: "145px",
+      maxWidth: "175px",
       defaultVisible: true,
       cell: (row) => {
         const displayName = row.vendor_name || row.owner_name || "Direct Driver";
@@ -1509,7 +1511,7 @@ export default function HireChallansPage() {
       key: "driver_name",
       header: "Driver Name",
       minWidth: "130px",
-      defaultVisible: true,
+      defaultVisible: false,
       cell: (row) => (
         <span className="text-xs text-slate-700 dark:text-slate-300">
           {row.driver_name || "—"}
@@ -1531,7 +1533,7 @@ export default function HireChallansPage() {
       key: "from_location",
       header: ORIGIN_HUB_LABEL,
       sortable: true,
-      minWidth: "130px",
+      minWidth: "105px",
       defaultVisible: true,
       cell: (row) => (
         <span className="text-xs text-slate-700 dark:text-slate-300">
@@ -1543,7 +1545,7 @@ export default function HireChallansPage() {
       key: "to_location",
       header: DESTINATION_HUB_LABEL,
       sortable: true,
-      minWidth: "130px",
+      minWidth: "105px",
       defaultVisible: true,
       cell: (row) => (
         <span className="text-xs text-slate-700 dark:text-slate-300">
@@ -1557,7 +1559,7 @@ export default function HireChallansPage() {
       sortable: true,
       isNumeric: true,
       align: "right",
-      minWidth: "120px",
+      minWidth: "105px",
       defaultVisible: true,
       cell: (row) => (
         <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
@@ -1585,7 +1587,7 @@ export default function HireChallansPage() {
       sortable: true,
       isNumeric: true,
       align: "right",
-      minWidth: "115px",
+      minWidth: "105px",
       defaultVisible: true,
       cell: (row) => (
         <span

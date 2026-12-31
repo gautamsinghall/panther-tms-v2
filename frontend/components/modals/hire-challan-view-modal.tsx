@@ -804,16 +804,30 @@ export function HireChallanViewModal({
                       <span className="font-mono">{formatCurrency(challan.mamul_charges)}</span>
                     </div>
                   )}
-                  {challan.tds_category && (
-                    <div className="flex justify-between p-2 pl-3 pr-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                        TDS DEDUCTED ({challan.tds_category}{Number(challan.tds_rate || 0) > 0 ? ` @ ${challan.tds_rate}%` : ""})
-                      </span>
-                      <span className="font-mono text-rose-600">
-                        - {formatCurrency(challan.tds_amount)}
-                      </span>
-                    </div>
-                  )}
+                  {challan.tds_category && (() => {
+                    const tdsLabelMap: Record<string, string> = {
+                      NO_TDS: "No TDS Applicable",
+                      INDIVIDUAL_194C_1: "194C Individual",
+                      "194C_COMPANY_2": "194C Company",
+                      "194C_TRANSPORTER_0": "194C Transporter PAN",
+                      CUSTOM: "Custom TDS",
+                    };
+                    const tdsLabel = tdsLabelMap[challan.tds_category] || challan.tds_category.replace(/_/g, " ");
+                    const tdsAmt = Number(challan.tds_amount || 0);
+                    const hasTds = challan.tds_category !== "NO_TDS" && tdsAmt > 0;
+                    return (
+                      <div className="flex justify-between p-2 pl-3 pr-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                          {hasTds ? `TDS DEDUCTED (${tdsLabel}` : `TDS (${tdsLabel}`}
+                          {hasTds && Number(challan.tds_rate || 0) > 0 ? ` @ ${challan.tds_rate}%` : ""}
+                          {")"}
+                        </span>
+                        <span className={hasTds ? "font-mono text-rose-600" : "font-mono text-slate-500"}>
+                          {hasTds ? `- ${formatCurrency(tdsAmt)}` : formatCurrency(0)}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-between p-2 pl-3 pr-3 font-bold bg-slate-50/50">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-900">
                       NET PAYABLE

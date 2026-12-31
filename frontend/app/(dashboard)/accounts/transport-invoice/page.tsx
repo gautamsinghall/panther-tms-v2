@@ -929,9 +929,10 @@ function TransportInvoiceContent() {
     } else if (totalTax > 0 && taxable > 0) {
       const effectiveRate = Math.round((totalTax / taxable) * 100);
       rateLabel = `${effectiveRate}%`;
-      const isIntra =
-        (row.place_of_supply || "").toLowerCase().includes("maharashtra") ||
-        (row.place_of_supply || "") === "27";
+      const cleanState = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const sClean = cleanState(supplierState || "");
+      const rClean = cleanState(row.place_of_supply || "");
+      const isIntra = Boolean(sClean && rClean && (rClean === sClean || rClean.includes(sClean)));
       if (isIntra) {
         cgstAmt = Math.round((totalTax / 2) * 100) / 100;
         sgstAmt = totalTax - cgstAmt;
@@ -954,7 +955,9 @@ function TransportInvoiceContent() {
       key: "voucher_number",
       header: "Invoice / LR / Date",
       sortable: true,
-      minWidth: "175px",
+      sticky: "left",
+      minWidth: "165px",
+      maxWidth: "190px",
       cell: (row) => (
         <div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -990,7 +993,7 @@ function TransportInvoiceContent() {
       key: "balance_amount",
       header: "Outstanding / Status",
       sortable: true,
-      minWidth: "150px",
+      minWidth: "135px",
       cell: (row) => {
         const bal = parseFloat(String(row.balance_amount ?? row.net_amount));
         const paid = parseFloat(String(row.paid_amount ?? 0));
@@ -1040,7 +1043,7 @@ function TransportInvoiceContent() {
       key: "irn",
       header: "IRN",
       align: "center",
-      minWidth: "120px",
+      minWidth: "95px",
       cell: (row) => {
         if (row.irn_status === "GENERATED") {
           return (
@@ -1080,12 +1083,13 @@ function TransportInvoiceContent() {
       key: "party_name",
       header: "Billing Customer",
       sortable: true,
-      minWidth: "185px",
+      minWidth: "160px",
+      maxWidth: "195px",
       cell: (row) => {
         const clientName =
           row.billing_client?.name || (row as any).billing_client_name || row.party_name || "General Client";
         return (
-          <div className="min-w-[165px] max-w-[240px]">
+          <div className="min-w-[140px] max-w-[180px]">
             <FullValueText
               text={clientName}
               maxLines={2}
@@ -1106,6 +1110,7 @@ function TransportInvoiceContent() {
       header: "SAC",
       align: "center",
       minWidth: "85px",
+      defaultVisible: false,
       cell: (row) => {
         const sacCode =
           row.items?.find((i: any) => i.hsn_sac)?.hsn_sac ||
@@ -1124,7 +1129,7 @@ function TransportInvoiceContent() {
       sortable: true,
       isNumeric: true,
       align: "right",
-      minWidth: "110px",
+      minWidth: "100px",
       cell: (row) => {
         const { taxable } = getVoucherTaxDetails(row);
         return (
@@ -1138,7 +1143,7 @@ function TransportInvoiceContent() {
       key: "tax_rate",
       header: "Tax Rate",
       align: "center",
-      minWidth: "90px",
+      minWidth: "75px",
       cell: (row) => {
         const { rateLabel } = getVoucherTaxDetails(row);
         return (
@@ -1154,6 +1159,7 @@ function TransportInvoiceContent() {
       isNumeric: true,
       align: "right",
       minWidth: "95px",
+      defaultVisible: false,
       cell: (row) => {
         const { cgstAmt } = getVoucherTaxDetails(row);
         return (
@@ -1169,6 +1175,7 @@ function TransportInvoiceContent() {
       isNumeric: true,
       align: "right",
       minWidth: "95px",
+      defaultVisible: false,
       cell: (row) => {
         const { sgstAmt } = getVoucherTaxDetails(row);
         return (
@@ -1184,6 +1191,7 @@ function TransportInvoiceContent() {
       isNumeric: true,
       align: "right",
       minWidth: "95px",
+      defaultVisible: false,
       cell: (row) => {
         const { igstAmt } = getVoucherTaxDetails(row);
         return (
@@ -1199,7 +1207,7 @@ function TransportInvoiceContent() {
       sortable: true,
       isNumeric: true,
       align: "right",
-      minWidth: "120px",
+      minWidth: "110px",
       cell: (row) => (
         <span className="font-mono font-bold text-slate-900 dark:text-white block text-xs sm:text-sm tabular-nums text-right">
           {formatCurrency(row.net_amount)}

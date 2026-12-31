@@ -1662,7 +1662,23 @@ export default function PaymentVoucherPage() {
                 </label>
                 <select
                   value={paymentMode}
-                  onChange={(e) => setPaymentMode(e.target.value)}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setPaymentMode(nextMode);
+                    if (nextMode === "CASH") {
+                      setBankAccountId("");
+                    } else if (companyBankAccounts.length > 0) {
+                      const def = companyBankAccounts.find((b) => b.is_default) || companyBankAccounts[0];
+                      setBankAccountId(def ? String(def.id) : "");
+                    } else {
+                      const firstBank = bankAccounts.find((a) => {
+                        const n = (a.name || "").toLowerCase();
+                        const c = (a.code || "").toUpperCase();
+                        return !n.includes("cash") && !c.includes("CASH") && (c.includes("BANK") || n.includes("bank"));
+                      });
+                      setBankAccountId(firstBank ? String(firstBank.id) : "");
+                    }
+                  }}
                   className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
                 >
                   <option value="BANK">Bank Transfer (NEFT / RTGS / IMPS)</option>
@@ -1705,7 +1721,13 @@ export default function PaymentVoucherPage() {
                         </option>
                       ))}
                       {companyBankAccounts.length === 0 &&
-                        bankAccounts.map((a) => (
+                        bankAccounts
+                          .filter((a) => {
+                            const n = (a.name || "").toLowerCase();
+                            const c = (a.code || "").toUpperCase();
+                            return !n.includes("cash") && !c.includes("CASH") && (c.includes("BANK") || n.includes("bank"));
+                          })
+                          .map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.name} ({a.code})
                           </option>

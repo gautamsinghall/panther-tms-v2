@@ -505,6 +505,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
     const isTransportLr = lrType === "TRANSPORT";
     const isPackingLr = lrType === "PACKING";
     const isWarehouseLr = lrType === "WAREHOUSE";
+    const showAmounts = Boolean(lr.show_amounts_in_print || copyType === "Office");
     const billingCustomer = lr.billing_customer_name || (lr as any).billing_client_name || (lr as any).client_name || "";
     const vehicleType = lr.vehicle_type || "";
     const docId = isAllPage
@@ -944,7 +945,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               })()}
             </div>
 
-            {lr.show_amounts_in_print && (
+            {showAmounts && (
               <div className="mt-2 pt-1 border-t border-slate-200">
                 <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-700">
                   PAYMENT TYPE{" "}
@@ -957,7 +958,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </div>
 
           {/* Right: Freight Summary */}
-          <div className={`w-[42%] divide-y divide-slate-200 text-[11px] ${lr.show_amounts_in_print ? "" : "hidden"}`}>
+          <div className={`w-[42%] divide-y divide-slate-200 text-[11px] ${showAmounts ? "" : "hidden"}`}>
             {Number(lr.freight_rate || 0) > 0 && (
               <div className="flex justify-between py-1 px-3">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
@@ -1025,7 +1026,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               </span>
             </div>
           </div>
-          <div className={`w-[42%] flex flex-col items-center justify-center py-4 px-3 text-center ${lr.show_amounts_in_print ? "hidden" : ""}`}>
+          <div className={`w-[42%] flex flex-col items-center justify-center py-4 px-3 text-center ${showAmounts ? "hidden" : ""}`}>
               <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-700">
                 PAYMENT TYPE
               </span>

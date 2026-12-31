@@ -347,20 +347,21 @@ export default function ReceiptVoucherPage() {
     const activeRealBanks = (realBanksRes || []).filter((b) => b.is_active);
     setCompanyBankAccounts(activeRealBanks);
 
-    const liquidAccounts = accountsRes.filter((a) => {
+    const bankOnlyAccounts = accountsRes.filter((a) => {
       const name = (a.name || "").toLowerCase();
       const code = (a.code || "").toUpperCase();
-      return code.includes("BANK") || code.includes("CASH") || name.includes("bank") || name.includes("cash");
+      const isCash = code.includes("CASH") || name.includes("cash");
+      return !isCash && (code.includes("BANK") || name.includes("bank"));
     });
-    setBankAccounts(liquidAccounts.length > 0 ? liquidAccounts : accountsRes);
+    setBankAccounts(bankOnlyAccounts);
 
     if (activeRealBanks.length > 0) {
       const defaultBank = activeRealBanks.find((b) => b.is_default) || activeRealBanks[0];
       if (defaultBank) {
         setBankAccountId((prev) => prev || String(defaultBank.id));
       }
-    } else if (liquidAccounts.length > 0) {
-      setBankAccountId((prev) => prev || String(liquidAccounts[0].id));
+    } else if (bankOnlyAccounts.length > 0) {
+      setBankAccountId((prev) => prev || String(bankOnlyAccounts[0].id));
     }
   };
 
@@ -1538,7 +1539,18 @@ export default function ReceiptVoucherPage() {
                 </label>
                 <select
                   value={paymentMode}
-                  onChange={(e) => setPaymentMode(e.target.value)}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setPaymentMode(nextMode);
+                    if (nextMode === "CASH") {
+                      setBankAccountId("");
+                    } else if (companyBankAccounts.length > 0) {
+                      const def = companyBankAccounts.find((b) => b.is_default) || companyBankAccounts[0];
+                      setBankAccountId(def ? String(def.id) : "");
+                    } else {
+                      setBankAccountId(bankAccounts[0] ? String(bankAccounts[0].id) : "");
+                    }
+                  }}
                   className="w-full px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#2B2E42] bg-white dark:bg-[#0E0F15] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
                 >
                   <option value="BANK">Bank Transfer (NEFT / RTGS / IMPS)</option>

@@ -444,12 +444,18 @@ export default function DashboardPage() {
     deliveredTrendDir = deliveredCount > 0 ? "up" : "neutral";
   }
 
-  // 4. Billed Freight Sales MoM Trend:
+  // 4. Billed Freight Sales MoM Trend (compare months that actually have posted invoices
+  // so an unbilled LR month after an invoiced month doesn't display a false -100%):
   let revenueTrend = "0.0%";
   let revenueTrendDir: "up" | "down" | "neutral" = "neutral";
-  const curRev = Number(latestMonth?.revenue || 0);
-  const prvRev = Number(priorMonth?.revenue || 0);
-  if (priorMonth && prvRev > 0) {
+  const invoicedTrendsList = monthlyTrendsList.filter((m: any) => Number(m.invoices || 0) > 0);
+  const latestInvoicedMonth =
+    invoicedTrendsList.length > 0 ? invoicedTrendsList[invoicedTrendsList.length - 1] : null;
+  const priorInvoicedMonth =
+    invoicedTrendsList.length > 1 ? invoicedTrendsList[invoicedTrendsList.length - 2] : null;
+  const curRev = Number(latestInvoicedMonth?.revenue || 0);
+  const prvRev = Number(priorInvoicedMonth?.revenue || 0);
+  if (priorInvoicedMonth && prvRev > 0) {
     const diff = ((curRev - prvRev) / prvRev) * 100;
     revenueTrend = `${diff > 0 ? "+" : ""}${diff.toFixed(1)}%`;
     revenueTrendDir = diff > 0 ? "up" : diff < 0 ? "down" : "neutral";
@@ -702,10 +708,10 @@ export default function DashboardPage() {
               trendDir={revenueTrendDir}
               subtext={
                 invoiceCount > 0
-                  ? `${invoiceCount} posted ${invoiceCount === 1 ? "invoice" : "invoices"} · Booked LR: ${formatCurrency(bookedFreight)}`
+                  ? `${invoiceCount} posted ${invoiceCount === 1 ? "invoice" : "invoices"} (incl. GST · FY ${activeFy}) · Booked LR: ${formatCurrency(bookedFreight)}`
                   : bookedFreight > 0
-                  ? `0 invoices · Booked LR: ${formatCurrency(bookedFreight)}`
-                  : "No posted invoices"
+                  ? `0 invoices (FY ${activeFy}) · Booked LR: ${formatCurrency(bookedFreight)}`
+                  : `No posted invoices (FY ${activeFy})`
               }
               barsColor="bg-purple-300 dark:bg-purple-500/70"
               barHeights={revenueSparklines}
@@ -1139,10 +1145,10 @@ export default function DashboardPage() {
                 value={formatCurrency(billedRevFin)}
                 subtext={
                   invCountFin > 0
-                    ? `${invCountFin} posted invoices · Booked LR: ${formatCurrency(bookedLrFin)}`
+                    ? `${invCountFin} posted invoices (incl. GST · FY ${activeFy}) · Booked LR: ${formatCurrency(bookedLrFin)}`
                     : bookedLrFin > 0
-                    ? `0 posted invoices · Booked LR: ${formatCurrency(bookedLrFin)}`
-                    : "No transport invoices posted"
+                    ? `0 posted invoices (FY ${activeFy}) · Booked LR: ${formatCurrency(bookedLrFin)}`
+                    : `No transport invoices posted (FY ${activeFy})`
                 }
                 icon={<Receipt className="w-4 h-4" />}
                 trend={revTrend}

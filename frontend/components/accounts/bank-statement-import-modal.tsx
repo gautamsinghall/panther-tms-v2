@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
+import { getStoredAuth } from "@/lib/auth";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { BankStatementReviewQueue } from "@/components/accounts/bank-statement-review-queue";
@@ -55,11 +56,19 @@ export function BankStatementImportModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Active Review Session
+  const [companyName, setCompanyName] = useState<string>("");
   const [activeImportData, setActiveImportData] = useState<any | null>(null);
   const [isLoadingSession, setIsLoadingSession] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
+      const authName = getStoredAuth()?.tenantName;
+      if (authName) setCompanyName(authName);
+      apiClient<{ company_name?: string }>("/api/v1/profile/company")
+        .then((res) => {
+          if (res?.company_name) setCompanyName(res.company_name);
+        })
+        .catch(() => {});
       loadBankAccounts();
       checkForExistingSession();
       setErrorMessage(null);
@@ -269,7 +278,7 @@ export function BankStatementImportModal({
                 <Building2 className="w-3.5 h-3.5" /> Company (Locked)
               </label>
               <div className="w-full bg-slate-50 dark:bg-[#121215] border border-slate-200 dark:border-[#28282D] rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                <span>PANTHER LOGISTICS PRIVATE LIMITED</span>
+                <span>{companyName || getStoredAuth()?.tenantName || "Active Company"}</span>
                 <span className="text-[11px] bg-slate-200 dark:bg-[#202024] px-2 py-0.5 rounded text-slate-600 dark:text-slate-400 font-mono">
                   Current Company
                 </span>

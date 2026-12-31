@@ -185,7 +185,7 @@ async def get_account_ledger(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Account with id {account_id} not found",
         )
-    if office_id is not None and account.issuing_office_id != office_id:
+    if office_id is not None and account.issuing_office_id is not None and account.issuing_office_id != office_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account belongs to another issuing office",

@@ -11,6 +11,7 @@ import { ColumnDef } from "@/types/table";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/toast";
+import { useActiveFinancialYear, getFinancialYearOptions } from "@/lib/auth";
 
 interface DaybookEntry {
   id: number;
@@ -163,11 +164,21 @@ export default function DaybookReportPage() {
   const [loadingRowId, setLoadingRowId] = useState<number | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
 
-  async function loadDaybook() {
+  const [activeFy] = useActiveFinancialYear();
+  const [selectedFy, setSelectedFy] = useState<string>(activeFy);
+  const fyOptions = getFinancialYearOptions(5);
+
+  useEffect(() => {
+    setSelectedFy(activeFy);
+  }, [activeFy]);
+
+  async function loadDaybook(fyOverride?: string) {
+    const fyToUse = fyOverride ?? selectedFy;
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiClient<DaybookResponse>("/api/v1/reports/daybook");
+      const qs = fyToUse ? `?fy=${encodeURIComponent(fyToUse)}` : "";
+      const data = await apiClient<DaybookResponse>(`/api/v1/reports/daybook${qs}`);
       setEntries(data.entries || []);
       setTotalDebit(Number(data.total_debit || 0));
       setTotalCredit(Number(data.total_credit || 0));
@@ -179,8 +190,11 @@ export default function DaybookReportPage() {
   }
 
   useEffect(() => {
-    loadDaybook();
-  }, []);
+    loadDaybook(selectedFy);
+    const onOfficeChanged = () => loadDaybook(selectedFy);
+    window.addEventListener("panther_office_changed", onOfficeChanged);
+    return () => window.removeEventListener("panther_office_changed", onOfficeChanged);
+  }, [selectedFy]);
 
   async function handleExport() {
     setIsExporting(true);
@@ -350,7 +364,7 @@ export default function DaybookReportPage() {
             label: "Refresh",
             icon: <RefreshCw className="w-4 h-4" />,
             variant: "outline",
-            onClick: loadDaybook,
+            onClick: () => loadDaybook(),
           },
           {
             label: "Print",
@@ -360,6 +374,33 @@ export default function DaybookReportPage() {
           },
         ]}
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#17171B] border border-[#E4E7EC] dark:border-[#303036] rounded-xl px-4 py-2.5">
+        <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Showing entries for{" "}
+          <span className="font-semibold text-slate-900 dark:text-white">
+            {selectedFy === "ALL" ? "All Financial Years" : `FY ${selectedFy}`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="daybook-fy-select" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Financial Year:
+          </label>
+          <select
+            id="daybook-fy-select"
+            value={selectedFy}
+            onChange={(e) => setSelectedFy(e.target.value)}
+            className="h-8 px-2.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+          >
+            {fyOptions.map((fy) => (
+              <option key={fy} value={fy}>
+                FY {fy}
+              </option>
+            ))}
+            <option value="ALL">All Financial Years</option>
+          </select>
+        </div>
+      </div>
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">

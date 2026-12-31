@@ -314,9 +314,10 @@ export default function JobsPage() {
   const stats = useMemo(() => {
     const total = data.length;
     const open = data.filter((d) => d.status === "OPEN").length;
-    const dispatched = data.filter((d) => d.status === "BOOKED" || d.status === "DISPATCHED").length;
+    const booked = data.filter((d) => d.status === "BOOKED").length;
+    const inTransit = data.filter((d) => d.status === "DISPATCHED").length;
     const delivered = data.filter((d) => d.status === "DELIVERED" || d.status === "CLOSED").length;
-    return { total, open, dispatched, delivered };
+    return { total, open, booked, inTransit, delivered };
   }, [data]);
 
   const filteredData = useMemo(() => {
@@ -1517,9 +1518,13 @@ export default function JobsPage() {
           icon={<Clock className="w-4 h-4 text-amber-600" />}
         />
         <KpiCard
-          title="Booked / In Transit"
-          value={formatNumber(stats.dispatched)}
-          subtext="LR booked & vehicles en route"
+          title="In Transit (Dispatched)"
+          value={formatNumber(stats.inTransit)}
+          subtext={
+            stats.booked > 0
+              ? `Dispatched en route · ${formatNumber(stats.booked)} booked`
+              : "Dispatched shipments en route"
+          }
           icon={<Layers className="w-4 h-4 text-blue-600" />}
         />
         <KpiCard

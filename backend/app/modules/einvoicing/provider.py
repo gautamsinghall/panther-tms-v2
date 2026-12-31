@@ -69,6 +69,7 @@ class MockSandboxGSPProvider(GSPProviderInterface):
             "doc_type": doc_type,
             "total_amount": invoice_payload.get("total_amount", 0.0),
             "tax_amount": invoice_payload.get("tax_amount", 0.0),
+            "net_amount": invoice_payload.get("net_amount", invoice_payload.get("total_amount", 0.0)),
             "signature": "MOCK_JWS_SIGNATURE_IRP_GOV_IN",
         }
 

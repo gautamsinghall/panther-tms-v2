@@ -1375,7 +1375,7 @@ async def get_skipped_entries_report(
                 line_id=line.id,
                 import_id=imp.id,
                 import_date=imp.created_at,
-                company_name=ba.account_holder_name or "Panther Logistics Private Limited",
+                company_name=ba.account_holder_name or ba.bank_name or "—",
                 bank_name=ba.bank_name,
                 account_number_masked=masked,
                 file_name=imp.file_name,

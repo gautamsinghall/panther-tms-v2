@@ -169,7 +169,7 @@ export default function AccountsOverviewPage() {
         <KpiCard
           title="Net Billed Value"
           value={isLoading ? "..." : `₹${totalNetBilled.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}
-          subtext="Active freight and service revenue"
+          subtext="Active freight and service revenue (incl. GST · all periods)"
           icon={<Receipt className="w-4 h-4" />}
         />
         <KpiCard

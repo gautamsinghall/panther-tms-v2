@@ -97,17 +97,25 @@ async def get_account_dashboard(
 async def get_daybook(
     from_date: Optional[date] = Query(None),
     to_date: Optional[date] = Query(None),
+    fy: Optional[str] = Query(None, description="Financial year filter (e.g. 2026-27), or ALL for unfiltered"),
     voucher_type: Optional[str] = Query(None),
     account_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
     current_user: User = Depends(require_reports_permission("view", "daybook")),
 ):
+    from app.core.fy import derive_financial_year, fy_date_bounds
+
+    eff_from = from_date
+    eff_to = to_date
+    if eff_from is None and eff_to is None and (fy or "").strip().upper() != "ALL":
+        eff_from, eff_to = fy_date_bounds(fy or derive_financial_year())
+
     target_office_id = resolve_office_scope(current_office, current_user)
     return await service.get_daybook(
         session,
-        from_date=from_date,
-        to_date=to_date,
+        from_date=eff_from,
+        to_date=eff_to,
         voucher_type=voucher_type,
         account_id=account_id,
         office_id=target_office_id,
