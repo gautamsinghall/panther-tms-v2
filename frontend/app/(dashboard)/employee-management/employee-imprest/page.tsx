@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   Wallet,
   CheckCircle2,
@@ -59,10 +60,15 @@ export default function EmployeeImprestPage() {
   const [balanceFilter, setBalanceFilter] = useState<"ALL" | "CASH_IN_HAND" | "SETTLED">("ALL");
 
   // Activation modal state
+  const [mounted, setMounted] = useState(false);
   const [activatingEmployee, setActivatingEmployee] = useState<EmployeeRecord | null>(null);
-  const [floatLimitInput, setFloatLimitInput] = useState<string>("10000");
+  const [floatLimitInput, setFloatLimitInput] = useState<string>("0");
   const [openingBalanceInput, setOpeningBalanceInput] = useState<string>("0");
   const [isActivating, setIsActivating] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Deactivation confirmation state
   const [deactivatingEmployee, setDeactivatingEmployee] = useState<EmployeeRecord | null>(null);
@@ -89,17 +95,21 @@ export default function EmployeeImprestPage() {
   // Handle open activation modal
   const handleOpenActivate = (emp: EmployeeRecord) => {
     setActivatingEmployee(emp);
-    setFloatLimitInput(emp.imprest_limit ? String(emp.imprest_limit) : "10000");
+    setFloatLimitInput(emp.is_imprest_active && emp.imprest_limit ? String(emp.imprest_limit) : "0");
     setOpeningBalanceInput("0");
   };
 
   // Submit activation / limit update
   const handleConfirmActivate = async () => {
     if (!activatingEmployee) return;
-    const limit = parseFloat(floatLimitInput || "0");
+    const limit = activatingEmployee.is_imprest_active ? parseFloat(floatLimitInput || "0") : 0;
     const openingBal = parseFloat(openingBalanceInput || "0");
     if (isNaN(limit) || limit < 0) {
       toast.error("Please enter a valid float limit amount.");
+      return;
+    }
+    if (isNaN(openingBal) || openingBal < 0) {
+      toast.error("Please enter a valid opening balance amount.");
       return;
     }
 
@@ -479,114 +489,123 @@ export default function EmployeeImprestPage() {
       />
 
       {/* Imprest Activation & Limit Configuration Modal */}
-      {activatingEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-surface-primary border border-border rounded-xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-border">
-              <div className="flex items-center gap-2 text-primary font-semibold text-sm">
-                <Wallet className="w-4 h-4" />
-                <span>
-                  {activatingEmployee.is_imprest_active
-                    ? "Update Operating Float Limit"
-                    : "Activate Staff Operating Imprest"}
-                </span>
-              </div>
-              <h3 className="text-base font-bold text-text-primary mt-1">
-                {activatingEmployee.name}
-              </h3>
-              <p className="text-xs text-text-muted mt-0.5">
-                {activatingEmployee.department || "General Staff"}
-              </p>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="p-3 rounded-lg bg-surface-secondary border border-border text-xs text-text-secondary leading-relaxed">
-                Ledger account{" "}
-                <span className="font-semibold text-text-primary">
-                  Imprest - {activatingEmployee.name}
-                </span>{" "}
-                will be automatically linked under{" "}
-                <span className="font-semibold text-text-primary">
-                  Assets &gt; Current Assets &gt; Staff Imprest &amp; Operating Float
-                </span>
-                .
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-text-primary mb-1">
-                  Operating Float Limit (₹)*
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-text-muted">
-                    ₹
+      {mounted &&
+        activatingEmployee &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#303036] bg-white dark:bg-[#17171B]">
+                <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-semibold text-xs uppercase tracking-wider">
+                  <Wallet className="w-4 h-4" />
+                  <span>
+                    {activatingEmployee.is_imprest_active
+                      ? "Update Operating Float Limit"
+                      : "Activate Staff Operating Imprest"}
                   </span>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={floatLimitInput}
-                    onChange={(e) => setFloatLimitInput(e.target.value)}
-                    className="pl-7 text-xs font-mono font-semibold"
-                    placeholder="10000"
-                  />
                 </div>
-                <p className="text-[11px] text-text-muted mt-1">
-                  Maximum permitted advance cash float held by employee for operational logistics/petty cash.
+                <h3 className="text-base font-bold text-slate-900 dark:text-white mt-1.5">
+                  {activatingEmployee.name}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {activatingEmployee.department || "General Staff"}
                 </p>
               </div>
 
-              {!activatingEmployee.is_imprest_active && (
-                <div>
-                  <label className="block text-xs font-semibold text-text-primary mb-1">
-                    Initial Float Advance / Opening Balance (₹)
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-text-muted">
-                      ₹
-                    </span>
-                    <Input
-                      type="number"
-                      min="0"
-                      step="500"
-                      value={openingBalanceInput}
-                      onChange={(e) => setOpeningBalanceInput(e.target.value)}
-                      className="pl-7 text-xs font-mono"
-                      placeholder="0.00"
-                    />
-                  </div>
-                  <p className="text-[11px] text-text-muted mt-1">
-                    Initial cash float already with employee (optional, defaults to ₹0.00).
-                  </p>
+              <div className="p-5 space-y-4 bg-white dark:bg-[#17171B]">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-200/90 dark:border-[#303036] text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Ledger account{" "}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    Imprest - {activatingEmployee.name}
+                  </span>{" "}
+                  will be automatically linked under{" "}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    Assets &gt; Current Assets &gt; Staff Imprest &amp; Operating Float
+                  </span>
+                  .
                 </div>
-              )}
-            </div>
 
-            <div className="p-4 bg-surface-secondary border-t border-border flex items-center justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setActivatingEmployee(null)}
-                disabled={isActivating}
-                className="text-xs"
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleConfirmActivate}
-                disabled={isActivating}
-                className="bg-primary text-white text-xs font-semibold px-4"
-              >
-                {isActivating
-                  ? "Saving..."
-                  : activatingEmployee.is_imprest_active
-                  ? "Update Float Limit"
-                  : "Activate & Create Ledger"}
-              </Button>
+                {activatingEmployee.is_imprest_active && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      Operating Float Limit (₹)*
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                        ₹
+                      </span>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={floatLimitInput}
+                        onChange={(e) => setFloatLimitInput(e.target.value)}
+                        className="pl-7 text-xs font-mono font-semibold bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-900 dark:text-white"
+                        placeholder="10000"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      Maximum permitted advance cash float held by employee for operational logistics/petty cash.
+                    </p>
+                  </div>
+                )}
+
+                {!activatingEmployee.is_imprest_active && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      Initial Float Advance / Opening Balance (₹)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                        ₹
+                      </span>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="500"
+                        value={openingBalanceInput}
+                        onChange={(e) => setOpeningBalanceInput(e.target.value)}
+                        className="pl-7 text-xs font-mono bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-900 dark:text-white"
+                        placeholder="0.00"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      Initial cash float already with employee (optional, defaults to ₹0.00).
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 dark:bg-[#101013] border-t border-slate-200 dark:border-[#303036] flex items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActivatingEmployee(null)}
+                  disabled={isActivating}
+                  className="text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleConfirmActivate}
+                  disabled={isActivating}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 shadow-2xs"
+                >
+                  {isActivating
+                    ? "Saving..."
+                    : activatingEmployee.is_imprest_active
+                    ? "Update Float Limit"
+                    : "Activate & Create Ledger"}
+                </Button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Deactivation Confirmation Dialog */}
       <ConfirmDialog
