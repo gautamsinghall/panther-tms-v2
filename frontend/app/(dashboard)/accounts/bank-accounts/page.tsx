@@ -456,8 +456,8 @@ export default function CompanyBankAccountsPage() {
         const q = searchQuery.toLowerCase();
         const matchesBank = acc.bank_name.toLowerCase().includes(q);
         const matchesHolder = acc.account_holder_name.toLowerCase().includes(q);
-        const matchesNumber = acc.account_number.includes(q);
-        const matchesMasked = acc.account_number_masked.includes(q);
+        const matchesNumber = (acc.account_number || "").includes(q);
+        const matchesMasked = (acc.account_number_masked || "").includes(q);
         const matchesIFSC = acc.ifsc_code.toLowerCase().includes(q);
         const matchesBranch = (acc.branch_name || "").toLowerCase().includes(q);
         const matchesOffice = (acc.issuing_office_name || "").toLowerCase().includes(q);

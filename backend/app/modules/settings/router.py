@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import (
+    require_any_permission,
     require_permission,
     get_current_company_admin,
     check_entitlement_limit,
@@ -352,7 +353,7 @@ async def list_series_masters(
     request: Request,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
-    current_user: User = Depends(require_permission("settings", "series_master", "view")),
+    current_user: User = Depends(require_any_permission(("settings", "series_master", "view"), ("accounts", "*", "view"), ("transport", "*", "view"), ("fleet", "*", "view"))),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     scoped_office_id = resolve_office_scope(current_office, current_user)
@@ -490,7 +491,7 @@ async def check_series(
     office_id: Optional[int] = Query(None),
     series_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
-    current_user: User = Depends(require_permission("settings", "series_master", "view")),
+    current_user: User = Depends(require_any_permission(("settings", "series_master", "view"), ("accounts", "*", "view"), ("transport", "*", "view"), ("fleet", "*", "view"))),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     scoped_office_id = resolve_office_scope(current_office, current_user)
@@ -515,7 +516,7 @@ async def get_manual_series_ranges(
     document_type: str,
     office_id: Optional[int] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
-    current_user: User = Depends(require_permission("settings", "series_master", "view")),
+    current_user: User = Depends(require_any_permission(("settings", "series_master", "view"), ("accounts", "*", "view"), ("transport", "*", "view"), ("fleet", "*", "view"))),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     scoped_office_id = resolve_office_scope(current_office, current_user)

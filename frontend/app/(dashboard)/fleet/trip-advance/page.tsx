@@ -504,6 +504,11 @@ export default function TripAdvancePage() {
     [accounts]
   );
 
+  const formatBankLabel = useCallback((b: any) => {
+    const tail = String(b.account_number || b.account_number_masked || "").slice(-4);
+    return tail ? `${b.bank_name} (••••${tail})` : b.bank_name;
+  }, []);
+
   const crAccountOptions = useMemo(() => {
     const bankAccIds = new Set(
       bankAccounts
@@ -540,21 +545,21 @@ export default function TripAdvancePage() {
       if (b.is_active !== false && b.account_id && !existingVals.has(String(b.account_id))) {
         opts.push({
           value: String(b.account_id),
-          label: `${b.bank_name} (${String(b.account_number || "").slice(-4)})`,
+          label: formatBankLabel(b),
         });
         existingVals.add(String(b.account_id));
       }
     }
     return opts;
-  }, [accounts, bankAccounts, employees]);
+  }, [accounts, bankAccounts, employees, formatBankLabel]);
 
   const bankAccountOptions = useMemo(
     () =>
       bankAccounts.map((b) => ({
         value: String(b.id),
-        label: `${b.bank_name} (${b.account_number.slice(-4)})`,
+        label: formatBankLabel(b),
       })),
-    [bankAccounts]
+    [bankAccounts, formatBankLabel]
   );
 
   const employeeOptions = useMemo(

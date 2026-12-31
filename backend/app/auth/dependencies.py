@@ -663,6 +663,53 @@ def require_permission(module: str, feature: str, permission: str) -> Callable:
     return _check_permission
 
 
+def require_any_permission(*requirements: tuple[str, str, str]) -> Callable:
+    """Allow access when user is admin or holds at least one of the listed (module, feature, permission) tuples."""
+    async def _check_any(
+        user: User = Depends(get_current_user),
+        tenant: Tenant = Depends(get_current_tenant),
+        current_office: Optional[Branch] = Depends(get_current_office),
+    ) -> User:
+        if tenant.status == "SUSPENDED":
+            raise ForbiddenException(
+                message="Tenant subscription is suspended. Please renew to resume access.",
+                details={"error_code": "SUBSCRIPTION_SUSPENDED", "company_code": tenant.company_code},
+            )
+        if is_admin_user(user):
+            return user
+
+        effective_role = get_effective_role(user, current_office.id if current_office else None)
+        if not effective_role or not effective_role.permissions:
+            mod, feat, perm = requirements[0]
+            raise ForbiddenException(
+                message=f"Access denied. Missing permission: {mod}.{feat}.{perm}",
+                details={"required": f"{mod}.{feat}.{perm}"},
+            )
+
+        has_perm = any(
+            _matches_permission(
+                req_mod=mod,
+                req_feat=feat,
+                req_perm=perm,
+                p_mod=p.module,
+                p_feat=p.feature,
+                p_perm=p.permission,
+                p_allowed=p.is_allowed,
+            )
+            for mod, feat, perm in requirements
+            for p in effective_role.permissions
+        )
+        if not has_perm:
+            mod, feat, perm = requirements[0]
+            raise ForbiddenException(
+                message=f"Access denied. Missing permission: {mod}.{feat}.{perm}",
+                details={"required": f"{mod}.{feat}.{perm}"},
+            )
+        return user
+
+    return _check_any
+
+
 async def check_entitlement_limit(tenant: Tenant, db: AsyncSession, limit_key: str) -> None:
     """
     Enforces numerical plan quotas (monthly LRs, HCs, Vouchers, overall Ledgers, Masters, Vehicles, Users).

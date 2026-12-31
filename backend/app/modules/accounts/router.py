@@ -68,10 +68,11 @@ def require_accounts_permission(permission: str = "view", feature: Optional[str]
             if not has_perm:
                 raise ForbiddenException(f"Access denied. Missing permission: accounts.{feature}.{permission}")
             return current_user
+        allowed_mods = ("accounts", "reports", "transport_reports", "fleet") if permission == "view" else ("accounts", "reports", "transport_reports")
         has_any = any(
             any(
                 _matches_permission(mod, "*", permission, p.module, p.feature, p.permission, p.is_allowed)
-                for mod in ("accounts", "reports", "transport_reports")
+                for mod in allowed_mods
             )
             for p in effective_role.permissions
         )

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tenant_db.session import get_tenant_db, get_current_tenant
 from app.auth.dependencies import (
+    require_any_permission,
     require_permission,
     check_entitlement_limit,
     get_current_user,
@@ -248,7 +249,7 @@ async def list_accounts(
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("misc", "account", "view")),
+    _perm: User = Depends(require_any_permission(("misc", "account", "view"), ("accounts", "*", "view"), ("fleet", "*", "view"))),
 ):
     office_id = resolve_office_scope(current_office, current_user)
     async def _load_accs():
@@ -274,7 +275,7 @@ async def get_account(
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("misc", "account", "view")),
+    _perm: User = Depends(require_any_permission(("misc", "account", "view"), ("accounts", "*", "view"), ("fleet", "*", "view"))),
 ):
     item = await service.get_account_by_id(session, item_id)
     ensure_record_office_access(item.issuing_office_id, current_office, current_user)
@@ -347,7 +348,7 @@ async def list_employees(
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("misc", "employee_master", "view")),
+    _perm: User = Depends(require_any_permission(("misc", "employee_master", "view"), ("employee_management", "*", "view"), ("accounts", "*", "view"), ("fleet", "*", "view"))),
 ):
     office_id = resolve_office_scope(current_office, current_user)
     items = await service.get_employees(session, office_id=office_id)
@@ -359,7 +360,7 @@ async def get_employee(
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("misc", "employee_master", "view")),
+    _perm: User = Depends(require_any_permission(("misc", "employee_master", "view"), ("employee_management", "*", "view"), ("accounts", "*", "view"), ("fleet", "*", "view"))),
 ):
     item = await service.get_employee_by_id(session, item_id)
     ensure_record_office_access(item.issuing_office_id, current_office, current_user)

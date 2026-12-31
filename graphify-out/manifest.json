@@ -30,9 +30,9 @@
     "semantic_hash": "d160b7d157f505a53fff3b56f9db37d0"
   },
   "backend/app/auth/dependencies.py": {
-    "mtime": 1798484498.7714217,
-    "seen": 1798538221.3258398,
-    "ast_hash": "3b8da3ba26aaa959647f31f7cfcd91cf",
+    "mtime": 1798717850.4091523,
+    "seen": 1798717880.8069348,
+    "ast_hash": "1bee7396d91ac4d249141e4c3a20af82",
     "semantic_hash": ""
   },
   "backend/app/auth/navigation.py": {
@@ -276,9 +276,9 @@
     "semantic_hash": "11b2684f21bab46177977cc6730932b9"
   },
   "backend/app/modules/accounts/router.py": {
-    "mtime": 1798286059.7256424,
-    "seen": 1798286948.927627,
-    "ast_hash": "f07e941caf8509607a448363723b7700",
+    "mtime": 1798717850.4727678,
+    "seen": 1798717880.8070083,
+    "ast_hash": "e2b85f4705ccca6b8e5d26e7556e2146",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/schemas.py": {
@@ -528,9 +528,9 @@
     "semantic_hash": "74b66518f37f23b9c3db6051cc0fcd4a"
   },
   "backend/app/modules/misc/router.py": {
-    "mtime": 1798714084.0752177,
-    "seen": 1798714133.0368133,
-    "ast_hash": "83c8333ac81bd363cde47d383d443880",
+    "mtime": 1798717850.442225,
+    "seen": 1798717880.807116,
+    "ast_hash": "1e8c3c402dbb7d6b30d2e7809b331070",
     "semantic_hash": ""
   },
   "backend/app/modules/misc/schemas.py": {
@@ -624,9 +624,9 @@
     "semantic_hash": "a0775b4d2d6f46c4583d4cdc67276122"
   },
   "backend/app/modules/settings/router.py": {
-    "mtime": 1798023948.981965,
-    "seen": 1798023992.784662,
-    "ast_hash": "6f5668fb8278db7e27e728d7213e7f02",
+    "mtime": 1798717850.513138,
+    "seen": 1798717880.8071454,
+    "ast_hash": "5cf97fe69603cb64a213f49999c1d646",
     "semantic_hash": ""
   },
   "backend/app/modules/settings/schemas.py": {
@@ -1194,9 +1194,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/bank-accounts/page.tsx": {
-    "mtime": 1796827211.7314467,
-    "seen": 1796827456.8859947,
-    "ast_hash": "2f72fe434d619ce15a9bfb3d340f5d2e",
+    "mtime": 1798717850.3766582,
+    "seen": 1798717880.807422,
+    "ast_hash": "252fee476535c3cd4a0ddf511c025c73",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/contra-voucher/page.tsx": {
@@ -1380,9 +1380,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-advance/page.tsx": {
-    "mtime": 1798714084.0885153,
-    "seen": 1798714133.0370235,
-    "ast_hash": "ee9097c1ce938cbd8910adf1933d664a",
+    "mtime": 1798717860.3662384,
+    "seen": 1798717880.807512,
+    "ast_hash": "07172583a941c5d25f5ec470b55d5bfe",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/fleet/trip-expense-register/page.tsx": {
@@ -3111,6 +3111,12 @@
     "mtime": 1798714084.138176,
     "seen": 1798714133.037159,
     "ast_hash": "5eed48c687fa8cc13e5da47cb94dd2d4",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_trip_advance_rbac.py": {
+    "mtime": 1798717860.405514,
+    "seen": 1798717880.8073874,
+    "ast_hash": "c483e21e74f49a6de430ad07d02812df",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
