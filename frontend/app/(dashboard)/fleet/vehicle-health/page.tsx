@@ -11,7 +11,7 @@ import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { FullValueText } from "@/components/ui/full-value-text";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatNumber } from "@/lib/utils";
 
 interface VehicleHealth {
   id: number;
@@ -85,7 +85,7 @@ export default function VehicleHealthPage() {
       align: "right",
       isNumeric: true,
       sortable: true,
-      cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{row.odometer_km.toLocaleString()} KM</span>,
+      cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{formatNumber(row.odometer_km)} KM</span>,
     },
     {
       key: "engine_health",
@@ -120,7 +120,7 @@ export default function VehicleHealthPage() {
         return (
           <div className="text-xs font-mono">
             <span className={isDue ? "text-rose-600 dark:text-rose-400 font-bold" : "text-slate-900 dark:text-slate-100"}>
-              At {row.next_service_km.toLocaleString()} KM
+              At {formatNumber(row.next_service_km)} KM
             </span>
             {row.next_service_due_date && (
               <div className="text-[11px] text-slate-500 dark:text-slate-400">{formatDate(row.next_service_due_date)}</div>
@@ -189,7 +189,7 @@ export default function VehicleHealthPage() {
         />
         <KpiCard
           title="Avg Fleet Odometer"
-          value={`${avgMileage.toLocaleString()} KM`}
+          value={`${formatNumber(avgMileage)} KM`}
           subtext="Cumulative mileage indicator"
         />
       </div>

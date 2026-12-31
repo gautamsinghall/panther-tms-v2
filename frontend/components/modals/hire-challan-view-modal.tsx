@@ -5,7 +5,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { StatusBadge } from "@/components/ui/badge";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatDateDMY } from "@/lib/utils";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface ExpenseItem {
@@ -320,21 +320,6 @@ export function HireChallanViewModal({
       toast.error("Failed to export Hire Challan PDF. You can also use the browser Print dialog.");
     } finally {
       setIsDownloadingPdf(false);
-    }
-  };
-
-  const formatDateDMY = (dateStr?: string) => {
-    if (!dateStr) return "-";
-    try {
-      const trimmed = dateStr.trim();
-      const datePart = trimmed.split("T")[0];
-      const ymdMatch = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (ymdMatch) {
-        return `${ymdMatch[3]}-${ymdMatch[2]}-${ymdMatch[1]}`;
-      }
-      return dateStr;
-    } catch {
-      return dateStr;
     }
   };
 

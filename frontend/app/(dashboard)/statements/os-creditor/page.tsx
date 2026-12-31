@@ -207,7 +207,7 @@ export default function OutstandingCreditorsPage() {
           <Card className="p-4 bg-white border border-slate-200">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Payable</span>
             <div className="text-lg font-bold font-mono text-slate-900 mt-1">
-              ₹{Number(data.total_outstanding).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_outstanding)}
             </div>
             <span className="text-xs text-slate-500 block mt-0.5">{data.creditor_count} creditors</span>
           </Card>
@@ -215,7 +215,7 @@ export default function OutstandingCreditorsPage() {
           <Card className="p-4 bg-white border border-slate-200">
             <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">0-30 Days</span>
             <div className="text-lg font-bold font-mono text-emerald-700 mt-1">
-              ₹{Number(data.total_bucket_0_30).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_bucket_0_30)}
             </div>
             <span className="text-xs text-slate-500 block mt-0.5">Current due</span>
           </Card>
@@ -223,7 +223,7 @@ export default function OutstandingCreditorsPage() {
           <Card className="p-4 bg-white border border-slate-200">
             <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">31-60 Days</span>
             <div className="text-lg font-bold font-mono text-blue-700 mt-1">
-              ₹{Number(data.total_bucket_31_60).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_bucket_31_60)}
             </div>
             <span className="text-xs text-slate-500 block mt-0.5">30+ days due</span>
           </Card>
@@ -231,7 +231,7 @@ export default function OutstandingCreditorsPage() {
           <Card className="p-4 bg-white border border-slate-200">
             <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider">61-90 Days</span>
             <div className="text-lg font-bold font-mono text-amber-700 mt-1">
-              ₹{Number(data.total_bucket_61_90).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_bucket_61_90)}
             </div>
             <span className="text-xs text-slate-500 block mt-0.5">Overdue</span>
           </Card>
@@ -239,7 +239,7 @@ export default function OutstandingCreditorsPage() {
           <Card className="p-4 bg-white border border-slate-200">
             <span className="text-xs font-semibold text-rose-700 uppercase tracking-wider">90+ Days</span>
             <div className="text-lg font-bold font-mono text-rose-700 mt-1">
-              ₹{Number(data.total_bucket_over_90).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_bucket_over_90)}
             </div>
             <span className="text-xs text-slate-500 block mt-0.5">Critical pending</span>
           </Card>

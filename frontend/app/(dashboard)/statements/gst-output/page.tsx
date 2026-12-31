@@ -210,7 +210,7 @@ export default function GSTOutputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Taxable Value</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_taxable)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.records?.length || 0} tax invoices</span>
           </Card>
@@ -218,7 +218,7 @@ export default function GSTOutputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">B2B Supplies</span>
             <div className="text-xl font-bold font-mono text-blue-700 mt-1">
-              ₹{Number(data.b2b_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.b2b_taxable)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.b2b_count} registered clients</span>
           </Card>
@@ -226,7 +226,7 @@ export default function GSTOutputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">RCM Reverse Charge</span>
             <div className="text-xl font-bold font-mono text-purple-700 mt-1">
-              ₹{Number(data.rcm_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.rcm_taxable)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.rcm_count} RCM invoices</span>
           </Card>
@@ -234,7 +234,7 @@ export default function GSTOutputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Output GST</span>
             <div className="text-xl font-bold font-mono text-amber-700 mt-1">
-              ₹{Number(data.total_tax).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tax)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Payable output tax</span>
           </Card>

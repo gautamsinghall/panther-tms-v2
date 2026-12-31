@@ -30,7 +30,7 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber, cn } from "@/lib/utils";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 import { HireChallanViewModal } from "@/components/modals/hire-challan-view-modal";
 import { Button } from "@/components/ui/button";
@@ -1685,19 +1685,19 @@ export default function HireChallansPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
           title="Total Hire Challans"
-          value={isInitialLoading && data.length === 0 ? "..." : stats.total.toLocaleString()}
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.total)}
           subtext="Issued lorry contracts"
           icon={<FileText className="w-4 h-4 text-indigo-600" />}
         />
         <KpiCard
           title="Active In Transit"
-          value={isInitialLoading && data.length === 0 ? "..." : stats.inTransit.toLocaleString()}
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.inTransit)}
           subtext="Line-haul market trucks"
           icon={<Truck className="w-4 h-4 text-blue-600" />}
         />
         <KpiCard
           title="Pending Balances"
-          value={isInitialLoading && data.length === 0 ? "..." : stats.pendingSettlement.toLocaleString()}
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.pendingSettlement)}
           subtext="Lorry balances awaiting payout"
           icon={<Clock className="w-4 h-4 text-amber-600" />}
         />

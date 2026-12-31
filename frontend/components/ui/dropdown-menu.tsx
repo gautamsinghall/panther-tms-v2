@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
@@ -24,25 +24,36 @@ export function DropdownMenu({ trigger, items, align = "right", className }: Dro
   const [mounted, setMounted] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({
+    position: "fixed",
+    zIndex: 9999,
+    visibility: "hidden",
+    top: 0,
+    left: 0,
+  });
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const updatePosition = useCallback(() => {
-    if (!triggerRef.current) return;
+  const computePosition = useCallback((): React.CSSProperties => {
+    if (!triggerRef.current) {
+      return { position: "fixed", zIndex: 9999, visibility: "hidden", top: 0, left: 0 };
+    }
     const rect = triggerRef.current.getBoundingClientRect();
-    const menuEstimatedHeight = 160;
+    const measuredHeight = popoverRef.current?.offsetHeight;
+    const menuEstimatedHeight =
+      measuredHeight && measuredHeight > 0 ? measuredHeight : Math.max(120, items.length * 36 + 16);
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
 
-    // If space below is cramped and there is more room above, flip upward
-    const openUpward = spaceBelow < menuEstimatedHeight && spaceAbove > spaceBelow;
+    // Flip upward when space below is tighter than the menu height and there is more room above
+    const openUpward = spaceBelow < menuEstimatedHeight + 8 && spaceAbove > spaceBelow;
 
     const style: React.CSSProperties = {
       position: "fixed",
       zIndex: 9999,
+      visibility: "visible",
     };
 
     if (openUpward) {
@@ -58,13 +69,20 @@ export function DropdownMenu({ trigger, items, align = "right", className }: Dro
       style.left = `${Math.max(8, rect.left)}px`;
     }
 
-    setMenuStyle(style);
-  }, [align]);
+    return style;
+  }, [align, items.length]);
+
+  const updatePosition = useCallback(() => {
+    setMenuStyle(computePosition());
+  }, [computePosition]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+  }, [isOpen, updatePosition]);
 
   useEffect(() => {
     if (!isOpen) return;
-
-    updatePosition();
 
     function handleScroll(event: Event) {
       if (popoverRef.current && popoverRef.current.contains(event.target as Node)) {
@@ -105,15 +123,25 @@ export function DropdownMenu({ trigger, items, align = "right", className }: Dro
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [isOpen, updatePosition]);
+  }, [isOpen]);
 
   return (
     <>
       <div
         ref={triggerRef}
+        onMouseDown={(e) => {
+          // Prevent browser auto-scrolling sticky/overflow ancestors when focusing the trigger button on click
+          e.preventDefault();
+        }}
         onClick={(e) => {
           e.stopPropagation();
-          setIsOpen((prev) => !prev);
+          setIsOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setMenuStyle(computePosition());
+            }
+            return next;
+          });
         }}
         className="inline-block"
       >

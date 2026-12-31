@@ -28,7 +28,7 @@ import {
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/utils";
 import { getActiveOffice, getStoredAuth, getStoredNavigation, OfficeSummary } from "@/lib/auth";
 import { canAccessRoute } from "@/lib/permissions";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
@@ -1096,7 +1096,7 @@ export default function LoadingSlipPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
           title="Total Loading Slips"
-          value={stats.count.toLocaleString()}
+          value={formatNumber(stats.count)}
           subtext="Issued vehicle loading slips"
           icon={<FileSignature className="w-4 h-4" />}
         />

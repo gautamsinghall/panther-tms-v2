@@ -215,15 +215,15 @@ export default function SalesRegisterPage() {
           <div className="flex items-center gap-8 font-mono">
             <div>
               <span className="text-xs text-[#667085] mr-2">Taxable:</span>
-              <span>₹{Number(data.total_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span>{formatCurrency(data.total_taxable)}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Total GST:</span>
-              <span className="text-amber-700">₹{Number(data.total_tax).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-amber-700">{formatCurrency(data.total_tax)}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Total Invoiced:</span>
-              <span className="text-[#027A48]">₹{Number(data.total_net_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-[#027A48]">{formatCurrency(data.total_net_amount)}</span>
             </div>
           </div>
         </div>

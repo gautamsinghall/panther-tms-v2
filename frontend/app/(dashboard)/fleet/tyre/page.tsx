@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/utils";
 
 interface TyreItem {
   id: number;
@@ -142,7 +142,7 @@ export default function TyreManagementPage() {
       header: "Total KM Run",
       align: "right",
       isNumeric: true,
-      cell: (row) => <span className="font-mono text-slate-900 dark:text-slate-100">{row.total_km_run.toLocaleString()} KM</span>,
+      cell: (row) => <span className="font-mono text-slate-900 dark:text-slate-100">{formatNumber(row.total_km_run)} KM</span>,
     },
     {
       key: "purchase_cost",

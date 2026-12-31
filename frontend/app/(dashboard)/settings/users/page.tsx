@@ -11,7 +11,7 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, setStoredAuth } from "@/lib/auth";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 interface AssignedOfficeInfo {
   office_id: number;
@@ -395,7 +395,7 @@ export default function UsersPage() {
       sortable: true,
       cell: (row) => (
         <span className="text-xs text-text-muted">
-          {new Date(row.created_at).toLocaleDateString()}
+          {formatDate(row.created_at)}
         </span>
       ),
     },

@@ -1,5 +1,6 @@
 "use client";
 import { toast } from "@/lib/toast";
+import { formatDateTime12h } from "@/lib/utils";
 
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
@@ -291,7 +292,7 @@ export function LRExcelImportModal({
     lines.push("================================================================================");
     lines.push("                 PANTHER TMS - LR & JOB EXCEL IMPORT AUDIT REPORT               ");
     lines.push("================================================================================");
-    lines.push(`Generated: ${new Date().toLocaleString()}`);
+    lines.push(`Generated: ${formatDateTime12h(new Date())}`);
     lines.push(`Target Office: ${activeOffice?.name || "All Offices / Head Office"} ${activeOffice?.code ? `(${activeOffice.code})` : ""}`);
     lines.push(`File Uploaded: ${selectedFile?.name || "Uploaded File"}`);
     lines.push(`Overall Status: ${importResult.summary_report?.status || (importResult.imported_count > 0 ? "PARTIAL_SUCCESS" : "FAILED")}`);

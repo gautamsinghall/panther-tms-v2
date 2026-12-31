@@ -1264,6 +1264,7 @@ export default function SIMTrackingPage() {
                         <div className="relative">
                           <button
                             type="button"
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {
                               e.stopPropagation();
                               setActionMenuTripId(actionMenuTripId === trip.id ? null : trip.id);
@@ -1410,6 +1411,7 @@ export default function SIMTrackingPage() {
                         </button>
                         <button
                           type="button"
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={(e) => {
                             e.stopPropagation();
                             setActionMenuTripId(actionMenuTripId === trip.id ? null : trip.id);

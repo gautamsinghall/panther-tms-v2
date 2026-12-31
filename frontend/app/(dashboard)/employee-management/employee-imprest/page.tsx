@@ -27,7 +27,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 
 export interface EmployeeRecord {
   id: number;
@@ -251,7 +251,7 @@ export default function EmployeeImprestPage() {
           {row.is_imprest_active ? (
             <div>
               <span className="font-mono text-xs font-bold text-text-primary tabular-nums">
-                ₹{Number(row.imprest_limit || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                {formatCurrency(row.imprest_limit || 0)}
               </span>
               <span className="text-[10px] text-text-muted block">Authorized Limit</span>
             </div>
@@ -283,7 +283,7 @@ export default function EmployeeImprestPage() {
                   : "text-emerald-600 dark:text-emerald-400"
               )}
             >
-              ₹{bal.toLocaleString("en-IN", { minimumFractionDigits: 2 })} {type}
+              {formatCurrency(bal)} {type}
             </span>
             <span className="text-[10px] text-text-muted block">
               {isDR ? "Cash in Hand" : "Fully Settled"}
@@ -388,13 +388,13 @@ export default function EmployeeImprestPage() {
         />
         <KpiCard
           title="Total Authorized Float"
-          value={`₹${totalAllocatedFloat.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+          value={formatCurrency(totalAllocatedFloat)}
           subtext="Approved cash advance limit"
           icon={<Wallet className="w-4 h-4 text-purple-600" />}
         />
         <KpiCard
           title="Active Float in Hand"
-          value={`₹${totalOutstandingBalance.toLocaleString("en-IN", { maximumFractionDigits: 0 })} DR`}
+          value={`${formatCurrency(totalOutstandingBalance)} DR`}
           subtext="En-route float with staff"
           icon={<Clock className="w-4 h-4 text-amber-600" />}
         />

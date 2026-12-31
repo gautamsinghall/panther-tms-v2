@@ -4,8 +4,11 @@ import React, { useState, useEffect, useRef } from "react";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { toast } from "@/lib/toast";
+import { formatDateDMY } from "@/lib/utils";
 import { numberToIndianWords } from "@/types/fleet-trip";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
+
+export { formatDateDMY };
 
 export interface CompanySettingData {
   company_name?: string | null;
@@ -87,16 +90,6 @@ export interface TripPrintShellProps {
   wordsAmount: number | string;
   partyName?: string | null;
   children: React.ReactNode;
-}
-
-export function formatDateDMY(d?: string | null): string {
-  if (!d) return "-";
-  const parsed = new Date(d);
-  if (Number.isNaN(parsed.getTime())) return d;
-  const dd = String(parsed.getDate()).padStart(2, "0");
-  const mm = String(parsed.getMonth() + 1).padStart(2, "0");
-  const yyyy = parsed.getFullYear();
-  return `${dd}-${mm}-${yyyy}`;
 }
 
 export function extractPan(gstin?: string | null, fallbackPan?: string | null): string {

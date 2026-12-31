@@ -17,7 +17,7 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { useActiveFinancialYear } from "@/lib/auth";
 import { confirmModal, toast } from "@/lib/toast";
-import { formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 interface DriverSettlementRow {
   id: number;
@@ -264,13 +264,13 @@ export default function DriverSettlementPage() {
       key: "total_advance",
       header: "ATD Advance",
       align: "right",
-      cell: (row) => <span className="font-mono text-xs">₹{Number(row.total_advance || 0).toLocaleString("en-IN")}</span>,
+      cell: (row) => <span className="font-mono text-xs">{formatCurrency(row.total_advance)}</span>,
     },
     {
       key: "total_driver_expenses",
       header: "Driver Expenses",
       align: "right",
-      cell: (row) => <span className="font-mono text-xs">₹{Number(row.total_driver_expenses || 0).toLocaleString("en-IN")}</span>,
+      cell: (row) => <span className="font-mono text-xs">{formatCurrency(row.total_driver_expenses)}</span>,
     },
     {
       key: "additional_payment_amount",
@@ -279,8 +279,8 @@ export default function DriverSettlementPage() {
       cell: (row) => {
         const addPay = Number(row.additional_payment_amount || 0);
         const ref = Number(row.refund_received_amount || 0);
-        if (addPay > 0) return <span className="text-xs font-semibold text-rose-700">Paid ₹{addPay.toLocaleString("en-IN")}</span>;
-        if (ref > 0) return <span className="text-xs font-semibold text-emerald-700">Refund ₹{ref.toLocaleString("en-IN")}</span>;
+        if (addPay > 0) return <span className="text-xs font-semibold text-rose-700">Paid {formatCurrency(addPay)}</span>;
+        if (ref > 0) return <span className="text-xs font-semibold text-emerald-700">Refund {formatCurrency(ref)}</span>;
         return <span className="text-xs text-slate-500">Zero Diff</span>;
       },
     },

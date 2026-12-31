@@ -24,7 +24,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatDateTime12h } from "@/lib/utils";
 import { apiClient, downloadAuthenticatedCsv } from "@/lib/api-client";
 import { useActiveFinancialYear, getFinancialYearOptions } from "@/lib/auth";
 import { toast } from "@/lib/toast";
@@ -305,7 +305,7 @@ export default function OpeningBalanceDetailsPage() {
       return;
     }
     if (!liveTotals.isBalanced) {
-      toast.error(`Cannot post unbalanced opening balances. Difference of ₹${liveTotals.diff.toLocaleString()} (${liveTotals.excessSide}) must be ₹0.00.`);
+      toast.error(`Cannot post unbalanced opening balances. Difference of ${formatCurrency(liveTotals.diff)} (${liveTotals.excessSide}) must be ₹0.00.`);
       return;
     }
     const changed = data.accounts
@@ -1110,7 +1110,7 @@ export default function OpeningBalanceDetailsPage() {
                   audits.map((a) => (
                     <tr key={a.id} className="hover:bg-slate-50">
                       <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
-                        {new Date(a.created_at).toLocaleString()}
+                        {a.created_at ? formatDateTime12h(a.created_at) : "—"}
                       </td>
                       <td className="py-2 px-3">
                         <Badge variant="neutral">{a.action}</Badge>

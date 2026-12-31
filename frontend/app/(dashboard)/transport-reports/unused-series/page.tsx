@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
+import { formatNumber } from "@/lib/utils";
 
 interface UnusedSeriesRow {
   series_name: string;
@@ -85,7 +86,7 @@ export default function UnusedSeriesPage() {
       isNumeric: true,
       cell: (row) => (
         <Badge variant="success" dot className="font-mono font-semibold tabular-nums">
-          {row.unused_count.toLocaleString()} available
+          {formatNumber(row.unused_count)} available
         </Badge>
       ),
     },

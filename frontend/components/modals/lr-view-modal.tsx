@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatDateDMY, formatWeightMT } from "@/lib/utils";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface LRViewRecord {
@@ -477,26 +477,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
     }
   };
 
-  const formatDateDMY = (dateStr?: string) => {
-    if (!dateStr) return "-";
-    try {
-      const trimmed = dateStr.trim();
-      const datePart = trimmed.split("T")[0];
-      const ymdMatch = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (ymdMatch) {
-        return `${ymdMatch[3]}-${ymdMatch[2]}-${ymdMatch[1]}`;
-      }
-      return dateStr;
-    } catch {
-      return dateStr;
-    }
-  };
-
-  const formatWeight = (val: string | number) => {
-    const num = typeof val === "number" ? val : parseFloat(String(val).replace(/,/g, ""));
-    if (isNaN(num)) return "0.000";
-    return num.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
-  };
+  const formatWeight = (val: string | number) => formatWeightMT(val);
 
   const auth = getStoredAuth();
   const activeOffice = getActiveOffice();

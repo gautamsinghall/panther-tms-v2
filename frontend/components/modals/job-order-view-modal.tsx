@@ -8,7 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatDateDMY } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/badge";
 import { toast } from "@/lib/toast";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
@@ -386,29 +386,6 @@ export function JobOrderViewModal({
       toast.error("Failed to export Job Order PDF. You can also use the Print button to print or save as PDF.");
     } finally {
       setIsDownloadingPdf(false);
-    }
-  };
-
-  const formatDateDMY = (dateStr?: string) => {
-    if (!dateStr) return "-";
-    try {
-      const trimmed = dateStr.trim();
-      if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) return trimmed;
-
-      const datePart = trimmed.split("T")[0];
-      const ymdMatch = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (ymdMatch) {
-        return `${ymdMatch[3]}-${ymdMatch[2]}-${ymdMatch[1]}`;
-      }
-
-      const d = new Date(trimmed);
-      if (isNaN(d.getTime())) return dateStr;
-      const day = String(d.getDate()).padStart(2, "0");
-      const month = String(d.getMonth() + 1).padStart(2, "0");
-      const year = d.getFullYear();
-      return `${day}-${month}-${year}`;
-    } catch {
-      return dateStr;
     }
   };
 

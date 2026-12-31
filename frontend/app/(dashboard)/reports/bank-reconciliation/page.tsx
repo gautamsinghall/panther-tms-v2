@@ -199,7 +199,7 @@ export default function BankReconciliationPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Balance as per Books</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.balance_as_per_books).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.balance_as_per_books)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.account_name}</span>
           </Card>
@@ -207,7 +207,7 @@ export default function BankReconciliationPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Unpresented / In-Transit</span>
             <div className="text-xl font-bold font-mono text-[#344054] mt-1">
-              ₹{Number(data.unpresented_cheques - data.uncredited_cheques).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(Number(data.unpresented_cheques || 0) - Number(data.uncredited_cheques || 0))}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Uncleared cheques adjustment</span>
           </Card>
@@ -215,9 +215,9 @@ export default function BankReconciliationPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Computed Bank Statement</span>
             <div className="text-xl font-bold font-mono text-[#027A48] mt-1">
-              ₹{Number(data.computed_bank_statement_balance).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.computed_bank_statement_balance)}
             </div>
-            <span className="text-[11px] text-[#027A48] block mt-1 font-medium">Reconciled as of {data.as_of_date}</span>
+            <span className="text-[11px] text-[#027A48] block mt-1 font-medium">Reconciled as of {formatDate(data.as_of_date)}</span>
           </Card>
         </div>
       )}

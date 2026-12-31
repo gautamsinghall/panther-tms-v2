@@ -126,25 +126,25 @@ export default function ProfitLossPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Revenue</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(pnlData.total_revenue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(pnlData.total_revenue)}
             </div>
           </Card>
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Operating Expenses</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(pnlData.total_expenses).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(pnlData.total_expenses)}
             </div>
           </Card>
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Gross Profit</span>
             <div className={`text-xl font-bold font-mono mt-1 ${pnlData.gross_profit >= 0 ? "text-[#027A48]" : "text-[#B42318]"}`}>
-              ₹{Number(pnlData.gross_profit).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(pnlData.gross_profit)}
             </div>
           </Card>
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Net Profit</span>
             <div className={`text-xl font-bold font-mono mt-1 ${pnlData.net_profit >= 0 ? "text-[#027A48]" : "text-[#B42318]"}`}>
-              ₹{Number(pnlData.net_profit).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(pnlData.net_profit)}
             </div>
           </Card>
         </div>

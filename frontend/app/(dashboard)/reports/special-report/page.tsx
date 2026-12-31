@@ -199,7 +199,7 @@ export default function SpecialReportPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Trip Revenue</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_revenue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_revenue)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.trip_count} trips tracked</span>
           </Card>
@@ -207,7 +207,7 @@ export default function SpecialReportPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Truck Hire Cost</span>
             <div className="text-xl font-bold font-mono text-rose-600 mt-1">
-              ₹{Number(data.total_hire_cost).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_hire_cost)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Market vehicles & ATH/BTH</span>
           </Card>
@@ -215,7 +215,7 @@ export default function SpecialReportPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Gross Operating Margin</span>
             <div className="text-xl font-bold font-mono text-[#027A48] mt-1">
-              ₹{Number(data.total_margin).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_margin)}
             </div>
             <span className="text-[11px] text-[#027A48] block mt-1 font-medium">Trip-level net contribution</span>
           </Card>

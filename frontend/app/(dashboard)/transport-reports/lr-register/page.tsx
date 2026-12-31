@@ -25,7 +25,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { LRViewModal, LRViewRecord } from "@/components/modals/lr-view-modal";
 import { Button } from "@/components/ui/button";
@@ -100,29 +100,9 @@ const AVAILABLE_COLUMNS: ColumnConfig[] = [
   { key: "payment_type", label: "Payment Type", defaultVisible: false, minWidth: "110px" },
 ];
 
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 // Helper: Format YYYY-MM-DD or DD-MM-YYYY to DD MMM YYYY (e.g. 06 Oct 2026)
 function formatDateDisplay(dateStr?: string | null): string {
-  if (!dateStr) return "-";
-  const trimmed = String(dateStr).trim();
-  const isoParts = trimmed.split("T")[0].split("-");
-  if (isoParts.length === 3 && isoParts[0].length === 4) {
-    const year = isoParts[0];
-    const monthIdx = parseInt(isoParts[1], 10) - 1;
-    const day = isoParts[2].padStart(2, "0");
-    const month = MONTH_NAMES[monthIdx] || isoParts[1];
-    return `${day} ${month} ${year}`;
-  }
-  const parts = trimmed.split("-");
-  if (parts.length === 3 && parts[2].length === 4) {
-    const day = parts[0].padStart(2, "0");
-    const monthIdx = parseInt(parts[1], 10) - 1;
-    const year = parts[2];
-    const month = MONTH_NAMES[monthIdx] || parts[1];
-    return `${day} ${month} ${year}`;
-  }
-  return dateStr;
+  return formatDate(dateStr);
 }
 
 // Helper: Format location string "City(State)" to "City, State"
@@ -622,46 +602,36 @@ export default function LRRegisterPage() {
         <form onSubmit={handleFilterSubmit} className="flex flex-wrap items-end gap-3 sm:gap-4">
           {/* From Date Filter */}
           <div className="flex flex-col space-y-1.5">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="lr-from-date" className="text-xs font-medium text-slate-700 dark:text-slate-300">
               From Date
             </label>
-            <div className="relative flex items-center h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus-within:border-[#635BFF] focus-within:ring-1 focus-within:ring-[#635BFF]">
-              <Calendar className="w-4 h-4 text-slate-400 shrink-0 mr-2.5 pointer-events-none" />
-              <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium select-none truncate">
-                {formatDateDisplay(fromDate) || "Select Date"}
-              </span>
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => {
-                  setFromDate(e.target.value);
-                  setDateValidationError(null);
-                }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-            </div>
+            <input
+              id="lr-from-date"
+              type="date"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setDateValidationError(null);
+              }}
+              className="h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus:border-[#635BFF] focus:ring-1 focus:ring-[#635BFF] focus:outline-none cursor-pointer"
+            />
           </div>
 
           {/* To Date Filter */}
           <div className="flex flex-col space-y-1.5">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            <label htmlFor="lr-to-date" className="text-xs font-medium text-slate-700 dark:text-slate-300">
               To Date
             </label>
-            <div className="relative flex items-center h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus-within:border-[#635BFF] focus-within:ring-1 focus-within:ring-[#635BFF]">
-              <Calendar className="w-4 h-4 text-slate-400 shrink-0 mr-2.5 pointer-events-none" />
-              <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium select-none truncate">
-                {formatDateDisplay(toDate) || "Select Date"}
-              </span>
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => {
-                  setToDate(e.target.value);
-                  setDateValidationError(null);
-                }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              />
-            </div>
+            <input
+              id="lr-to-date"
+              type="date"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setDateValidationError(null);
+              }}
+              className="h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus:border-[#635BFF] focus:ring-1 focus:ring-[#635BFF] focus:outline-none cursor-pointer"
+            />
           </div>
 
           {/* Customer Selection */}

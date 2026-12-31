@@ -53,7 +53,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { SegmentTabs } from "@/components/ui/tabs";
 import { AreaTrendChart, BarMetricChart, DonutDistributionChart } from "@/components/charts";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber, cn } from "@/lib/utils";
 import { getWorkspaceUrl, getStoredAuth, useActiveFinancialYear, getFinancialYearOptions } from "@/lib/auth";
 import type { NavGroup } from "@/components/layout/sidebar";
 import { DataState } from "@/components/ui/data-state";
@@ -661,7 +661,7 @@ export default function DashboardPage() {
               icon={<Package className="w-5 h-5 text-blue-600" />}
               iconBg="bg-blue-50 dark:bg-blue-950/50 border border-blue-100/90 dark:border-blue-800/60 text-blue-600 dark:text-blue-400"
               title="Total Consignments"
-              value={totalMovements.toLocaleString()}
+              value={formatNumber(totalMovements)}
               trend={consignmentsTrend}
               trendDir={consignmentsTrendDir}
               subtext={totalMovements > 0 ? "Active & historical LR bookings" : "No bookings recorded"}
@@ -673,7 +673,7 @@ export default function DashboardPage() {
               icon={<Truck className="w-5 h-5 text-emerald-600" />}
               iconBg="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100/90 dark:border-emerald-800/60 text-emerald-600 dark:text-emerald-400"
               title="In Transit Corridors"
-              value={inTransitCount.toLocaleString()}
+              value={formatNumber(inTransitCount)}
               trend={inTransitTrend}
               trendDir={inTransitTrendDir}
               subtext={inTransitCount > 0 ? `${inTransitCount} en-route shipments` : "No en-route freight shipments"}
@@ -685,7 +685,7 @@ export default function DashboardPage() {
               icon={<Clock className="w-5 h-5 text-amber-600" />}
               iconBg="bg-amber-50 dark:bg-amber-950/50 border border-amber-100/90 dark:border-amber-800/60 text-amber-600 dark:text-amber-400"
               title="Delivered / POD"
-              value={deliveredCount.toLocaleString()}
+              value={formatNumber(deliveredCount)}
               trend={deliveredTrend}
               trendDir={deliveredTrendDir}
               subtext={totalMovements > 0 ? `${deliveredCount} of ${totalMovements} consignments` : "No delivered consignments"}
@@ -1254,25 +1254,25 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <KpiCard
               title="Total Active Fleet"
-              value={operationsData?.total_fleet_count?.toLocaleString() || "0"}
+              value={formatNumber(operationsData?.total_fleet_count)}
               subtext="Company + market vehicles"
               icon={<Truck className="w-4 h-4" />}
             />
             <KpiCard
               title="Vehicles In Transit"
-              value={operationsData?.in_transit_count?.toLocaleString() || "0"}
+              value={formatNumber(operationsData?.in_transit_count)}
               subtext="Carrying active freight"
               icon={<Clock className="w-4 h-4 text-blue-600" />}
             />
             <KpiCard
               title="In Workshop / PM"
-              value={operationsData?.in_workshop_count?.toLocaleString() || "0"}
+              value={formatNumber(operationsData?.in_workshop_count)}
               subtext="Mechanical overhaul or PM"
               icon={<Wrench className="w-4 h-4 text-amber-600" />}
             />
             <KpiCard
               title="Pending POD Verification"
-              value={operationsData?.pending_pod_count?.toLocaleString() || "0"}
+              value={formatNumber(operationsData?.pending_pod_count)}
               subtext="Delivered awaiting stamp audit"
               icon={<FileText className="w-4 h-4" />}
             />
@@ -1392,13 +1392,13 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <KpiCard
               title="Company Owned Fleet"
-              value={ownFleetData?.company_vehicles_count?.toLocaleString() || "0"}
+              value={formatNumber(ownFleetData?.company_vehicles_count)}
               subtext="Owned capital transport units"
               icon={<Truck className="w-4 h-4" />}
             />
             <KpiCard
               title="Total Fleet KM Run"
-              value={`${(ownFleetData?.total_odometer_km || 0).toLocaleString()} KM`}
+              value={`${formatNumber(ownFleetData?.total_odometer_km)} KM`}
               subtext="Cumulative telematics odometer"
               icon={<MapPin className="w-4 h-4" />}
             />
@@ -1478,7 +1478,7 @@ export default function DashboardPage() {
                             {veh.model}
                           </td>
                           <td className="py-2.5 px-3 font-mono font-semibold text-right text-slate-900 dark:text-white tabular-nums">
-                            {(veh.odometer_km || 0).toLocaleString()} KM
+                            {formatNumber(veh.odometer_km)} KM
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <span
@@ -1492,7 +1492,7 @@ export default function DashboardPage() {
                             </span>
                           </td>
                           <td className="py-2.5 px-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                            At {(veh.next_service_km || 10000).toLocaleString()} KM
+                            At {formatNumber(veh.next_service_km || 10000)} KM
                           </td>
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                             {veh.default_driver || "Unassigned"}

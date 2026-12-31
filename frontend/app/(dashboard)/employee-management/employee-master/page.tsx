@@ -31,7 +31,7 @@ import { FullValueText } from "@/components/ui/full-value-text";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 
 export interface EmployeeRecord {
   id: number;
@@ -538,7 +538,7 @@ export default function EmployeeMasterPage() {
       cell: (row) => (
         <div className="text-right">
           <span className="font-mono text-xs font-semibold text-text-primary tabular-nums">
-            ₹{Number(row.salary || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {formatCurrency(row.salary || 0)}
           </span>
           <span className="text-[10px] text-text-muted block">per month</span>
         </div>
@@ -556,7 +556,7 @@ export default function EmployeeMasterPage() {
                 <span>Active Float</span>
               </span>
               <span className="text-[11px] font-mono text-text-secondary">
-                Limit: ₹{Number(row.imprest_limit || 0).toLocaleString("en-IN")}
+                Limit: {formatCurrency(row.imprest_limit || 0)}
               </span>
               <span
                 className={cn(
@@ -566,7 +566,7 @@ export default function EmployeeMasterPage() {
                     : "text-emerald-600 dark:text-emerald-400"
                 )}
               >
-                Bal: ₹{Number(row.current_imprest_balance || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })} {row.imprest_balance_type || "NIL"}
+                Bal: {formatCurrency(row.current_imprest_balance || 0)} {row.imprest_balance_type || "NIL"}
               </span>
             </div>
           ) : (
@@ -653,7 +653,7 @@ export default function EmployeeMasterPage() {
         />
         <KpiCard
           title="Total Monthly Payroll"
-          value={`₹${metrics.totalSalary.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+          value={formatCurrency(metrics.totalSalary)}
           subtext="Gross monthly salary liability"
           icon={<CreditCard className="w-4 h-4 text-amber-600" />}
         />

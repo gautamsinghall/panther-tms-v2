@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDateDMY } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
@@ -132,20 +132,6 @@ export interface AccountVoucherPrintModalProps {
   title?: string;
   subtitle?: string;
   copyTag?: string;
-}
-
-function formatDateDMY(d?: string | null): string {
-  if (!d) return "—";
-  try {
-    const dt = new Date(d);
-    if (isNaN(dt.getTime())) return d;
-    const day = String(dt.getDate()).padStart(2, "0");
-    const month = String(dt.getMonth() + 1).padStart(2, "0");
-    const year = dt.getFullYear();
-    return `${day}/${month}/${year}`;
-  } catch {
-    return d;
-  }
 }
 
 function numberToWords(num: number | string): string {

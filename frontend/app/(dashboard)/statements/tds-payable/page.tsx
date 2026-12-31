@@ -189,7 +189,7 @@ export default function TDSPayablePage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Gross Contract Value</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_gross_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_gross_amount)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.record_count} deductions</span>
           </Card>
@@ -197,7 +197,7 @@ export default function TDSPayablePage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total TDS Deducted</span>
             <div className="text-xl font-bold font-mono text-amber-700 mt-1">
-              ₹{Number(data.total_tds_deducted).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tds_deducted)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Under Sec 194C / 194J</span>
           </Card>
@@ -205,7 +205,7 @@ export default function TDSPayablePage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">TDS Deposited</span>
             <div className="text-xl font-bold font-mono text-emerald-700 mt-1">
-              ₹{Number(data.total_tds_deposited).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tds_deposited)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Challan deposited</span>
           </Card>
@@ -213,7 +213,7 @@ export default function TDSPayablePage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Pending Deposit</span>
             <div className="text-xl font-bold font-mono text-rose-700 mt-1">
-              ₹{Number(data.total_tds_pending).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tds_pending)}
             </div>
             <span className="text-[11px] text-rose-700 block mt-1 font-medium">Due by 7th of next month</span>
           </Card>

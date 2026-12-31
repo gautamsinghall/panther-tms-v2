@@ -14,7 +14,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient, invalidateApiCache } from "@/lib/api-client";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatNumber } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 import { JobExcelImportModal } from "@/components/modals/job-excel-import-modal";
@@ -1506,25 +1506,25 @@ export default function JobsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
           title="Total Trips Created"
-          value={stats.total.toLocaleString()}
+          value={formatNumber(stats.total)}
           subtext="Active transport bookings"
           icon={<Truck className="w-4 h-4" />}
         />
         <KpiCard
           title="Open Dispatch"
-          value={stats.open.toLocaleString()}
+          value={formatNumber(stats.open)}
           subtext="Awaiting carrier assignment"
           icon={<Clock className="w-4 h-4 text-amber-600" />}
         />
         <KpiCard
           title="Booked / In Transit"
-          value={stats.dispatched.toLocaleString()}
+          value={formatNumber(stats.dispatched)}
           subtext="LR booked & vehicles en route"
           icon={<Layers className="w-4 h-4 text-blue-600" />}
         />
         <KpiCard
           title="Delivered / Closed"
-          value={stats.delivered.toLocaleString()}
+          value={formatNumber(stats.delivered)}
           subtext="Completed trip consignments"
           icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />}
         />

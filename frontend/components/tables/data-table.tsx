@@ -600,8 +600,8 @@ export function DataTable<T extends Record<string, any>>({
 
       {/* Main Table Container */}
       <div className="rounded-2xl border border-slate-200/90 dark:border-[#2D303E] bg-white dark:bg-[#111219] shadow-2xs overflow-hidden">
-        {/* Horizontal Column Slider (Rendered whenever columns overflow) */}
-        {enableColumnSlider && canScrollHorizontally && (
+        {/* Horizontal Column Slider (Rendered only when table has rows and columns overflow) */}
+        {enableColumnSlider && canScrollHorizontally && !isLoading && !isError && paginatedData.length > 0 && (
           <div className="px-4 py-2 bg-slate-50/90 dark:bg-[#0F1015] border-b border-slate-200/80 dark:border-[#22232E] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 print:hidden animate-in fade-in duration-200">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 uppercase tracking-wider">
@@ -652,9 +652,12 @@ export function DataTable<T extends Record<string, any>>({
           ref={tableContainerRef}
           style={{
             scrollPaddingLeft: hasLeftStickyCol ? (selectable ? "196px" : "152px") : undefined,
-            scrollPaddingRight: hasStickyActions ? (actionLayout === "inline" ? "118px" : "84px") : undefined,
+            scrollPaddingRight: hasStickyActions ? (actionLayout === "inline" ? "118px" : "92px") : undefined,
           }}
-          className="overflow-x-auto [webkit-overflow-scrolling:touch] show-scrollbar print:overflow-visible"
+          className={cn(
+            "overflow-x-auto [webkit-overflow-scrolling:touch] print:overflow-visible",
+            !isLoading && !isError && paginatedData.length > 0 ? "show-scrollbar" : "no-scrollbar"
+          )}
         >
           <table className={cn("w-full text-left border-separate border-spacing-0", tableClassName)}>
             {/* Sticky Header */}
@@ -747,7 +750,7 @@ export function DataTable<T extends Record<string, any>>({
                       "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036] print:hidden",
                       canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]",
                       cellPaddingClass,
-                      actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
+                      actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[88px] min-w-[88px] max-w-[88px] text-right"
                     )}
                   >
                     Actions
@@ -803,7 +806,7 @@ export function DataTable<T extends Record<string, any>>({
                         className={cn(
                           cellPaddingClass,
                           "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",
-                          actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
+                          actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[88px] min-w-[88px] max-w-[88px] text-right"
                         )}
                       >
                         <Skeleton className={cn("h-4 rounded", actionLayout === "inline" ? "w-16 mx-auto" : "w-6 ml-auto")} />
@@ -964,7 +967,7 @@ export function DataTable<T extends Record<string, any>>({
                             cellPaddingClass,
                             "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036] print:hidden",
                             canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.6)]",
-                            actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
+                            actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[88px] min-w-[88px] max-w-[88px] text-right"
                           )}
                         >
                           {actionLayout === "inline" ? (
@@ -984,6 +987,7 @@ export function DataTable<T extends Record<string, any>>({
                                       key={aIdx}
                                       type="button"
                                       disabled={isDisabled}
+                                      onMouseDown={(e) => e.preventDefault()}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         if (!isDisabled) a.onClick(row);

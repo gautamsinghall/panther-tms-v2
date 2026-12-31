@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
+import { formatDateTime12h } from "@/lib/utils";
 
 interface ArrivalRegisterRow {
   id: number;
@@ -54,7 +55,7 @@ export default function ArrivalRegisterPage() {
             {row.report_number}
           </span>
           <span className="block text-[11px] text-[#667085]">
-            {new Date(row.arrival_date).toLocaleString()}
+            {formatDateTime12h(row.arrival_date)}
           </span>
         </div>
       ),

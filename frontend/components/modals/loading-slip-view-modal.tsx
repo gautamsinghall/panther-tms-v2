@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "@/lib/toast";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatDateDMY } from "@/lib/utils";
 import { PrintPreviewModalShell } from "./print-preview-modal-shell";
 
 export interface LoadingSlipRecord {
@@ -246,21 +246,6 @@ export function LoadingSlipViewModal({
       toast.error("Failed to export Loading Slip PDF. You can also use the browser Print dialog.");
     } finally {
       setIsDownloadingPdf(false);
-    }
-  };
-
-  const formatDateDMY = (dateStr?: string | null) => {
-    if (!dateStr) return "—";
-    try {
-      const trimmed = dateStr.trim();
-      const datePart = trimmed.split("T")[0];
-      const ymdMatch = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (ymdMatch) {
-        return `${ymdMatch[3]}-${ymdMatch[2]}-${ymdMatch[1]}`;
-      }
-      return dateStr;
-    } catch {
-      return dateStr;
     }
   };
 

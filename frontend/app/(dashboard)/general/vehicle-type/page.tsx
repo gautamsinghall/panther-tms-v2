@@ -13,6 +13,7 @@ import { Form } from "@/components/forms/form";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
+import { formatNumber } from "@/lib/utils";
 
 interface VehicleTypeRecord {
   id: number;
@@ -282,19 +283,19 @@ export default function VehicleTypePage({ embedded = false, onCreated, onCancel 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <KpiCard
               title="Total Vehicle Types"
-              value={stats.total.toLocaleString()}
+              value={formatNumber(stats.total)}
               subtext="Configured truck size options"
               icon={<Truck className="w-4 h-4 text-primary" />}
             />
             <KpiCard
               title="Active Types"
-              value={stats.active.toLocaleString()}
+              value={formatNumber(stats.active)}
               subtext="Available in Job Creation dropdown"
               icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />}
             />
             <KpiCard
               title="Inactive Types"
-              value={stats.inactive.toLocaleString()}
+              value={formatNumber(stats.inactive)}
               subtext="Archived types"
               icon={<AlertCircle className="w-4 h-4 text-slate-400" />}
             />

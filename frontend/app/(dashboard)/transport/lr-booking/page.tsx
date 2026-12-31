@@ -42,7 +42,7 @@ import { KpiCard } from "@/components/ui/kpi-card";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber, cn } from "@/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { getActiveOffice, OfficeSummary, getStoredAuth, getStoredNavigation } from "@/lib/auth";
@@ -3614,19 +3614,19 @@ export default function LRBookingPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <KpiCard
           title="Total Consignments"
-          value={stats.total.toLocaleString()}
+          value={formatNumber(stats.total)}
           subtext="Official GR/LR receipts"
           icon={<FileText className="w-4 h-4" />}
         />
         <KpiCard
           title="In Transit Corridors"
-          value={stats.inTransit.toLocaleString()}
+          value={formatNumber(stats.inTransit)}
           subtext="Active line-haul dispatch"
           icon={<Truck className="w-4 h-4 text-blue-600" />}
         />
         <KpiCard
           title="Awaiting POD Clearance"
-          value={stats.pendingPOD.toLocaleString()}
+          value={formatNumber(stats.pendingPOD)}
           subtext="Arrived / Delivered consignments"
           icon={<Clock className="w-4 h-4 text-amber-600" />}
         />

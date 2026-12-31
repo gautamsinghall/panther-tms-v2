@@ -217,7 +217,7 @@ export default function TDSReturnPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Gross Amount Credited</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_amount_paid).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_amount_paid)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Subject to deduction</span>
           </Card>
@@ -225,7 +225,7 @@ export default function TDSReturnPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Tax Deducted</span>
             <div className="text-xl font-bold font-mono text-amber-700 mt-1">
-              ₹{Number(data.total_tax_deducted).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tax_deducted)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Under 194C / 194J</span>
           </Card>
@@ -233,7 +233,7 @@ export default function TDSReturnPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Tax Deposited</span>
             <div className="text-xl font-bold font-mono text-[#027A48] mt-1">
-              ₹{Number(data.total_tax_deposited).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_tax_deposited)}
             </div>
             {Number(data.total_tax_deposited) > 0 ? (
               <span className="text-[11px] text-[#027A48] block mt-1 font-medium">Challan verified</span>

@@ -24,7 +24,7 @@ import {
   Clock,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
+import { formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { LRViewModal, LRViewRecord } from "@/components/modals/lr-view-modal";
@@ -104,30 +104,9 @@ const TABLE_COLUMNS: ColumnConfig[] = [
   { key: "payment_type", label: "Payment Type", align: "center", minWidth: "120px" },
 ];
 
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 // Helper: Format date string cleanly; return "" if absent (NEVER "-" or "N/A")
 function formatDateDisplay(dateStr?: string | null): string {
-  if (!dateStr) return "";
-  const trimmed = String(dateStr).trim();
-  if (!trimmed) return "";
-  const isoParts = trimmed.split("T")[0].split("-");
-  if (isoParts.length === 3 && isoParts[0].length === 4) {
-    const year = isoParts[0];
-    const monthIdx = parseInt(isoParts[1], 10) - 1;
-    const day = isoParts[2].padStart(2, "0");
-    const month = MONTH_NAMES[monthIdx] || isoParts[1];
-    return `${day} ${month} ${year}`;
-  }
-  const parts = trimmed.split("-");
-  if (parts.length === 3 && parts[2].length === 4) {
-    const day = parts[0].padStart(2, "0");
-    const monthIdx = parseInt(parts[1], 10) - 1;
-    const year = parts[2];
-    const month = MONTH_NAMES[monthIdx] || parts[1];
-    return `${day} ${month} ${year}`;
-  }
-  return trimmed;
+  return dateStr && String(dateStr).trim() ? formatDate(dateStr) : "";
 }
 
 // Financial year helper: 01-04-YYYY to today

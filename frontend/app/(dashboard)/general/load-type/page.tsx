@@ -13,6 +13,7 @@ import { Form } from "@/components/forms/form";
 import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
+import { formatNumber } from "@/lib/utils";
 
 interface LoadTypeRecord {
   id: number;
@@ -318,19 +319,19 @@ export default function LoadTypePage({ embedded = false, onCreated, onCancel }: 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <KpiCard
               title="Total Load Types"
-              value={stats.total.toLocaleString()}
+              value={formatNumber(stats.total)}
               subtext="Configured cargo carriage categories"
               icon={<Layers className="w-4 h-4 text-primary" />}
             />
             <KpiCard
               title="Active Categories"
-              value={stats.active.toLocaleString()}
+              value={formatNumber(stats.active)}
               subtext="Available in LR booking dropdown"
               icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />}
             />
             <KpiCard
               title="Inactive Categories"
-              value={stats.inactive.toLocaleString()}
+              value={formatNumber(stats.inactive)}
               subtext="Archived / deprecated types"
               icon={<AlertCircle className="w-4 h-4 text-slate-400" />}
             />

@@ -18,7 +18,7 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/toast";
-import { formatDate, cn } from "@/lib/utils";
+import { formatDate, formatDateTime12h, cn } from "@/lib/utils";
 import Link from "next/link";
 
 interface StaffRecipientItem {
@@ -519,7 +519,7 @@ export function LRStatusDrawer({
                         {h.remarks || "Status Updated"}
                       </td>
                       <td className="py-3 px-4 text-slate-600 dark:text-slate-400 font-mono">
-                        {h.updated_at ? new Date(h.updated_at).toLocaleString() : "—"}
+                        {h.updated_at ? formatDateTime12h(h.updated_at) : "—"}
                       </td>
                       <td className="py-3 px-4 text-slate-600 dark:text-slate-400 font-mono">
                         {h.dispatch_date ? formatDate(h.dispatch_date) : lr?.dispatch_date ? formatDate(lr.dispatch_date) : "—"}

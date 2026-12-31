@@ -40,7 +40,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TripExpenseViewModal } from "@/components/modals/trip-expense-view-modal";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, formatNumber } from "@/lib/utils";
 import { TripContextByHC, TripExpenseRecord, numberToIndianWords } from "@/types/fleet-trip";
 
 interface ExpenseLineRow {
@@ -1473,7 +1473,7 @@ export default function TripExpensePage() {
                   </span>
                   {hcContext.last_odometer_km != null && (
                     <span className="text-slate-500 dark:text-slate-400">
-                      Last Odometer: <strong className="font-mono text-slate-800 dark:text-slate-200">{hcContext.last_odometer_km.toLocaleString()} km</strong>
+                      Last Odometer: <strong className="font-mono text-slate-800 dark:text-slate-200">{formatNumber(hcContext.last_odometer_km)} km</strong>
                     </span>
                   )}
                 </div>

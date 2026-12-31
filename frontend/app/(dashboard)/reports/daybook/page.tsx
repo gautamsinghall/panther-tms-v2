@@ -383,16 +383,16 @@ export default function DaybookReportPage() {
         <div className="flex items-center gap-8 font-mono">
           <div>
             <span className="text-xs text-[#667085] mr-2">Total Debit:</span>
-            <span className="text-[#172033]">₹{totalDebit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+            <span className="text-[#172033]">{formatCurrency(totalDebit)}</span>
           </div>
           <div>
             <span className="text-xs text-[#667085] mr-2">Total Credit:</span>
-            <span className="text-emerald-600">₹{totalCredit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+            <span className="text-emerald-600">{formatCurrency(totalCredit)}</span>
           </div>
           <div>
             <span className="text-xs text-[#667085] mr-2">Net Variance:</span>
             <span className={Math.abs(totalDebit - totalCredit) === 0 ? "text-[#027A48]" : "text-[#B42318]"}>
-              ₹{Math.abs(totalDebit - totalCredit).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(Math.abs(totalDebit - totalCredit))}
             </span>
           </div>
         </div>

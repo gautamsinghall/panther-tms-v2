@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getActiveOffice } from "@/lib/auth";
 import { toast } from "@/lib/toast";
+import { formatDateDMY, formatNumber } from "@/lib/utils";
 import {
   PrintPreviewModalShell,
   downloadPrintDocumentPdf,
@@ -86,23 +87,11 @@ function extractPan(gstin?: string | null, fallbackPan?: string | null): string 
 }
 
 function formatDocDate(d?: string | null): string {
-  if (!d) return "—";
-  const dateObj = new Date(d);
-  if (isNaN(dateObj.getTime())) return d;
-  const day = String(dateObj.getDate()).padStart(2, "0");
-  const month = String(dateObj.getMonth() + 1).padStart(2, "0");
-  const year = dateObj.getFullYear();
-  return `${day}-${month}-${year}`;
+  return d ? formatDateDMY(d) : "—";
 }
 
 function formatInr(val: number | string | undefined | null): string {
-  if (val === undefined || val === null || val === "") return "0.00";
-  const num = typeof val === "number" ? val : parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(num)) return "0.00";
-  return new Intl.NumberFormat("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(num);
+  return formatNumber(val, 2);
 }
 
 function amountToWords(num: number | string): string {

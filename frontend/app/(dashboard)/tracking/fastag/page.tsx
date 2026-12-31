@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { FullValueText } from "@/components/ui/full-value-text";
 import { apiClient } from "@/lib/api-client";
+import { formatDate, formatNumber } from "@/lib/utils";
 import { FastagMap, TollCheckpoint, TripRouteData } from "@/components/tracking/fastag-map";
 
 interface FastagTripSummary {
@@ -704,19 +705,19 @@ export default function FastagTrackingPage() {
               <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Covered</span>
                 <span className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 font-mono">
-                  {metrics.coveredKm.toLocaleString()} km
+                  {formatNumber(metrics.coveredKm)} km
                 </span>
               </div>
               <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Remaining</span>
                 <span className="text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono">
-                  {currentTrip?.to_location ? `${metrics.remainingKm.toLocaleString()} km` : "--"}
+                  {currentTrip?.to_location ? `${formatNumber(metrics.remainingKm)} km` : "--"}
                 </span>
               </div>
               <div className="bg-slate-50 dark:bg-[#131317] border border-slate-200 dark:border-[#303036] rounded-lg p-2">
                 <span className="text-[9px] font-bold uppercase text-slate-400 block mb-0.5">Total</span>
                 <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 font-mono">
-                  {metrics.totalKm > 0 ? `${metrics.totalKm.toLocaleString()} km` : `${metrics.coveredKm} km`}
+                  {metrics.totalKm > 0 ? `${formatNumber(metrics.totalKm)} km` : `${formatNumber(metrics.coveredKm)} km`}
                 </span>
               </div>
             </div>
@@ -1027,7 +1028,7 @@ export default function FastagTrackingPage() {
                       />
                       {t.last_toll_time && (
                         <div className="text-[10px] text-slate-400 font-mono">
-                          {new Date(t.last_toll_time).toLocaleDateString()}
+                          {formatDate(t.last_toll_time)}
                         </div>
                       )}
                     </td>

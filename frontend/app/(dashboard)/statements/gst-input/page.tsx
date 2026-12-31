@@ -199,7 +199,7 @@ export default function GSTInputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Taxable Value</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_taxable)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">{data.record_count} purchase invoices</span>
           </Card>
@@ -207,7 +207,7 @@ export default function GSTInputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Eligible Input Tax Credit (ITC)</span>
             <div className="text-xl font-bold font-mono text-[#027A48] mt-1">
-              ₹{Number(data.total_itc_eligible).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_itc_eligible)}
             </div>
             <span className="text-[11px] text-[#027A48] block mt-1 font-medium">Claimable against GST output</span>
           </Card>
@@ -215,7 +215,7 @@ export default function GSTInputStatementPage() {
           <Card className="p-4 bg-white border border-[#E4E7EC]">
             <span className="text-xs font-semibold text-[#667085] uppercase tracking-wider">Total Inward Billing</span>
             <div className="text-xl font-bold font-mono text-[#172033] mt-1">
-              ₹{Number(data.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {formatCurrency(data.total_amount)}
             </div>
             <span className="text-[11px] text-[#667085] block mt-1">Gross inward expenses</span>
           </Card>

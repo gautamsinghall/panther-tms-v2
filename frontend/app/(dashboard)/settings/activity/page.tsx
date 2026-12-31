@@ -29,7 +29,7 @@ import { ColumnDef } from "@/types/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
-import { formatDateTime12h, cn } from "@/lib/utils";
+import { formatDateTime12h, formatNumber, cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { FormFieldLabel } from "@/components/ui/form-field";
@@ -722,31 +722,31 @@ export default function UserActivityLogPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
         <KpiCard
           title="Total Audited Events"
-          value={stats.total_activities.toLocaleString()}
+          value={formatNumber(stats.total_activities)}
           subtext="Security & operations events"
           icon={<Layers className="w-4 h-4" />}
         />
         <KpiCard
           title="Today's Activity"
-          value={stats.today_activities.toLocaleString()}
+          value={formatNumber(stats.today_activities)}
           subtext="Actions logged today"
           icon={<Clock className="w-4 h-4" />}
         />
         <KpiCard
           title="Active Operators"
-          value={stats.active_users.toLocaleString()}
+          value={formatNumber(stats.active_users)}
           subtext="Users performing actions"
           icon={<User className="w-4 h-4" />}
         />
         <KpiCard
           title="Critical Mutations"
-          value={stats.critical_mutations.toLocaleString()}
+          value={formatNumber(stats.critical_mutations)}
           subtext="Creations, edits & deletes"
           icon={<TrendingUp className="w-4 h-4" />}
         />
         <KpiCard
           title="Active Offices"
-          value={stats.active_offices.toLocaleString()}
+          value={formatNumber(stats.active_offices)}
           subtext="Branches represented"
           icon={<Building2 className="w-4 h-4" />}
         />

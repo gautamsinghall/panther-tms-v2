@@ -234,14 +234,14 @@ export default function PurchaseRegisterPage() {
               GSTIN: {company?.gstin || "—"} | PAN: {company?.pan || "—"} | Phone: {company?.phone || "—"}
             </p>
             <p className="text-xs text-slate-600 mt-1">
-              Generated On: {new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} | Total Records: {data?.purchase_count || 0}
+              Generated On: {formatDate(new Date())} | Total Records: {data?.purchase_count || 0}
             </p>
           </div>
           {data && (
             <div className="text-right text-xs font-mono space-y-0.5">
-              <p className="text-slate-600">Taxable: <span className="font-bold text-slate-900">₹{Number(data.total_taxable).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span></p>
-              <p className="text-slate-600">Total Tax: <span className="font-bold text-amber-700">₹{Number(data.total_tax).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span></p>
-              <p className="text-slate-700 font-bold text-sm">Net Total: ₹{Number(data.total_net_amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
+              <p className="text-slate-600">Taxable: <span className="font-bold text-slate-900">{formatCurrency(data.total_taxable)}</span></p>
+              <p className="text-slate-600">Total Tax: <span className="font-bold text-amber-700">{formatCurrency(data.total_tax)}</span></p>
+              <p className="text-slate-700 font-bold text-sm">Net Total: {formatCurrency(data.total_net_amount)}</p>
             </div>
           )}
         </div>
@@ -268,15 +268,15 @@ export default function PurchaseRegisterPage() {
           <div className="flex items-center gap-8 font-mono">
             <div>
               <span className="text-xs text-[#667085] mr-2">Taxable:</span>
-              <span>₹{Number(data.total_taxable).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span>{formatCurrency(data.total_taxable)}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Total GST:</span>
-              <span className="text-amber-700">₹{Number(data.total_tax).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-amber-700">{formatCurrency(data.total_tax)}</span>
             </div>
             <div>
               <span className="text-xs text-[#667085] mr-2">Total Invoiced:</span>
-              <span className="text-[#172033]">₹{Number(data.total_net_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+              <span className="text-[#172033]">{formatCurrency(data.total_net_amount)}</span>
             </div>
           </div>
         </div>

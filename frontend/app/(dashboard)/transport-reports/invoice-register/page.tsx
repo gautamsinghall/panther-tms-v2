@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 interface InvoiceRegisterRow {
   id: number;
@@ -54,7 +55,7 @@ export default function InvoiceRegisterPage() {
             {row.invoice_number}
           </span>
           <span className="block text-[11px] text-[#667085]">
-            {row.billing_date}
+            {formatDate(row.billing_date)}
           </span>
         </div>
       ),
@@ -85,7 +86,7 @@ export default function InvoiceRegisterPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono tabular-nums text-[#344054]">
-          ₹{parseFloat(String(row.taxable_amount)).toLocaleString()}
+          {formatCurrency(row.taxable_amount)}
         </span>
       ),
     },
@@ -95,7 +96,7 @@ export default function InvoiceRegisterPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono tabular-nums text-[#667085]">
-          ₹{parseFloat(String(row.gst_amount)).toLocaleString()}
+          {formatCurrency(row.gst_amount)}
         </span>
       ),
     },
@@ -105,7 +106,7 @@ export default function InvoiceRegisterPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono font-bold tabular-nums text-[#027A48]">
-          ₹{parseFloat(String(row.total_invoice_amount)).toLocaleString()}
+          {formatCurrency(row.total_invoice_amount)}
         </span>
       ),
     },

@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 interface PendingHCRow {
   id: number;
@@ -56,7 +57,7 @@ export default function PendingHCPage() {
             {row.challan_number}
           </span>
           <span className="block text-[11px] text-[#667085]">
-            {row.challan_date}
+            {formatDate(row.challan_date)}
           </span>
         </div>
       ),
@@ -95,7 +96,7 @@ export default function PendingHCPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono tabular-nums text-[#344054]">
-          ₹{parseFloat(String(row.hire_rate)).toLocaleString()}
+          {formatCurrency(row.hire_rate)}
         </span>
       ),
     },
@@ -105,7 +106,7 @@ export default function PendingHCPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono tabular-nums text-[#344054]">
-          ₹{parseFloat(String(row.advance_amount)).toLocaleString()}
+          {formatCurrency(row.advance_amount)}
         </span>
       ),
     },
@@ -115,7 +116,7 @@ export default function PendingHCPage() {
       isNumeric: true,
       cell: (row) => (
         <span className="font-mono font-semibold tabular-nums text-[#B42318]">
-          ₹{parseFloat(String(row.balance_due)).toLocaleString()}
+          {formatCurrency(row.balance_due)}
         </span>
       ),
     },

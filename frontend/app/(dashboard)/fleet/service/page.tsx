@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/utils";
 
 interface ServiceRecord {
   id: number;
@@ -118,7 +118,7 @@ export default function RepairServicePage() {
       cell: (row) => (
         <div>
           <VehiclePlate vehicleNumber={row.vehicle_number} />
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{row.odometer_km.toLocaleString()} KM</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{formatNumber(row.odometer_km)} KM</div>
         </div>
       ),
     },
