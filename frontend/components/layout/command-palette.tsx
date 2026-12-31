@@ -34,7 +34,7 @@ interface CommandItem {
   id: string;
   title: string;
   description: string;
-  category: "Transport" | "Tracking" | "Accounts" | "Masters" | "Reports" | "Settings" | "Company Settings" | "LR Record";
+  category: string;
   href: string;
   icon: React.ReactNode;
   keywords?: string[];
@@ -331,33 +331,25 @@ const COMMAND_ITEMS: CommandItem[] = [
   },
 ];
 
-const navigationCategory = (groupId: string): CommandItem["category"] => {
-  if (groupId === "transport" || groupId === "tracking" || groupId === "fleet") return "Transport";
-  if (groupId === "accounts" || groupId === "statements") return "Accounts";
-  if (groupId === "general" || groupId === "misc") return "Masters";
-  if (groupId === "settings") return "Settings";
-  if (groupId === "company") return "Company Settings";
-  return "Reports";
-};
+const COMMAND_META_BY_HREF = new Map(COMMAND_ITEMS.map((item) => [item.href, item]));
 
-const NAVIGATION_COMMAND_ITEMS: CommandItem[] = ALL_NAVIGATION_MODULES.flatMap((group) =>
-  group.items.map((item) => ({
-    id: `navigation-${group.id}-${item.feature || item.title}`,
-    title: item.title,
-    description: `${group.title} section`,
-    category: navigationCategory(group.id),
-    href: item.href,
-    icon: <FileText className="w-4 h-4 text-[#4F46E5]" />,
-    keywords: [group.title, item.feature, item.title].filter(Boolean) as string[],
-  }))
+// Always use the sidebar's exact module names & group titles as single source of truth
+const ALL_COMMAND_ITEMS: CommandItem[] = ALL_NAVIGATION_MODULES.flatMap((group) =>
+  group.items.map((item) => {
+    const meta = COMMAND_META_BY_HREF.get(item.href);
+    return {
+      id: `navigation-${group.id}-${item.feature || item.title}`,
+      title: item.title,
+      description: meta?.description || `${group.title} module`,
+      category: group.title,
+      href: item.href,
+      icon: meta?.icon || <FileText className="w-4 h-4 text-[#4F46E5]" />,
+      keywords: Array.from(
+        new Set([group.title, item.feature, item.title, ...(meta?.keywords || [])].filter(Boolean) as string[])
+      ),
+    };
+  })
 );
-
-const ALL_COMMAND_ITEMS = [
-  ...COMMAND_ITEMS,
-  ...NAVIGATION_COMMAND_ITEMS.filter(
-    (navigationItem) => !COMMAND_ITEMS.some((commandItem) => commandItem.href === navigationItem.href)
-  ),
-];
 
 export interface CommandPaletteProps {
   isOpen: boolean;
@@ -454,17 +446,27 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     };
   }, [isOpen, query]);
 
+  const trimmedQuery = query.trim().toLowerCase();
+  const scoreMatch = (item: CommandItem, q: string): number => {
+    const t = item.title.toLowerCase();
+    if (t === q) return 0;
+    if (t.startsWith(q)) return 1;
+    if (t.includes(q)) return 2;
+    if (item.keywords?.some((k) => k.toLowerCase().includes(q))) return 3;
+    if (item.category.toLowerCase().includes(q)) return 4;
+    return 5;
+  };
+
   // Filter items matching query across title, description, category, and keywords
   const filteredItems = ALL_COMMAND_ITEMS.filter((item) => {
-    if (!query.trim()) return true;
-    const q = query.toLowerCase().trim();
+    if (!trimmedQuery) return true;
     return (
-      item.title.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q) ||
-      item.category.toLowerCase().includes(q) ||
-      (item.keywords && item.keywords.some((k) => k.includes(q)))
+      item.title.toLowerCase().includes(trimmedQuery) ||
+      item.description.toLowerCase().includes(trimmedQuery) ||
+      item.category.toLowerCase().includes(trimmedQuery) ||
+      (item.keywords && item.keywords.some((k) => k.toLowerCase().includes(trimmedQuery)))
     );
-  });
+  }).sort((a, b) => (trimmedQuery ? scoreMatch(a, trimmedQuery) - scoreMatch(b, trimmedQuery) : 0));
 
   const allResults = query.trim().length >= 2 ? [...recordItems, ...filteredItems] : filteredItems;
 
