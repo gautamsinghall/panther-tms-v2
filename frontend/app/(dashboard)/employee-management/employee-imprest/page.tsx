@@ -611,6 +611,11 @@ export default function EmployeeImprestPage() {
                           {openingBalanceType}
                         </span>
                       </div>
+                      {Number(openingBalanceInput || 0) > 0 && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-2 leading-relaxed">
+                          Accounting note: Match non-zero opening balances in Statements → Opening Balance Details to keep Trial Balance &amp; Balance Sheet balanced.
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}

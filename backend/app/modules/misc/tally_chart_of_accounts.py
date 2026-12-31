@@ -904,7 +904,7 @@ async def seed_indian_accounting_chart_of_accounts(
             if driver_adv_sgid and acc.subgroup_id != driver_adv_sgid:
                 acc.subgroup_id = driver_adv_sgid
                 updated = True
-            if acc.opening_balance_type != "DR":
+            if not acc.opening_balance_type:
                 acc.opening_balance_type = "DR"
                 updated = True
         # Company Vehicles -> Fixed Assets -> Company Owned Fleet Vehicles
@@ -915,7 +915,7 @@ async def seed_indian_accounting_chart_of_accounts(
             if fa_veh_sgid and acc.subgroup_id != fa_veh_sgid:
                 acc.subgroup_id = fa_veh_sgid
                 updated = True
-            if acc.opening_balance_type != "DR":
+            if not acc.opening_balance_type:
                 acc.opening_balance_type = "DR"
                 updated = True
         # Fallback: if subgroup_id is missing, attach first subgroup of that group

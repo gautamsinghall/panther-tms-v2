@@ -183,3 +183,78 @@ async def test_create_employee_with_banking_and_auto_code(test_session: AsyncSes
     assert created.ifsc_code == "HDFC0001234"
     assert created.salary == Decimal("35000.00")
 
+
+@pytest.mark.asyncio
+async def test_staff_imprest_cr_opening_balance_preserved_and_void_excluded(test_session: AsyncSession):
+    from app.modules.reports import service as reports_service
+
+    # 1. Activate imprest with CR opening balance (e.g., payable to staff for prior expenses)
+    updated_emp = await misc_service.activate_employee_imprest(
+        test_session,
+        item_id=1,
+        imprest_limit=Decimal("0.00"),
+        opening_balance=Decimal("5000.00"),
+        opening_balance_type="CR",
+    )
+    acc = await test_session.get(Account, updated_emp.imprest_account_id)
+    assert acc.opening_balance == Decimal("5000.00")
+    assert acc.opening_balance_type == "CR"
+
+    # 2. Add a valid DR voucher of 3,000 and a VOIDED DR voucher of 9,000
+    v_valid = Voucher(
+        id=10,
+        voucher_number="PV-2026-0010",
+        voucher_type=VoucherType.PAYMENT_VOUCHER,
+        voucher_date=date.today(),
+        party_name="Rajesh Sharma",
+        party_type="EMPLOYEE",
+        account_id=acc.id,
+        net_amount=Decimal("3000.00"),
+        is_void=False,
+    )
+    v_void = Voucher(
+        id=11,
+        voucher_number="PV-2026-0011",
+        voucher_type=VoucherType.PAYMENT_VOUCHER,
+        voucher_date=date.today(),
+        party_name="Rajesh Sharma",
+        party_type="EMPLOYEE",
+        account_id=acc.id,
+        net_amount=Decimal("9000.00"),
+        is_void=True,
+    )
+    test_session.add_all([v_valid, v_void])
+    await test_session.flush()
+    test_session.add_all([
+        LedgerEntry(voucher_id=10, account_id=acc.id, entry_date=date.today(), debit_amount=Decimal("3000.00"), credit_amount=Decimal("0.00")),
+        LedgerEntry(voucher_id=11, account_id=acc.id, entry_date=date.today(), debit_amount=Decimal("9000.00"), credit_amount=Decimal("0.00")),
+    ])
+    await test_session.commit()
+
+    # 3. Detail ledger MUST preserve CR opening balance and compute 5,000 CR - 3,000 DR = 2,000 CR
+    detail = await master_ledger_service.get_staff_imprest_ledger_detail(test_session, employee_id=1)
+    assert detail.opening_balance == Decimal("5000.00")
+    assert detail.opening_balance_type == "CR"
+    assert detail.closing_balance == Decimal("2000.00")
+    assert detail.closing_balance_type == "CR"
+    assert len(detail.transactions) == 1
+    assert detail.transactions[0].running_balance == Decimal("2000.00")
+    assert detail.transactions[0].balance_type == "CR"
+
+    # 4. Reports -> Account Ledger agrees identically
+    rep = await reports_service.get_account_ledger(test_session, account_id=acc.id)
+    assert rep.opening_balance == Decimal("5000.00")
+    assert rep.opening_balance_type == "CR"
+    assert rep.closing_balance == Decimal("2000.00")
+    assert rep.closing_balance_type == "CR"
+
+    # 5. Employee Imprest list (misc_service.get_employees) excludes voided voucher and shows 2,000 CR
+    emps = await misc_service.get_employees(test_session)
+    assert emps[0].current_imprest_balance == Decimal("2000.00")
+    assert emps[0].imprest_balance_type == "CR"
+
+    # 6. Summary keeps negative net CR instead of clamping to 0.00
+    summary = await master_ledger_service.get_master_ledger_summary(test_session)
+    assert summary.staff_imprest.total_outstanding == Decimal("-2000.00")
+    assert acc.opening_balance_type == "CR"
+

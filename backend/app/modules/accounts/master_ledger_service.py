@@ -355,7 +355,7 @@ async def get_or_create_party_account(
             if subgroup_id and account.subgroup_id != subgroup_id:
                 account.subgroup_id = subgroup_id
                 updated = True
-            if account.opening_balance_type != "DR":
+            if not account.opening_balance_type:
                 account.opening_balance_type = "DR"
                 updated = True
             if updated:
@@ -438,7 +438,7 @@ async def get_or_create_party_account(
             if subgroup_id and account.subgroup_id != subgroup_id:
                 account.subgroup_id = subgroup_id
                 updated = True
-            if account.opening_balance_type != "DR":
+            if not account.opening_balance_type:
                 account.opening_balance_type = "DR"
                 updated = True
             if updated:
@@ -609,7 +609,7 @@ async def get_or_create_party_account(
             if subgroup_id and account.subgroup_id != subgroup_id:
                 account.subgroup_id = subgroup_id
                 updated = True
-            if account.opening_balance_type != "DR":
+            if not account.opening_balance_type:
                 account.opening_balance_type = "DR"
                 updated = True
             if updated:
@@ -856,7 +856,7 @@ async def get_master_ledger_summary(
         ),
         staff_imprest=schemas.CategoryOverviewStat(
             total_accounts=si_total_accounts,
-            total_outstanding=si_net_balance if si_net_balance > Decimal("0.00") else Decimal("0.00"),
+            total_outstanding=si_net_balance,
             total_debit=si_total_advances,
             total_credit=si_total_expenses,
             settled_count=si_settled,
@@ -1111,7 +1111,7 @@ async def get_generic_account_ledger_detail(
         eff_dr = init_dr
         eff_cr = init_cr
 
-    is_credit_nature = (init_open_type == "CR") or (pg and pg.nature == "CREDIT")
+    is_credit_nature = ((pg.nature or "").strip().upper() == "CREDIT") if pg else (init_open_type == "CR")
 
     if is_credit_nature:
         net_prior = eff_cr - eff_dr
@@ -3108,6 +3108,10 @@ async def list_staff_imprest_ledgers(
 
     acc_ids = [a.id for a in accounts if a.id]
 
+    _, _, si_has_carried, si_fy_start, si_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(date.today()), office_id=office_id
+    )
+
     ledger_totals: Dict[int, Dict[str, Any]] = {}
     if acc_ids:
         le_stmt = (
@@ -3125,6 +3129,8 @@ async def list_staff_imprest_ledgers(
                 Voucher.is_void == False,
             )
         )
+        if si_has_carried and si_fy_start:
+            le_stmt = le_stmt.where(LedgerEntry.entry_date >= si_fy_start)
         if office_id is not None:
             le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
         le_stmt = le_stmt.group_by(LedgerEntry.account_id)
@@ -3149,8 +3155,12 @@ async def list_staff_imprest_ledgers(
         if not emp.is_imprest_active and not a and not search:
             continue
 
-        open_bal = Decimal(str(a.opening_balance if a else "0.00"))
-        open_type = a.opening_balance_type if a else "DR"
+        if a:
+            open_bal, open_type = resolve_account_opening_tuple(
+                a, si_ob_map, si_has_carried, office_id=a.issuing_office_id
+            )
+        else:
+            open_bal, open_type = Decimal("0.00"), "DR"
 
         stats = ledger_totals.get(a.id, {}) if a else {}
         total_advances = stats.get("total_debit", Decimal("0.00"))

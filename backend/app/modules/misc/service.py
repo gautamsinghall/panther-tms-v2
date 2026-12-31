@@ -1,3 +1,4 @@
+from datetime import date
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -325,6 +326,14 @@ async def get_employees(
     items = list(res.scalars().all())
 
     # Calculate live imprest balances for employees with an active imprest account
+    from app.core.fy import derive_financial_year
+    from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
+    from app.tenant_db.models import Voucher
+
+    _, _, emp_has_carried, emp_fy_start, emp_ob_map = await get_fy_opening_snapshot(
+        session, financial_year=derive_financial_year(date.today()), office_id=office_id
+    )
+
     account_ids = [e.imprest_account_id for e in items if e.imprest_account_id]
     ledger_totals: Dict[int, Dict[str, Any]] = {}
     if account_ids:
@@ -334,9 +343,16 @@ async def get_employees(
                 func.sum(LedgerEntry.debit_amount).label("total_debit"),
                 func.sum(LedgerEntry.credit_amount).label("total_credit"),
             )
-            .where(LedgerEntry.account_id.in_(account_ids))
-            .group_by(LedgerEntry.account_id)
+            .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+            .where(
+                LedgerEntry.account_id.in_(account_ids),
+                LedgerEntry.is_reversal == False,
+                Voucher.is_void == False,
+            )
         )
+        if emp_has_carried and emp_fy_start:
+            le_stmt = le_stmt.where(LedgerEntry.entry_date >= emp_fy_start)
+        le_stmt = le_stmt.group_by(LedgerEntry.account_id)
         le_res = await session.execute(le_stmt)
         for row in le_res.all():
             ledger_totals[row[0]] = {
@@ -346,8 +362,9 @@ async def get_employees(
 
     for emp in items:
         if emp.imprest_account:
-            open_bal = Decimal(str(emp.imprest_account.opening_balance or "0.00"))
-            open_type = emp.imprest_account.opening_balance_type or "DR"
+            open_bal, open_type = resolve_account_opening_tuple(
+                emp.imprest_account, emp_ob_map, emp_has_carried, office_id=emp.imprest_account.issuing_office_id
+            )
             stats = ledger_totals.get(emp.imprest_account.id, {})
             tot_dr = stats.get("total_debit", Decimal("0.00"))
             tot_cr = stats.get("total_credit", Decimal("0.00"))
@@ -548,7 +565,7 @@ async def activate_employee_imprest(
     else:
         account.is_active = True
         account.employee_id = employee.id
-        if opening_balance > Decimal("0.00"):
+        if (not employee.is_imprest_active) or opening_balance > Decimal("0.00"):
             account.opening_balance = opening_balance
             account.opening_balance_type = bal_type
         await session.flush()
