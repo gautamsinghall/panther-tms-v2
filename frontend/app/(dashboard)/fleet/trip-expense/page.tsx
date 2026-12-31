@@ -1710,18 +1710,18 @@ export default function TripExpensePage() {
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#303036]">
-                  <table className="w-full text-xs border-collapse min-w-[980px]">
+                  <table className="w-full table-fixed text-xs border-collapse min-w-[1220px]">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-[#101013] text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-[#303036]">
-                        <th className="p-2.5 text-left w-[17%]">GR/LR No</th>
-                        <th className="p-2.5 text-left w-[16%]">Category</th>
-                        <th className="p-2.5 text-left w-[17%]">Particulars</th>
-                        <th className="p-2.5 text-right w-[12%]">Amt Release (₹)</th>
-                        <th className="p-2.5 text-right w-[9%]">Open KM</th>
-                        <th className="p-2.5 text-right w-[9%]">Close KM</th>
-                        <th className="p-2.5 text-right w-[7%]">Net KM</th>
-                        <th className="p-2.5 text-left w-[8%]">Remarks</th>
-                        <th className="p-2.5 w-[5%]"></th>
+                        <th className="p-2.5 text-left w-[220px]">GR/LR No</th>
+                        <th className="p-2.5 text-left w-[195px]">Category</th>
+                        <th className="p-2.5 text-left w-[155px]">Particulars</th>
+                        <th className="p-2.5 text-right w-[135px]">Amt Release (₹)</th>
+                        <th className="p-2.5 text-right w-[110px]">Open KM</th>
+                        <th className="p-2.5 text-right w-[110px]">Close KM</th>
+                        <th className="p-2.5 text-right w-[80px]">Net KM</th>
+                        <th className="p-2.5 text-left w-[150px]">Remarks</th>
+                        <th className="p-2.5 w-[65px]"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#27272E] bg-white dark:bg-[#17171B]">
@@ -1791,7 +1791,7 @@ export default function TripExpensePage() {
                                     prev.map((r, i) => (i === idx ? { ...r, amount_release: e.target.value } : r))
                                   )
                                 }
-                                className="h-9 text-xs text-right font-mono font-semibold"
+                                className="h-9 text-xs text-right font-mono font-semibold tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             </td>
                             <td className="p-2">
@@ -1805,7 +1805,7 @@ export default function TripExpensePage() {
                                     prev.map((r, i) => (i === idx ? { ...r, opening_km: e.target.value } : r))
                                   )
                                 }
-                                className="h-9 text-xs text-right font-mono"
+                                className="h-9 text-xs text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                               />
                             </td>
                             <td className="p-2">
@@ -1820,7 +1820,7 @@ export default function TripExpensePage() {
                                   )
                                 }
                                 className={cn(
-                                  "h-9 text-xs text-right font-mono",
+                                  "h-9 text-xs text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                                   kmInvalid && "border-rose-400 focus-visible:border-rose-500"
                                 )}
                               />
