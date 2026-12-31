@@ -472,6 +472,7 @@ async def activate_employee_imprest(
     item_id: int,
     imprest_limit: Decimal = Decimal("0.00"),
     opening_balance: Decimal = Decimal("0.00"),
+    opening_balance_type: str = "DR",
 ) -> EmployeeMaster:
     employee = await get_employee_by_id(session, item_id)
 
@@ -527,6 +528,8 @@ async def activate_employee_imprest(
         await session.flush()
     subgroup_id = subgrp.id if subgrp else None
 
+    bal_type = "CR" if (opening_balance_type or "DR").strip().upper() in ("CR", "CREDIT") else "DR"
+
     if not account:
         account = Account(
             issuing_office_id=emp_office_id,
@@ -535,7 +538,7 @@ async def activate_employee_imprest(
             group_id=group_id,
             subgroup_id=subgroup_id,
             opening_balance=opening_balance,
-            opening_balance_type="DR",
+            opening_balance_type=bal_type,
             employee_id=employee.id,
             is_active=True,
         )
@@ -546,6 +549,7 @@ async def activate_employee_imprest(
         account.employee_id = employee.id
         if opening_balance > Decimal("0.00"):
             account.opening_balance = opening_balance
+            account.opening_balance_type = bal_type
 
     employee.is_imprest_active = True
     employee.imprest_limit = imprest_limit

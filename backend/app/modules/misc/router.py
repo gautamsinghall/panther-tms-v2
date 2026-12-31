@@ -403,7 +403,11 @@ async def activate_employee_imprest_endpoint(
     existing = await service.get_employee_by_id(session, item_id)
     ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
     item = await service.activate_employee_imprest(
-        session, item_id, imprest_limit=data.imprest_limit, opening_balance=data.opening_balance
+        session,
+        item_id,
+        imprest_limit=data.imprest_limit,
+        opening_balance=data.opening_balance,
+        opening_balance_type=data.opening_balance_type,
     )
     return _format_employee_response(item)
 

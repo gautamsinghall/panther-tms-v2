@@ -64,6 +64,7 @@ export default function EmployeeImprestPage() {
   const [activatingEmployee, setActivatingEmployee] = useState<EmployeeRecord | null>(null);
   const [floatLimitInput, setFloatLimitInput] = useState<string>("0");
   const [openingBalanceInput, setOpeningBalanceInput] = useState<string>("0");
+  const [openingBalanceType, setOpeningBalanceType] = useState<"DR" | "CR">("DR");
   const [isActivating, setIsActivating] = useState(false);
 
   useEffect(() => {
@@ -97,6 +98,7 @@ export default function EmployeeImprestPage() {
     setActivatingEmployee(emp);
     setFloatLimitInput(emp.is_imprest_active && emp.imprest_limit ? String(emp.imprest_limit) : "0");
     setOpeningBalanceInput("0");
+    setOpeningBalanceType("DR");
   };
 
   // Submit activation / limit update
@@ -120,6 +122,7 @@ export default function EmployeeImprestPage() {
         body: JSON.stringify({
           imprest_limit: limit,
           opening_balance: openingBal,
+          opening_balance_type: openingBalanceType,
         }),
       });
       toast.success(
@@ -283,6 +286,7 @@ export default function EmployeeImprestPage() {
         const bal = Number(row.current_imprest_balance || 0);
         const type = row.imprest_balance_type || (bal > 0 ? "DR" : "NIL");
         const isDR = type === "DR" && bal > 0;
+        const isCR = type === "CR" && bal > 0;
         return (
           <div className="text-right">
             <span
@@ -290,13 +294,15 @@ export default function EmployeeImprestPage() {
                 "font-mono text-xs font-bold tabular-nums",
                 isDR
                   ? "text-amber-600 dark:text-amber-400"
+                  : isCR
+                  ? "text-rose-600 dark:text-rose-400"
                   : "text-emerald-600 dark:text-emerald-400"
               )}
             >
               {formatCurrency(bal)} {type}
             </span>
-            <span className="text-[10px] text-text-muted block">
-              {isDR ? "Cash in Hand" : "Fully Settled"}
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+              {isDR ? "Cash in Hand (Debit)" : isCR ? "Payable to Staff (Credit)" : "Fully Settled"}
             </span>
           </div>
         );
@@ -554,27 +560,58 @@ export default function EmployeeImprestPage() {
                 )}
 
                 {!activatingEmployee.is_imprest_active && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                      Initial Float Advance / Opening Balance (₹)
-                    </label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500 dark:text-slate-400">
-                        ₹
-                      </span>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="500"
-                        value={openingBalanceInput}
-                        onChange={(e) => setOpeningBalanceInput(e.target.value)}
-                        className="pl-7 text-xs font-mono bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-900 dark:text-white"
-                        placeholder="0.00"
-                      />
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1">
+                        Opening Balance (₹)
+                      </label>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                        What is the previous opening balance, and is it in Debit or Credit?
+                      </p>
+                      <div className="grid grid-cols-2 gap-2 mb-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setOpeningBalanceType("DR")}
+                          className={cn(
+                            "px-3 py-2 rounded-lg border text-xs font-semibold transition-all text-center cursor-pointer",
+                            openingBalanceType === "DR"
+                              ? "bg-amber-50 dark:bg-amber-950/50 border-amber-400 dark:border-amber-600 text-amber-800 dark:text-amber-200 shadow-2xs"
+                              : "bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/5"
+                          )}
+                        >
+                          Debit (DR)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpeningBalanceType("CR")}
+                          className={cn(
+                            "px-3 py-2 rounded-lg border text-xs font-semibold transition-all text-center cursor-pointer",
+                            openingBalanceType === "CR"
+                              ? "bg-rose-50 dark:bg-rose-950/50 border-rose-400 dark:border-rose-600 text-rose-800 dark:text-rose-200 shadow-2xs"
+                              : "bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/5"
+                          )}
+                        >
+                          Credit (CR)
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-slate-500 dark:text-slate-400">
+                          ₹
+                        </span>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="500"
+                          value={openingBalanceInput}
+                          onChange={(e) => setOpeningBalanceInput(e.target.value)}
+                          className="pl-7 pr-12 text-xs font-mono bg-white dark:bg-[#101013] border-slate-200 dark:border-[#303036] text-slate-900 dark:text-white"
+                          placeholder="0.00"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+                          {openingBalanceType}
+                        </span>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                      Initial cash float already with employee (optional, defaults to ₹0.00).
-                    </p>
                   </div>
                 )}
               </div>

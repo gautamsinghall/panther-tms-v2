@@ -1,6 +1,6 @@
 from datetime import datetime, date
 from decimal import Decimal
-from typing import Optional, List
+from typing import Optional, List, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -202,6 +202,7 @@ class EmployeeMasterResponse(EmployeeMasterBase):
 class EmployeeImprestActivationRequest(BaseModel):
     imprest_limit: Decimal = Field(default=Decimal("0.00"))
     opening_balance: Decimal = Field(default=Decimal("0.00"))
+    opening_balance_type: Literal["DR", "CR"] = Field(default="DR")
 
 
 # ------------------------------------------------------------------------------
