@@ -7,7 +7,7 @@ export function PantherAILauncher() {
   const { isOpen, toggleAI } = usePantherAI();
 
   return (
-    <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 group">
+    <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 group print:hidden">
       {/* Accessible Tooltip */}
       <div
         role="tooltip"

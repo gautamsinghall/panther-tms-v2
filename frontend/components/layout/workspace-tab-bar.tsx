@@ -233,7 +233,7 @@ export function WorkspaceTabBar() {
   }
 
   return (
-    <div className="h-10 sm:h-11 border-b border-slate-200/90 dark:border-[#22232E] bg-[#F1F5F9]/90 dark:bg-[#12131A] px-2.5 sm:px-4 pt-1 sm:pt-1.5 flex items-center justify-between select-none shrink-0 min-w-0">
+    <div className="h-10 sm:h-11 border-b border-slate-200/90 dark:border-[#22232E] bg-[#F1F5F9]/90 dark:bg-[#12131A] px-2.5 sm:px-4 pt-1 sm:pt-1.5 flex items-center justify-between select-none shrink-0 min-w-0 print:hidden">
       {/* Tab Items List */}
       <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden no-scrollbar">
         {/* Tab 1: Module Records / List Tab */}

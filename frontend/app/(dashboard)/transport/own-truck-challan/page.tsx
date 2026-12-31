@@ -15,7 +15,9 @@ import {
   Receipt,
   AlertTriangle,
   TrendingUp,
+  Printer,
 } from "lucide-react";
+import { OwnTruckChallanViewModal } from "@/components/modals/own-truck-challan-view-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -87,6 +89,7 @@ export default function OwnTruckChallanPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [viewingOtc, setViewingOtc] = useState<OTCRecord | null>(null);
+  const [printingOtc, setPrintingOtc] = useState<OTCRecord | null>(null);
   const [closingTarget, setClosingTarget] = useState<OTCRecord | null>(null);
   const [closingOdo, setClosingOdo] = useState("");
   const [closureRemarks, setClosureRemarks] = useState("");
@@ -406,6 +409,11 @@ export default function OwnTruckChallanPage() {
   ];
 
   const actions: RowAction<OTCRecord>[] = [
+    {
+      label: "Print / View OTC",
+      icon: <Printer className="w-3.5 h-3.5 text-slate-600" />,
+      onClick: (row) => setPrintingOtc(row),
+    },
     {
       label: "Trip Lifecycle & Blockers",
       icon: <Eye className="w-3.5 h-3.5 text-indigo-600" />,
@@ -772,8 +780,13 @@ export default function OwnTruckChallanPage() {
               </div>
             )}
 
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Button size="sm" variant="outline" onClick={() => setPrintingOtc(viewingOtc)} className="gap-1.5">
+                <Printer className="w-3.5 h-3.5" />
+                Print OTC
+              </Button>
             {viewingOtc.status !== "CLOSED" && viewingOtc.status !== "CANCELLED" && (
-              <div className="flex flex-wrap gap-2 pt-2">
+              <>
                 <Button size="sm" variant="outline" onClick={() => router.push(`/fleet/trip-advance?otc_id=${viewingOtc.id}`)}>
                   Pay Driver Advance (ATD)
                 </Button>
@@ -797,8 +810,9 @@ export default function OwnTruckChallanPage() {
                 >
                   Close Trip & LR
                 </Button>
-              </div>
+              </>
             )}
+            </div>
           </div>
         )}
       </EntityDrawer>
@@ -849,6 +863,16 @@ export default function OwnTruckChallanPage() {
           </div>
         </form>
       </EntityDrawer>
+
+      <OwnTruckChallanViewModal
+        isOpen={Boolean(printingOtc)}
+        challan={printingOtc}
+        onClose={() => setPrintingOtc(null)}
+        onEdit={(row) => {
+          setPrintingOtc(null);
+          openEdit(row as OTCRecord);
+        }}
+      />
     </div>
   );
 }

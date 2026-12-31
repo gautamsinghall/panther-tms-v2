@@ -53,10 +53,12 @@ export interface LoadingSlipRecord {
   remark?: string | null;
   total_freight: string | number;
   advance_amount: string | number;
+  advance_diesel_slip?: string | number | null;
   detention_charge: string | number;
   commission_amount: string | number;
   mamul_hammali: string | number;
   total_amount: string | number;
+  hire_challan_id?: number | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -296,10 +298,11 @@ export function LoadingSlipViewModal({
 
   const totalFreight = Number(slip.total_freight) || 0;
   const advanceAmount = Number(slip.advance_amount) || 0;
+  const advanceDieselSlip = Number(slip.advance_diesel_slip) || 0;
   const detentionCharge = Number(slip.detention_charge) || 0;
   const commissionAmount = Number(slip.commission_amount) || 0;
   const mamulHammali = Number(slip.mamul_hammali) || 0;
-  const netPayable = Number(slip.total_amount) || (totalFreight + detentionCharge - advanceAmount - commissionAmount - mamulHammali);
+  const netPayable = Number(slip.total_amount) || (totalFreight + detentionCharge - advanceAmount - advanceDieselSlip - commissionAmount - mamulHammali);
 
   const modalNode = (
     <div className="ls-modal-portal fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-6 overflow-y-auto print:p-0 print:m-0 print:static print:overflow-visible print:block print:inset-auto">
@@ -646,9 +649,9 @@ export function LoadingSlipViewModal({
                     <span>2. Consignor & Corridor Details</span>
                     <span className="text-[10px] font-mono text-slate-500">SHIPMENT</span>
                   </div>
-                  <div className="flex justify-between items-baseline pt-1">
-                    <span className="text-slate-600 font-medium">Consignor / Shipper:</span>
-                    <span className="font-semibold text-slate-900 text-right max-w-[200px] truncate">
+                  <div className="flex justify-between items-start gap-2 pt-1">
+                    <span className="text-slate-600 font-medium shrink-0">Consignor / Shipper:</span>
+                    <span className="font-semibold text-slate-900 text-right break-words">
                       {slip.consigner_name || "Direct Customer / Walk-in"}
                     </span>
                   </div>
@@ -658,18 +661,26 @@ export function LoadingSlipViewModal({
                       {slip.phone || "—"}
                     </span>
                   </div>
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-slate-600 font-medium">Consignor Email:</span>
-                    <span className="text-slate-800 truncate max-w-[200px]">
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="text-slate-600 font-medium shrink-0">Consignor Email:</span>
+                    <span className="text-slate-800 text-right break-all">
                       {slip.email || "—"}
                     </span>
                   </div>
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-slate-600 font-medium">Route Corridor:</span>
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="text-slate-600 font-medium shrink-0">Route Corridor:</span>
                     <span className="font-bold text-slate-900 text-right">
                       {originText} → {destText}
                     </span>
                   </div>
+                  {(slip.loading_point || slip.unloading_point) && (slip.loading_point !== originText || slip.unloading_point !== destText) && (
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="text-slate-600 font-medium shrink-0">Load / Unload Point:</span>
+                      <span className="text-slate-800 text-right">
+                        {slip.loading_point || "—"} → {slip.unloading_point || "—"}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -717,6 +728,20 @@ export function LoadingSlipViewModal({
                         {advanceAmount > 0 ? `(-) ${formatCurrency(advanceAmount)}` : "—"}
                       </td>
                     </tr>
+                    {advanceDieselSlip > 0 && (
+                      <tr>
+                        <td className="py-1.5 px-3 font-mono text-slate-500 border-r border-slate-200">2b</td>
+                        <td className="py-1.5 px-3 text-slate-800 border-r border-slate-200">
+                          Less: Advance Diesel Slip
+                        </td>
+                        <td className="py-1.5 px-3 text-slate-500 border-r border-slate-200">
+                          Fuel slip issued against freight
+                        </td>
+                        <td className="py-1.5 px-3 font-mono text-right text-slate-700">
+                          (-) {formatCurrency(advanceDieselSlip)}
+                        </td>
+                      </tr>
+                    )}
                     <tr>
                       <td className="py-1.5 px-3 font-mono text-slate-500 border-r border-slate-200">3</td>
                       <td className="py-1.5 px-3 text-slate-800 border-r border-slate-200">

@@ -19,6 +19,8 @@ export interface TripAdvanceRecord {
   lr_number?: string | null;
   hire_challan_id?: number | null;
   hc_number?: string | null;
+  own_truck_challan_id?: number | null;
+  otc_number?: string | null;
   vendor_id?: number | null;
   vendor_name?: string | null;
   vehicle_number: string;
@@ -90,6 +92,9 @@ export interface TripExpenseRecord {
   job_id?: number | null;
   hire_challan_id?: number | null;
   hc_number?: string | null;
+  own_truck_challan_id?: number | null;
+  otc_number?: string | null;
+  paid_by?: string | null;
   from_location?: string | null;
   to_location?: string | null;
   vendor_id?: number | null;

@@ -136,35 +136,33 @@ function TripPrintFieldGrid({
             idx < rows.length - 1 ? "border-b border-slate-200" : ""
           } ${idx % 2 === 1 ? "bg-slate-50/40" : "bg-white"}`}
         >
-          <div className="p-2 pl-3 flex items-center gap-2 min-w-0">
-            <span className="font-bold text-slate-700 uppercase w-36 shrink-0 text-[10px]">
+          <div className="p-2 pl-3 flex items-start gap-2 min-w-0">
+            <span className="font-bold text-slate-700 uppercase w-36 shrink-0 text-[10px] pt-0.5">
               {left.label}
             </span>
             <span
-              className={`truncate ${
+              className={`break-words whitespace-normal min-w-0 flex-1 ${
                 left.highlight
                   ? "font-bold text-indigo-700"
                   : "font-semibold text-slate-900"
               } ${left.mono ? "font-mono" : ""}`}
-              title={typeof left.value === "string" ? left.value : undefined}
             >
               {left.value}
             </span>
           </div>
 
-          <div className="p-2 pl-3 flex items-center gap-2 min-w-0">
+          <div className="p-2 pl-3 flex items-start gap-2 min-w-0">
             {right ? (
               <>
-                <span className="font-bold text-slate-700 uppercase w-36 shrink-0 text-[10px]">
+                <span className="font-bold text-slate-700 uppercase w-36 shrink-0 text-[10px] pt-0.5">
                   {right.label}
                 </span>
                 <span
-                  className={`truncate ${
+                  className={`break-words whitespace-normal min-w-0 flex-1 ${
                     right.highlight
                       ? "font-bold text-indigo-700"
                       : "font-semibold text-slate-900"
                   } ${right.mono ? "font-mono" : ""}`}
-                  title={typeof right.value === "string" ? right.value : undefined}
                 >
                   {right.value}
                 </span>
@@ -355,6 +353,8 @@ export function TripPrintShell({
             color: #000000 !important;
             margin: 0 !important;
             padding: 0 !important;
+            height: auto !important;
+            overflow: visible !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -607,7 +607,7 @@ export function TripPrintShell({
                       {item.label}
                     </span>
                     <span
-                      className={`text-xs font-bold block mt-0.5 truncate ${
+                      className={`text-xs font-bold block mt-0.5 break-words whitespace-normal ${
                         item.toneClass || "text-slate-900"
                       } ${item.mono ? "font-mono" : ""}`}
                     >

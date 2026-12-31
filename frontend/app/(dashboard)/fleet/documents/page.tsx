@@ -2,10 +2,11 @@
 import { toast } from "@/lib/toast";
 
 import React, { useEffect, useState } from "react";
-import { Plus, RefreshCw, AlertTriangle, ShieldCheck } from "lucide-react";
+import { Plus, RefreshCw, AlertTriangle, ShieldCheck, Printer } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
+import { ColumnDef, RowAction } from "@/types/table";
+import { FleetRecordPrintModal } from "@/components/modals/fleet-record-print-modal";
 import { StatusBadge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ export default function FleetDocumentsPage() {
   const [data, setData] = useState<FleetDoc[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [printingDoc, setPrintingDoc] = useState<FleetDoc | null>(null);
 
   const [formData, setFormData] = useState({
     vehicle_number: "",
@@ -169,6 +171,13 @@ export default function FleetDocumentsPage() {
         columns={columns}
         data={data}
         isLoading={isLoading}
+        actions={[
+          {
+            label: "Print Certificate",
+            icon: <Printer className="w-3.5 h-3.5" />,
+            onClick: (row) => setPrintingDoc(row),
+          },
+        ] as RowAction<FleetDoc>[]}
       />
 
       {/* Upload Document Drawer */}
@@ -283,6 +292,12 @@ export default function FleetDocumentsPage() {
           </form>
         </div>
       </EntityDrawer>
+
+      <FleetRecordPrintModal
+        isOpen={Boolean(printingDoc)}
+        payload={printingDoc ? { kind: "document", record: printingDoc } : null}
+        onClose={() => setPrintingDoc(null)}
+      />
     </div>
   );
 }

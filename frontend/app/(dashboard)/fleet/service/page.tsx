@@ -2,10 +2,11 @@
 import { toast } from "@/lib/toast";
 
 import React, { useEffect, useState } from "react";
-import { Plus, RefreshCw, Wrench } from "lucide-react";
+import { Plus, RefreshCw, Wrench, Printer } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
+import { ColumnDef, RowAction } from "@/types/table";
+import { FleetRecordPrintModal } from "@/components/modals/fleet-record-print-modal";
 import { StatusBadge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,7 @@ export default function RepairServicePage() {
   const [data, setData] = useState<ServiceRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [printingService, setPrintingService] = useState<ServiceRecord | null>(null);
 
   const [formData, setFormData] = useState({
     vehicle_number: "",
@@ -190,6 +192,13 @@ export default function RepairServicePage() {
         columns={columns}
         data={data}
         isLoading={isLoading}
+        actions={[
+          {
+            label: "Print Job Card",
+            icon: <Printer className="w-3.5 h-3.5" />,
+            onClick: (row) => setPrintingService(row),
+          },
+        ] as RowAction<ServiceRecord>[]}
       />
 
       {/* Open Job Card Drawer */}
@@ -319,6 +328,12 @@ export default function RepairServicePage() {
           </form>
         </div>
       </EntityDrawer>
+
+      <FleetRecordPrintModal
+        isOpen={Boolean(printingService)}
+        payload={printingService ? { kind: "service", record: printingService } : null}
+        onClose={() => setPrintingService(null)}
+      />
     </div>
   );
 }

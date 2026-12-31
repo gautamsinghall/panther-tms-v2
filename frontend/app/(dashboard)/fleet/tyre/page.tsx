@@ -2,10 +2,11 @@
 import { toast } from "@/lib/toast";
 
 import React, { useEffect, useState } from "react";
-import { Plus, RefreshCw, AlertCircle } from "lucide-react";
+import { Plus, RefreshCw, AlertCircle, Printer } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
+import { ColumnDef, RowAction } from "@/types/table";
+import { FleetRecordPrintModal } from "@/components/modals/fleet-record-print-modal";
 import { StatusBadge } from "@/components/ui/badge";
 import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ export default function TyreManagementPage() {
   const [data, setData] = useState<TyreItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [printingTyre, setPrintingTyre] = useState<TyreItem | null>(null);
 
   const [formData, setFormData] = useState({
     serial_number: "",
@@ -195,6 +197,13 @@ export default function TyreManagementPage() {
         columns={columns}
         data={data}
         isLoading={isLoading}
+        actions={[
+          {
+            label: "Print Tyre Card",
+            icon: <Printer className="w-3.5 h-3.5" />,
+            onClick: (row) => setPrintingTyre(row),
+          },
+        ] as RowAction<TyreItem>[]}
       />
 
       {/* Add Tyre Drawer */}
@@ -307,6 +316,12 @@ export default function TyreManagementPage() {
           </form>
         </div>
       </EntityDrawer>
+
+      <FleetRecordPrintModal
+        isOpen={Boolean(printingTyre)}
+        payload={printingTyre ? { kind: "tyre", record: printingTyre } : null}
+        onClose={() => setPrintingTyre(null)}
+      />
     </div>
   );
 }

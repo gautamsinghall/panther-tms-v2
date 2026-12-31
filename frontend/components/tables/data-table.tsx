@@ -489,7 +489,7 @@ export function DataTable<T extends Record<string, any>>({
         </div>
       ) : (
         (searchable || toolbarExtra || enableColumnToggle) && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 bg-white dark:bg-[#17171B] p-2.5 sm:p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 bg-white dark:bg-[#17171B] p-2.5 sm:p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden">
             {/* Search Input */}
             {searchable && (
               <div className="relative w-full sm:max-w-md flex-1">
@@ -654,7 +654,7 @@ export function DataTable<T extends Record<string, any>>({
             scrollPaddingLeft: hasLeftStickyCol ? (selectable ? "196px" : "152px") : undefined,
             scrollPaddingRight: hasStickyActions ? (actionLayout === "inline" ? "118px" : "84px") : undefined,
           }}
-          className="overflow-x-auto [webkit-overflow-scrolling:touch] show-scrollbar"
+          className="overflow-x-auto [webkit-overflow-scrolling:touch] show-scrollbar print:overflow-visible"
         >
           <table className={cn("w-full text-left border-separate border-spacing-0", tableClassName)}>
             {/* Sticky Header */}
@@ -664,7 +664,7 @@ export function DataTable<T extends Record<string, any>>({
                 {selectable && (
                   <th
                     className={cn(
-                      "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th",
+                      "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th print:hidden",
                       hasLeftStickyCol && "sticky left-0 z-40 panther-sticky-left",
                       checkboxPaddingClass
                     )}
@@ -744,7 +744,7 @@ export function DataTable<T extends Record<string, any>>({
                   <th
                     title="Actions"
                     className={cn(
-                      "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036]",
+                      "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036] print:hidden",
                       canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]",
                       cellPaddingClass,
                       actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
@@ -903,7 +903,7 @@ export function DataTable<T extends Record<string, any>>({
                       {selectable && (
                         <td
                           className={cn(
-                            "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle",
+                            "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle print:hidden",
                             hasLeftStickyCol && "sticky left-0 z-20 panther-sticky-left",
                             checkboxPaddingClass
                           )}
@@ -962,7 +962,7 @@ export function DataTable<T extends Record<string, any>>({
                         <td
                           className={cn(
                             cellPaddingClass,
-                            "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",
+                            "border-b border-slate-100 dark:border-[#22232E] align-middle sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036] print:hidden",
                             canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.12)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.6)]",
                             actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[76px] min-w-[76px] max-w-[76px] text-right"
                           )}
@@ -1046,7 +1046,7 @@ export function DataTable<T extends Record<string, any>>({
 
         {/* Numbered Pagination */}
         {!isLoading && !isError && totalItems > 0 && (
-          <div className="px-3.5 sm:px-4 py-3 border-t border-slate-100 dark:border-[#26262D] bg-white dark:bg-[#17171B] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-[#898991]">
+          <div className="px-3.5 sm:px-4 py-3 border-t border-slate-100 dark:border-[#26262D] bg-white dark:bg-[#17171B] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-[#898991] print:hidden">
             {/* Range info */}
             <div className="text-center sm:text-left">
               Showing{" "}

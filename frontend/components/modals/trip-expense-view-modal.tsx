@@ -108,11 +108,26 @@ export function TripExpenseViewModal({
       mono: true,
       highlight: true,
     },
+    Boolean(expense.otc_number) && {
+      label: "Own Truck Challan",
+      value: expense.otc_number,
+      mono: true,
+      highlight: true,
+    },
     Boolean(expense.lr_number) && {
       label: "Linked LR / GR No.",
       value: expense.lr_number,
       mono: true,
       highlight: true,
+    },
+    Boolean(expense.paid_by) && {
+      label: "Expense Paid By",
+      value: expense.paid_by,
+    },
+    Boolean(Number(expense.fastag_amount || 0) > 0 && !isSettlement) && {
+      label: "FASTag / Toll Amt",
+      value: formatCurrency(expense.fastag_amount),
+      mono: true,
     },
     Boolean(expense.driver_name) && {
       label: "Driver Name",

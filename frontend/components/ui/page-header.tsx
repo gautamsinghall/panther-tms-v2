@@ -264,7 +264,7 @@ export function PageHeader({
     <div className={cn("space-y-2.5 pb-4 border-b border-slate-200/80 dark:border-[#22232E]", className)}>
       {/* Breadcrumb Row */}
       {resolvedBreadcrumbs && resolvedBreadcrumbs.length > 0 && (
-        <div className="overflow-x-auto no-scrollbar py-0.5"><nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-400 font-medium whitespace-nowrap">
+        <div className="overflow-x-auto no-scrollbar py-0.5 print:hidden"><nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-400 font-medium whitespace-nowrap">
           {resolvedBreadcrumbs.map((crumb, idx) => {
             const isLast = idx === resolvedBreadcrumbs.length - 1;
             return (
@@ -306,7 +306,7 @@ export function PageHeader({
 
         {/* Action Buttons */}
         {(primaryAction || secondaryActions.length > 0 || actions) && (
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0 print:hidden">
             {secondaryActions.map((action, idx) => {
               const secLocked =
                 isViewOnly &&

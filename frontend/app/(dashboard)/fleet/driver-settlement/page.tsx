@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Scale, Plus, CheckCircle2, Ban, Banknote, Fuel, ArrowRightLeft } from "lucide-react";
+import { Scale, Plus, CheckCircle2, Ban, Banknote, Fuel, ArrowRightLeft, Printer } from "lucide-react";
+import { DriverSettlementViewModal } from "@/components/modals/driver-settlement-view-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -70,6 +71,7 @@ export default function DriverSettlementPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [printingSettlement, setPrintingSettlement] = useState<DriverSettlementRow | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -291,6 +293,11 @@ export default function DriverSettlementPage() {
   ];
 
   const actions: RowAction<DriverSettlementRow>[] = [
+    {
+      label: "Print Voucher",
+      icon: <Printer className="w-3.5 h-3.5 text-indigo-600" />,
+      onClick: (row) => setPrintingSettlement(row),
+    },
     {
       label: "Void Settlement",
       icon: <Ban className="w-3.5 h-3.5 text-rose-600" />,
@@ -526,6 +533,12 @@ export default function DriverSettlementPage() {
           </div>
         </form>
       </EntityDrawer>
+
+      <DriverSettlementViewModal
+        isOpen={Boolean(printingSettlement)}
+        settlement={printingSettlement}
+        onClose={() => setPrintingSettlement(null)}
+      />
     </div>
   );
 }

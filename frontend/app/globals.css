@@ -2289,6 +2289,7 @@ html.dark .printable-document-sheet .bg-slate-900 {
    ========================================================================== */
 @media print {
   @page {
+    size: A4 portrait;
     margin: 6mm;
   }
 
@@ -2300,6 +2301,11 @@ html.dark .printable-document-sheet .bg-slate-900 {
     background: #ffffff !important;
     color: #000000 !important;
     color-scheme: light !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -2322,18 +2328,60 @@ html.dark .printable-document-sheet .bg-slate-900 {
   [id^="hire-challan-printable-document"],
   #job-order-printable-document,
   [id^="job-order-printable-document"],
+  #account-voucher-printable-document,
+  #loading-slip-printable-document,
+  #arrival-report-printable-document,
+  #trip-printable-document,
   [data-printable-document],
   [data-printable-sheet],
   .print-paper {
     background-color: #ffffff !important;
     background: #ffffff !important;
     color: #000000 !important;
-    border-color: #cbd5e1 !important;
+    border-color: #94a3b8 !important;
     box-shadow: none !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  /* Never clip or truncate text inside printable sheets */
+  .printable-paper-sheet .truncate,
+  .printable-document-sheet .truncate,
+  [data-printable-document] .truncate,
+  [data-printable-sheet] .truncate {
+    overflow: visible !important;
+    text-overflow: clip !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+
+  .printable-paper-sheet tr,
+  .printable-document-sheet tr,
+  [data-printable-sheet] tr {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
+  }
+
+  /* Un-clip dashboard scroll containers for report / table page printing */
+  #workspace-main-canvas,
+  #workspace-form-canvas {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .show-scrollbar {
+    overflow: visible !important;
   }
 
   html.dark .bg-white,
@@ -2361,6 +2409,29 @@ html.dark .printable-document-sheet .bg-slate-900 {
     background: #f1f5f9 !important;
     color: #1e293b !important;
     border-color: #cbd5e1 !important;
+  }
+
+  /* Preserve intentional dark brand headers/ribbons inside printable sheets */
+  html.dark .printable-paper-sheet .bg-slate-900,
+  html.dark .printable-document-sheet .bg-slate-900,
+  html.dark .printable-paper-sheet table thead tr[class*="bg-[#0f172a]"] th,
+  html.dark .printable-document-sheet table thead tr[class*="bg-[#0f172a]"] th,
+  html.dark .printable-paper-sheet [class*="bg-[#1a365d]"],
+  html.dark .printable-document-sheet [class*="bg-[#1a365d]"],
+  html.dark .printable-paper-sheet [class*="bg-[#1e3a8a]"],
+  html.dark .printable-document-sheet [class*="bg-[#1e3a8a]"],
+  html.dark .printable-paper-sheet .bg-black,
+  html.dark .printable-document-sheet .bg-black {
+    color: #ffffff !important;
+  }
+
+  html.dark .printable-paper-sheet .bg-slate-900 *,
+  html.dark .printable-document-sheet .bg-slate-900 *,
+  html.dark .printable-paper-sheet [class*="bg-[#1a365d]"] *,
+  html.dark .printable-document-sheet [class*="bg-[#1a365d]"] *,
+  html.dark .printable-paper-sheet [class*="bg-[#1e3a8a]"] *,
+  html.dark .printable-document-sheet [class*="bg-[#1e3a8a]"] * {
+    color: #ffffff !important;
   }
 
   html.dark .text-slate-900,

@@ -50,7 +50,7 @@ export function FilterBar({
   return (
     <div
       className={cn(
-        "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#17171B] p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs",
+        "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#17171B] p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden",
         className
       )}
     >

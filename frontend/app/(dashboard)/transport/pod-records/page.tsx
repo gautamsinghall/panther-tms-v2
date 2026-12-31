@@ -2,7 +2,8 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect } from "react";
-import { Plus, CheckCircle, FileCheck, Paperclip } from "lucide-react";
+import { Plus, CheckCircle, FileCheck, Paperclip, Printer } from "lucide-react";
+import { PODViewModal } from "@/components/modals/pod-view-modal";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
@@ -41,6 +42,7 @@ export default function PODRecordsPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [printingPod, setPrintingPod] = useState<PODRecord | null>(null);
 
   const viewDocument = (docPath?: string, podNumber?: string) => {
     if (!docPath) return;
@@ -179,6 +181,11 @@ export default function PODRecordsPage() {
   ];
 
   const actions: RowAction<PODRecord>[] = [
+    {
+      label: "Print POD",
+      icon: <Printer className="w-3.5 h-3.5" />,
+      onClick: (row) => setPrintingPod(row),
+    },
     {
       label: "View Attachment",
       disabled: (row) => !row.document_path,
@@ -350,6 +357,12 @@ export default function PODRecordsPage() {
           isLoading={isSubmitting}
         />
       </EntityDrawer>
+
+      <PODViewModal
+        isOpen={Boolean(printingPod)}
+        pod={printingPod}
+        onClose={() => setPrintingPod(null)}
+      />
     </div>
   );
 }

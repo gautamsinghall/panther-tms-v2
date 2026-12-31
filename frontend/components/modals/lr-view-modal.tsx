@@ -26,11 +26,16 @@ export interface LRViewRecord {
   lr_date: string;
   lr_type?: string;
   space_sqft?: string | number | null;
+  booking_status?: string;
   dispatch_date?: string;
+  appointment_date?: string;
   issuing_office_id?: number;
   issuing_office_name?: string;
   issuing_office_code?: string;
   job_number?: string;
+  challan_number?: string;
+  otc_number?: string;
+  financial_year?: string;
   billing_customer_id?: number;
   billing_customer_name?: string;
   billing_client_name?: string;
@@ -45,13 +50,28 @@ export interface LRViewRecord {
   origin_location_display?: string;
   destination_city?: string;
   destination_location_display?: string;
+  via?: string;
   vehicle_source: string;
   vehicle_number: string;
   vehicle_type?: string;
   driver_name?: string;
   driver_phone?: string;
   eway_bill_number?: string;
+  eway_bill_date?: string;
+  eway_bill_expiry?: string;
+  invoice_no?: string;
+  invoice_date?: string;
+  invoice_value?: string | number;
+  cha_job_number?: string;
   package_count: number;
+  packing_method_name?: string;
+  load_type_name?: string;
+  load_type?: string;
+  bill_of_entry?: string;
+  container_no?: string;
+  seal_no?: string;
+  eta?: string;
+  shipment_status?: string;
   actual_weight_mt?: string | number;
   chargeable_weight_mt: string | number;
   freight_rate?: string | number;
@@ -603,18 +623,34 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           <div className="py-1 px-3">
             <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">LR / GR NUMBER</span>
             <span className="font-mono font-bold text-xs text-slate-900 block mt-0.5">{lr.lr_number}</span>
+            {lr.booking_status && lr.booking_status !== "Booked" && (
+              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-bold uppercase">
+                {lr.booking_status}
+              </span>
+            )}
           </div>
           <div className="py-1 px-3">
-            <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">BOOKING DATE</span>
+            <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">BOOKING / DISPATCH DATE</span>
             <span className="font-mono font-semibold text-xs text-slate-900 block mt-0.5">{formatDateDMY(lr.dispatch_date || lr.lr_date)}</span>
+            {lr.appointment_date && (
+              <span className="text-[9.5px] text-slate-600 font-mono block">Appt: {formatDateDMY(lr.appointment_date)}</span>
+            )}
           </div>
           <div className="py-1 px-3">
-            <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">TRIP JOB ORDER</span>
+            <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">JOB / CHALLAN REF</span>
             <span className="font-mono font-semibold text-xs text-slate-900 block mt-0.5">{lr.job_number || "DIRECT BOOKING"}</span>
+            {(lr.challan_number || lr.otc_number) && (
+              <span className="text-[9.5px] text-indigo-700 font-mono font-semibold block">
+                {lr.challan_number ? `HC: ${lr.challan_number}` : `OTC: ${lr.otc_number}`}
+              </span>
+            )}
           </div>
           <div className="py-1 px-3 bg-[#fef3c7]/60">
             <span className="text-slate-500 block text-[9px] font-bold uppercase tracking-wider">DOCUMENT COPY</span>
             <span className="font-bold text-xs text-amber-900 uppercase block mt-0.5">{copyType} COPY</span>
+            {lr.financial_year && (
+              <span className="text-[9.5px] text-slate-600 font-mono block">FY {lr.financial_year}</span>
+            )}
           </div>
         </div>
 
@@ -626,14 +662,27 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               <span className="font-bold text-xs text-slate-900">{lr.origin_location_display || lr.origin_city || "—"}</span>
               <span className="text-slate-400 font-bold">→</span>
             </div>
+            {lr.via && (
+              <span className="text-[9.5px] text-slate-600 block mt-0.5">Via: <strong className="text-slate-800">{lr.via}</strong></span>
+            )}
           </div>
           <div className="col-span-4 py-1 px-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">DESTINATION STATION</span>
             <span className="font-bold text-xs text-slate-900 block mt-0.5">{lr.destination_location_display || lr.destination_city || "—"}</span>
+            {lr.eta && (
+              <span className="text-[9.5px] text-slate-600 block mt-0.5">ETA: <strong className="text-slate-800 font-mono">{lr.eta}</strong></span>
+            )}
           </div>
           <div className="col-span-3 py-1 px-3 text-right pr-3">
             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">E-WAY BILL</span>
             <span className="font-bold font-mono text-xs text-slate-900 block mt-0.5">{lr.eway_bill_number || "NOT APPLICABLE"}</span>
+            {(lr.eway_bill_date || lr.eway_bill_expiry) && (
+              <span className="text-[9px] text-slate-600 font-mono block">
+                {lr.eway_bill_date ? `Dt: ${formatDateDMY(lr.eway_bill_date)}` : ""}
+                {lr.eway_bill_date && lr.eway_bill_expiry ? " · " : ""}
+                {lr.eway_bill_expiry ? `Exp: ${formatDateDMY(lr.eway_bill_expiry)}` : ""}
+              </span>
+            )}
           </div>
         </div>
 
@@ -656,7 +705,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               Place of Booking: {lr.origin_location_display || lr.origin_city || officeCity}
             </div>
             {lr.consigner_address && (
-              <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={lr.consigner_address}>
+              <div className="text-[10px] text-slate-600 mt-0.5 break-words leading-snug">
                 {lr.consigner_address}
               </div>
             )}
@@ -669,7 +718,7 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
               Delivery Destination: {lr.destination_location_display || lr.destination_city || "As per order"}
             </div>
             {lr.consignee_address && (
-              <div className="text-[10px] text-slate-500 mt-0.5 truncate" title={lr.consignee_address}>
+              <div className="text-[10px] text-slate-600 mt-0.5 break-words leading-snug">
                 {lr.consignee_address}
               </div>
             )}
@@ -706,6 +755,50 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
             <span className="font-mono font-semibold text-xs text-slate-900 block mt-0.5">{lr.driver_phone || "—"}</span>
           </div>
         </div>
+        )}
+
+        {/* 5b. Packing, Load Type & Customs/Container Metadata (when entered) */}
+        {(lr.load_type_name || lr.load_type || lr.packing_method_name || lr.bill_of_entry || lr.container_no || lr.seal_no || lr.cha_job_number || lr.shipment_status) && (
+          <div className="grid grid-cols-4 border-b border-slate-300 text-[10.5px] divide-x divide-slate-300 bg-[#f8fafc]">
+            {(lr.load_type_name || lr.load_type) && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">LOAD TYPE</span>
+                <span className="font-semibold text-slate-900">{lr.load_type_name || lr.load_type}</span>
+              </div>
+            )}
+            {lr.packing_method_name && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">PACKING METHOD</span>
+                <span className="font-semibold text-slate-900">{lr.packing_method_name}</span>
+              </div>
+            )}
+            {lr.bill_of_entry && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">BILL OF ENTRY</span>
+                <span className="font-mono font-semibold text-slate-900">{lr.bill_of_entry}</span>
+              </div>
+            )}
+            {(lr.container_no || lr.seal_no) && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">CONTAINER / SEAL NO.</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {[lr.container_no, lr.seal_no ? `Seal: ${lr.seal_no}` : null].filter(Boolean).join(" / ")}
+                </span>
+              </div>
+            )}
+            {lr.cha_job_number && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">CHA JOB NO.</span>
+                <span className="font-mono font-semibold text-slate-900">{lr.cha_job_number}</span>
+              </div>
+            )}
+            {lr.shipment_status && (
+              <div className="py-1 px-3">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">SHIPMENT STATUS</span>
+                <span className="font-bold text-slate-900 uppercase">{lr.shipment_status}</span>
+              </div>
+            )}
+          </div>
         )}
 
         {/* 6. Cargo Particulars & Weight */}
@@ -756,29 +849,47 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
           </tbody>
         </table>
 
-        {/* 6b. Invoices & E-Way Bills Compliance Table (Only if valid invoice items exist) */}
+        {/* 6b. Invoices & E-Way Bills Compliance Table (Only if valid invoice items or header invoice exist) */}
         {(() => {
-          const validInvoiceItems = (lr.invoice_items || []).filter(
+          let validInvoiceItems = (lr.invoice_items || []).filter(
             (it: any) =>
               (it.invoice_no && String(it.invoice_no).trim().length > 0) ||
               (it.eway_bill_number && String(it.eway_bill_number).trim().length > 0) ||
               (parseFloat(String(it.invoice_value || 0)) > 0)
           );
+          if (
+            validInvoiceItems.length === 0 &&
+            (lr.invoice_no || lr.eway_bill_number || Number(lr.invoice_value || 0) > 0 || lr.cha_job_number)
+          ) {
+            validInvoiceItems = [
+              {
+                invoice_no: lr.invoice_no,
+                invoice_date: lr.invoice_date,
+                invoice_value: lr.invoice_value,
+                eway_bill_number: lr.eway_bill_number,
+                eway_bill_date: lr.eway_bill_date,
+                eway_bill_expiry: lr.eway_bill_expiry,
+                cha_job_number: lr.cha_job_number,
+                particulars: lr.particulars,
+              },
+            ];
+          }
           if (validInvoiceItems.length === 0) return null;
           return (
             <div className="border-b border-slate-300">
               <div className="bg-[#f1f5f9] px-3 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-300">
-                INVOICES & E-WAY BILLS COMPLIANCE
+                INVOICES &amp; E-WAY BILLS COMPLIANCE
               </div>
               <table className="w-full text-[10px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-300 font-semibold text-slate-800 divide-x divide-slate-300 bg-slate-50">
                     <th className="p-1 text-center w-8">#</th>
-                    <th className="p-1 pl-2">Invoice No & Date</th>
+                    <th className="p-1 pl-2">Invoice No &amp; Date</th>
                     <th className="p-1 pl-2 text-right">Invoice Value</th>
-                    <th className="p-1 pl-2">E-Way Bill No.</th>
+                    <th className="p-1 pl-2">E-Way Bill No. &amp; Date</th>
                     <th className="p-1 pl-2">EWB Expiry</th>
-                    <th className="p-1 pl-2 text-slate-700">Particulars / Commodity</th>
+                    <th className="p-1 pl-2">CHA Job #</th>
+                    <th className="p-1 pl-2 text-slate-700">Particulars / Remarks</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -786,13 +897,17 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
                     <tr key={i} className="divide-x divide-slate-200">
                       <td className="p-1 text-center font-mono">{i + 1}</td>
                       <td className="p-1 pl-2 font-medium">
-                        {it.invoice_no || "—"} {it.invoice_date ? `(${it.invoice_date})` : ""}
+                        {it.invoice_no || "—"} {it.invoice_date ? `(${formatDateDMY(it.invoice_date)})` : ""}
                       </td>
                       <td className="p-1 pl-2 text-right font-mono font-medium">
-                        {it.invoice_value ? formatCurrency(parseFloat(it.invoice_value)) : "—"}
+                        {Number(it.invoice_value || 0) > 0 ? formatCurrency(parseFloat(it.invoice_value)) : "—"}
                       </td>
-                      <td className="p-1 pl-2 font-mono">{it.eway_bill_number || "—"}</td>
-                      <td className="p-1 pl-2">{it.eway_bill_expiry || "—"}</td>
+                      <td className="p-1 pl-2 font-mono">
+                        {it.eway_bill_number || "—"}
+                        {it.eway_bill_date ? ` (${formatDateDMY(it.eway_bill_date)})` : ""}
+                      </td>
+                      <td className="p-1 pl-2 font-mono">{it.eway_bill_expiry ? formatDateDMY(it.eway_bill_expiry) : "—"}</td>
+                      <td className="p-1 pl-2 font-mono">{it.cha_job_number || "—"}</td>
                       <td className="p-1 pl-2 text-slate-700">{it.particulars || it.remarks || "—"}</td>
                     </tr>
                   ))}
@@ -869,6 +984,16 @@ export function LRViewModal({ isOpen, lr, onClose, onEdit }: LRViewModalProps) {
 
           {/* Right: Freight Summary */}
           <div className={`w-[42%] divide-y divide-slate-200 text-[11px] ${lr.show_amounts_in_print ? "" : "hidden"}`}>
+            {Number(lr.freight_rate || 0) > 0 && (
+              <div className="flex justify-between py-1 px-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                  FREIGHT RATE
+                </span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {formatCurrency(lr.freight_rate)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between py-1 px-3">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
                 BASIC FREIGHT

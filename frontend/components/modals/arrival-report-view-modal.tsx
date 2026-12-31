@@ -76,6 +76,7 @@ export interface ArrivalReportRecord {
 
   condition_remarks?: string | null;
   destination_hub?: string | null;
+  unloaded_by?: string | null;
   receiver_name?: string | null;
   status: string;
   lr_number?: string | null;
@@ -683,14 +684,22 @@ export function ArrivalReportViewModal({
                     <span>2. Vendor &amp; Corridor Details</span>
                     <span className="text-[10px] font-mono text-slate-500">TRANSIT</span>
                   </div>
-                  <div className="flex justify-between items-baseline pt-1">
-                    <span className="text-slate-600 font-medium">Vendor Name:</span>
-                    <span className="font-bold text-slate-900 text-right max-w-[200px] truncate" title={report.vendor_name || report.customer_name || ""}>
+                  <div className="flex justify-between items-start gap-2 pt-1">
+                    <span className="text-slate-600 font-medium shrink-0">Vendor Name:</span>
+                    <span className="font-bold text-slate-900 text-right break-words">
                       {report.vendor_name || report.customer_name || "—"}
                     </span>
                   </div>
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-slate-600 font-medium">Transit Corridor:</span>
+                  {report.customer_name && report.vendor_name && report.customer_name !== report.vendor_name && (
+                    <div className="flex justify-between items-start gap-2">
+                      <span className="text-slate-600 font-medium shrink-0">Customer Name:</span>
+                      <span className="font-semibold text-slate-800 text-right break-words">
+                        {report.customer_name}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="text-slate-600 font-medium shrink-0">Transit Corridor:</span>
                     <span className="font-bold text-slate-900 text-right">
                       {report.from_location || "Origin"} → {report.to_location || "Destination"}
                     </span>
@@ -701,6 +710,14 @@ export function ArrivalReportViewModal({
                       {report.transit_days ? `${report.transit_days} days` : "—"} {report.eta ? `(ETA: ${report.eta})` : ""}
                     </span>
                   </div>
+                  {(report.destination_hub || report.unloaded_by) && (
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-slate-600 font-medium">Hub / Unloaded By:</span>
+                      <span className="text-slate-800 text-right">
+                        {[report.destination_hub, report.unloaded_by].filter(Boolean).join(" · ")}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 

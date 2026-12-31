@@ -62,6 +62,11 @@ export interface JobViewRecord {
   lr_number?: string;
   vehicle_number?: string;
   driver_name?: string;
+  driver_phone?: string;
+  challan_number?: string;
+  otc_number?: string;
+  invoice_number?: string;
+  total_freight_amount?: string | number;
   created_at: string;
   issuing_office_name?: string;
 }
@@ -849,15 +854,15 @@ export function JobOrderViewModal({
                     {job.job_type === "PACKING" ? (
                       <>
                         <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
-                          <div className="p-2 pl-3 flex items-center">
+                          <div className="p-2 pl-3 flex items-start gap-2">
                             <span className="font-bold text-slate-800 w-36 shrink-0">MODULE / PRODUCT</span>
-                            <span className="font-medium text-slate-900 truncate">
+                            <span className="font-medium text-slate-900 break-words">
                               {job.module_product || "—"}
                             </span>
                           </div>
-                          <div className="p-2 pl-3 flex items-center">
+                          <div className="p-2 pl-3 flex items-start gap-2">
                             <span className="font-bold text-slate-800 w-36 shrink-0">VEHICLE TYPE</span>
-                            <span className="font-medium text-slate-900 truncate">
+                            <span className="font-medium text-slate-900 break-words">
                               {job.vehicle_type || "—"}
                             </span>
                           </div>
@@ -877,19 +882,35 @@ export function JobOrderViewModal({
                           </div>
                         </div>
                         <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
-                          <div className="p-2 pl-3 flex items-center">
+                          <div className="p-2 pl-3 flex items-start gap-2">
                             <span className="font-bold text-slate-800 w-36 shrink-0">MODULE DIM (L×W×H)</span>
-                            <span className="font-medium text-slate-900 truncate">
+                            <span className="font-medium text-slate-900 break-words">
                               {job.module_dimensions || "—"}
                             </span>
                           </div>
-                          <div className="p-2 pl-3 flex items-center">
+                          <div className="p-2 pl-3 flex items-start gap-2">
                             <span className="font-bold text-slate-800 w-36 shrink-0">PALLET DIM (L×W×H)</span>
-                            <span className="font-medium text-slate-900 truncate">
+                            <span className="font-medium text-slate-900 break-words">
                               {job.pallet_dimensions || "—"}
                             </span>
                           </div>
                         </div>
+                        {(job.consigner_name || job.consignee_name) && (
+                          <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
+                            <div className="p-2 pl-3 flex items-start gap-2">
+                              <span className="font-bold text-slate-800 w-36 shrink-0">CONSIGNOR</span>
+                              <span className="font-medium text-slate-900 break-words">
+                                {job.consigner_name || job.consigner_code || "—"}
+                              </span>
+                            </div>
+                            <div className="p-2 pl-3 flex items-start gap-2">
+                              <span className="font-bold text-slate-800 w-36 shrink-0">CONSIGNEE</span>
+                              <span className="font-medium text-slate-900 break-words">
+                                {job.consignee_name || job.consignee_code || "—"}
+                              </span>
+                            </div>
+                          </div>
+                        )}
                         <div className="grid grid-cols-2 divide-x divide-slate-300">
                           <div className="p-2 pl-3 space-y-0.5">
                             <span className="font-bold text-slate-800 block">PACKING CONTACT & ADDRESS</span>
@@ -915,21 +936,21 @@ export function JobOrderViewModal({
                       <>
                     {/* Row 1: Consignor & Consignee */}
                     <div className="grid grid-cols-2 divide-x divide-slate-300 border-b border-slate-200">
-                      <div className="p-2 pl-3 flex items-center">
+                      <div className="p-2 pl-3 flex items-start gap-2">
                         <span className="font-bold text-slate-800 w-28 shrink-0">CONSIGNOR</span>
-                        <span className="font-medium text-slate-900 truncate">
+                        <span className="font-medium text-slate-900 break-words">
                           {job.consigner_name || job.consigner_code || "—"}
                         </span>
                       </div>
-                      <div className="p-2 pl-3 flex items-center">
+                      <div className="p-2 pl-3 flex items-start gap-2">
                         <span className="font-bold text-slate-800 w-28 shrink-0">CONSIGNEE</span>
-                        <span className="font-medium text-slate-900 truncate">
+                        <span className="font-medium text-slate-900 break-words">
                           {job.consignee_name || job.consignee_code || "—"}
                         </span>
                       </div>
                     </div>
 
-                    {/* Row 2: Job No & Scheduled Dispatch Date */}
+                    {/* Row 2: Job No & Vehicle Type / Scheduled Dispatch */}
                     <div className="grid grid-cols-2 divide-x divide-slate-300">
                       <div className="p-2 pl-3 flex items-center">
                         <span className="font-bold text-slate-800 w-28 shrink-0">JOB NO.</span>
@@ -938,29 +959,51 @@ export function JobOrderViewModal({
                         </span>
                       </div>
                       <div className="p-2 pl-3 flex items-center">
-                        <span className="font-bold text-slate-800 w-52 shrink-0">SCHEDULED DISPATCH DATE</span>
+                        <span className="font-bold text-slate-800 w-52 shrink-0">
+                          {job.vehicle_type ? "VEHICLE TYPE REQUIRED" : "SCHEDULED DISPATCH DATE"}
+                        </span>
                         <span className="font-mono font-medium text-slate-900">
-                          {formatDateDMY(job.expected_dispatch_date || job.job_date)}
+                          {job.vehicle_type || formatDateDMY(job.expected_dispatch_date || job.job_date)}
                         </span>
                       </div>
                     </div>
                       </>
                     )}
 
-                    {/* Row 3: Linked LR & Vehicle */}
-                    {(job.lr_number || job.vehicle_number) && (
+                    {/* Row 3: Linked LR, Vehicle, Driver & Challan/Invoice */}
+                    {(job.lr_number || job.vehicle_number || job.driver_name || job.challan_number || job.otc_number || job.invoice_number) && (
                       <div className="grid grid-cols-2 divide-x divide-slate-300 border-t border-slate-200 bg-slate-50/50">
-                        <div className="p-2 pl-3 flex items-center">
-                          <span className="font-bold text-slate-800 w-28 shrink-0">LINKED LR NO.</span>
-                          <span className="font-bold font-mono text-indigo-700">
-                            {job.lr_number || "—"}
-                          </span>
+                        <div className="p-2 pl-3 space-y-1">
+                          <div className="flex items-center">
+                            <span className="font-bold text-slate-800 w-28 shrink-0">LINKED LR NO.</span>
+                            <span className="font-bold font-mono text-indigo-700">
+                              {job.lr_number || "—"}
+                            </span>
+                          </div>
+                          {(job.challan_number || job.otc_number || job.invoice_number) && (
+                            <div className="flex items-center">
+                              <span className="font-bold text-slate-800 w-28 shrink-0">CHALLAN / INV</span>
+                              <span className="font-mono text-slate-900">
+                                {[job.challan_number || job.otc_number, job.invoice_number].filter(Boolean).join(" · ")}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                        <div className="p-2 pl-3 flex items-center">
-                          <span className="font-bold text-slate-800 w-52 shrink-0">ASSIGNED VEHICLE</span>
-                          <span className="font-mono font-semibold text-slate-900">
-                            {job.vehicle_number || "—"}
-                          </span>
+                        <div className="p-2 pl-3 space-y-1">
+                          <div className="flex items-center">
+                            <span className="font-bold text-slate-800 w-36 shrink-0">ASSIGNED VEHICLE</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {job.vehicle_number || "—"}
+                            </span>
+                          </div>
+                          {(job.driver_name || job.driver_phone) && (
+                            <div className="flex items-center">
+                              <span className="font-bold text-slate-800 w-36 shrink-0">DRIVER</span>
+                              <span className="font-medium text-slate-900">
+                                {[job.driver_name, job.driver_phone].filter(Boolean).join(" · ")}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     )}

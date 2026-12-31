@@ -2,7 +2,8 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Plus, FileSpreadsheet, Ban, CheckCircle, AlertCircle, Eye, Lock } from "lucide-react";
+import { Plus, FileSpreadsheet, Ban, CheckCircle, AlertCircle, Eye, Lock, Printer } from "lucide-react";
+import { GeneralInvoicePrintModal } from "@/components/modals/general-invoice-print-modal";
 import { DataTable } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
@@ -78,8 +79,9 @@ export default function ProformaInvoicePage() {
   const [voidReason, setVoidReason] = useState("");
   const [isVoiding, setIsVoiding] = useState(false);
 
-  // View Details Drawer state
+  // View Details Drawer & Print state
   const [selectedVoucher, setSelectedVoucher] = useState<VoucherRecord | null>(null);
+  const [printVoucher, setPrintVoucher] = useState<VoucherRecord | null>(null);
   const [seriesInfo, setSeriesInfo] = useState<any>(null);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
 
@@ -377,6 +379,12 @@ export default function ProformaInvoicePage() {
 
   const actions: RowAction<VoucherRecord>[] = [
     {
+      label: "Print Proforma",
+      icon: <Printer className="w-3.5 h-3.5" />,
+      variant: "default",
+      onClick: (row) => setPrintVoucher(row),
+    },
+    {
       label: "View Details",
       icon: <Eye className="w-3.5 h-3.5" />,
       variant: "default",
@@ -665,7 +673,17 @@ export default function ProformaInvoicePage() {
         description={`Commercial quotation overview • ${selectedVoucher?.voucher_date || ""}`}
         size="md"
         footer={
-          <div className="flex justify-end w-full">
+          <div className="flex justify-end gap-2 w-full">
+            {selectedVoucher && (
+              <Button
+                variant="primary"
+                onClick={() => setPrintVoucher(selectedVoucher)}
+                className="gap-1.5"
+              >
+                <Printer className="w-4 h-4" />
+                Print Proforma
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setSelectedVoucher(null)}>
               Close
             </Button>
@@ -739,6 +757,13 @@ export default function ProformaInvoicePage() {
           />
         </div>
       </ConfirmDialog>
+
+      <GeneralInvoicePrintModal
+        isOpen={Boolean(printVoucher)}
+        onClose={() => setPrintVoucher(null)}
+        invoice={printVoucher}
+        isProforma={true}
+      />
     </div>
   );
 }

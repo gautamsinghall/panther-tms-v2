@@ -979,7 +979,7 @@ export function Sidebar() {
           width: { duration: shouldReduceMotion ? 0 : 0.24, ease: EASE_CUBIC },
         }}
         className={cn(
-          "hidden lg:flex relative flex-col border-r border-slate-200/80 dark:border-[#22232E] bg-white dark:bg-[#101013] select-none z-30 shrink-0 h-screen h-[100dvh] overflow-hidden",
+          "hidden lg:flex relative flex-col border-r border-slate-200/80 dark:border-[#22232E] bg-white dark:bg-[#101013] select-none z-30 shrink-0 h-screen h-[100dvh] overflow-hidden print:hidden",
           "will-change-[width]"
         )}
       >

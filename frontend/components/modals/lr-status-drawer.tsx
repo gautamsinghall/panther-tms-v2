@@ -225,7 +225,7 @@ export function LRStatusDrawer({
         </div>
       }
     >
-      <div className="space-y-6">
+      <div className="space-y-6 printable-paper-sheet">
         {/* 1. Consignment Overview Card */}
         <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 gap-2">
@@ -295,7 +295,7 @@ export function LRStatusDrawer({
         </div>
 
         {/* 2. Status Update Form Card */}
-        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 sm:p-6 shadow-2xs space-y-6">
+        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-slate-800/80 p-5 sm:p-6 shadow-2xs space-y-6 print:hidden">
           <div className="pb-3 border-b border-slate-100 dark:border-slate-800">
             <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
               Update Shipment Milestone

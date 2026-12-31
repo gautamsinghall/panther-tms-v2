@@ -60,6 +60,9 @@ export interface HireChallanRecord {
   status: string;
   remarks?: string;
   lr_number?: string;
+  financial_year?: string;
+  issued_by?: string;
+  created_by_user_name?: string;
   created_at?: string;
 }
 
@@ -696,7 +699,12 @@ export function HireChallanViewModal({
                   <div className="font-bold text-sm text-slate-900">
                     {challan.vendor_name || challan.owner_name || "Direct Driver / Market Owner"}
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-2 font-mono">
+                  {challan.vendor_name && challan.owner_name && challan.owner_name !== challan.vendor_name && (
+                    <div className="text-[11px] text-slate-700 mt-0.5">
+                      Vehicle Owner: <span className="font-semibold">{challan.owner_name}</span>
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-600 mt-1.5 font-mono">
                     Vendor Ref / Slip: {challan.vendor_ref_no || "—"}
                   </div>
                 </div>
@@ -704,9 +712,14 @@ export function HireChallanViewModal({
                   <div className="font-bold text-sm text-slate-900">
                     {challan.driver_name || "Assigned Driver"}
                   </div>
-                  <div className="text-[11px] text-slate-600 mt-2 font-mono">
+                  <div className="text-[11px] text-slate-600 mt-1.5 font-mono">
                     Driver Contact: {challan.driver_phone || "—"}
                   </div>
+                  {(challan.issued_by || challan.created_by_user_name) && (
+                    <div className="text-[10.5px] text-slate-600 mt-0.5">
+                      Issued By: <span className="font-semibold text-slate-800">{challan.issued_by || challan.created_by_user_name}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -727,7 +740,10 @@ export function HireChallanViewModal({
                     allExpenses.map((exp, idx) => (
                       <tr key={idx} className="min-h-[32px]">
                         <td className="p-2 pl-3 border-r border-slate-300 font-semibold text-slate-900">
-                          {exp.charge_head || `${exp.type} Expense`}
+                          <span>{exp.charge_head || `${exp.type} Expense`}</span>
+                          <span className="block text-[9px] font-bold uppercase text-slate-500">
+                            {exp.type}{exp.tds_applicable ? " · TDS" : ""}
+                          </span>
                         </td>
                         <td className="p-2 pl-3 border-r border-slate-300 font-mono text-slate-700">
                           {exp.lr_no || "—"}
@@ -847,7 +863,7 @@ export function HireChallanViewModal({
                   {challan.tds_category && (
                     <div className="flex justify-between p-2 pl-3 pr-3">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
-                        TDS DEDUCTED ({challan.tds_category})
+                        TDS DEDUCTED ({challan.tds_category}{Number(challan.tds_rate || 0) > 0 ? ` @ ${challan.tds_rate}%` : ""})
                       </span>
                       <span className="font-mono text-rose-600">
                         - {formatCurrency(challan.tds_amount)}

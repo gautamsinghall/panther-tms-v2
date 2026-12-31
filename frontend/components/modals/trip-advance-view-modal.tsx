@@ -85,6 +85,12 @@ export function TripAdvanceViewModal({
       mono: true,
       highlight: true,
     },
+    Boolean(advance.otc_number) && {
+      label: "Own Truck Challan",
+      value: advance.otc_number,
+      mono: true,
+      highlight: true,
+    },
     Boolean(advance.lr_number) && {
       label: "Linked LR / GR No.",
       value: advance.lr_number,

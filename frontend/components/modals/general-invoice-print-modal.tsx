@@ -16,6 +16,7 @@ export interface GeneralInvoicePrintModalProps {
   branches?: any[];
   bankAccounts?: any[];
   onEdit?: (invoice: any) => void;
+  isProforma?: boolean;
 }
 
 const GST_STATE_CODES: Record<string, string> = {
@@ -183,6 +184,7 @@ export function GeneralInvoicePrintModal({
   branches: propBranches,
   bankAccounts: propBankAccounts,
   onEdit,
+  isProforma = false,
 }: GeneralInvoicePrintModalProps) {
   const [mounted, setMounted] = useState(false);
   const [company, setCompany] = useState<any>(propCompany || null);
@@ -425,6 +427,12 @@ export function GeneralInvoicePrintModal({
   // Check if any items have discounts
   const hasDiscounts = rawItems.some((itm) => parseFloat(String(itm.discount_amount || 0)) > 0);
 
+  const paidAmount = parseFloat(String(invoice.paid_amount || 0));
+  const balanceAmount = parseFloat(String(invoice.balance_amount ?? Math.max(0, netAmount - paidAmount)));
+  const paymentStatus = (invoice.payment_status || "").toUpperCase();
+  const isProformaDoc = isProforma || String(invoice.voucher_type || "").toUpperCase() === "PROFORMA_INVOICE";
+  const docHeading = isProformaDoc ? "PROFORMA INVOICE" : "TAX INVOICE";
+
   // 6. Bank Account Details
   const defaultBank =
     bankAccounts.find((b) => b.is_default) ||
@@ -479,7 +487,9 @@ export function GeneralInvoicePrintModal({
         {/* Controls Bar (Hidden in Print) */}
         <div className="no-print flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 bg-slate-50 dark:bg-[#161722] border-b border-slate-200 dark:border-[#22232E]">
           <div className="flex items-center gap-3">
-            <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">General Tax Invoice Preview</span>
+            <span className="font-bold text-slate-800 dark:text-slate-200 text-sm">
+              {isProformaDoc ? "Proforma Invoice Preview" : "General Tax Invoice Preview"}
+            </span>
             <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-medium">
               {[
                 "ORIGINAL FOR RECIPIENT",
@@ -536,7 +546,7 @@ export function GeneralInvoicePrintModal({
           {/* Printable Document Sheet (Exact A4 Styling) */}
           <div
             id="printable-tax-invoice"
-            className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[210mm] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-md print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans min-h-[280mm] h-fit flex flex-col justify-between"
+            className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[210mm] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-md print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
           >
             <div className="bg-transparent">
               {/* Header: Logo, Company Name, Contact, TAX INVOICE title */}
@@ -570,11 +580,16 @@ export function GeneralInvoicePrintModal({
                 {/* Right: TAX INVOICE + Copy Badge */}
                 <div className="text-right shrink-0">
                   <h2 className="text-2xl font-black uppercase text-[#1d4ed8] tracking-tight">
-                    TAX INVOICE
+                    {docHeading}
                   </h2>
-                  <div className="mt-1">
+                  <div className="mt-1 flex items-center justify-end gap-1.5">
+                    {invoice.is_void && (
+                      <span className="inline-block bg-rose-100 text-rose-800 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm border border-rose-300">
+                        VOIDED
+                      </span>
+                    )}
                     <span className="inline-block bg-blue-50 text-[#1d4ed8] text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm border border-blue-200">
-                      {selectedCopy}
+                      {isProformaDoc ? "QUOTATION / ESTIMATE" : selectedCopy}
                     </span>
                   </div>
                 </div>
@@ -714,11 +729,19 @@ export function GeneralInvoicePrintModal({
                       <span className="text-slate-500">Cost Center:</span>
                       <span className="font-medium text-slate-900">{costCenter}</span>
                     </div>
+                    {(invoice.lr_number || invoice.lr_id) && (
+                      <div className="flex justify-between items-center text-slate-700">
+                        <span className="text-slate-500">Linked LR / GR:</span>
+                        <span className="font-mono font-semibold text-indigo-700">
+                          {invoice.lr_number || `LR #${invoice.lr_id}`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   {narration && narration !== "—" && (
                     <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-start gap-2">
                       <span className="text-slate-500 shrink-0 text-[10px]">Remarks:</span>
-                      <span className="font-medium text-slate-800 text-[10px] leading-snug line-clamp-2">
+                      <span className="font-medium text-slate-800 text-[10px] leading-snug break-words">
                         {narration}
                       </span>
                     </div>
@@ -928,6 +951,18 @@ export function GeneralInvoicePrintModal({
                       <span>Total Tax Amount:</span>
                       <span className="font-mono">₹ {formatInr(taxAmount)}</span>
                     </div>
+                    {paidAmount > 0 && (
+                      <>
+                        <div className="flex justify-between items-center text-emerald-700 pt-1 border-t border-slate-200">
+                          <span>Paid / Settled ({paymentStatus || "PARTIAL"}):</span>
+                          <span className="font-mono font-semibold">- ₹ {formatInr(paidAmount)}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-900 font-bold">
+                          <span>Balance Due:</span>
+                          <span className="font-mono">₹ {formatInr(balanceAmount)}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Grand Total Bar */}
@@ -1037,7 +1072,7 @@ export function GeneralInvoicePrintModal({
             {/* Bottom Footer Line */}
             <div className="border-t border-slate-200 mt-6 pt-2 flex justify-between items-center text-[10px] text-slate-500">
               <span>
-                {companyName} — TAX INVOICE {invoiceNo}
+                {companyName} — {docHeading} {invoiceNo}
               </span>
               <span>Page 1 of 1</span>
             </div>
@@ -1114,8 +1149,6 @@ export function GeneralInvoicePrintModal({
             box-shadow: none !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
           }
         }
       `}</style>

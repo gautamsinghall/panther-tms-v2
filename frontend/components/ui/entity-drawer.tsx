@@ -183,7 +183,7 @@ export function EntityDrawer({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-end flex-wrap">
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-end flex-wrap print:hidden">
             {headerActions}
             <button
               type="button"
@@ -214,7 +214,7 @@ export function EntityDrawer({
 
       {/* Optional Custom Footer - Solid card positioned at the very end of the form */}
       {footer && (
-        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-[#22232E] p-5 sm:p-6 shadow-2xs mt-8">
+        <div className="bg-white dark:bg-[#12131A] rounded-2xl border border-slate-200/90 dark:border-[#22232E] p-5 sm:p-6 shadow-2xs mt-8 print:hidden">
           {footer}
         </div>
       )}

@@ -308,11 +308,14 @@ export function TransportInvoicePrintModal({
   // 4. Resolve Invoice Credentials
   const invoiceNo = invoice.voucher_number || "—";
   const invoiceDate = formatDocDate(invoice.voucher_date);
+  const dueDate = invoice.due_date ? formatDocDate(invoice.due_date) : null;
+  const creditDays = invoice.credit_period_days;
   const stateOfSupply = formatStateOfSupply(
     invoice.place_of_supply || clientState,
     clientGstin !== "—" ? clientGstin : null
   );
-  const isRcm = invoice.gst_treatment === "RCM";
+  const gstTreatment = (invoice.gst_treatment || "FCM").toUpperCase();
+  const isRcm = gstTreatment === "RCM";
   const remarks = invoice.narration || resolvedLr?.remarks || resolvedLr?.particulars || "—";
 
   // 5. Consignment / LR Details
@@ -339,6 +342,9 @@ export function TransportInvoicePrintModal({
   const taxableAmount = parseFloat(String(invoice.total_amount || 0));
   const taxAmount = parseFloat(String(invoice.tax_amount || 0));
   const netAmount = parseFloat(String(invoice.net_amount || taxableAmount + taxAmount));
+  const paidAmount = parseFloat(String(invoice.paid_amount || 0));
+  const balanceAmount = parseFloat(String(invoice.balance_amount ?? Math.max(0, netAmount - paidAmount)));
+  const paymentStatus = (invoice.payment_status || "").toUpperCase();
 
   // Determine tax rates & custom print narration
   const rawTaxBreakup = invoice.tax_breakup;
@@ -482,7 +488,7 @@ export function TransportInvoicePrintModal({
           {/* Printable Document Sheet (Exact A4 Styling) */}
           <div
             id="printable-tax-invoice"
-            className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[210mm] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-md print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans min-h-[280mm] h-fit flex flex-col justify-between"
+            className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[210mm] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-md print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
           >
             <div className="bg-transparent">
               {/* Header: Logo, Company Name, Contact, TAX INVOICE title */}
@@ -570,13 +576,23 @@ export function TransportInvoicePrintModal({
                     <span className="text-slate-500">Invoice Date:</span>
                     <span className="font-bold text-slate-900">{invoiceDate}</span>
                   </div>
+                  {(dueDate || creditDays) && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Due Date:</span>
+                      <span className="font-bold text-slate-900">
+                        {dueDate || "—"}{creditDays ? ` (${creditDays} Days)` : ""}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center">
                     <span className="text-slate-500">State of Supply:</span>
                     <span className="font-bold text-slate-900">{stateOfSupply}</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-slate-500">Reverse Charge (RCM):</span>
-                    <span className="font-bold text-slate-900">{isRcm ? "Yes" : "No"}</span>
+                    <span className="text-slate-500">GST / RCM:</span>
+                    <span className="font-bold text-slate-900">
+                      {gstTreatment} {isRcm ? "(Reverse Charge)" : ""}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -652,6 +668,36 @@ export function TransportInvoicePrintModal({
                 </div>
               </div>
             </div>
+
+            {/* Row 3b: Linked Consignment Operational Strip */}
+            {resolvedLr && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border border-slate-200 bg-slate-50/60 rounded-xs p-2 text-[10.5px] mb-3">
+                <div>
+                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Consignor</span>
+                  <span className="font-semibold text-slate-900">{resolvedLr.consigner_name || "—"}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Job / E-Way Bill</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {[resolvedLr.job_number, resolvedLr.eway_bill_number ? `EWB: ${resolvedLr.eway_bill_number}` : null]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Packages &amp; Weight</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {resolvedLr.package_count ?? 0} Pkgs · {Number(resolvedLr.chargeable_weight_mt || resolvedLr.actual_weight_mt || 0).toFixed(3)} MT
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Driver / Load Type</span>
+                  <span className="font-semibold text-slate-900">
+                    {[resolvedLr.load_type_name || resolvedLr.load_type, resolvedLr.driver_name].filter(Boolean).join(" · ") || "—"}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Consignments Line Items Table */}
             <div className="border border-slate-300 rounded-xs overflow-hidden mb-3 bg-white">
@@ -829,6 +875,12 @@ export function TransportInvoicePrintModal({
               {/* Right Column (Span 5): Financial Totals Box */}
               <div className="col-span-5 border border-slate-300 rounded-xs overflow-hidden flex flex-col justify-between bg-white">
                 <div className="p-2 space-y-1 text-xs">
+                  {Number(taxBreakup.discount_amount || 0) > 0 && (
+                    <div className="flex justify-between items-center text-rose-700">
+                      <span>Discount Allowed:</span>
+                      <span className="font-mono font-semibold">- ₹ {formatInr(taxBreakup.discount_amount)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center text-slate-700">
                     <span>Sub Total (Taxable):</span>
                     <span className="font-mono font-semibold">₹ {formatInr(taxableAmount)}</span>
@@ -849,6 +901,18 @@ export function TransportInvoicePrintModal({
                     <span>Total Tax Amount:</span>
                     <span className="font-mono">₹ {formatInr(taxAmount)}</span>
                   </div>
+                  {paidAmount > 0 && (
+                    <>
+                      <div className="flex justify-between items-center text-emerald-700 pt-1 border-t border-slate-200">
+                        <span>Paid / Received ({paymentStatus || "PARTIAL"}):</span>
+                        <span className="font-mono font-semibold">- ₹ {formatInr(paidAmount)}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-slate-900 font-bold">
+                        <span>Balance Due:</span>
+                        <span className="font-mono">₹ {formatInr(balanceAmount)}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Grand Total Bar */}
@@ -1039,8 +1103,6 @@ export function TransportInvoicePrintModal({
             box-shadow: none !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
           }
         }
       `}</style>

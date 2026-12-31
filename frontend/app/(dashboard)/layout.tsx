@@ -71,15 +71,15 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-view-only={isViewOnly ? "true" : undefined}
-      className="flex-1 relative overflow-hidden flex flex-col min-w-0"
+      className="flex-1 relative overflow-hidden flex flex-col min-w-0 print:overflow-visible print:block"
     >
       {/* Main List Canvas (Guaranteed visible when not viewing an active form or master tab) */}
       <main
         key={officeKey}
         id="workspace-main-canvas"
         className={cn(
-          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] p-3 pb-24 sm:p-5 sm:pb-28 lg:p-6 lg:pb-32 xl:p-7 xl:pb-36 bg-[#F3F5FC] dark:bg-[#0B0B0D] relative transition-opacity duration-150 ease-out",
-          isMainCanvasVisible ? "block opacity-100 animate-in fade-in-50 duration-150" : "hidden opacity-0"
+          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] p-3 pb-24 sm:p-5 sm:pb-28 lg:p-6 lg:pb-32 xl:p-7 xl:pb-36 bg-[#F3F5FC] dark:bg-[#0B0B0D] relative transition-opacity duration-150 ease-out print:overflow-visible print:p-0 print:bg-white",
+          isMainCanvasVisible ? "block opacity-100 animate-in fade-in-50 duration-150" : "hidden opacity-0 print:hidden"
         )}
       >
         <div className="max-w-[1440px] mx-auto space-y-4 sm:space-y-6">
@@ -150,8 +150,8 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
       <div
         id="workspace-form-canvas"
         className={cn(
-          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] p-3 pb-24 sm:p-5 sm:pb-28 lg:p-6 lg:pb-32 xl:p-7 xl:pb-36 bg-[#F3F5FC] dark:bg-[#0B0B0D] relative transition-opacity duration-150 ease-out",
-          isFormTabActive ? "block opacity-100 animate-in fade-in-50 duration-150" : "hidden opacity-0"
+          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] p-3 pb-24 sm:p-5 sm:pb-28 lg:p-6 lg:pb-32 xl:p-7 xl:pb-36 bg-[#F3F5FC] dark:bg-[#0B0B0D] relative transition-opacity duration-150 ease-out print:overflow-visible print:p-0 print:bg-white",
+          isFormTabActive ? "block opacity-100 animate-in fade-in-50 duration-150" : "hidden opacity-0 print:hidden"
         )}
       />
 
@@ -196,12 +196,12 @@ export default function DashboardLayout({
   return (
     <WorkspaceTabsProvider>
       <PantherAIProvider>
-        <div className="flex h-screen h-[100dvh] max-h-screen w-full overflow-hidden bg-[#F3F5FC] dark:bg-[#0B0B0D]">
+        <div className="flex h-screen h-[100dvh] max-h-screen w-full overflow-hidden bg-[#F3F5FC] dark:bg-[#0B0B0D] print:h-auto print:max-h-none print:overflow-visible print:block print:bg-white">
           {/* Sidebar Navigation - Desktop is preserved, Mobile drawer slides over */}
           <Sidebar />
 
           {/* Main Content Column */}
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative print:overflow-visible print:block">
             {/* Top Header */}
             <Header />
 
