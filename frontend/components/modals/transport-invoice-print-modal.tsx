@@ -425,7 +425,8 @@ export function TransportInvoicePrintModal({
     const safeNo = String(invoiceNo || "invoice").replace(/[^a-zA-Z0-9_-]/g, "_");
     const ok = await downloadPrintDocumentPdf(
       printRef.current,
-      `Transport_Tax_Invoice_${safeNo}.pdf`
+      `Transport_Tax_Invoice_${safeNo}.pdf`,
+      { marginMm: 5 }
     );
     if (ok) toast.success(`Transport Invoice ${invoiceNo} PDF downloaded.`);
     setIsDownloadingPdf(false);
@@ -466,7 +467,7 @@ export function TransportInvoicePrintModal({
         @media print {
           @page {
             size: A4 portrait;
-            margin: 6mm;
+            margin: 5mm;
           }
           html,
           body {
@@ -528,6 +529,8 @@ export function TransportInvoicePrintModal({
             padding: 0 !important;
             border: none !important;
             box-shadow: none !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -535,36 +538,36 @@ export function TransportInvoicePrintModal({
       `}</style>
       }
     >
-      {/* Printable Document Sheet (Exact A4 Styling) */}
+      {/* Printable Document Sheet (Single-Page A4 Layout) */}
       <div
         id="printable-tax-invoice"
         ref={printRef}
-        className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white p-5 sm:p-8 border border-slate-300 shadow-sm print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
+        className="printable-paper-sheet printable-document-sheet min-w-[680px] md:min-w-0 w-full max-w-[780px] mx-auto bg-white p-4 sm:p-5 border border-slate-300 shadow-sm print:min-w-0 print:shadow-none print:border-none print:p-0 text-slate-900 font-sans h-fit flex flex-col justify-between"
       >
         <div className="bg-transparent">
           {/* Header: Logo, Company Name, Contact, TAX INVOICE title */}
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start justify-between gap-3">
             {/* Left: Monogram / Logo + Company Info */}
-            <div className="flex items-start gap-3.5">
+            <div className="flex items-start gap-3">
               {companyLogoUrl ? (
                 <img
                   src={companyLogoUrl}
                   alt={companyName}
-                  className="h-20 w-auto max-w-[150px] object-contain rounded-lg border border-slate-200"
+                  className="h-14 w-auto max-w-[130px] object-contain rounded-lg border border-slate-200"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-lg bg-[#1e40af] text-white flex items-center justify-center font-black text-2xl shadow-xs shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-[#1e40af] text-white flex items-center justify-center font-black text-xl shadow-xs shrink-0">
                   {companyFirstLetter}
                 </div>
               )}
               <div>
-                <h1 className="text-xl font-black uppercase text-slate-900 tracking-tight leading-tight">
+                <h1 className="text-lg font-black uppercase text-slate-900 tracking-tight leading-tight">
                   {companyName}
                 </h1>
-                <p className="text-xs text-slate-600 mt-1 leading-normal">
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
                   Head Office: {headOfficeAddress}
                 </p>
-                <p className="text-xs text-slate-600 leading-normal">
+                <p className="text-[11px] text-slate-600 leading-snug">
                   Phone: {headOfficePhone} &nbsp;|&nbsp; Email: {headOfficeEmail}
                 </p>
               </div>
@@ -572,11 +575,11 @@ export function TransportInvoicePrintModal({
 
               {/* Right: TAX INVOICE + Copy Badge */}
               <div className="text-right shrink-0">
-                <h2 className="text-2xl font-black uppercase text-[#1d4ed8] tracking-tight">
+                <h2 className="text-xl font-black uppercase text-[#1d4ed8] tracking-tight leading-tight">
                   TAX INVOICE
                 </h2>
                 <div className="mt-1">
-                  <span className="inline-block bg-blue-50 text-[#1d4ed8] text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-sm border border-blue-200">
+                  <span className="inline-block bg-blue-50 text-[#1d4ed8] text-[9.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm border border-blue-200">
                     {selectedCopy}
                   </span>
                 </div>
@@ -584,16 +587,16 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Blue Divider Bar */}
-            <div className="h-[3px] bg-[#1d4ed8] mt-3.5 mb-3.5" />
+            <div className="h-[2.5px] bg-[#1d4ed8] my-2" />
 
             {/* Row 1: Company Registration Details & Invoice Credentials (Two Columns) */}
-            <div className="grid grid-cols-2 gap-3 text-xs mb-3">
+            <div className="grid grid-cols-2 gap-2.5 text-[11px] mb-2">
               {/* Company Registration Details */}
-              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2.5 bg-slate-50/40">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1.5">
+              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2 bg-slate-50/40">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
                   COMPANY REGISTRATION DETAILS
                 </span>
-                <div className="space-y-1 text-slate-700">
+                <div className="space-y-0.5 text-slate-700 leading-snug">
                   <div className="flex justify-between items-center">
                     <span className="text-slate-500">GSTIN:</span>
                     <span className="font-mono font-bold text-slate-900">{companyGstin}</span>
@@ -614,11 +617,11 @@ export function TransportInvoicePrintModal({
               </div>
 
               {/* Invoice Credentials */}
-              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2.5 bg-slate-50/40">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1.5">
+              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2 bg-slate-50/40">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
                   INVOICE CREDENTIALS
                 </span>
-                <div className="space-y-1 text-slate-700">
+                <div className="space-y-0.5 text-slate-700 leading-snug">
                   <div className="flex justify-between items-center">
                     <span className="text-slate-500">Invoice No:</span>
                     <span className="font-mono font-bold text-[#1e40af]">{invoiceNo}</span>
@@ -650,14 +653,14 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Row 2: IRN & ACK Strip */}
-            <div className="bg-[#f0f7ff] border border-blue-200 rounded-xs p-2 text-xs mb-3">
+            <div className="bg-[#f0f7ff] border border-blue-200 rounded-xs px-2 py-1.5 text-[11px] mb-2">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-[#1e40af] shrink-0">IRN:</span>
                 <span className="font-mono text-[10px] text-slate-800 break-all select-all">
                   {invoice.irn || "—"}
                 </span>
               </div>
-              <div className="flex items-center gap-6 mt-1 text-[11px]">
+              <div className="flex items-center gap-6 mt-0.5 text-[10.5px]">
                 <div>
                   <span className="font-bold text-[#1e40af]">ACK No:</span>{" "}
                   <span className="font-mono text-slate-900">{invoice.ack_no || "—"}</span>
@@ -670,37 +673,37 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Row 3: Billed To / Consignee & Client Compliance Details */}
-            <div className="grid grid-cols-2 gap-3 text-xs mb-3">
+            <div className="grid grid-cols-2 gap-2.5 text-[11px] mb-2">
               {/* Billed To / Consignee */}
-              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2.5 bg-white">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
+              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2 bg-white">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-0.5">
                   BILLED TO / CONSIGNEE
                 </span>
                 <p className="font-black text-slate-900 text-xs uppercase leading-snug">
                   {clientName}
                 </p>
                 {clientTradeName && (
-                  <p className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                  <p className="text-[10.5px] font-semibold text-slate-700 mt-0.5">
                     M/S: {clientTradeName}
                   </p>
                 )}
-                <p className="text-slate-600 mt-1 leading-normal text-[11px]">
+                <p className="text-slate-600 mt-0.5 leading-snug text-[10.5px]">
                   {clientAddress}
                 </p>
                 {(clientCity || clientState) && (
-                  <p className="text-slate-600 text-[11px]">
+                  <p className="text-slate-600 text-[10.5px] leading-snug">
                     {[clientCity, clientState].filter(Boolean).join(", ")}
                   </p>
                 )}
               </div>
 
               {/* Client Compliance Details */}
-              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2.5 bg-white flex flex-col justify-between">
+              <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2 bg-white flex flex-col justify-between">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1.5">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
                     CLIENT COMPLIANCE DETAILS
                   </span>
-                  <div className="space-y-1 text-slate-700">
+                  <div className="space-y-0.5 text-slate-700">
                     <div className="flex items-center gap-2">
                       <span className="text-slate-500 w-24 shrink-0">Client GSTIN:</span>
                       <span className="font-mono font-bold text-slate-900">{clientGstin}</span>
@@ -711,9 +714,9 @@ export function TransportInvoicePrintModal({
                     </div>
                   </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-slate-100 flex items-start gap-2">
+                <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-start gap-2">
                   <span className="text-slate-500 shrink-0">Remarks:</span>
-                  <span className="font-medium text-slate-800 text-[11px] leading-snug">
+                  <span className="font-medium text-slate-800 text-[10.5px] leading-snug">
                     {remarks}
                   </span>
                 </div>
@@ -722,13 +725,13 @@ export function TransportInvoicePrintModal({
 
             {/* Row 3b: Linked Consignment Operational Strip */}
             {resolvedLr && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border border-slate-200 bg-slate-50/60 rounded-xs p-2 text-[10.5px] mb-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-2 border border-slate-200 bg-slate-50/60 rounded-xs px-2 py-1.5 text-[10px] mb-2">
                 <div>
-                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Consignor</span>
+                  <span className="text-slate-500 block text-[8.5px] font-bold uppercase">Consignor</span>
                   <span className="font-semibold text-slate-900">{resolvedLr.consigner_name || "—"}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Job / E-Way Bill</span>
+                  <span className="text-slate-500 block text-[8.5px] font-bold uppercase">Job / E-Way Bill</span>
                   <span className="font-mono font-semibold text-slate-900">
                     {[resolvedLr.job_number, resolvedLr.eway_bill_number ? `EWB: ${resolvedLr.eway_bill_number}` : null]
                       .filter(Boolean)
@@ -736,13 +739,13 @@ export function TransportInvoicePrintModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Packages &amp; Weight</span>
+                  <span className="text-slate-500 block text-[8.5px] font-bold uppercase">Packages &amp; Weight</span>
                   <span className="font-mono font-semibold text-slate-900">
                     {resolvedLr.package_count ?? 0} Pkgs · {Number(resolvedLr.chargeable_weight_mt || resolvedLr.actual_weight_mt || 0).toFixed(3)} MT
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[9px] font-bold uppercase">Driver / Load Type</span>
+                  <span className="text-slate-500 block text-[8.5px] font-bold uppercase">Driver / Load Type</span>
                   <span className="font-semibold text-slate-900">
                     {[resolvedLr.load_type_name || resolvedLr.load_type, resolvedLr.driver_name].filter(Boolean).join(" · ") || "—"}
                   </span>
@@ -751,19 +754,19 @@ export function TransportInvoicePrintModal({
             )}
 
             {/* Consignments Line Items Table */}
-            <div className="border border-slate-300 rounded-xs overflow-hidden mb-3 bg-white">
-              <table className="w-full border-collapse text-xs">
+            <div className="border border-slate-300 rounded-xs overflow-hidden mb-2 bg-white">
+              <table className="w-full border-collapse text-[11px]">
                 <thead>
-                  <tr className="bg-[#0f172a] text-white text-[10px] font-bold uppercase tracking-wider">
-                    <th className="p-2 border-r border-slate-700 text-center w-10">S.NO</th>
-                    <th className="p-2 border-r border-slate-700 text-left w-32">GR/LR NO. & DATE</th>
-                    <th className="p-2 border-r border-slate-700 text-left w-24">VEHICLE NO.</th>
-                    <th className="p-2 border-r border-slate-700 text-left w-24">FROM</th>
-                    <th className="p-2 border-r border-slate-700 text-left w-24">TO</th>
-                    <th className="p-2 border-r border-slate-700 text-left">NARRATION</th>
-                    <th className="p-2 border-r border-slate-700 text-center w-16">SAC</th>
-                    <th className="p-2 border-r border-slate-700 text-right w-24">TAXABLE (₹)</th>
-                    <th className="p-2 text-right w-24">TOTAL (₹)</th>
+                  <tr className="bg-[#0f172a] text-white text-[9.5px] font-bold uppercase tracking-wider">
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-center w-9">S.NO</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-left w-28">GR/LR NO. & DATE</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-left w-[88px]">VEHICLE NO.</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-left w-[88px]">FROM</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-left w-[88px]">TO</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-left">NARRATION</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-center w-14">SAC</th>
+                    <th className="py-1.5 px-1.5 border-r border-slate-700 text-right w-[88px]">TAXABLE (₹)</th>
+                    <th className="py-1.5 px-1.5 text-right w-[88px]">TOTAL (₹)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -791,38 +794,38 @@ export function TransportInvoicePrintModal({
                       );
                       return (
                         <tr key={idx} className="hover:bg-slate-50/50">
-                          <td className="p-2 border-r border-slate-200 text-center font-mono">{idx + 1}</td>
-                          <td className="p-2 border-r border-slate-200 text-left">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono">{idx + 1}</td>
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                             <span className="font-mono font-bold block">{lrNumber}</span>
-                            <span className="text-[10px] text-slate-500">Date: {lrDate}</span>
+                            <span className="text-[9.5px] text-slate-500">Date: {lrDate}</span>
                           </td>
-                          <td className="p-2 border-r border-slate-200 font-mono font-bold text-left">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 font-mono font-bold text-left">
                             {vehicleNumber}
                           </td>
-                          <td className="p-2 border-r border-slate-200 text-left">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                             <span>{fromCity}</span>
                             {fromState && (
-                              <span className="block text-[10px] text-slate-500">({fromState})</span>
+                              <span className="block text-[9.5px] text-slate-500">({fromState})</span>
                             )}
                           </td>
-                          <td className="p-2 border-r border-slate-200 text-left">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                             <span>{toCity}</span>
                             {toState && (
-                              <span className="block text-[10px] text-slate-500">({toState})</span>
+                              <span className="block text-[9.5px] text-slate-500">({toState})</span>
                             )}
                           </td>
-                          <td className="p-2 border-r border-slate-200 text-left uppercase text-[11px] font-medium">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-left uppercase text-[10.5px] font-medium">
                             {idx === 0 && customPrintNarration
                               ? customPrintNarration
                               : itm.charge_head_name || itm.description || itm.narration || "FREIGHT CHARGES"}
                           </td>
-                          <td className="p-2 border-r border-slate-200 text-center font-mono">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono">
                             {itm.hsn_sac || "996511"}
                           </td>
-                          <td className="p-2 border-r border-slate-200 text-right font-mono font-semibold">
+                          <td className="py-1.5 px-1.5 border-r border-slate-200 text-right font-mono font-semibold">
                             {formatInr(itmTaxable)}
                           </td>
-                          <td className="p-2 text-right font-mono font-bold text-slate-900">
+                          <td className="py-1.5 px-1.5 text-right font-mono font-bold text-slate-900">
                             {formatInr(itmTotal)}
                           </td>
                         </tr>
@@ -830,34 +833,34 @@ export function TransportInvoicePrintModal({
                     })
                   ) : (
                     <tr>
-                      <td className="p-2.5 border-r border-slate-200 text-center font-mono">1</td>
-                      <td className="p-2.5 border-r border-slate-200 text-left">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono">1</td>
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                         <span className="font-mono font-bold block">{lrNumber}</span>
-                        <span className="text-[10px] text-slate-500">Date: {lrDate}</span>
+                        <span className="text-[9.5px] text-slate-500">Date: {lrDate}</span>
                       </td>
-                      <td className="p-2.5 border-r border-slate-200 font-mono font-bold text-left">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 font-mono font-bold text-left">
                         {vehicleNumber}
                       </td>
-                      <td className="p-2.5 border-r border-slate-200 text-left">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                         <span>{fromCity}</span>
                         {fromState && (
-                          <span className="block text-[10px] text-slate-500">({fromState})</span>
+                          <span className="block text-[9.5px] text-slate-500">({fromState})</span>
                         )}
                       </td>
-                      <td className="p-2.5 border-r border-slate-200 text-left">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-left">
                         <span>{toCity}</span>
                         {toState && (
-                          <span className="block text-[10px] text-slate-500">({toState})</span>
+                          <span className="block text-[9.5px] text-slate-500">({toState})</span>
                         )}
                       </td>
-                      <td className="p-2.5 border-r border-slate-200 text-left uppercase text-[11px] font-medium">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-left uppercase text-[10.5px] font-medium">
                         {customPrintNarration || resolvedLr?.particulars || invoice.narration || "FREIGHT CHARGES"}
                       </td>
-                      <td className="p-2.5 border-r border-slate-200 text-center font-mono">996511</td>
-                      <td className="p-2.5 border-r border-slate-200 text-right font-mono font-semibold">
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-center font-mono">996511</td>
+                      <td className="py-1.5 px-1.5 border-r border-slate-200 text-right font-mono font-semibold">
                         {formatInr(taxableAmount)}
                       </td>
-                      <td className="p-2.5 text-right font-mono font-bold text-slate-900">
+                      <td className="py-1.5 px-1.5 text-right font-mono font-bold text-slate-900">
                         {formatInr(netAmount)}
                       </td>
                     </tr>
@@ -867,54 +870,54 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Middle Section: Amount in Words + Tax Breakdown (Left) & Financial Summary Box (Right) */}
-            <div className="grid grid-cols-12 gap-3 text-xs mb-3">
+            <div className="grid grid-cols-12 gap-2.5 text-[11px] mb-2">
               {/* Left Column (Span 7) */}
-              <div className="col-span-7 space-y-2.5">
+              <div className="col-span-7 space-y-2">
                 {/* Amount Chargeable In Words Box */}
-                <div className="bg-[#f0f7ff] border border-blue-200 rounded-xs p-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
+                <div className="bg-[#f0f7ff] border border-blue-200 rounded-xs px-2 py-1.5">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-0.5">
                     AMOUNT CHARGEABLE IN WORDS
                   </span>
-                  <p className="font-bold text-slate-900 uppercase text-[11px] leading-relaxed">
+                  <p className="font-bold text-slate-900 uppercase text-[10.5px] leading-snug">
                     {amountToWords(netAmount)}
                   </p>
                 </div>
 
                 {/* Tax Breakdown Table */}
                 <div className="border border-slate-300 rounded-xs overflow-hidden bg-white">
-                  <table className="w-full border-collapse text-[11px]">
+                  <table className="w-full border-collapse text-[10.5px]">
                     <thead>
-                      <tr className="bg-slate-100 border-b border-slate-300 text-slate-800 font-bold uppercase text-[10px]">
-                        <th className="p-1.5 border-r border-slate-300 text-center">SAC</th>
-                        <th className="p-1.5 border-r border-slate-300 text-right">Taxable Value</th>
-                        <th className="p-1.5 border-r border-slate-300 text-right">
+                      <tr className="bg-slate-100 border-b border-slate-300 text-slate-800 font-bold uppercase text-[9.5px]">
+                        <th className="p-1 border-r border-slate-300 text-center">SAC</th>
+                        <th className="p-1 border-r border-slate-300 text-right">Taxable Value</th>
+                        <th className="p-1 border-r border-slate-300 text-right">
                           CGST ({cgstRate}%)
                         </th>
-                        <th className="p-1.5 border-r border-slate-300 text-right">
+                        <th className="p-1 border-r border-slate-300 text-right">
                           SGST ({sgstRate}%)
                         </th>
-                        <th className="p-1.5 border-r border-slate-300 text-right">
+                        <th className="p-1 border-r border-slate-300 text-right">
                           IGST ({igstRate}%)
                         </th>
-                        <th className="p-1.5 text-right">Total Tax</th>
+                        <th className="p-1 text-right">Total Tax</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr className="border-b border-slate-300 bg-white">
-                        <td className="p-1.5 border-r border-slate-200 text-center font-mono text-slate-900">996511</td>
-                        <td className="p-1.5 border-r border-slate-200 text-right font-mono text-slate-900">
+                        <td className="p-1 border-r border-slate-200 text-center font-mono text-slate-900">996511</td>
+                        <td className="p-1 border-r border-slate-200 text-right font-mono text-slate-900">
                           {formatInr(taxableAmount)}
                         </td>
-                        <td className="p-1.5 border-r border-slate-200 text-right font-mono text-slate-900">
+                        <td className="p-1 border-r border-slate-200 text-right font-mono text-slate-900">
                           {formatInr(cgstAmount)}
                         </td>
-                        <td className="p-1.5 border-r border-slate-200 text-right font-mono text-slate-900">
+                        <td className="p-1 border-r border-slate-200 text-right font-mono text-slate-900">
                           {formatInr(sgstAmount)}
                         </td>
-                        <td className="p-1.5 border-r border-slate-200 text-right font-mono text-slate-900">
+                        <td className="p-1 border-r border-slate-200 text-right font-mono text-slate-900">
                           {formatInr(igstAmount)}
                         </td>
-                        <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                        <td className="p-1 text-right font-mono font-bold text-slate-900">
                           {formatInr(taxAmount)}
                         </td>
                       </tr>
@@ -925,7 +928,7 @@ export function TransportInvoicePrintModal({
 
               {/* Right Column (Span 5): Financial Totals Box */}
               <div className="col-span-5 border border-slate-300 rounded-xs overflow-hidden flex flex-col justify-between bg-white">
-                <div className="p-2 space-y-1 text-xs">
+                <div className="p-2 space-y-0.5 text-[11px]">
                   {Number(taxBreakup.discount_amount || 0) > 0 && (
                     <div className="flex justify-between items-center text-rose-700">
                       <span>Discount Allowed:</span>
@@ -954,7 +957,7 @@ export function TransportInvoicePrintModal({
                   </div>
                   {paidAmount > 0 && (
                     <>
-                      <div className="flex justify-between items-center text-emerald-700 pt-1 border-t border-slate-200">
+                      <div className="flex justify-between items-center text-emerald-700 pt-0.5 border-t border-slate-200">
                         <span>Paid / Received ({paymentStatus || "PARTIAL"}):</span>
                         <span className="font-mono font-semibold">- ₹ {formatInr(paidAmount)}</span>
                       </div>
@@ -967,7 +970,7 @@ export function TransportInvoicePrintModal({
                 </div>
 
                 {/* Grand Total Bar */}
-                <div className="bg-[#1e3a8a] text-white p-2.5 flex justify-between items-center font-bold text-xs tracking-wide">
+                <div className="bg-[#1e3a8a] text-white px-2.5 py-1.5 flex justify-between items-center font-bold text-xs tracking-wide">
                   <span className="uppercase">Grand Total (INR):</span>
                   <span className="font-mono text-sm">₹ {formatInr(netAmount)}</span>
                 </div>
@@ -975,15 +978,15 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Bottom Section: Bank & Terms (Left) + Authorized Signatory Block (Right) */}
-            <div className="grid grid-cols-12 gap-3 text-xs">
+            <div className="grid grid-cols-12 gap-2.5 text-[11px]">
               {/* Left Column (Span 7): Bank Account Details & Terms */}
-              <div className="col-span-7 space-y-3">
+              <div className="col-span-7 space-y-2">
                 {/* Bank Account Details */}
-                <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2.5 bg-slate-50/40">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
+                <div className="border border-slate-200 border-t-2 border-t-[#1e40af] rounded-xs p-2 bg-slate-50/40">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-0.5">
                     BANK ACCOUNT DETAILS
                   </span>
-                  <div className="space-y-1 text-slate-700 text-[11px]">
+                  <div className="space-y-0.5 text-slate-700 text-[10.5px] leading-snug">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Account Name:</span>
                       <span className="font-bold text-slate-900 uppercase">{companyName}</span>
@@ -1013,11 +1016,11 @@ export function TransportInvoicePrintModal({
                 </div>
 
                 {/* Terms & Conditions */}
-                <div className="pt-1 bg-transparent">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#1e40af] block mb-1">
+                <div className="bg-transparent">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#1e40af] block mb-0.5">
                     TERMS & CONDITIONS
                   </span>
-                  <ol className="list-decimal list-inside space-y-0.5 text-[10px] text-slate-600 leading-normal pb-2">
+                  <ol className="list-decimal list-inside space-y-0.5 text-[9.5px] text-slate-600 leading-snug">
                     <li>Any discrepancies in the bill must be reported within 10 days from the bill date.</li>
                     <li>
                       Interest @ 24% per annum will be charged if payment is not settled within 7 days of
@@ -1036,37 +1039,37 @@ export function TransportInvoicePrintModal({
               </div>
 
               {/* Right Column (Span 5): Authorized Signatory */}
-              <div className="col-span-5 border border-slate-200 rounded-xs p-3 flex flex-col justify-between bg-white text-right">
+              <div className="col-span-5 border border-slate-200 rounded-xs p-2.5 flex flex-col justify-between bg-white text-right">
                 <div>
-                  <p className="text-xs font-bold uppercase text-slate-900">
+                  <p className="text-[11px] font-bold uppercase text-slate-900">
                     For {companyName}
                   </p>
                 </div>
 
                 {/* Signature Box */}
                 {company?.signature_url ? (
-                  <div className="my-2 flex flex-col items-end justify-center min-h-[75px]">
+                  <div className="my-1.5 flex flex-col items-end justify-center min-h-[48px]">
                     <img
                       src={company.signature_url}
                       alt="Signature"
                       crossOrigin="anonymous"
-                      className="h-20 max-h-24 max-w-[220px] object-contain mr-1"
+                      className="h-12 max-h-14 max-w-[200px] object-contain mr-1"
                     />
                   </div>
                 ) : (
-                  <div className="my-4 flex flex-col items-end">
-                    <div className="border border-dashed border-slate-300 rounded px-4 py-3 text-center text-slate-400 text-[10px] w-48">
+                  <div className="my-2 flex flex-col items-end">
+                    <div className="border border-dashed border-slate-300 rounded px-3 py-2 text-center text-slate-400 text-[10px] w-44">
                       Authorized Signatory / Seal
                     </div>
                   </div>
                 )}
 
                 {/* Signatory Footer */}
-                <div className="pt-2 border-t border-slate-200">
-                  <p className="font-bold text-xs text-slate-900">
+                <div className="pt-1.5 border-t border-slate-200">
+                  <p className="font-bold text-[11px] text-slate-900">
                     {company?.signing_authority_name || "Authorized Signatory"}
                   </p>
-                  <p className="text-[10px] text-slate-500 italic mt-0.5">
+                  <p className="text-[9.5px] text-slate-500 italic mt-0.5">
                     This is a computer-generated invoice, no physical signature required.
                   </p>
                 </div>
@@ -1075,7 +1078,7 @@ export function TransportInvoicePrintModal({
             </div>
 
             {/* Bottom Footer Line */}
-            <div className="border-t border-slate-200 mt-6 pt-2 flex justify-between items-center text-[10px] text-slate-500">
+            <div className="border-t border-slate-200 mt-2.5 pt-1.5 flex justify-between items-center text-[9.5px] text-slate-500">
               <span>
                 {companyName} — TAX INVOICE {invoiceNo}
               </span>
