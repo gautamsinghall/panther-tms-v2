@@ -30,6 +30,7 @@ import {
   Check,
   Info,
   Pencil,
+  Zap,
 } from "lucide-react";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { DataTable } from "@/components/tables/data-table";
@@ -173,6 +174,7 @@ interface VoucherRecord {
   paid_amount?: string | number;
   balance_amount?: string | number;
   payment_status?: string;
+  account_id?: number;
   vendor_id?: number;
   driver_id?: number;
   hire_challan_id?: number;
@@ -227,6 +229,11 @@ interface AccountOption {
   ledger_type?: string | null;
   fastag_vehicle_id?: number | null;
 }
+
+const isFastagLedgerAccount = (a: AccountOption): boolean =>
+  a.ledger_type === "VEHICLE_FASTAG_LEDGER" ||
+  Boolean(a.fastag_vehicle_id) ||
+  (a.code || "").toUpperCase().startsWith("FTAG_");
 
 interface OpenBill {
   id: number;
@@ -689,7 +696,13 @@ export default function PaymentVoucherPage() {
     setSelectedDriverId(driverId);
     setSelectedChallanId(challanId);
     setChallanPaymentType(tb.hire_challan_payment_type || "ATH");
-    setSelectedExpenseAccountId(tb.party_account_id ? String(tb.party_account_id) : "");
+    setSelectedExpenseAccountId(
+      tb.party_account_id
+        ? String(tb.party_account_id)
+        : v.account_id
+        ? String(v.account_id)
+        : ""
+    );
     setCustomPartyName(v.party_name || "");
 
     setPaymentMode(tb.payment_mode || "BANK");
@@ -762,6 +775,10 @@ export default function PaymentVoucherPage() {
     }
     if ((paymentType === "DRIVER_ADVANCE" || paymentType === "DRIVER_EXPENSE") && !selectedDriverId && !customPartyName.trim()) {
       toast.warning("Please select a Driver or enter driver name.");
+      return;
+    }
+    if (paymentType === "FASTAG_RECHARGE" && !selectedExpenseAccountId) {
+      toast.warning("Please select a Truck FASTag Wallet ledger to recharge.");
       return;
     }
 
@@ -1008,6 +1025,13 @@ export default function PaymentVoucherPage() {
           return (
             <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/60 text-[11px] flex items-center gap-1">
               <User className="h-3 w-3" /> Driver Advance
+            </Badge>
+          );
+        }
+        if (pType === "FASTAG_RECHARGE") {
+          return (
+            <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60 text-[11px] flex items-center gap-1">
+              <Zap className="h-3 w-3" /> FASTag Recharge
             </Badge>
           );
         }
@@ -1258,6 +1282,7 @@ export default function PaymentVoucherPage() {
                 { label: "Against Bills (Supplier Settlement)", value: "AGAINST_REF" },
                 { label: "Truck Hire / Hire Challan", value: "HIRE_CHALLAN" },
                 { label: "Driver Advance", value: "DRIVER_ADVANCE" },
+                { label: "FASTag Recharge", value: "FASTAG_RECHARGE" },
                 { label: "Direct Expense", value: "DIRECT_EXPENSE" },
                 { label: "Supplier Advance", value: "ADVANCE" },
               ],
@@ -1344,7 +1369,7 @@ export default function PaymentVoucherPage() {
               What Is This Payment For? (Payment Category)
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               <button
                 type="button"
                 onClick={() => setPaymentType("AGAINST_REF")}
@@ -1385,6 +1410,26 @@ export default function PaymentVoucherPage() {
               >
                 <User className="h-4 w-4" />
                 Driver Advance
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentType("FASTAG_RECHARGE");
+                  const currentAcc = expenseAccounts.find((a) => String(a.id) === selectedExpenseAccountId);
+                  if (currentAcc && !isFastagLedgerAccount(currentAcc)) {
+                    setSelectedExpenseAccountId("");
+                  }
+                }}
+                className={cn(
+                  "h-14 px-3 text-xs rounded-xl font-semibold border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1.5 shadow-2xs",
+                  paymentType === "FASTAG_RECHARGE"
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                    : "bg-white dark:bg-[#0E0F15] border-slate-200 dark:border-[#2B2E42] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A1D2B]"
+                )}
+              >
+                <Zap className="h-4 w-4" />
+                FASTag Recharge
               </button>
 
               <button
@@ -1582,6 +1627,61 @@ export default function PaymentVoucherPage() {
                 </>
               )}
 
+              {/* If FASTag Recharge */}
+              {paymentType === "FASTAG_RECHARGE" && (() => {
+                const fastagWallets = expenseAccounts.filter(isFastagLedgerAccount);
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 tracking-tight mb-1 font-semibold">
+                        Truck FASTag Wallet Ledger <span className="text-rose-400">*</span>
+                      </label>
+                      <select
+                        value={selectedExpenseAccountId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSelectedExpenseAccountId(val);
+                          const match = fastagWallets.find((a) => String(a.id) === val);
+                          if (match && (!customPartyName.trim() || fastagWallets.some((w) => w.name === customPartyName.trim()))) {
+                            setCustomPartyName(match.name);
+                          }
+                        }}
+                        className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+                      >
+                        <option value="">
+                          {fastagWallets.length > 0
+                            ? `-- Select Truck FASTag Wallet (${fastagWallets.length}) --`
+                            : "-- No FASTag Wallets Found (Create in Accounts > Fastag Ledger) --"}
+                        </option>
+                        {fastagWallets.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 tracking-tight mb-1 font-semibold">
+                        Paid To / Issuer Description
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. ICICI / HDFC FASTag Top-up"
+                        value={customPartyName}
+                        onChange={(e) => setCustomPartyName(e.target.value)}
+                        className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+                      />
+                    </div>
+                    <div className="col-span-full flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-100 bg-slate-100/90 dark:bg-[#1A1D2B] border border-slate-300 dark:border-[#2B2E42] rounded-xl p-3">
+                      <Info className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed font-semibold">
+                        FASTag recharges debit the selected Truck FASTag Wallet (Current Asset) and credit your Bank/Cash account. Toll deductions under Fleet &rarr; FASTag Expense credit this wallet automatically.
+                      </p>
+                    </div>
+                  </>
+                );
+              })()}
+
               {/* If Direct Expense */}
               {paymentType === "DIRECT_EXPENSE" && (
                 <>
@@ -1618,21 +1718,14 @@ export default function PaymentVoucherPage() {
                             ))}
                         </optgroup>
                       )}
-                      {expenseAccounts.some(
-                        (a) =>
-                          a.ledger_type === "VEHICLE_FASTAG_LEDGER" ||
-                          Boolean(a.fastag_vehicle_id) ||
-                          (a.code || "").toUpperCase().startsWith("FTAG_")
-                      ) && (
+                      {expenseAccounts.some(isFastagLedgerAccount) && (
                         <optgroup label="Truck FASTag Wallets">
                           {expenseAccounts
                             .filter(
                               (a) =>
                                 !(a.code || "").includes("IMP") &&
                                 !(a.name || "").toLowerCase().includes("imprest") &&
-                                (a.ledger_type === "VEHICLE_FASTAG_LEDGER" ||
-                                  Boolean(a.fastag_vehicle_id) ||
-                                  (a.code || "").toUpperCase().startsWith("FTAG_"))
+                                isFastagLedgerAccount(a)
                             )
                             .map((a) => (
                               <option key={a.id} value={a.id}>
@@ -1647,9 +1740,7 @@ export default function PaymentVoucherPage() {
                             (a) =>
                               !(a.code || "").includes("IMP") &&
                               !(a.name || "").toLowerCase().includes("imprest") &&
-                              a.ledger_type !== "VEHICLE_FASTAG_LEDGER" &&
-                              !a.fastag_vehicle_id &&
-                              !(a.code || "").toUpperCase().startsWith("FTAG_")
+                              !isFastagLedgerAccount(a)
                           )
                           .map((a) => (
                             <option key={a.id} value={a.id}>
@@ -2157,6 +2248,13 @@ export default function PaymentVoucherPage() {
                 ) : paymentType === "DRIVER_ADVANCE" ? (
                   <div className="flex justify-between text-blue-700 dark:text-blue-400">
                     <span>Dr. Driver Trip Advances (Current Asset)</span>
+                    <span>{formatCurrency(parseFloat(amountToPay) || 0)}</span>
+                  </div>
+                ) : paymentType === "FASTAG_RECHARGE" ? (
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                    <span>
+                      Dr. {expenseAccounts.find((a) => String(a.id) === selectedExpenseAccountId)?.name || "Truck FASTag Wallet"} (Current Asset)
+                    </span>
                     <span>{formatCurrency(parseFloat(amountToPay) || 0)}</span>
                   </div>
                 ) : (

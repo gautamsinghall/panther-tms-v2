@@ -284,7 +284,7 @@ class PaymentVoucherCreate(BaseModel):
     party_name: Optional[str] = None
     party_account_id: Optional[int] = None  # Or selected Expense Account ID for direct expense
     voucher_date: Optional[date] = None
-    payment_type: str = Field(default="AGAINST_REF", description="AGAINST_REF, HIRE_CHALLAN, DRIVER_ADVANCE, DRIVER_EXPENSE, DIRECT_EXPENSE, ADVANCE, STATUTORY_PAYMENT")
+    payment_type: str = Field(default="AGAINST_REF", description="AGAINST_REF, HIRE_CHALLAN, DRIVER_ADVANCE, FASTAG_RECHARGE, DRIVER_EXPENSE, DIRECT_EXPENSE, ADVANCE, STATUTORY_PAYMENT")
     payment_mode: str = Field(default="BANK", description="BANK, CASH, CHEQUE, UPI, NEFT, RTGS, IMPS")
     bank_account_id: Optional[int] = None
     bank_account_code: Optional[str] = None

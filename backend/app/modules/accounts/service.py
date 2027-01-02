@@ -4376,6 +4376,26 @@ async def get_vendors_with_due_bills(
 # ------------------------------------------------------------------------------
 # Comprehensive Tally-Style Payment Voucher Posting
 # ------------------------------------------------------------------------------
+async def _resolve_fastag_recharge_account(
+    session: AsyncSession,
+    party_account_id: Optional[int],
+    party_name: str,
+) -> tuple[int, str]:
+    """Validate and resolve the target Truck FASTag Wallet ledger for a recharge payment."""
+    if not party_account_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Please select a Truck FASTag Wallet ledger for FASTag Recharge.",
+        )
+    ft_acc = await session.get(Account, party_account_id)
+    if not ft_acc:
+        raise HTTPException(
+            status_code=404,
+            detail=f"FASTag wallet ledger #{party_account_id} not found",
+        )
+    return ft_acc.id, (party_name or ft_acc.name or "FASTag Recharge")
+
+
 async def create_payment_voucher(
     session: AsyncSession,
     data: PaymentVoucherCreate,
@@ -4527,6 +4547,12 @@ async def create_payment_voucher(
             party_name = party_name or "Company Driver"
         debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE", office_id=office_id)
 
+    elif p_type == "FASTAG_RECHARGE":
+        party_type = "FASTAG"
+        debit_target_id, party_name = await _resolve_fastag_recharge_account(
+            session, data.party_account_id, party_name
+        )
+
     elif p_type == "DIRECT_EXPENSE":
         party_type = "EXPENSE"
         party_name = party_name or "Direct Expense"
@@ -4614,6 +4640,7 @@ async def create_payment_voucher(
         "discount_amount": float(disc_total),
         "unapplied_advance_amount": float(unapplied_advance),
         "hire_challan_id": hire_challan_id,
+        "party_account_id": debit_target_id or creditor_id,
         "settled_bills_count": len(allocated_bills),
     }
 
@@ -4760,6 +4787,16 @@ async def create_payment_voucher(
             credit_amount=Decimal("0.00"),
             narration=f"Trip advance issued to Driver {party_name}",
         ))
+    elif p_type == "FASTAG_RECHARGE":
+        session.add(LedgerEntry(
+            voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
+            account_id=debit_target_id,
+            entry_date=pmt.voucher_date,
+            debit_amount=gross_disbursement_val,
+            credit_amount=Decimal("0.00"),
+            narration=f"FASTag wallet recharge ({party_name})",
+        ))
     elif p_type in ["DRIVER_EXPENSE", "DIRECT_EXPENSE"]:
         session.add(LedgerEntry(
             voucher_id=pmt.id,
@@ -4869,7 +4906,7 @@ async def update_payment_voucher(
     gross_disbursement_val = net_cash + tds_total + disc_total
 
     # 3. Resolve Party & Debited Account
-    p_type = data.payment_type
+    p_type = (data.payment_type or "AGAINST_REF").upper()
     party_name = (data.party_name or "").strip()
     creditor_id: Optional[int] = None
     debit_target_id: Optional[int] = None
@@ -4942,6 +4979,11 @@ async def update_payment_voucher(
     elif p_type == "DRIVER_EXPENSE":
         debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_FUEL_EXP", "EXPENSE", office_id=pmt_office_id)
         party_name = party_name or "Driver Expense"
+
+    elif p_type == "FASTAG_RECHARGE":
+        debit_target_id, party_name = await _resolve_fastag_recharge_account(
+            session, data.party_account_id, party_name
+        )
 
     elif p_type == "DIRECT_EXPENSE":
         debit_target_id = data.party_account_id or await get_fallback_account_id(session, "ACC_OFFICE_EXP", "EXPENSE", office_id=pmt_office_id)
@@ -5037,6 +5079,7 @@ async def update_payment_voucher(
         "settled_bills_count": len(allocated_bills),
         "hire_challan_id": hire_challan_id,
         "hire_challan_payment_type": data.hire_challan_payment_type,
+        "party_account_id": debit_target_id or creditor_id,
     }
 
     primary_against_id = allocated_bills[0]["invoice"].id if len(allocated_bills) == 1 else None
@@ -5044,7 +5087,7 @@ async def update_payment_voucher(
     # Update voucher fields
     pmt.voucher_date = data.voucher_date or pmt.voucher_date
     pmt.party_name = party_name
-    pmt.party_type = "VENDOR" if vendor_id else ("DRIVER" if driver_id else "EXPENSE")
+    pmt.party_type = "VENDOR" if vendor_id else ("DRIVER" if driver_id else ("FASTAG" if p_type == "FASTAG_RECHARGE" else "EXPENSE"))
     pmt.reference_number = ref_num
     pmt.reference_date = ref_dt
     pmt.total_amount = gross_disbursement_val
@@ -5171,6 +5214,16 @@ async def update_payment_voucher(
             debit_amount=gross_disbursement_val,
             credit_amount=Decimal("0.00"),
             narration=f"Trip advance issued to Driver {party_name}",
+        ))
+    elif p_type == "FASTAG_RECHARGE":
+        session.add(LedgerEntry(
+            voucher_id=pmt.id,
+            issuing_office_id=pmt.issuing_office_id,
+            account_id=debit_target_id,
+            entry_date=pmt.voucher_date,
+            debit_amount=gross_disbursement_val,
+            credit_amount=Decimal("0.00"),
+            narration=f"FASTag wallet recharge ({party_name})",
         ))
     elif p_type in ["DRIVER_EXPENSE", "DIRECT_EXPENSE"]:
         session.add(LedgerEntry(
