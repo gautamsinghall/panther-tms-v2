@@ -27,7 +27,6 @@ import {
   Clock,
   Check,
   Pencil,
-  UploadCloud,
 } from "lucide-react";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { DataTable } from "@/components/tables/data-table";
@@ -41,7 +40,6 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
-import { BankStatementImportModal } from "@/components/accounts/bank-statement-import-modal";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
 
 // Indian Rupees Number to Words
@@ -261,9 +259,6 @@ export default function ReceiptVoucherPage() {
   const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
   const [seriesInfo, setSeriesInfo] = useState<any>(null);
 
-  // Bank Statement Auto BRS Import
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<string>("ALL");
@@ -381,10 +376,10 @@ export default function ReceiptVoucherPage() {
   };
 
   useEffect(() => {
-    if (isCreateOpen || isImportModalOpen || isPrintModalOpen) {
+    if (isCreateOpen || isPrintModalOpen) {
       loadLookups();
     }
-  }, [isCreateOpen, isImportModalOpen, isPrintModalOpen]);
+  }, [isCreateOpen, isPrintModalOpen]);
 
   useEffect(() => {
     loadData();
@@ -1257,12 +1252,6 @@ export default function ReceiptVoucherPage() {
           },
         }}
         secondaryActions={[
-          {
-            label: "Import Statement",
-            icon: <UploadCloud className="w-4 h-4 text-indigo-600" />,
-            onClick: () => setIsImportModalOpen(true),
-            variant: "outline",
-          },
           {
             label: "Export CSV",
             icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" />,
@@ -2252,16 +2241,6 @@ export default function ReceiptVoucherPage() {
           />
         </div>
       </ConfirmDialog>
-
-      {/* Bank Statement Auto BRS Import Modal */}
-      <BankStatementImportModal
-        isOpen={isImportModalOpen}
-        onClose={() => {
-          setIsImportModalOpen(false);
-          loadData();
-        }}
-        targetVoucherType="RECEIPT"
-      />
     </div>
   );
 }
