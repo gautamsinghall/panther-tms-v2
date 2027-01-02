@@ -39,10 +39,11 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormActionBar } from "@/components/ui/form-action-bar";
 import { ColumnDef, RowAction } from "@/types/table";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, invalidateApiCache } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
+import { VoucherSeriesFields, parseSeriesIdPayload, resolveSelectedSeries } from "@/components/accounts/voucher-series-fields";
 
 // Indian Rupees Number to Words
 function numberToWords(num: number): string {
@@ -140,6 +141,8 @@ export default function ContraVoucherPage() {
   // Accounts Master
   const [eligibleAccounts, setEligibleAccounts] = useState<ContraAccountOption[]>([]);
   const [seriesInfo, setSeriesInfo] = useState<any>(null);
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
+  const [manualVoucherNumber, setManualVoucherNumber] = useState<string>("");
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -204,7 +207,7 @@ export default function ContraVoucherPage() {
               balance_type: a.opening_balance_type || "DR",
             }));
         }),
-        apiClient<any>(`/api/v1/settings/series/check/CONTRA_VOUCHER${officeParam}`).catch(() => null),
+        apiClient<any>(`/api/v1/settings/series/check/CONTRA_VOUCHER${officeParam}`, { skipCache: true }).catch(() => null),
       ]);
 
       setData(vouchersRes);
@@ -270,6 +273,8 @@ export default function ContraVoucherPage() {
     setChequeDate("");
     setBankCharges("0");
     setNarration("");
+    setSelectedSeriesId("");
+    setManualVoucherNumber("");
     setShowTallyPreview(false);
   };
 
@@ -349,6 +354,11 @@ export default function ContraVoucherPage() {
         bank_charges: bCharges,
         narration: narration.trim() || undefined,
         issuing_office_id: activeOffice?.id || undefined,
+        series_id: parseSeriesIdPayload(selectedSeriesId, seriesInfo),
+        voucher_number:
+          !editingVoucher && resolveSelectedSeries(seriesInfo, selectedSeriesId)?.series_mode === "MANUAL"
+            ? manualVoucherNumber.trim() || undefined
+            : undefined,
       };
 
       if (editingVoucher) {
@@ -365,6 +375,7 @@ export default function ContraVoucherPage() {
         toast.success("Contra Voucher posted successfully with balanced double-entry entries!");
       }
 
+      invalidateApiCache("/api/v1/settings/series");
       setIsCreateOpen(false);
       setEditingVoucher(null);
       resetCreateForm();
@@ -818,6 +829,20 @@ export default function ContraVoucherPage() {
         size="xl"
       >
         <form onSubmit={handleCreateContra} className="space-y-6 pb-20">
+          <VoucherSeriesFields
+            seriesInfo={seriesInfo}
+            selectedSeriesId={selectedSeriesId}
+            onSelectSeriesId={(id) => {
+              setSelectedSeriesId(id);
+              setManualVoucherNumber("");
+            }}
+            voucherDate={voucherDate}
+            editingVoucherNumber={editingVoucher?.voucher_number}
+            manualNumber={manualVoucherNumber}
+            onManualNumberChange={setManualVoucherNumber}
+            numberLabel="Voucher Number"
+          />
+
           {/* Step 1: Select Transfer Category (4 Big Easy Cards) */}
           <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 space-y-4 shadow-2xs">
             <div className="flex items-center gap-2 flex items-center gap-2.5 border-b border-slate-100 dark:border-[#22232E] pb-3 text-base font-bold text-slate-900 dark:text-white">

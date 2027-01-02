@@ -152,6 +152,7 @@ class PurchaseBillCreate(BaseModel):
     vendor_state: Optional[str] = None
     purchase_type: Optional[str] = "NORMAL_PURCHASE"  # NORMAL_PURCHASE, GENERAL_PURCHASE
     purchase_category: Optional[str] = "SPARES"  # FUEL, TYRES, SPARES, MAINTENANCE, TOLL, TRUCK_HIRE, OFFICE_ADMIN, EQUIPMENT, OTHER
+    series_id: Optional[int] = None
     voucher_number: Optional[str] = None
     voucher_date: Optional[date] = None
     due_date: Optional[date] = None
@@ -245,6 +246,7 @@ class ReceiptVoucherCreate(BaseModel):
     attachment_url: Optional[str] = None
     cost_center: Optional[str] = None
     series_id: Optional[int] = None
+    voucher_number: Optional[str] = None
 
 
 class OpenInvoiceItem(BaseModel):
@@ -304,6 +306,7 @@ class PaymentVoucherCreate(BaseModel):
     attachment_url: Optional[str] = None
     cost_center: Optional[str] = None
     series_id: Optional[int] = None
+    voucher_number: Optional[str] = None
 
 
 class OpenBillItem(BaseModel):
@@ -371,6 +374,7 @@ class ContraVoucherCreate(BaseModel):
     narration: Optional[str] = None
     issuing_office_id: Optional[int] = None
     series_id: Optional[int] = None
+    voucher_number: Optional[str] = None
 
 
 class ReceiptAgainstInvoiceCreate(BaseModel):

@@ -45,13 +45,14 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormActionBar } from "@/components/ui/form-action-bar";
 import { ColumnDef, RowAction } from "@/types/table";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, invalidateApiCache } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { canAccessRoute } from "@/lib/permissions";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
+import { VoucherSeriesFields, parseSeriesIdPayload, resolveSelectedSeries } from "@/components/accounts/voucher-series-fields";
 
 function formatInr(val: number | string | undefined | null): string {
   if (val === undefined || val === null || val === "") return "0.00";
@@ -259,6 +260,8 @@ export default function GeneralPurchasePage() {
 
   // Series Master
   const [generalSeries, setGeneralSeries] = useState<any>(null);
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
+  const [manualVoucherNumber, setManualVoucherNumber] = useState<string>("");
 
   // Drawer 1: Record General Purchase Bill
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -393,7 +396,7 @@ export default function GeneralPurchasePage() {
 
       const [gpRes, sGen, vendorsRes, tcRes, compRes, brRes] = await Promise.all([
         apiClient<VoucherRecord[]>("/api/v1/accounts/vouchers?voucher_type=GENERAL_PURCHASE"),
-        apiClient<any>(`/api/v1/settings/series/check/GENERAL_PURCHASE${officeParam}`).catch(() => null),
+        apiClient<any>(`/api/v1/settings/series/check/GENERAL_PURCHASE${officeParam}`, { skipCache: true }).catch(() => null),
         apiClient<VendorOption[]>("/api/v1/general/vendors").catch(() => []),
         apiClient<TaxCategoryOption[]>("/api/v1/misc/tax-categories").catch(() => []),
         apiClient<CompanySettingData>("/api/v1/profile/company").catch(() => null),
@@ -577,6 +580,8 @@ export default function GeneralPurchasePage() {
     setAttachmentSize("");
     setShowUrlInput(false);
     setNarration("");
+    setSelectedSeriesId("");
+    setManualVoucherNumber("");
     const defaultTc = taxCategories.find((t) => Number(t.igst_rate) === 18) || taxCategories[0];
     setLineItems([
       {
@@ -685,6 +690,11 @@ export default function GeneralPurchasePage() {
           tax_category_id: l.tax_category_id ? parseInt(l.tax_category_id) : undefined,
         })),
         narration: narration.trim() || undefined,
+        series_id: parseSeriesIdPayload(selectedSeriesId, generalSeries),
+        voucher_number:
+          !editingVoucher && resolveSelectedSeries(generalSeries, selectedSeriesId)?.series_mode === "MANUAL"
+            ? manualVoucherNumber.trim() || undefined
+            : undefined,
       };
 
       if (editingVoucher) {
@@ -701,6 +711,7 @@ export default function GeneralPurchasePage() {
         toast.success(`General Purchase Bill ${res.voucher_number} posted successfully.`);
       }
 
+      invalidateApiCache("/api/v1/settings/series");
       setIsCreateOpen(false);
       resetForm();
       loadData();
@@ -1231,6 +1242,19 @@ export default function GeneralPurchasePage() {
         size="xl"
       >
         <form onSubmit={handleSavePurchase} className="space-y-6 pb-20">
+          <VoucherSeriesFields
+            seriesInfo={generalSeries}
+            selectedSeriesId={selectedSeriesId}
+            onSelectSeriesId={(id) => {
+              setSelectedSeriesId(id);
+              setManualVoucherNumber("");
+            }}
+            editingVoucherNumber={editingVoucher?.voucher_number}
+            manualNumber={manualVoucherNumber}
+            onManualNumberChange={setManualVoucherNumber}
+            numberLabel="Invoice Number"
+          />
+
           {/* Step 1: Who is the supplier? */}
           <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 space-y-4 shadow-2xs">
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-[#303036] pb-3 text-sm sm:text-base font-bold text-slate-900 dark:text-white">

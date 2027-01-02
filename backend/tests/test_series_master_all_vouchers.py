@@ -488,6 +488,97 @@ async def test_series_month_count_and_number_length():
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_purchase_and_voucher_schemas_support_selected_series_and_allocation():
+    """
+    Verify PurchaseBillCreate, ReceiptVoucherCreate, PaymentVoucherCreate, and ContraVoucherCreate
+    support series_id & voucher_number and allocate against the selected SeriesMaster sequence.
+    """
+    from datetime import date
+    from decimal import Decimal
+    from app.tenant_db.models import Branch, Vendor
+    from app.modules.accounts.schemas import (
+        PurchaseBillCreate,
+        PurchaseBillItemCreate,
+        ReceiptVoucherCreate,
+        PaymentVoucherCreate,
+        ContraVoucherCreate,
+    )
+    from app.modules.accounts.service import create_purchase_bill
+    from app.modules.misc.tally_chart_of_accounts import seed_indian_accounting_chart_of_accounts
+    from app.modules.settings.schemas import SeriesMasterCreate
+    from app.modules.settings.service import create_series_master
+
+    for schema_cls in (PurchaseBillCreate, ReceiptVoucherCreate, PaymentVoucherCreate, ContraVoucherCreate):
+        assert "series_id" in schema_cls.model_fields
+        assert "voucher_number" in schema_cls.model_fields
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TenantBase.metadata.create_all)
+
+        async with async_session() as session:
+            await seed_indian_accounting_chart_of_accounts(session)
+            session.add(Branch(id=1, code="HQ", name="Head Office", is_head_office=True, is_active=True))
+            session.add(Vendor(id=1, name="Spares Depot", state="Delhi", issuing_office_id=1, is_active=True))
+            await session.commit()
+
+            default_np = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="NORMAL_PURCHASE",
+                    issuing_office_id=1,
+                    prefix="NP-DEF-",
+                    starting_number=1,
+                    financial_year="2026-2027",
+                    series_mode="AUTOMATIC",
+                    is_default=True,
+                ),
+            )
+            custom_np = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="NORMAL_PURCHASE",
+                    issuing_office_id=1,
+                    series_name="Branch Fleet Spares Series",
+                    prefix="NP-CUST-",
+                    starting_number=50,
+                    include_month=True,
+                    number_length=3,
+                    financial_year="2026-2027",
+                    series_mode="AUTOMATIC",
+                    is_default=False,
+                ),
+            )
+            assert default_np["id"] != custom_np["id"]
+
+            bill = await create_purchase_bill(
+                session,
+                PurchaseBillCreate(
+                    vendor_id=1,
+                    purchase_type="NORMAL_PURCHASE",
+                    purchase_category="SPARES",
+                    series_id=custom_np["id"],
+                    voucher_date=date(2026, 12, 18),
+                    bill_number="SUP-901",
+                    bill_date=date(2026, 12, 18),
+                    items=[
+                        PurchaseBillItemCreate(
+                            description="Brake Pads",
+                            quantity=Decimal("1"),
+                            rate=Decimal("1000.00"),
+                        )
+                    ],
+                ),
+                office_id=1,
+            )
+            assert bill.voucher_number == "NP-CUST-12050"
+    finally:
+        await engine.dispose()
+
+
 
 
 

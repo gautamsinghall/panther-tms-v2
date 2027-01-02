@@ -40,8 +40,9 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormActionBar } from "@/components/ui/form-action-bar";
 import { ColumnDef, RowAction } from "@/types/table";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, invalidateApiCache } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
+import { VoucherSeriesFields, parseSeriesIdPayload, resolveSelectedSeries } from "@/components/accounts/voucher-series-fields";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
 
@@ -281,6 +282,8 @@ export default function PaymentVoucherPage() {
   const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
   const [expenseAccounts, setExpenseAccounts] = useState<AccountOption[]>([]);
   const [seriesInfo, setSeriesInfo] = useState<any>(null);
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
+  const [manualVoucherNumber, setManualVoucherNumber] = useState<string>("");
 
   // Filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -677,6 +680,8 @@ export default function PaymentVoucherPage() {
     setTdsAmount("0");
     setDiscountAmount("0");
     setNarration("");
+    setSelectedSeriesId("");
+    setManualVoucherNumber("");
     setVendorOpenBills([]);
     setAllocations({});
   };
@@ -818,6 +823,11 @@ export default function PaymentVoucherPage() {
         hire_challan_id: selectedChallanId ? parseInt(selectedChallanId) : undefined,
         hire_challan_payment_type: challanPaymentType,
         narration: narration.trim() || undefined,
+        series_id: parseSeriesIdPayload(selectedSeriesId, seriesInfo),
+        voucher_number:
+          !editingVoucher && resolveSelectedSeries(seriesInfo, selectedSeriesId)?.series_mode === "MANUAL"
+            ? manualVoucherNumber.trim() || undefined
+            : undefined,
       };
 
       if (editingVoucher) {
@@ -834,6 +844,12 @@ export default function PaymentVoucherPage() {
         toast.success("Payment Voucher posted successfully with balanced double-entry entries!");
       }
 
+      invalidateApiCache("/api/v1/settings/series");
+      const activeOffice = getActiveOffice();
+      const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
+      apiClient<any>(`/api/v1/settings/series/check/PAYMENT_VOUCHER${officeParam}`, { skipCache: true })
+        .then((s) => setSeriesInfo(s))
+        .catch(() => {});
       setIsCreateOpen(false);
       setEditingVoucher(null);
       resetCreateForm();
@@ -1333,6 +1349,20 @@ export default function PaymentVoucherPage() {
         size="xl"
       >
         <form onSubmit={handleCreatePayment} className="space-y-6 pb-20">
+          <VoucherSeriesFields
+            seriesInfo={seriesInfo}
+            selectedSeriesId={selectedSeriesId}
+            onSelectSeriesId={(id) => {
+              setSelectedSeriesId(id);
+              setManualVoucherNumber("");
+            }}
+            voucherDate={voucherDate}
+            editingVoucherNumber={editingVoucher?.voucher_number}
+            manualNumber={manualVoucherNumber}
+            onManualNumberChange={setManualVoucherNumber}
+            numberLabel="Voucher Number"
+          />
+
           {/* Step 1: What is this payment for? */}
           <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 sm:p-6 space-y-4 shadow-2xs">
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-[#303036] pb-3 text-sm sm:text-base font-bold text-slate-900 dark:text-white">

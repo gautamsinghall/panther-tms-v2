@@ -2464,6 +2464,7 @@ async def create_receipt_voucher(
     v_num = await allocate_or_validate_voucher_number(
         session,
         VoucherType.RECEIPT_VOUCHER.value,
+        manual_number=getattr(data, "voucher_number", None),
         issuing_office_id=office_id,
         series_id=data.series_id,
         voucher_date=data.voucher_date or date.today(),
@@ -3426,12 +3427,14 @@ async def create_purchase_bill(
 
     # 5. Voucher numbering
     v_type = data.purchase_type or ("GENERAL_PURCHASE" if cat in ["OFFICE_ADMIN", "EQUIPMENT", "RENT", "LEGAL_PROFESSIONAL", "SOFTWARE_IT", "PRINTING_STATIONERY", "UTILITIES"] else "NORMAL_PURCHASE")
-    if data.voucher_number:
-        v_num = data.voucher_number
-    else:
-        v_num = await allocate_or_validate_voucher_number(
-            session, v_type, issuing_office_id=target_office, voucher_date=data.voucher_date or date.today()
-        )
+    v_num = await allocate_or_validate_voucher_number(
+        session,
+        v_type,
+        manual_number=data.voucher_number,
+        issuing_office_id=target_office,
+        series_id=getattr(data, "series_id", None),
+        voucher_date=data.voucher_date or date.today(),
+    )
 
     # 6. Calculate Line Items & Taxes
     is_rcm = (data.gst_treatment or "FCM").upper() == "RCM"
@@ -4359,6 +4362,7 @@ async def create_payment_voucher(
         v_num = await allocate_or_validate_voucher_number(
             session,
             v_type,
+            manual_number=getattr(data, "voucher_number", None),
             issuing_office_id=office_id,
             series_id=data.series_id,
             voucher_date=data.voucher_date or date.today(),
@@ -4367,6 +4371,7 @@ async def create_payment_voucher(
         v_num = await allocate_or_validate_voucher_number(
             session,
             VoucherType.PAYMENT_VOUCHER.value,
+            manual_number=getattr(data, "voucher_number", None),
             issuing_office_id=office_id,
             series_id=data.series_id,
             voucher_date=data.voucher_date or date.today(),
@@ -5401,6 +5406,7 @@ async def create_contra_voucher(
         v_num = await allocate_or_validate_voucher_number(
             session,
             VoucherType.CONTRA_VOUCHER.value,
+            manual_number=getattr(data, "voucher_number", None),
             issuing_office_id=office_id,
             series_id=data.series_id,
             voucher_date=data.voucher_date,
