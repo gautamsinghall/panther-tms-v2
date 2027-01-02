@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 class LRRegisterRow(BaseModel):
     id: int
@@ -116,6 +116,71 @@ class PendingHCRow(BaseModel):
     hire_rate: Decimal
     advance_amount: Decimal
     balance_due: Decimal
+    status: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OTCRegisterRow(BaseModel):
+    id: int
+    otc_number: str
+    otc_date: date
+    status: str
+    issuing_office_id: Optional[int] = None
+    issuing_office_name: Optional[str] = None
+    issuing_office_code: Optional[str] = None
+    company_vehicle_id: int
+    vehicle_number: str
+    vehicle_type: Optional[str] = None
+    driver_id: int
+    driver_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    job_number: Optional[str] = None
+    trip_number: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    opening_odometer_km: Optional[int] = None
+    closing_odometer_km: Optional[int] = None
+    total_km: Optional[int] = None
+    freight_revenue: Decimal = Decimal("0.00")
+    total_advances: Decimal = Decimal("0.00")
+    open_advance_balance: Decimal = Decimal("0.00")
+    total_trip_expenses: Decimal = Decimal("0.00")
+    driver_paid_expenses: Decimal = Decimal("0.00")
+    company_paid_expenses: Decimal = Decimal("0.00")
+    market_hire_benchmark: Decimal = Decimal("0.00")
+    own_vs_market_variance: Decimal = Decimal("0.00")
+    is_billed: bool = False
+    driver_settled: bool = False
+    remarks: Optional[str] = None
+    closure_remarks: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PendingOTCRow(BaseModel):
+    id: int
+    otc_number: str
+    otc_date: date
+    issuing_office_name: Optional[str] = None
+    vehicle_number: str
+    vehicle_type: Optional[str] = None
+    driver_name: Optional[str] = None
+    driver_phone: Optional[str] = None
+    lr_id: Optional[int] = None
+    lr_number: Optional[str] = None
+    from_location: Optional[str] = None
+    to_location: Optional[str] = None
+    total_advances: Decimal = Decimal("0.00")
+    open_advance_balance: Decimal = Decimal("0.00")
+    total_trip_expenses: Decimal = Decimal("0.00")
+    market_hire_benchmark: Decimal = Decimal("0.00")
+    driver_settled: bool = False
+    is_billed: bool = False
+    closure_blockers: List[str] = Field(default_factory=list)
+    pending_reason: str = "Awaiting Trip Closure"
     status: str
 
     model_config = ConfigDict(from_attributes=True)

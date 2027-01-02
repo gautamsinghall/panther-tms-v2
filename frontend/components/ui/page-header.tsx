@@ -86,6 +86,8 @@ const SUBROUTE_TITLES: Record<string, string> = {
   "invoice-register": "Invoice Register",
   "hc-register": "Hire Challan Register",
   "pending-hc": "Pending HC Report",
+  "otc-register": "OTC Register",
+  "pending-otc": "Pending OTC Report",
   unbilled: "Unbilled Reports",
   "arrival-register": "Arrival Register",
   "unused-series": "Unused Series",

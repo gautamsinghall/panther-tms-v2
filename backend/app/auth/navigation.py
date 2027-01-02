@@ -103,6 +103,8 @@ ALL_NAVIGATION_MODULES = [
             {"feature": "lr_client_wise", "title": "LR Client-Wise", "href": "/transport-reports/lr-client-wise"},
             {"feature": "hc_register", "title": "Hire Challan Register", "href": "/transport-reports/hc-register"},
             {"feature": "pending_hc", "title": "Pending HC Report", "href": "/transport-reports/pending-hc"},
+            {"feature": "otc_register", "title": "OTC Register", "href": "/transport-reports/otc-register"},
+            {"feature": "pending_otc", "title": "Pending OTC Report", "href": "/transport-reports/pending-otc"},
             {"feature": "unbilled", "title": "Unbilled Reports", "href": "/transport-reports/unbilled"},
             {"feature": "arrival_register", "title": "Arrival Report Register", "href": "/transport-reports/arrival-register"},
             {"feature": "unused_series", "title": "Unused GR/LR Series", "href": "/transport-reports/unused-series"},

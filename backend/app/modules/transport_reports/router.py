@@ -8,7 +8,7 @@ from app.tenant_db.models import User, Branch
 from app.modules.transport_reports import service
 from app.modules.transport_reports.schemas import (
     LRRegisterRow, LRClientWiseRow, HireChallanRegisterRow,
-    PendingHCRow, UnbilledLRRow, ArrivalRegisterRow,
+    PendingHCRow, OTCRegisterRow, PendingOTCRow, UnbilledLRRow, ArrivalRegisterRow,
     UnusedSeriesRow, InvoiceRegisterRow
 )
 
@@ -79,6 +79,37 @@ async def get_pending_hc(
 ):
     office_id = resolve_office_scope(current_office, current_user)
     return await service.get_pending_hire_challans(db, office_id=office_id, include_unassigned=False)
+
+
+@router.get("/otc-register", response_model=List[OTCRegisterRow], summary="Own Truck Challan (OTC) Register")
+async def get_otc_register(
+    from_date: Optional[date] = Query(None, description="Start date for OTC filter"),
+    to_date: Optional[date] = Query(None, description="End date for OTC filter"),
+    vehicle_number: Optional[str] = Query(None, description="Filter by company vehicle number"),
+    status: Optional[str] = Query(None, description="Filter by OTC status"),
+    current_user: User = Depends(require_permission("transport_reports", "otc_register", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_otc_register(
+        db,
+        office_id=office_id,
+        from_date=from_date,
+        to_date=to_date,
+        vehicle_number=vehicle_number,
+        status_filter=status,
+    )
+
+
+@router.get("/pending-otc", response_model=List[PendingOTCRow], summary="Pending Own Truck Challans (OTC)")
+async def get_pending_otc(
+    current_user: User = Depends(require_permission("transport_reports", "pending_otc", "view")),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    db: AsyncSession = Depends(get_tenant_db),
+):
+    office_id = resolve_office_scope(current_office, current_user)
+    return await service.get_pending_otcs(db, office_id=office_id)
 
 @router.get("/unbilled", response_model=List[UnbilledLRRow], summary="Unbilled LRs Report")
 async def get_unbilled(

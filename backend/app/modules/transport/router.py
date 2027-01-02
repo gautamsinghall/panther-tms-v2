@@ -1874,6 +1874,13 @@ def _ensure_otc_permission(current_user: User, perm: str, office_id: Optional[in
         for p in eff_role.permissions
     ) or any(
         _matches_permission("fleet", "general", perm, p.module, p.feature, p.permission, p.is_allowed)
+        or (
+            perm == "view"
+            and p.is_allowed
+            and p.module.replace("-", "_") == "transport_reports"
+            and p.feature in ("otc_register", "pending_otc")
+            and p.permission in ("view", "all")
+        )
         for p in eff_role.permissions
     )
     if not ok:

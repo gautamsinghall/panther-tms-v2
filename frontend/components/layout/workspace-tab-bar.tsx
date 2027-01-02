@@ -95,6 +95,8 @@ const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/transport-reports/lr-client-wise": { title: "LR Client-Wise", icon: Users },
   "/transport-reports/hc-register": { title: "Hire Challan Register", icon: FileSpreadsheet },
   "/transport-reports/pending-hc": { title: "Pending HC Report", icon: FileSpreadsheet },
+  "/transport-reports/otc-register": { title: "OTC Register", icon: FileSpreadsheet },
+  "/transport-reports/pending-otc": { title: "Pending OTC Report", icon: FileSpreadsheet },
   "/transport-reports/unbilled": { title: "Unbilled Reports", icon: FileSpreadsheet },
   "/transport-reports/arrival-register": { title: "Arrival Report Register", icon: CalendarCheck },
   "/transport-reports/unused-series": { title: "Unused GR/LR Series", icon: Layers },

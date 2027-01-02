@@ -22,7 +22,7 @@ from app.modules.transport_reports.schemas import (
 
     LRRegisterRow, LRClientWiseRow, LRClientWiseRecord, HireChallanRegisterRow,
 
-    PendingHCRow, UnbilledLRRow, ArrivalRegisterRow,
+    PendingHCRow, OTCRegisterRow, PendingOTCRow, UnbilledLRRow, ArrivalRegisterRow,
 
     UnusedSeriesRow, InvoiceRegisterRow
 
@@ -592,6 +592,126 @@ async def get_pending_hire_challans(
         for hc in challans
 
     ]
+
+
+# 4b. Own Truck Challan (OTC) Register
+async def get_otc_register(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    vehicle_number: Optional[str] = None,
+    status_filter: Optional[str] = None,
+) -> List[OTCRegisterRow]:
+    from app.modules.transport import service as transport_service
+
+    otcs = await transport_service.list_own_truck_challans(
+        db,
+        office_id=office_id,
+        vehicle_number=vehicle_number,
+        status_filter=status_filter,
+        from_date=from_date,
+        to_date=to_date,
+    )
+    diag_map = await transport_service.compute_otc_closure_diagnostics_batch(db, otcs)
+
+    rows: List[OTCRegisterRow] = []
+    for otc in otcs:
+        diag = diag_map.get(otc.id, {})
+        tot_exp = diag.get("total_trip_expenses", Decimal("0.00"))
+        benchmark = otc.market_hire_benchmark or Decimal("0.00")
+        tot_km = otc.total_km
+        if tot_km is None and otc.opening_odometer_km is not None and otc.closing_odometer_km is not None:
+            tot_km = max(0, otc.closing_odometer_km - otc.opening_odometer_km)
+        rows.append(
+            OTCRegisterRow(
+                id=otc.id,
+                otc_number=otc.otc_number,
+                otc_date=otc.otc_date,
+                status=otc.status or "ISSUED",
+                issuing_office_id=otc.issuing_office_id,
+                issuing_office_name=otc.issuing_office.name if getattr(otc, "issuing_office", None) else None,
+                issuing_office_code=otc.issuing_office.code if getattr(otc, "issuing_office", None) else None,
+                company_vehicle_id=otc.company_vehicle_id,
+                vehicle_number=otc.vehicle_number,
+                vehicle_type=otc.company_vehicle.vehicle_type if getattr(otc, "company_vehicle", None) else None,
+                driver_id=otc.driver_id,
+                driver_name=otc.driver_name or (otc.driver.name if getattr(otc, "driver", None) else None),
+                driver_phone=otc.driver_phone,
+                lr_id=otc.lr_id,
+                lr_number=otc.lr.lr_number if getattr(otc, "lr", None) else None,
+                job_number=otc.job.job_number if getattr(otc, "job", None) else None,
+                trip_number=otc.trip_number,
+                from_location=otc.from_location,
+                to_location=otc.to_location,
+                opening_odometer_km=otc.opening_odometer_km,
+                closing_odometer_km=otc.closing_odometer_km,
+                total_km=tot_km,
+                freight_revenue=diag.get("freight_revenue", Decimal("0.00")),
+                total_advances=diag.get("total_advances", Decimal("0.00")),
+                open_advance_balance=diag.get("open_advance_balance", Decimal("0.00")),
+                total_trip_expenses=tot_exp,
+                driver_paid_expenses=diag.get("driver_paid_expenses", Decimal("0.00")),
+                company_paid_expenses=diag.get("company_paid_expenses", Decimal("0.00")),
+                market_hire_benchmark=benchmark,
+                own_vs_market_variance=benchmark - tot_exp,
+                is_billed=diag.get("is_billed", False),
+                driver_settled=diag.get("driver_settled", False),
+                remarks=otc.remarks,
+                closure_remarks=otc.closure_remarks,
+            )
+        )
+    return rows
+
+
+# 4c. Pending OTC Report (active OTCs not yet CLOSED or CANCELLED)
+async def get_pending_otcs(
+    db: AsyncSession,
+    office_id: Optional[int] = None,
+) -> List[PendingOTCRow]:
+    from app.tenant_db.models import OwnTruckChallanStatus
+    from app.modules.transport import service as transport_service
+
+    all_otcs = await transport_service.list_own_truck_challans(db, office_id=office_id)
+    pending_otcs = [
+        o for o in all_otcs
+        if (o.status or "").upper() not in (OwnTruckChallanStatus.CLOSED.value, OwnTruckChallanStatus.CANCELLED.value)
+    ]
+    diag_map = await transport_service.compute_otc_closure_diagnostics_batch(db, pending_otcs)
+
+    rows: List[PendingOTCRow] = []
+    for otc in pending_otcs:
+        diag = diag_map.get(otc.id, {})
+        blockers = list(diag.get("closure_blockers", []))
+        if otc.closing_odometer_km is None:
+            blockers.append("Closing odometer reading pending.")
+        reason = blockers[0] if blockers else "Awaiting Trip Closure"
+        rows.append(
+            PendingOTCRow(
+                id=otc.id,
+                otc_number=otc.otc_number,
+                otc_date=otc.otc_date,
+                issuing_office_name=otc.issuing_office.name if getattr(otc, "issuing_office", None) else None,
+                vehicle_number=otc.vehicle_number,
+                vehicle_type=otc.company_vehicle.vehicle_type if getattr(otc, "company_vehicle", None) else None,
+                driver_name=otc.driver_name or (otc.driver.name if getattr(otc, "driver", None) else None),
+                driver_phone=otc.driver_phone,
+                lr_id=otc.lr_id,
+                lr_number=otc.lr.lr_number if getattr(otc, "lr", None) else None,
+                from_location=otc.from_location,
+                to_location=otc.to_location,
+                total_advances=diag.get("total_advances", Decimal("0.00")),
+                open_advance_balance=diag.get("open_advance_balance", Decimal("0.00")),
+                total_trip_expenses=diag.get("total_trip_expenses", Decimal("0.00")),
+                market_hire_benchmark=otc.market_hire_benchmark or Decimal("0.00"),
+                driver_settled=diag.get("driver_settled", False),
+                is_billed=diag.get("is_billed", False),
+                closure_blockers=blockers,
+                pending_reason=reason,
+                status=otc.status or "ISSUED",
+            )
+        )
+    return rows
 
 
 

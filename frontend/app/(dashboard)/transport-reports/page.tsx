@@ -56,6 +56,20 @@ export default function TransportReportsHubPage() {
       badge: "Action Required",
     },
     {
+      title: "OTC Register",
+      desc: "Complete register of Own Truck Challans for company-owned fleet with odometer KM, advances, trip expenses, and market benchmark variance.",
+      href: "/transport-reports/otc-register",
+      icon: <Truck className="w-5 h-5 text-[#4F46E5]" />,
+      badge: "Own Fleet",
+    },
+    {
+      title: "Pending OTC Report",
+      desc: "Open Own Truck Challans awaiting trip closure, closing odometer, driver settlement, or expense approval.",
+      href: "/transport-reports/pending-otc",
+      icon: <Clock className="w-5 h-5 text-[#B42318]" />,
+      badge: "Action Required",
+    },
+    {
       title: "Unbilled Consignments",
       desc: "Delivered and active LRs that have not yet been converted into customer freight invoices.",
       href: "/transport-reports/unbilled",
