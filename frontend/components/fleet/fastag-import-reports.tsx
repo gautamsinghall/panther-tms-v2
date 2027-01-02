@@ -1,10 +1,8 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import {
   Download,
-  ExternalLink,
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -141,80 +139,13 @@ export function FastagImportReportsPanel({
     );
   }
 
-  // Wallets & Analytical Reports
-  const wallets = overview?.wallets || [];
+  // Toll & Anomaly Reports (wallet balance / closing diff omitted since Cr. recharges are ignored)
   const vehTolls = overview?.vehicle_tolls || [];
   const plazaTolls = overview?.plaza_tolls || [];
   const alerts = overview?.alerts || [];
 
   return (
     <div className="space-y-6">
-      {/* Wallet Balances & Statement Reconciliation */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {wallets.map((w) => (
-          <div key={w.issuer_account_id} className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-4 space-y-2">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="text-xs font-medium text-slate-500">{w.issuer_name} · {w.wallet_mode === "PER_VEHICLE" ? "Per-Vehicle Wallets" : "Shared Pool Wallet"}</div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-white">{w.account_label}</div>
-              </div>
-              {w.is_low_balance ? (
-                <Badge variant="danger">Low Balance</Badge>
-              ) : (
-                <Badge variant="success">Healthy</Badge>
-              )}
-            </div>
-            <div className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
-              {formatCurrency(Number(w.ledger_balance))}
-            </div>
-            <div className="text-xs text-slate-500 flex justify-between">
-              <span>Opening: {formatCurrency(Number(w.opening_balance || 0))} {w.opening_balance_type || "DR"}</span>
-              <span>Statement Closing: {w.statement_closing_balance !== null && w.statement_closing_balance !== undefined ? formatCurrency(Number(w.statement_closing_balance)) : "Not reported"}</span>
-              {w.reconciliation_diff !== null && w.reconciliation_diff !== undefined && (
-                <span className={Number(w.reconciliation_diff) === 0 ? "text-emerald-600" : "text-rose-600 font-medium"}>
-                  Diff: {formatCurrency(Number(w.reconciliation_diff))}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {wallets.some((w) => w.wallet_mode === "PER_VEHICLE" && (w.vehicle_wallet_balances || []).length > 0) && (
-        <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Per-Vehicle FASTag Wallets (Opening + Movement = Current Balance)
-            </h3>
-            <Link href="/accounts/fastag-ledger" className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline">
-              Edit Vehicle Opening Balances in FASTag Ledger <ExternalLink className="w-3 h-3" />
-            </Link>
-          </div>
-          <div className="overflow-x-auto max-h-72">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b text-left text-slate-500 uppercase">
-                  <th className="py-2 px-2">Vehicle Wallet</th>
-                  <th className="py-2 px-2 text-right">Opening Balance</th>
-                  <th className="py-2 px-2 text-right">Net Movement</th>
-                  <th className="py-2 px-2 text-right">Current Balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
-                {wallets.flatMap((w) => w.vehicle_wallet_balances || []).map((vw) => (
-                  <tr key={vw.account_id}>
-                    <td className="py-2 px-2 font-medium">{vw.account_name}</td>
-                    <td className="py-2 px-2 text-right">{formatCurrency(Number(vw.opening_balance || 0))} {vw.opening_balance_type || "DR"}</td>
-                    <td className="py-2 px-2 text-right">{formatCurrency(Number(vw.net_movement || 0))}</td>
-                    <td className="py-2 px-2 text-right font-semibold text-indigo-600 dark:text-indigo-400">{formatCurrency(Number(vw.balance))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* Vehicle-wise & Plaza-wise Tolls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-5">

@@ -444,38 +444,6 @@ def _detect_header_row(grid: List[List[Any]], forced_row_idx: Optional[int] = No
     return best_idx, best_hdrs
 
 
-def validate_running_balance_chain(
-    rows: List[ParsedStatementRow],
-    opening_balance: Optional[Decimal] = None,
-) -> Tuple[bool, Decimal, Optional[str]]:
-    """Verify row-wise running balance arithmetic where balance values exist."""
-    prev_bal: Optional[Decimal] = opening_balance
-    failed_msgs: List[str] = []
-
-    for r in rows:
-        if r.running_balance is None:
-            continue
-        delta = r.amount if r.dr_cr == "CR" else -r.amount
-        if prev_bal is None:
-            # First row with running balance establishes chain baseline unless opening balance was supplied
-            r.balance_chain_valid = True
-            prev_bal = r.running_balance
-            continue
-        expected = (prev_bal + delta).quantize(Decimal("0.01"))
-        diff = (r.running_balance - expected).quantize(Decimal("0.01"))
-        if abs(diff) >= Decimal("0.01"):
-            r.balance_chain_valid = False
-            r.balance_chain_error = f"Expected balance Rs {expected:,.2f}, got Rs {r.running_balance:,.2f} (diff Rs {diff:+,.2f})"
-            failed_msgs.append(f"Row {r.row_number}: {r.balance_chain_error}")
-        else:
-            r.balance_chain_valid = True
-        prev_bal = r.running_balance
-
-    if failed_msgs:
-        return False, Decimal("0.00"), f"Running balance mismatch at {len(failed_msgs)} row(s): {failed_msgs[0]}"
-    return True, Decimal("0.00"), None
-
-
 def parse_fastag_statement_file(
     file_name: str,
     content: bytes,
@@ -610,9 +578,7 @@ def parse_fastag_statement_file(
         return row[c_idx]
 
     parsed_rows: List[ParsedStatementRow] = []
-    footer_cr: Optional[Decimal] = None
     footer_dr: Optional[Decimal] = None
-    parsed_cr = Decimal("0.00")
     parsed_dr = Decimal("0.00")
 
     for raw_r_idx in range(hdr_idx + 1, len(grid)):
@@ -626,10 +592,7 @@ def parse_fastag_statement_file(
         dt_val = parse_statement_datetime(col_val(raw_row, "txn_datetime"), date_fmt)
 
         if is_footer and dt_val is None:
-            cr_d = parse_decimal(col_val(raw_row, "cr_amount"))
             dr_d = parse_decimal(col_val(raw_row, "dr_amount"))
-            if cr_d is not None:
-                footer_cr = cr_d
             if dr_d is not None:
                 footer_dr = dr_d
             break
@@ -651,34 +614,24 @@ def parse_fastag_statement_file(
         if amount_style == "SEPARATE_CR_DR":
             cr_val = parse_decimal(col_val(raw_row, "cr_amount")) or Decimal("0.00")
             dr_val = parse_decimal(col_val(raw_row, "dr_amount")) or Decimal("0.00")
-            if cr_val > Decimal("0.00"):
-                dr_cr = "CR"
-                amt = cr_val
-            else:
-                dr_cr = "DR"
-                amt = abs(dr_val)
+            if cr_val > Decimal("0.00") and dr_val <= Decimal("0.00"):
+                continue
+            amt = abs(dr_val)
         elif amount_style == "SINGLE_SIGNED":
             raw_amt = parse_decimal(col_val(raw_row, "amount")) or Decimal("0.00")
-            if raw_amt < Decimal("0.00"):
-                dr_cr = "DR"
-                amt = abs(raw_amt)
-            else:
-                dr_cr = "CR"
-                amt = raw_amt
+            if raw_amt >= Decimal("0.00"):
+                continue
+            amt = abs(raw_amt)
         else:
             amt = abs(parse_decimal(col_val(raw_row, "amount")) or Decimal("0.00"))
             flag = clean_cell_text(col_val(raw_row, "dr_cr")).upper()
-            dr_cr = "CR" if flag.startswith("C") else "DR"
+            if flag.startswith("C"):
+                continue
 
-        run_bal = parse_decimal(col_val(raw_row, "running_balance"))
         plaza_raw = clean_cell_text(col_val(raw_row, "plaza_code"))
         plaza_code = "" if plaza_raw in ("-", "--") else plaza_raw
         row_type, sub_type = classify_fastag_row(act_str, desc_str, plaza_code, dr_cr, amt)
-
-        if dr_cr == "CR":
-            parsed_cr += amt
-        else:
-            parsed_dr += amt
+        parsed_dr += amt
 
         raw_dict = {
             headers[i] if i < len(headers) else f"col_{i}": clean_cell_text(raw_row[i])
@@ -700,7 +653,7 @@ def parse_fastag_statement_file(
                 txn_id="" if txn_id_str in ("-", "--") else txn_id_str,
                 dr_cr=dr_cr,
                 amount=amt.quantize(Decimal("0.01")),
-                running_balance=run_bal,
+                running_balance=None,
                 row_type=row_type,
                 sub_type=sub_type,
                 raw_row=raw_dict,
@@ -731,42 +684,16 @@ def parse_fastag_statement_file(
                     error_message=f"Selected account ID ({expected_account_identifier}) does not match statement Group/Account ID ({only_group}). Nothing posted.",
                 )
 
-    # Reconciliation validations (§5)
+    # Validate Debit (DR) footer total when present; CR rows & running/closing wallet balances are ignored.
     recon_passed = True
     recon_diff = Decimal("0.00")
     recon_msgs: List[str] = []
-    expected_closing: Optional[Decimal] = None
-
-    # 1. Footer CR/DR total check
-    if footer_cr is not None and abs(footer_cr - parsed_cr) >= Decimal("0.01"):
-        recon_passed = False
-        diff = parsed_cr - footer_cr
-        recon_diff = diff
-        recon_msgs.append(f"Credit total mismatch: statement footer Rs {footer_cr:,.2f} vs parsed Rs {parsed_cr:,.2f} (diff Rs {diff:+,.2f})")
 
     if footer_dr is not None and abs(footer_dr - parsed_dr) >= Decimal("0.01"):
         recon_passed = False
         diff = parsed_dr - footer_dr
         recon_diff = diff
         recon_msgs.append(f"Debit total mismatch: statement footer Rs {footer_dr:,.2f} vs parsed Rs {parsed_dr:,.2f} (diff Rs {diff:+,.2f})")
-
-    # 2. Opening + Credits - Debits == Closing
-    if open_bal is not None and close_bal is not None:
-        expected_closing = (open_bal + parsed_cr - parsed_dr).quantize(Decimal("0.01"))
-        diff = (close_bal - expected_closing).quantize(Decimal("0.01"))
-        if abs(diff) >= Decimal("0.01"):
-            recon_passed = False
-            recon_diff = diff
-            recon_msgs.append(
-                f"Balance mismatch: Opening ({open_bal:,.2f}) + Credits ({parsed_cr:,.2f}) - Debits ({parsed_dr:,.2f}) = {expected_closing:,.2f}, file Closing = {close_bal:,.2f} (diff Rs {diff:+,.2f})"
-            )
-
-    # 3. Row-wise running balance chain check across all statement rows before filtering out CR rows
-    chain_ok, _, chain_msg = validate_running_balance_chain(parsed_rows, open_bal)
-    if not chain_ok:
-        recon_passed = False
-        if chain_msg:
-            recon_msgs.append(chain_msg)
 
     # Record only Dr. (toll/debit) transactions; ignore all Cr. (recharge/credit) transactions
     dr_only_rows = [r for r in parsed_rows if r.dr_cr == "DR"]
@@ -780,16 +707,16 @@ def parse_fastag_statement_file(
         matched_profile_source=profile_source,
         matched_profile_id=matched_profile_id,
         account_identifier_in_file=acct_id_in_file,
-        opening_balance=open_bal,
-        closing_balance=close_bal,
-        expected_closing_balance=expected_closing,
+        opening_balance=None,
+        closing_balance=None,
+        expected_closing_balance=None,
         footer_cr_total=None,
         footer_dr_total=footer_dr,
         parsed_cr_total=Decimal("0.00"),
         parsed_dr_total=parsed_dr.quantize(Decimal("0.01")),
         reconciliation_passed=recon_passed,
         reconciliation_diff=recon_diff,
-        reconciliation_message="; ".join(recon_msgs) if recon_msgs else "Debit totals & balance checks passed",
+        reconciliation_message="; ".join(recon_msgs) if recon_msgs else "Debit total check passed",
         is_pdf=is_pdf,
         is_scanned_pdf=False,
         requires_preview_confirmation=is_pdf,

@@ -304,8 +304,6 @@ def _row_needs_vehicle_mapping(row: models.FastagImportRow) -> bool:
 def _row_has_non_vehicle_review_question(row: models.FastagImportRow) -> bool:
     if row.row_type == "OTHER":
         return True
-    if row.balance_chain_valid is False:
-        return True
     if row.row_type == "TOLL" and row.trip_match_status == "MULTIPLE" and not row.lr_id:
         return True
     return False
@@ -365,10 +363,6 @@ async def apply_review_decisions(
 
         if getattr(dec, "edited_amount", None) is not None and dec.edited_amount > Decimal("0.00"):
             row.amount = Decimal(str(dec.edited_amount)).quantize(Decimal("0.01"))
-        if getattr(dec, "edited_running_balance", None) is not None:
-            row.running_balance = Decimal(str(dec.edited_running_balance)).quantize(Decimal("0.01"))
-            row.balance_chain_valid = True
-            row.balance_chain_error = None
 
         if getattr(dec, "row_type", None) and row.row_type == "OTHER":
             allowed_types = ("TOLL", "FEE", "TRANSFER", "DEPOSIT", "TAX_PARKED")
@@ -521,17 +515,12 @@ async def post_import_batch(
             message="PDF statements require explicit preview confirmation before posting.",
         )
 
-    # Re-verify balance chain if PDF / edited amounts
     if not batch.reconciliation_passed:
-        has_fixed_chain = all(r.balance_chain_valid is not False for r in batch.rows)
-        # Only clear reconciliation block if mismatch was exclusively a row-level running balance issue now resolved
-        if not has_fixed_chain or (batch.reconciliation_diff and abs(batch.reconciliation_diff) >= Decimal("0.01")):
-            raise AppException(
-                status_code=400,
-                error_code="RECONCILIATION_FAILED",
-                message=f"Reconciliation failed ({batch.reconciliation_message}). Nothing posted.",
-            )
-        batch.reconciliation_passed = True
+        raise AppException(
+            status_code=400,
+            error_code="RECONCILIATION_FAILED",
+            message=f"Debit total check failed ({batch.reconciliation_message}). Nothing posted.",
+        )
 
     unresolved = [r for r in batch.rows if r.status == "NEEDS_REVIEW"]
     if unresolved:
@@ -839,8 +828,6 @@ async def post_import_batch(
         batch.posted_by_id = user.id if user else None
         batch.posted_at = datetime.now(timezone.utc)
 
-        if batch.closing_balance is not None:
-            issuer_acc.last_statement_closing_balance = batch.closing_balance
         valid_dates = [r.txn_date for r in batch.rows if r.txn_date]
         if valid_dates:
             issuer_acc.last_statement_date = max(valid_dates)

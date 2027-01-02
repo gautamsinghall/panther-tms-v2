@@ -509,7 +509,6 @@ async def upload_pdf_draft_rows(
 
     eff_office = issuer_acc.issuing_office_id if issuer_acc.issuing_office_id is not None else office_id
     parsed_rows: List[parser.ParsedStatementRow] = []
-    parsed_cr = Decimal("0.00")
     parsed_dr = Decimal("0.00")
 
     for idx, r in enumerate(data.rows, start=1):
@@ -517,13 +516,12 @@ async def upload_pdf_draft_rows(
         amt = Decimal(str(r.amount)).quantize(Decimal("0.01"))
         flag = "CR" if r.dr_cr.upper().startswith("C") else "DR"
         if flag == "CR":
-            parsed_cr += amt
-        else:
-            parsed_dr += amt
+            continue
+        parsed_dr += amt
         row_type, sub_type = parser.classify_fastag_row(r.activity or "", r.description or "", r.plaza or "", flag, amt)
         parsed_rows.append(
             parser.ParsedStatementRow(
-                row_number=idx,
+                row_number=len(parsed_rows) + 1,
                 txn_datetime=dt,
                 processed_datetime=dt,
                 vehicle_no_raw=parser.clean_cell_text(r.vehicle_no),
@@ -536,29 +534,12 @@ async def upload_pdf_draft_rows(
                 txn_id=parser.clean_cell_text(r.txn_id),
                 dr_cr=flag,
                 amount=amt,
-                running_balance=Decimal(str(r.running_balance)).quantize(Decimal("0.01")) if r.running_balance is not None else None,
+                running_balance=None,
                 row_type=row_type,
                 sub_type=sub_type,
                 raw_row=r.model_dump(mode="json"),
             )
         )
-
-    recon_ok = True
-    recon_diff = Decimal("0.00")
-    msgs: List[str] = []
-    exp_close = None
-    if data.opening_balance is not None and data.closing_balance is not None:
-        exp_close = (data.opening_balance + parsed_cr - parsed_dr).quantize(Decimal("0.01"))
-        recon_diff = (data.closing_balance - exp_close).quantize(Decimal("0.01"))
-        if abs(recon_diff) >= Decimal("0.01"):
-            recon_ok = False
-            msgs.append(f"Balance mismatch: diff Rs {recon_diff:+,.2f}")
-
-    chain_ok, _, chain_msg = parser.validate_running_balance_chain(parsed_rows, data.opening_balance)
-    if not chain_ok:
-        recon_ok = False
-        if chain_msg:
-            msgs.append(chain_msg)
 
     batch_no = await _allocate_trip_number(
         session, "FASTAG_IMPORT", None, eff_office, None, "FTI",
@@ -586,18 +567,18 @@ async def upload_pdf_draft_rows(
         headers=[],
         header_fingerprint="PDF_DRAFT",
         matched_profile_source="PDF_DRAFT",
-        opening_balance=data.opening_balance,
-        closing_balance=data.closing_balance,
-        expected_closing_balance=exp_close,
+        opening_balance=None,
+        closing_balance=None,
+        expected_closing_balance=None,
         parsed_cr_total=Decimal("0.00"),
         parsed_dr_total=parsed_dr,
-        reconciliation_passed=recon_ok,
-        reconciliation_diff=recon_diff,
-        reconciliation_message="; ".join(msgs) if msgs else "Debit totals & balance checks passed",
+        reconciliation_passed=True,
+        reconciliation_diff=Decimal("0.00"),
+        reconciliation_message="Debit total check passed",
         is_pdf=True,
         is_scanned_pdf=data.is_scanned_pdf,
         requires_preview_confirmation=True,
-        rows=[r for r in parsed_rows if r.dr_cr == "DR"],
+        rows=parsed_rows,
     )
     return await _populate_batch_from_parse(session, batch, issuer_acc, res)
 

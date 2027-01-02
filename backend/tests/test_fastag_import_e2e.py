@@ -447,22 +447,22 @@ async def test_batch_undo_reimport_mapping_pdf_chain_and_isolation(fastag_db):
     b_csv_chg = await service.upload_and_parse_statement(s, ia.id, "changed.csv", changed_csv, office_id=1, user=admin)
     assert b_csv_chg.status == "NEEDS_MAPPING"
 
-    # 6. Scanned PDF OCR Draft catches running balance digit error & blocks posting without preview confirmation
+    # 6. Scanned PDF OCR Draft ignores CR rows & blocks posting without preview confirmation
     pdf_draft = await service.upload_pdf_draft_rows(
         s,
         schemas.FastagPdfDraftUploadRequest(
             issuer_account_id=ia.id,
-            opening_balance=Decimal("1000.00"),
-            closing_balance=Decimal("800.00"),
             rows=[
-                schemas.FastagPdfDraftRowInput(txn_datetime="2026-09-12 08:00:00", vehicle_no="MH43BP6879", plaza="P1", activity="TRIP", txn_id="PDF-1", dr_cr="DR", amount=Decimal("250.00"), running_balance=Decimal("800.00")),  # OCR misread 200 vs 250!
+                schemas.FastagPdfDraftRowInput(txn_datetime="2026-09-12 08:00:00", vehicle_no="MH43BP6879", plaza="P1", activity="TRIP", txn_id="PDF-1", dr_cr="DR", amount=Decimal("250.00")),
+                schemas.FastagPdfDraftRowInput(txn_datetime="2026-09-12 08:05:00", vehicle_no="MH43BP6879", plaza="-", activity="PAYMENT", txn_id="PDF-CR-1", dr_cr="CR", amount=Decimal("2000.00")),
             ],
         ),
         office_id=1,
         user=admin,
     )
-    assert pdf_draft.reconciliation_passed is False
-    assert pdf_draft.rows[0].balance_chain_valid is False
+    assert pdf_draft.reconciliation_passed is True
+    assert pdf_draft.total_rows == 1
+    assert pdf_draft.parsed_dr_total == Decimal("250.00")
     with pytest.raises(AppException) as pdf_conf_err:
         await accounting.post_import_batch(s, await s.get(FastagImportBatch, pdf_draft.id), [], confirm_pdf_preview=False, user=admin)
     assert pdf_conf_err.value.error_code == "PDF_PREVIEW_CONFIRMATION_REQUIRED"

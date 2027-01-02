@@ -245,12 +245,6 @@ async def match_batch_rows(
                             alert_flags.append("DRIVER_CASH_TOLL_CONFLICT")
                             break
 
-            if pr.balance_chain_valid is False:
-                alert_flags.append("BALANCE_CHAIN_MISMATCH")
-                needs_review = True
-                q = pr.balance_chain_error or "Running balance mismatch — verify amount"
-                review_question = f"{review_question} | {q}" if review_question else q
-
             if pr.row_type == "TAX_PARKED":
                 alert_flags.append("GST_PARKED_FOR_CA_REVIEW")
                 review_resolution = "PARKED"

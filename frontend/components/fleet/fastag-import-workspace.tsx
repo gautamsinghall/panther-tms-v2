@@ -72,7 +72,6 @@ function rowNeedsVehicleMapping(r: FastagImportRow): boolean {
 function rowHasNonVehicleQuestion(r: FastagImportRow): boolean {
   if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
   if (r.row_type === "OTHER") return true;
-  if (r.balance_chain_valid === false) return true;
   if (r.row_type === "TOLL" && r.trip_match_status === "MULTIPLE" && !r.lr_id) return true;
   return false;
 }
@@ -89,7 +88,6 @@ const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
   { key: "dr_amount", label: "Debit Amount (DR)" },
   { key: "amount", label: "Single Amount Column" },
   { key: "dr_cr", label: "Dr / Cr Indicator" },
-  { key: "running_balance", label: "Running Balance" },
 ];
 
 export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: WorkspaceTab }) {
@@ -140,9 +138,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
   const [newAccLabel, setNewAccLabel] = useState("");
   const [newAccIdentifier, setNewAccIdentifier] = useState("");
   const [newAccMode, setNewAccMode] = useState<"SHARED_POOL" | "PER_VEHICLE">("SHARED_POOL");
-  const [newAccThreshold, setNewAccThreshold] = useState("5000");
-  const [newAccOpeningBalance, setNewAccOpeningBalance] = useState("0");
-  const [newAccOpeningType, setNewAccOpeningType] = useState<"DR" | "CR">("DR");
 
   // Batch Undo confirm dialog
   const [undoBatchTarget, setUndoBatchTarget] = useState<FastagImportBatch | null>(null);
@@ -222,16 +217,12 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
           account_label: newAccLabel || `${newAccIssuer} FASTag Wallet`,
           account_identifier: newAccIdentifier || null,
           wallet_mode: newAccMode,
-          low_balance_threshold: Number(newAccThreshold || 5000),
-          opening_balance: newAccMode === "SHARED_POOL" ? Number(newAccOpeningBalance || 0) : 0,
-          opening_balance_type: newAccOpeningType,
         }),
       });
       toast.success("FASTag issuer account added.");
       setShowNewAccForm(false);
       setNewAccLabel("");
       setNewAccIdentifier("");
-      setNewAccOpeningBalance("0");
       await loadAll();
       setSelectedAccountId(String(created.id));
     } catch (e: any) {
@@ -519,7 +510,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
           Close
         </Button>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="min-w-0">
           <label className="block text-[11px] font-medium mb-1">Issuer Bank / Portal</label>
           <select value={newAccIssuer} onChange={(e) => setNewAccIssuer(e.target.value)} className="w-full h-9 rounded-lg border px-2 text-xs bg-white dark:bg-[#17171B]">
@@ -547,28 +538,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
             <option value="PER_VEHICLE">Per-Vehicle Wallets</option>
           </select>
         </div>
-        {newAccMode === "SHARED_POOL" ? (
-          <div className="min-w-0">
-            <label className="block text-[11px] font-medium mb-1">Opening Balance (Rs)</label>
-            <div className="flex gap-1.5">
-              <Input type="number" step="0.01" min="0" value={newAccOpeningBalance} onChange={(e) => setNewAccOpeningBalance(e.target.value)} placeholder="0.00" />
-              <select value={newAccOpeningType} onChange={(e) => setNewAccOpeningType(e.target.value as "DR" | "CR")} className="h-9 rounded-lg border px-1.5 text-xs bg-white dark:bg-[#17171B]">
-                <option value="DR">Dr</option>
-                <option value="CR">Cr</option>
-              </select>
-            </div>
-          </div>
-        ) : (
-          <div className="min-w-0 flex items-center text-[11px] text-slate-600 dark:text-slate-400">
-            <span>
-              Vehicle opening balances sync from{" "}
-              <Link href="/accounts/fastag-ledger" className="text-indigo-600 underline font-medium">
-                Accounts → FASTag Ledger
-              </Link>
-              .
-            </span>
-          </div>
-        )}
       </div>
       <div className="flex items-center justify-end gap-2 pt-1">
         <Button type="button" size="sm" variant="ghost" onClick={() => setShowNewAccForm(false)}>Cancel</Button>
@@ -591,7 +560,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
           { id: "upload", label: "Upload & Review", icon: Upload },
           { id: "history", label: `Import History (${batches.length})`, icon: History },
           { id: "unassigned", label: `Unassigned & Skipped (${unassignedTollsCount})`, icon: Clock },
-          { id: "reports", label: "Wallets & Reports", icon: Wallet },
+          { id: "reports", label: "Toll Reports", icon: Wallet },
           { id: "accounts", label: "Issuer Accounts", icon: ShieldCheck },
         ].map((t) => {
           const Icon = t.icon;
@@ -655,7 +624,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   <option value="">Select FASTag Issuer Account...</option>
                   {issuerAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.issuer_name} — {a.account_label} ({a.wallet_mode === "PER_VEHICLE" ? "Per-Vehicle" : "Shared Pool"} · Bal {formatCurrency(Number(a.ledger_balance))})
+                      {a.issuer_name} — {a.account_label} ({a.wallet_mode === "PER_VEHICLE" ? "Per-Vehicle" : "Shared Pool"})
                     </option>
                   ))}
                 </select>
@@ -795,7 +764,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   subtext={`${activeBatch.unknown_vehicle_count} unknown vehicles · ${activeBatch.unassigned_trip_count} unassigned trips`}
                 />
                 <KpiCard
-                  title="Statement Check"
+                  title="Debit Total Check"
                   value={activeBatch.reconciliation_passed ? "Matched" : "Mismatch"}
                   subtext={activeBatch.reconciliation_message || ""}
                 />
@@ -820,12 +789,12 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                 </div>
               </div>
 
-              {/* Balance Mismatch Stopper */}
+              {/* Debit Total Mismatch Stopper */}
               {!activeBatch.reconciliation_passed && (
                 <div className="p-4 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200 text-xs flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
                   <div>
-                    <div className="font-semibold">Totals / Balance Check Failed — Posting Blocked</div>
+                    <div className="font-semibold">Debit Total Check Failed — Posting Blocked</div>
                     <div>{activeBatch.reconciliation_message}</div>
                   </div>
                 </div>
@@ -839,14 +808,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                       <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                       Batch {activeBatch.batch_number} Posted Atomically ({activeBatch.posted_count} entries created, {activeBatch.duplicate_skipped_count} duplicates skipped)
                     </div>
-                    {activeBatch.wallet_balance_after !== null && activeBatch.wallet_balance_after !== undefined && (
-                      <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                        Wallet Balance After Import:{" "}
-                        {Number(activeBatch.wallet_balance_after) < 0
-                          ? `-${formatCurrency(Math.abs(Number(activeBatch.wallet_balance_after)))}`
-                          : formatCurrency(Number(activeBatch.wallet_balance_after))}
-                      </div>
-                    )}
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs">
                     <Link href="/accounts/fastag-ledger" className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border text-slate-700 hover:bg-slate-50">
@@ -1134,7 +1095,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         <tr
                           key={r.id}
                           className={cn(
-                            r.balance_chain_valid === false && "bg-rose-50 dark:bg-rose-950/30",
                             r.status === "DUPLICATE_SKIPPED" && "opacity-60"
                           )}
                         >
@@ -1276,9 +1236,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                   <th className="py-2.5 px-3">Issuer &amp; Label</th>
                   <th className="py-2.5 px-3">Account ID</th>
                   <th className="py-2.5 px-3">Wallet Mode</th>
-                  <th className="py-2.5 px-3 text-right">Opening Balance</th>
-                  <th className="py-2.5 px-3 text-right">Current Balance</th>
-                  <th className="py-2.5 px-3 text-right">Low Alert Below</th>
+                  <th className="py-2.5 px-3 text-right">Last Statement Date</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
@@ -1290,11 +1248,9 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                     </td>
                     <td className="py-2.5 px-3">{a.account_identifier || "-"}</td>
                     <td className="py-2.5 px-3">{a.wallet_mode === "PER_VEHICLE" ? "Per-Vehicle Wallets" : "Shared Pool"}</td>
-                    <td className="py-2.5 px-3 text-right">
-                      {formatCurrency(Number(a.opening_balance || 0))} {a.opening_balance_type || "DR"}
+                    <td className="py-2.5 px-3 text-right text-slate-600 dark:text-slate-400">
+                      {a.last_statement_date ? formatDate(a.last_statement_date) : "-"}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-semibold">{formatCurrency(Number(a.ledger_balance))}</td>
-                    <td className="py-2.5 px-3 text-right">{formatCurrency(Number(a.low_balance_threshold))}</td>
                   </tr>
                 ))}
               </tbody>
