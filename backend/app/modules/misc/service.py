@@ -236,7 +236,10 @@ async def get_accounts(
         select(Account)
         .options(
             raiseload("*"),
-            selectinload(Account.group).options(raiseload("*")),
+            selectinload(Account.group).options(
+                raiseload("*"),
+                selectinload(GroupInPrimary.primary_group).options(raiseload("*")),
+            ),
             selectinload(Account.subgroup).options(raiseload("*")),
             selectinload(Account.company_bank_account).options(raiseload("*")),
         )

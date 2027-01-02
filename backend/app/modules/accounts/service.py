@@ -468,7 +468,7 @@ async def ensure_standard_accounts(session: AsyncSession, office_id: Optional[in
         c_key = f"panther:{scope}:v{ver}:coa_seeded:{office_id if office_id is not None else 'all'}"
         if await cache_get(c_key):
             return
-        chk = select(Account.id).where(Account.code == "ACC_TDS_PAYABLE_194I")
+        chk = select(Account.id).where(Account.code == "ACC_DRIVER_SALARY_PAYABLE")
         if office_id is not None:
             chk = chk.where(Account.issuing_office_id == office_id)
         if (await session.execute(chk.limit(1))).scalar_one_or_none() is not None:

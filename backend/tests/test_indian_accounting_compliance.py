@@ -237,3 +237,36 @@ async def test_balance_sheet_prior_fy_cutover_warning(compliance_session: AsyncS
     assert bs.is_balanced is True
     assert bs.financial_year == "2026-2027"
     assert bs.fy_cutover_warning is not None
+
+
+@pytest.mark.asyncio
+async def test_driver_salary_ledgers_seeded_and_account_group_metadata(compliance_session: AsyncSession):
+    from app.modules.misc import schemas as misc_schemas, service as misc_service
+
+    session = compliance_session
+    await accounts_service.ensure_standard_accounts(session, office_id=1)
+
+    accounts = await misc_service.get_accounts(session, office_id=1)
+    by_code = {a.code: a for a in accounts}
+
+    assert by_code["ACC_DRIVER_SALARY_EXP"].group.code == "EXP_DIRECT"
+    assert by_code["ACC_DRIVER_SALARY_EXP"].subgroup.code == "EXP_DRIVER_SALARY"
+    assert by_code["ACC_STAFF_SALARY_EXP"].group.code == "EXP_INDIRECT"
+    assert by_code["ACC_STAFF_SALARY_EXP"].subgroup.code == "EXP_SALARIES"
+    assert by_code["ACC_DRIVER_SALARY_PAYABLE"].group.code == "CL"
+    assert by_code["ACC_DRIVER_SALARY_PAYABLE"].subgroup.code == "CL_OUTSTANDING_EXP"
+
+    # Verify custom direct-expense ledger without "EXP" keyword exposes group/primary metadata
+    await misc_service.create_account(
+        session,
+        misc_schemas.AccountCreate(
+            name="Driver Trip Allowance",
+            code="DRVSAL",
+            group_id=by_code["ACC_DRIVER_SALARY_EXP"].group_id,
+        ),
+        office_id=1,
+    )
+    refreshed = {a.code: a for a in await misc_service.get_accounts(session, office_id=1)}
+    custom = refreshed["DRVSAL"]
+    assert custom.group is not None and custom.group.code == "EXP_DIRECT"
+    assert custom.group.primary_group is not None and custom.group.primary_group.code == "EXPENSE"

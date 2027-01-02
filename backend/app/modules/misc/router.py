@@ -258,6 +258,10 @@ async def list_accounts(
         for i in items:
             resp = schemas.AccountResponse.model_validate(i)
             resp.group_name = i.group.name if i.group else None
+            resp.group_code = i.group.code if i.group else None
+            resp.primary_group_code = (
+                i.group.primary_group.code if (i.group and i.group.primary_group) else None
+            )
             resp.subgroup_name = i.subgroup.name if i.subgroup else None
             result.append(resp)
         return result

@@ -125,6 +125,8 @@ class AccountResponse(AccountBase):
     fastag_vehicle_id: Optional[int] = None
     ledger_type: Optional[str] = None
     group_name: Optional[str] = None
+    group_code: Optional[str] = None
+    primary_group_code: Optional[str] = None
     subgroup_name: Optional[str] = None
     created_at: datetime
     updated_at: datetime

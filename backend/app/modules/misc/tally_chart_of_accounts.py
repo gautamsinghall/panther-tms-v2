@@ -422,6 +422,12 @@ SUBGROUPS_IN_GROUP_DATA = [
     },
     {
         "group": "EXP_DIRECT",
+        "code": "EXP_DRIVER_SALARY",
+        "name": "Driver Salary & Wages",
+        "description": "Monthly fixed salaries and wages paid to truck drivers operating fleet vehicles",
+    },
+    {
+        "group": "EXP_DIRECT",
         "code": "EXP_LOADING_HAMALI",
         "name": "Hamali, Loading & Unloading",
         "description": "Manual cargo handling, forklift charges, godown stacking, and tarpaulin tying charges",
@@ -688,6 +694,7 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_FUEL_EXP", "name": "Diesel & Fuel Expense", "group": "EXP_DIRECT", "subgroup": "EXP_DIESEL_FUEL", "opening_balance_type": "DR"},
     {"code": "ACC_TOLL_EXP", "name": "Toll Expense", "group": "EXP_DIRECT", "subgroup": "EXP_TOLL_FASTAG", "opening_balance_type": "DR"},
     {"code": "ACC_DRIVER_BATA_EXP", "name": "Driver Trip Bata & Allowance", "group": "EXP_DIRECT", "subgroup": "EXP_DRIVER_TRIP", "opening_balance_type": "DR"},
+    {"code": "ACC_DRIVER_SALARY_EXP", "name": "Driver Salary & Wages", "group": "EXP_DIRECT", "subgroup": "EXP_DRIVER_SALARY", "opening_balance_type": "DR"},
     {"code": "ACC_PARKING_RTO_EXP", "name": "Parking, Border & RTO Expense", "group": "EXP_DIRECT", "subgroup": "EXP_TOLL_FASTAG", "opening_balance_type": "DR"},
     {"code": "ACC_VEHICLE_MAINT_EXP", "name": "Vehicle Maintenance & Repair Expense", "group": "EXP_DIRECT", "subgroup": "EXP_ENROUTE_REPAIRS", "opening_balance_type": "DR"},
     {"code": "ACC_TYRE_EXP", "name": "Tyres & Tubes Expense", "group": "EXP_DIRECT", "subgroup": "EXP_ENROUTE_REPAIRS", "opening_balance_type": "DR"},
@@ -695,6 +702,7 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_HANDLING_EXP", "name": "Loading, Unloading & Labour Expense", "group": "EXP_DIRECT", "subgroup": "EXP_LOADING_HAMALI", "opening_balance_type": "DR"},
 
     # --- Indirect Administration Overheads ---
+    {"code": "ACC_STAFF_SALARY_EXP", "name": "Staff Salaries & Wages", "group": "EXP_INDIRECT", "subgroup": "EXP_SALARIES", "opening_balance_type": "DR"},
     {"code": "ACC_DISCOUNT_ALLOWED", "name": "Consignment Discount Allowed", "group": "EXP_INDIRECT", "subgroup": "EXP_BANK_CHARGES", "opening_balance_type": "DR"},
     {"code": "ACC_OFFICE_EXP", "name": "Office Supplies & Admin Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_PRINTING_STATIONERY", "opening_balance_type": "DR"},
     {"code": "ACC_RENT_EXP", "name": "Rent, Rates & Office Premises Expense", "group": "EXP_INDIRECT", "subgroup": "EXP_OFFICE_RENT", "opening_balance_type": "DR"},
@@ -718,6 +726,7 @@ DEFAULT_CORE_ACCOUNTS_DATA = [
     {"code": "ACC_VEHICLE_PURCHASE_PAYABLE", "name": "Vehicle Purchase Payable", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
     {"code": "ACC_CUSTOMER_ADVANCES", "name": "Customer Advances & Unapplied Receipts", "group": "CL", "subgroup": "CL_ADV_FROM_CLIENTS", "opening_balance_type": "CR"},
     {"code": "ACC_OUTSTANDING_EXP", "name": "Outstanding Expenses Payable", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
+    {"code": "ACC_DRIVER_SALARY_PAYABLE", "name": "Driver Salary Payable", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
     {"code": "ACC_PROVISION_EXP", "name": "Provision for Expenses & Contingencies", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
     {"code": "ACC_PROVISION_DOUBTFUL", "name": "Provision for Doubtful Debts", "group": "CL", "subgroup": "CL_OUTSTANDING_EXP", "opening_balance_type": "CR"},
 ]

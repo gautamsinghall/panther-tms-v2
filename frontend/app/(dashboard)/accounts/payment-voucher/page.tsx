@@ -222,6 +222,8 @@ interface AccountOption {
   name: string;
   code: string;
   group_name?: string;
+  group_code?: string | null;
+  primary_group_code?: string | null;
 }
 
 interface OpenBill {
@@ -399,8 +401,13 @@ export default function PaymentVoucherPage() {
     setBankAccounts(liquid.length > 0 ? liquid : accountsRes);
 
     const exp = accountsRes.filter((a) => {
+      const pg = (a.primary_group_code || "").toUpperCase();
+      const grp = (a.group_code || "").toUpperCase();
       const code = (a.code || "").toUpperCase();
       const name = (a.name || "").toLowerCase();
+      if (pg === "EXPENSE" || grp === "EXP_DIRECT" || grp === "EXP_INDIRECT" || grp === "CL" || grp === "LOANS_ADV_ASSET") {
+        return true;
+      }
       return (
         code.includes("EXP") ||
         code.includes("ADVANCES") ||
@@ -409,7 +416,8 @@ export default function PaymentVoucherPage() {
         code.includes("EMP") ||
         name.includes("imprest") ||
         name.includes("expense") ||
-        name.includes("advance")
+        name.includes("advance") ||
+        name.includes("salary")
       );
     });
     setExpenseAccounts(exp.length > 0 ? exp : accountsRes);
