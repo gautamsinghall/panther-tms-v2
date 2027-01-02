@@ -417,18 +417,53 @@ async def _populate_batch_from_parse(
     )
 
 
+async def get_or_create_default_issuer_account(
+    session: AsyncSession,
+    office_id: Optional[int],
+    user: Optional[models.User] = None,
+) -> models.FastagIssuerAccount:
+    """Return the first active FASTag account for the office, or create a default shared account silently."""
+    stmt = select(models.FastagIssuerAccount).where(models.FastagIssuerAccount.is_active == True)
+    if office_id is not None:
+        acc = (await session.execute(stmt.where(models.FastagIssuerAccount.issuing_office_id == office_id).order_by(models.FastagIssuerAccount.id))).scalars().first()
+        if acc:
+            return acc
+    acc = (await session.execute(stmt.order_by(models.FastagIssuerAccount.id))).scalars().first()
+    if acc:
+        return acc
+
+    eff_office_id = await _existing_fk(session, models.Branch, office_id)
+    ia = models.FastagIssuerAccount(
+        issuing_office_id=eff_office_id,
+        issuer_name="FASTag Portal",
+        account_label="Default FASTag Account",
+        wallet_mode="SHARED_POOL",
+        low_balance_threshold=Decimal("0.00"),
+        is_active=True,
+        created_by_id=user.id if user else None,
+    )
+    session.add(ia)
+    await session.flush()
+    await accounting.ensure_shared_wallet_account(session, ia)
+    await session.flush()
+    return ia
+
+
 async def upload_and_parse_statement(
     session: AsyncSession,
-    issuer_account_id: int,
+    issuer_account_id: Optional[int],
     file_name: str,
     content: bytes,
     office_id: Optional[int],
     password: Optional[str] = None,
     user: Optional[models.User] = None,
 ) -> schemas.FastagImportBatchResponse:
-    issuer_acc = await session.get(models.FastagIssuerAccount, issuer_account_id)
-    if not issuer_acc:
-        raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+    if issuer_account_id is not None:
+        issuer_acc = await session.get(models.FastagIssuerAccount, issuer_account_id)
+        if not issuer_acc:
+            raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+    else:
+        issuer_acc = await get_or_create_default_issuer_account(session, office_id, user=user)
 
     eff_office = issuer_acc.issuing_office_id if issuer_acc.issuing_office_id is not None else office_id
     await ensure_builtin_profiles(session, eff_office)
@@ -503,9 +538,12 @@ async def upload_pdf_draft_rows(
     office_id: Optional[int],
     user: Optional[models.User] = None,
 ) -> schemas.FastagImportBatchResponse:
-    issuer_acc = await session.get(models.FastagIssuerAccount, data.issuer_account_id)
-    if not issuer_acc:
-        raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+    if data.issuer_account_id is not None:
+        issuer_acc = await session.get(models.FastagIssuerAccount, data.issuer_account_id)
+        if not issuer_acc:
+            raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+    else:
+        issuer_acc = await get_or_create_default_issuer_account(session, office_id, user=user)
 
     eff_office = issuer_acc.issuing_office_id if issuer_acc.issuing_office_id is not None else office_id
     parsed_rows: List[parser.ParsedStatementRow] = []

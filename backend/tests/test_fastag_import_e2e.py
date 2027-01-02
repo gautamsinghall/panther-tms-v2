@@ -581,6 +581,58 @@ async def test_api_create_issuer_account_audit_resilience_and_error_sanitization
 
 
 @pytest.mark.asyncio
+async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
+    """Upload FASTag statement directly without selecting/creating an issuer account."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.auth.dependencies import get_current_office, get_current_user
+    from app.control.models import Tenant
+    from app.core.errors import register_error_handlers
+    from app.modules.fleet.fastag_import import router as ft_router
+    from app.tenant_db.session import get_current_tenant, get_tenant_db
+
+    s: AsyncSession = fastag_db["session"]
+    admin = fastag_db["admin"]
+    branch = await s.get(Branch, 1)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(ft_router.router, prefix="/api/v1/fleet")
+    app.dependency_overrides[get_current_user] = lambda: admin
+    app.dependency_overrides[get_current_office] = lambda: branch
+    app.dependency_overrides[get_current_tenant] = lambda: Tenant(
+        id=1, tenant_id="demo123456", company_code="DEMOLOGISTICS", company_name="Demo Logistics Pvt Ltd", db_name="demo", status="ACTIVE"
+    )
+
+    async def _override_db():
+        yield s
+
+    app.dependency_overrides[get_tenant_db] = _override_db
+
+    xlsx_bytes = _build_icici_xlsx([
+        ["2026-09-12 08:15:00", "2026-09-12 09:00:00", "MH43BP6879", "TAG1", "G1", "TRIP (RRN NO)", "KHALAPUR", "Toll Crossing", "DIRECT-DR-1", 0, 320],
+        ["2026-09-12 09:00:00", "2026-09-12 09:05:00", "MH43BP6879", "TAG1", "G1", "PAYMENT", "-", "Recharge", "DIRECT-CR-1", 1500, 0],
+    ])
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        up_resp = await client.post(
+            "/api/v1/fleet/fastag-import/upload",
+            files={"file": ("direct.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert up_resp.status_code == 200, up_resp.text
+        batch_data = up_resp.json()
+        assert batch_data["total_rows"] == 1
+        assert Decimal(str(batch_data["parsed_dr_total"])) == Decimal("320.00")
+
+        post_resp = await client.post(
+            f"/api/v1/fleet/fastag-import/batches/{batch_data['id']}/post",
+            json={"confirm_pdf_preview": False, "decisions": []},
+        )
+        assert post_resp.status_code == 200, post_resp.text
+        assert post_resp.json()["posted_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_real_icici_nov26_and_all_sample_workbooks(fastag_db):
     """Verify exact parsing & posting metrics on FASTAG_ICICI_STATEMENT_NOV-26.xlsx and all 7 uploaded sample workbooks."""
     import glob

@@ -141,7 +141,7 @@ async def list_parser_profiles(
 
 @router.post("/upload", response_model=schemas.FastagImportBatchResponse)
 async def upload_fastag_statement(
-    issuer_account_id: int = Form(...),
+    issuer_account_id: Optional[int] = Form(None),
     password: Optional[str] = Form(None),
     issuing_office_id: Optional[int] = Form(None),
     file: UploadFile = File(...),
@@ -150,11 +150,14 @@ async def upload_fastag_statement(
     _perm: User = Depends(require_permission("fleet", "fastag_import", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    ia = await db.get(FastagIssuerAccount, issuer_account_id)
-    if not ia:
-        raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
-    ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
-    office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, issuing_office_id, current_user)
+    if issuer_account_id is not None:
+        ia = await db.get(FastagIssuerAccount, issuer_account_id)
+        if not ia:
+            raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+        ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
+        office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, issuing_office_id, current_user)
+    else:
+        office_id = resolve_write_office_id(current_office, issuing_office_id, current_user)
     content = await file.read()
 
     async def _do() -> schemas.FastagImportBatchResponse:
@@ -181,11 +184,14 @@ async def upload_pdf_draft_statement(
     _perm: User = Depends(require_permission("fleet", "fastag_import", "create")),
     db: AsyncSession = Depends(get_tenant_db),
 ):
-    ia = await db.get(FastagIssuerAccount, data.issuer_account_id)
-    if not ia:
-        raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
-    ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
-    office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, data.issuing_office_id, current_user)
+    if data.issuer_account_id is not None:
+        ia = await db.get(FastagIssuerAccount, data.issuer_account_id)
+        if not ia:
+            raise AppException(status_code=404, error_code="ISSUER_ACCOUNT_NOT_FOUND", message="Selected FASTag issuer account not found.")
+        ensure_record_office_access(ia.issuing_office_id, current_office, current_user)
+        office_id = ia.issuing_office_id if ia.issuing_office_id is not None else resolve_write_office_id(current_office, data.issuing_office_id, current_user)
+    else:
+        office_id = resolve_write_office_id(current_office, data.issuing_office_id, current_user)
 
     async def _do() -> schemas.FastagImportBatchResponse:
         res = await service.upload_pdf_draft_rows(db, data, office_id, user=current_user)

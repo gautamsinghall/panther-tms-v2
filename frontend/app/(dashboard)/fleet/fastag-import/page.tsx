@@ -9,13 +9,14 @@ import { FastagImportWorkspace } from "@/components/fleet/fastag-import-workspac
 function FastagImportPageInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const tabParam = (params.get("tab") || "upload") as any;
+  const rawTab = params.get("tab") || "upload";
+  const tabParam = (["upload", "history", "unassigned", "reports"].includes(rawTab) ? rawTab : "upload") as any;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Import FASTag Statement"
-        description="Upload FASTag issuer statements, reconcile tolls & wallet balances, resolve doubtful items, and post balanced accounting vouchers."
+        description="Upload FASTag statements to record Dr. (toll/debit) entries and post balanced accounting vouchers."
         breadcrumbs={[
           { label: "Fleet", href: "/fleet/trip-expense" },
           { label: "FASTag Expense", href: "/fleet/fastag-expense" },

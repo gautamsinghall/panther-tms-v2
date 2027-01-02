@@ -115,7 +115,7 @@ class FastagPdfDraftRowInput(BaseModel):
 
 
 class FastagPdfDraftUploadRequest(BaseModel):
-    issuer_account_id: int
+    issuer_account_id: Optional[int] = None
     issuing_office_id: Optional[int] = None
     file_name: str = "scanned_statement.pdf"
     opening_balance: Optional[Decimal] = None
