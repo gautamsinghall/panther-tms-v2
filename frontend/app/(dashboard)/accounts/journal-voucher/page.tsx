@@ -47,19 +47,6 @@ import { getActiveOffice } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { AccountVoucherPrintModal } from "@/components/modals/account-voucher-print-modal";
-import {
-  TableShell,
-  StatusTabs,
-  IdentityCell,
-  PartyCell,
-  MoneyCell,
-  StatusNextCell,
-  PtTooltipText,
-  SectionBar,
-  PtColumnDef,
-} from "@/components/panther-table";
-import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
-import { RowAction } from "@/types/table";
 
 // -----------------------------------------------------------------------------
 // Indian Rupees Number to Words Helper
@@ -969,170 +956,228 @@ export default function JournalVouchersPage() {
         </div>
       </div>
 
-      {/* Status Tabs & Journal Vouchers Table */}
-      <StatusTabs
-        tabs={[
-          { value: "ALL", label: "All Vouchers", count: vouchers.length, tone: "grey" },
-          { value: "POSTED", label: "Posted", count: postedCount, tone: "green" },
-          { value: "DRAFT", label: "Drafts", count: draftCount, tone: "amber" },
-          { value: "VOID", label: "Reversed", count: vouchers.filter((v) => v.is_void).length, tone: "red" },
-        ]}
-        activeValue={selectedStatusFilter}
-        onChange={setSelectedStatusFilter}
-      />
+      {/* Vouchers Table */}
+      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] overflow-hidden shadow-2xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm text-gray-700 dark:text-gray-200">
+            <thead className="bg-slate-50 dark:bg-[#101013] text-xs uppercase font-semibold text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-[#303036]">
+              <tr>
+                <th className="py-3.5 px-4 w-28">Date</th>
+                <th className="py-3.5 px-4 w-36">Voucher #</th>
+                <th className="py-3.5 px-4">Adjustment Category</th>
+                <th className="py-3.5 px-4">Issuing Office</th>
+                <th className="py-3.5 px-4">Debited Accounts (Dr)</th>
+                <th className="py-3.5 px-4">Credited Accounts (Cr)</th>
+                <th className="py-3.5 px-4 text-right">Amount (₹)</th>
+                <th className="py-3.5 px-4 text-center">Status</th>
+                <th className="py-3.5 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-[#22232E]">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-gray-500">
+                    <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-600" />
+                    Loading journal vouchers...
+                  </td>
+                </tr>
+              ) : filteredVouchers.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-12 text-center text-gray-500">
+                    <Scale className="w-10 h-10 mx-auto mb-2 text-gray-300 dark:text-gray-600" />
+                    <p className="font-medium text-gray-700 dark:text-gray-300">No Journal Vouchers found</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      {searchQuery || selectedOfficeFilter !== "ALL" || selectedTypeFilter !== "ALL"
+                        ? "Try adjusting your search filters."
+                        : "Click 'Create Journal Voucher' to record your first accounting adjustment."}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredVouchers.map((v) => {
+                  const activeEntries = (v.ledger_entries || []).filter((le) => !le.is_reversal);
+                  const debitEntries = activeEntries.filter((le) => Number(le.debit_amount) > 0);
+                  const creditEntries = activeEntries.filter((le) => Number(le.credit_amount) > 0);
 
-      <TableShell
-        columns={[
-          {
-            key: "voucher_number",
-            header: "Voucher & Date",
-            sortable: true,
-            mobileRole: "identity",
-            width: "215px",
-            cell: (v) => (
-              <IdentityCell
-                idText={v.voucher_number}
-                primaryName={v.note_category ? v.note_category.replace(/_/g, " ") : "General Adjustment"}
-                meta={`${formatPtDate(v.voucher_date)}${v.reference_number ? ` · Ref ${v.reference_number}` : ""}`}
-                onIdClick={() => setViewVoucher(v)}
-              />
-            ),
-          },
-          {
-            key: "ledger_entries",
-            header: "Dr / Cr Ledgers",
-            mobileRole: "meta",
-            width: "270px",
-            cell: (v) => {
-              const activeEntries = (v.ledger_entries || []).filter((le) => !le.is_reversal);
-              const dr = activeEntries.filter((le) => Number(le.debit_amount) > 0);
-              const cr = activeEntries.filter((le) => Number(le.credit_amount) > 0);
-              const drLabel = dr.length ? `${toTitleCase(dr[0].account_name || `#${dr[0].account_id}`)}${dr.length > 1 ? ` (+${dr.length - 1})` : ""}` : "None";
-              const crLabel = cr.length ? `${toTitleCase(cr[0].account_name || `#${cr[0].account_id}`)}${cr.length > 1 ? ` (+${cr.length - 1})` : ""}` : "None";
-              return (
-                <PartyCell
-                  primaryTag="DR"
-                  primary={drLabel}
-                  secondaryTag="CR"
-                  secondary={crLabel}
-                />
-              );
-            },
-          },
-          {
-            key: "narration",
-            header: "Narration & Office",
-            mobileRole: "detail",
-            width: "230px",
-            cell: (v) => (
-              <div className="space-y-0.5 min-w-0">
-                <PtTooltipText
-                  text={v.narration || "—"}
-                  className="text-[13.5px] font-medium text-[var(--pt-text)]"
-                />
-                <div className="text-[12px] text-[var(--pt-muted)]">
-                  {toTitleCase(v.issuing_office_name || "Office")}
-                </div>
-              </div>
-            ),
-          },
-          {
-            key: "net_amount",
-            header: "Amount ₹",
-            align: "right",
-            isNumeric: true,
-            sortable: true,
-            mobileRole: "primary",
-            width: "160px",
-            cell: (v) => (
-              <MoneyCell
-                amount={Number(v.net_amount || 0)}
-                decimals={2}
-              />
-            ),
-          },
-          {
-            key: "payment_status",
-            header: "Status & Next Step",
-            mobileRole: "status",
-            width: "225px",
-            cell: (v) => {
-              const isDraft = v.payment_status === "DRAFT";
-              const isVoid = v.is_void;
-              const statusStr = isVoid ? "CANCELLED" : isDraft ? "DRAFT" : "POSTED";
-              return (
-                <StatusNextCell
-                  status={statusStr}
-                  statusLabel={isVoid ? "Reversed" : isDraft ? "Draft" : "Posted"}
-                  nextLabel={isDraft ? "Post Draft" : "View"}
-                  nextVariant={isDraft ? "action" : "view"}
-                  allowInViewOnly={!isDraft}
-                  onNext={() => (isDraft ? handlePostDraft(v) : setViewVoucher(v))}
-                />
-              );
-            },
-          },
-        ] as PtColumnDef<VoucherRecord>[]}
-        data={filteredVouchers}
-        getRowId={(r) => r.id}
-        onRowClick={(r) => setViewVoucher(r)}
-        isLoading={isLoading}
-        hasActiveFilters={Boolean(
-          searchQuery.trim() || selectedOfficeFilter !== "ALL" || selectedTypeFilter !== "ALL" || selectedStatusFilter !== "ALL"
-        )}
-        onResetFilters={() => {
-          setSearchQuery("");
-          setSelectedOfficeFilter("ALL");
-          setSelectedTypeFilter("ALL");
-          setSelectedStatusFilter("ALL");
-        }}
-        emptyTitle="No journal vouchers found"
-        emptyDescription="Click '+ Create Journal Voucher' to record an accounting adjustment."
-        emptyAction={{ label: "+ Create Journal Voucher", onClick: handleOpenCreate }}
-        actions={[
-          {
-            label: "View / Print Voucher",
-            icon: <Eye className="w-3.5 h-3.5 text-indigo-600" />,
-            onClick: (v) => setViewVoucher(v),
-            allowInViewOnly: true,
-          },
-          {
-            label: "Edit Journal Voucher",
-            icon: <Pencil className="w-3.5 h-3.5 text-blue-600" />,
-            disabled: (v) => v.is_void,
-            onClick: (v) => handleEditVoucher(v),
-          },
-          {
-            label: "Post Draft to Ledger",
-            icon: <Check className="w-3.5 h-3.5 text-emerald-600" />,
-            hidden: (v) => v.payment_status !== "DRAFT",
-            onClick: (v) => handlePostDraft(v),
-          },
-          {
-            label: "Duplicate as New Draft",
-            icon: <Copy className="w-3.5 h-3.5 text-slate-500" />,
-            onClick: (v) => handleDuplicate(v),
-          },
-          {
-            label: "Reverse Posted Voucher",
-            icon: <RotateCcw className="w-3.5 h-3.5 text-rose-600" />,
-            variant: "danger",
-            hidden: (v) => v.payment_status === "DRAFT" || v.is_void,
-            onClick: (v) => setReverseDialog({ isOpen: true, voucher: v, reason: "" }),
-          },
-        ] as RowAction<VoucherRecord>[]}
-        sectionBar={
-          selectedStatusFilter !== "ALL" ? (
-            <SectionBar
-              title={`${selectedStatusFilter} JOURNAL VOUCHERS`}
-              tone={selectedStatusFilter === "POSTED" ? "green" : selectedStatusFilter === "DRAFT" ? "amber" : "red"}
-              countText={`${filteredVouchers.length} vouchers`}
-              hint={`Posted Value ${formatPtMoney(totalPostedAmount, 2)}`}
-            />
-          ) : undefined
-        }
-        pageTotalChip={`Posted Adjustments ${formatPtMoney(totalPostedAmount, 2)}`}
-      />
+                  const isDraft = v.payment_status === "DRAFT";
+                  const isVoid = v.is_void;
+
+                  return (
+                    <tr
+                      key={v.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-[#202025] transition-colors"
+                    >
+                      {/* Date */}
+                      <td className="py-3.5 px-4 whitespace-nowrap text-xs text-gray-600 dark:text-gray-300 font-mono">
+                        {formatDate(v.voucher_date)}
+                      </td>
+
+                      {/* Voucher # */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setViewVoucher(v)}
+                          className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-xs flex items-center gap-1"
+                        >
+                          {v.voucher_number}
+                        </button>
+                        {v.reference_number && (
+                          <div className="text-[10px] text-gray-400 font-mono mt-0.5">
+                            Ref: {v.reference_number}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Category */}
+                      <td className="py-3.5 px-4">
+                        <Badge variant="neutral" className="text-[11px] font-semibold whitespace-nowrap">
+                          {v.note_category ? v.note_category.replace(/_/g, " ") : "GENERAL"}
+                        </Badge>
+                        {v.narration && (
+                          <div className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 max-w-xs truncate" title={v.narration}>
+                            {v.narration}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Issuing Office */}
+                      <td className="py-3.5 px-4 whitespace-nowrap text-xs text-gray-700 dark:text-gray-300">
+                        <div className="flex items-center gap-1.5">
+                          <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                          <span>{v.issuing_office_name || "Office"}</span>
+                        </div>
+                      </td>
+
+                      {/* Debited Accounts */}
+                      <td className="py-3.5 px-4 text-xs">
+                        {debitEntries.length === 0 ? (
+                          <span className="text-gray-400 italic">None (Draft)</span>
+                        ) : (
+                          debitEntries.map((le, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 py-0.5">
+                              <span className="font-medium text-gray-900 dark:text-white truncate max-w-[140px]" title={le.account_name}>
+                                {le.account_name || `Account #${le.account_id}`}
+                              </span>
+                              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                                {formatCurrency(le.debit_amount)}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </td>
+
+                      {/* Credited Accounts */}
+                      <td className="py-3.5 px-4 text-xs">
+                        {creditEntries.length === 0 ? (
+                          <span className="text-gray-400 italic">None (Draft)</span>
+                        ) : (
+                          creditEntries.map((le, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 py-0.5">
+                              <span className="font-medium text-gray-900 dark:text-white truncate max-w-[140px]" title={le.account_name}>
+                                {le.account_name || `Account #${le.account_id}`}
+                              </span>
+                              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
+                                {formatCurrency(le.credit_amount)}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </td>
+
+                      {/* Amount */}
+                      <td className="py-3.5 px-4 text-right font-mono font-bold text-gray-900 dark:text-white">
+                        {formatCurrency(v.net_amount)}
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-3.5 px-4 text-center">
+                        {isVoid ? (
+                          <Badge variant="danger" className="text-[10px]">
+                            REVERSED
+                          </Badge>
+                        ) : isDraft ? (
+                          <Badge variant="warning" className="text-[10px]">
+                            DRAFT
+                          </Badge>
+                        ) : (
+                          <StatusBadge status="ACTIVE" customLabel="POSTED" />
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          {/* View / Print */}
+                          <button
+                            type="button"
+                            onClick={() => setViewVoucher(v)}
+                            title="View / Print Voucher"
+                            className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded transition-colors"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+
+                          {/* Edit Voucher (if not Void) */}
+                          {!isVoid && (
+                            <button
+                              type="button"
+                              onClick={() => handleEditVoucher(v)}
+                              title="Edit Journal Voucher"
+                              className="p-1.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded transition-colors"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {/* Post Draft (if Draft) */}
+                          {isDraft && (
+                            <button
+                              type="button"
+                              onClick={() => handlePostDraft(v)}
+                              title="Post Draft to Master Ledger"
+                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded transition-colors"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {/* Duplicate as New Draft */}
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(v)}
+                            title="Duplicate as New Draft"
+                            className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded transition-colors"
+                          >
+                            <Copy className="w-4 h-4" />
+                          </button>
+
+                          {/* Reverse (if Posted and not Void) */}
+                          {!isDraft && !isVoid && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReverseDialog({
+                                  isOpen: true,
+                                  voucher: v,
+                                  reason: "",
+                                })
+                              }
+                              title="Reverse Posted Voucher"
+                              className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded transition-colors"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* ======================================================================= */}
       {/* Create / Edit Journal Voucher Drawer                                    */}

@@ -22,28 +22,13 @@ import {
   Edit2,
   Printer,
 } from "lucide-react";
-import {
-  TableShell,
-  TableToolbar,
-  StatusTabs,
-  StatusNextCell,
-  DocChip,
-  VehiclePlate,
-  RouteCell,
-  IdentityCell,
-  MoneyCell,
-  SectionBar,
-  PtColumnDef,
-  resolveStatusTone,
-} from "@/components/panther-table";
-import {
-  toTitleCase,
-  formatPtDate,
-  formatPtMoney,
-  formatPtCount,
-} from "@/lib/panther-format";
+import { PageHeader } from "@/components/ui/page-header";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { DataTable } from "@/components/tables/data-table";
+import { StatusBadge } from "@/components/ui/badge";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
-import { ColumnDef, RowAction, SortDirection } from "@/types/table";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency, formatDate, formatNumber, cn } from "@/lib/utils";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
@@ -241,10 +226,6 @@ export default function HireChallansPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [selectedChallanDetail, setSelectedChallanDetail] = useState<HireChallanRecord | null>(null);
@@ -806,7 +787,7 @@ export default function HireChallansPage() {
             handleDriverCreated(parsed);
           }
         }
-      } catch { }
+      } catch {}
     };
 
     window.addEventListener("panther_driver_created", handleDriverEvent);
@@ -1444,183 +1425,231 @@ export default function HireChallansPage() {
     });
   }, [data, statusFilter, searchTerm]);
 
-  // Table Columns (Section 8: <=7 logical columns, Balance Due always visible at rest)
-  const sortedData = useMemo(() => {
-    if (!sortKey || !sortDirection) return filteredData;
-    return [...filteredData].sort((a, b) => {
-      const av = (a as any)[sortKey];
-      const bv = (b as any)[sortKey];
-      if (av === bv) return 0;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
-      return sortDirection === "asc" ? cmp : -cmp;
-    });
-  }, [filteredData, sortKey, sortDirection]);
-
-  const visiblePageRows = useMemo(() => {
-    const totalPages = Math.max(1, Math.ceil(sortedData.length / pageSize));
-    const valid = Math.min(Math.max(1, currentPage), totalPages);
-    const start = (valid - 1) * pageSize;
-    return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
-
-  const pageTotalChip = useMemo(() => {
-    if (visiblePageRows.length === 0) return null;
-    const totalHire = visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.hire_rate || 0)) || 0), 0);
-    const totalBal = visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.balance_amount || 0)) || 0), 0);
-    return `Page total ${formatPtMoney(totalHire, 0)} · Bal ${formatPtMoney(totalBal, 0)}`;
-  }, [visiblePageRows]);
-
-  const hcStats = useMemo(() => ({
-    total: data.length,
-    draft: data.filter((d) => d.status === "DRAFT").length,
-    issued: data.filter((d) => d.status === "ISSUED" || d.status === "CONFIRMED").length,
-    transit: data.filter((d) => d.status === "TRANSIT").length,
-    settled: data.filter((d) => d.status === "SETTLED").length,
-    cancelled: data.filter((d) => d.status === "CANCELLED").length,
-  }), [data]);
-
-  const handleExportHcCsv = () => {
-    if (sortedData.length === 0) return;
-    const headers = ["Challan No", "Date", "Transporter", "Origin", "Destination", "Vehicle", "Driver", "Hire Rate", "Advance", "Balance Due", "LR No", "Status"];
-    const rows = sortedData.map((r) => [
-      r.challan_number,
-      r.challan_date,
-      r.vendor_name || r.owner_name || "Direct Driver",
-      r.from_location || "",
-      r.to_location || "",
-      r.vehicle_number,
-      r.driver_name || "",
-      r.hire_rate,
-      r.advance_amount,
-      r.balance_amount,
-      r.lr_number || "",
-      r.status,
-    ]);
-    const csv = [headers, ...rows]
-      .map((line) => line.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `panther_hire_challans_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const columns: PtColumnDef<HireChallanRecord>[] = [
+  // Table Columns
+  const columns: ColumnDef<HireChallanRecord>[] = [
     {
       key: "challan_number",
-      header: "HC & TRANSPORTER",
+      header: "Challan Number",
       sortable: true,
       sticky: "left",
-      minWidth: "165px",
-      maxWidth: "230px",
+      minWidth: "135px",
+      defaultVisible: true,
       cell: (row) => (
-        <div className="max-w-[175px] 2xl:max-w-[225px]">
-          <IdentityCell
-            idText={row.challan_number}
-            primaryName={row.vendor_name || row.owner_name || "Direct Driver"}
-            meta={[
-              formatPtDate(row.challan_date),
-              row.issuing_office_code || row.issuing_office_name ? toTitleCase(row.issuing_office_code || row.issuing_office_name) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            onIdClick={() => setSelectedChallanDetail(row)}
-          />
-        </div>
+        <button
+          type="button"
+          onClick={() => setSelectedChallanDetail(row)}
+          className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 transition-colors text-xs text-left cursor-pointer"
+          title="Click to view & print challan"
+        >
+          {row.challan_number}
+        </button>
       ),
     },
     {
-      key: "from_location",
-      header: "ROUTE",
+      key: "challan_date",
+      header: "Challan Date",
+      sortable: true,
+      minWidth: "115px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+          {formatDate(row.challan_date)}
+        </span>
+      ),
+    },
+    {
+      key: "issuing_office_code",
+      header: "Issuing Office",
       sortable: true,
       minWidth: "120px",
-      maxWidth: "175px",
+      defaultVisible: false,
       cell: (row) => (
-        <div className="max-w-[130px] 2xl:max-w-[180px]">
-          <RouteCell origin={row.from_location} destination={row.to_location} />
-        </div>
-      ),
-    },
-    {
-      key: "vehicle_number",
-      header: "VEHICLE & DRIVER",
-      sortable: true,
-      nowrap: true,
-      minWidth: "140px",
-      cell: (row) => (
-        <VehiclePlate
-          vehicleNumber={row.vehicle_number}
-          accentTone="amber"
-          metaText={row.driver_name || row.driver_phone || null}
-        />
-      ),
-    },
-    {
-      key: "balance_amount",
-      header: "HIRE AMOUNT",
-      sortable: true,
-      isNumeric: true,
-      align: "right",
-      nowrap: true,
-      minWidth: "155px",
-      cell: (row) => {
-        const hire = parseFloat(String(row.hire_rate || 0)) || 0;
-        const adv = parseFloat(String(row.advance_amount || 0)) || 0;
-        const bal = parseFloat(String(row.balance_amount || 0)) || 0;
-        return (
-          <MoneyCell
-            amount={hire}
-            subLabel={bal > 0 ? `Adv ${formatPtMoney(adv, 0)} · Bal ${formatPtMoney(bal, 0)}` : `Settled · Adv ${formatPtMoney(adv, 0)}`}
-            subTone={bal > 0 ? "amber" : "green"}
-          />
-        );
-      },
-    },
-    {
-      key: "lr_number",
-      header: "DOCUMENTS",
-      minWidth: "140px",
-      cell: (row) => (
-        <DocChip
-          label={row.lr_number ? `LR #${row.lr_number}` : "No LR linked"}
-          state={row.lr_number ? "ready" : "na"}
-          secondaryChips={[
-            row.pod_received
-              ? { label: "POD", state: "ready" }
-              : { label: "POD pending", state: "pending" },
-          ]}
-        />
+        row.issuing_office_code || row.issuing_office_name ? (
+          <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded text-[10px] font-semibold border border-slate-200 dark:border-slate-700">
+            {row.issuing_office_code || row.issuing_office_name}
+          </span>
+        ) : "—"
       ),
     },
     {
       key: "status",
-      header: "STATUS & NEXT STEP",
-      nowrap: true,
-      minWidth: "130px",
+      header: "Status",
+      align: "center",
+      minWidth: "120px",
+      defaultVisible: true,
+      cell: (row) => <StatusBadge status={row.status} />,
+    },
+    {
+      key: "vehicle_number",
+      header: "Vehicle Number",
+      sortable: true,
+      minWidth: "115px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="font-mono font-bold uppercase text-slate-900 dark:text-white text-xs">
+          {row.vehicle_number}
+        </span>
+      ),
+    },
+    {
+      key: "vendor_name",
+      header: "Vendor / Owner",
+      sortable: true,
+      minWidth: "145px",
+      maxWidth: "175px",
+      defaultVisible: true,
       cell: (row) => {
-        const st = (row.status || "").toUpperCase();
-        const isSettledOrVoid = st === "SETTLED" || st === "CANCELLED";
+        const displayName = row.vendor_name || row.owner_name || "Direct Driver";
         return (
-          <StatusNextCell
-            status={row.status}
-            nextLabel={isSettledOrVoid ? "View" : st === "DRAFT" ? "Issue" : "Settle / Edit"}
-            nextVariant={isSettledOrVoid ? "view" : "action"}
-            onNext={() =>
-              isSettledOrVoid ? setSelectedChallanDetail(row) : openEditDrawer(row)
-            }
-          />
+          <span className="text-xs text-slate-800 dark:text-slate-200 font-medium block truncate max-w-[180px]" title={displayName}>
+            {displayName}
+          </span>
         );
       },
+    },
+    {
+      key: "driver_name",
+      header: "Driver Name",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {row.driver_name || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "driver_phone",
+      header: "Driver Phone",
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          {row.driver_phone || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "from_location",
+      header: ORIGIN_HUB_LABEL,
+      sortable: true,
+      minWidth: "105px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {row.from_location || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "to_location",
+      header: DESTINATION_HUB_LABEL,
+      sortable: true,
+      minWidth: "105px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {row.to_location || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "hire_rate",
+      header: "Agreed Rate",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "105px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
+          {formatCurrency(row.hire_rate)}
+        </span>
+      ),
+    },
+    {
+      key: "advance_amount",
+      header: "Advance Paid",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "115px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300 font-mono">
+          {formatCurrency(row.advance_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "balance_amount",
+      header: "Balance Due",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "105px",
+      defaultVisible: true,
+      cell: (row) => (
+        <span
+          className={cn(
+            "font-mono font-bold text-xs",
+            parseFloat(String(row.balance_amount)) > 0
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-emerald-600 dark:text-emerald-400"
+          )}
+        >
+          {formatCurrency(row.balance_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "net_payable_amount",
+      header: "Net Payable",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
+          {formatCurrency(row.net_payable_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "tds_amount",
+      header: "TDS Amount",
+      isNumeric: true,
+      align: "right",
+      minWidth: "110px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          {formatCurrency(row.tds_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "vendor_ref_no",
+      header: "Vendor Ref No.",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          {row.vendor_ref_no || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "lr_number",
+      header: "Linked LR",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
+          {row.lr_number || "—"}
+        </span>
+      ),
     },
   ];
 
@@ -1639,108 +1668,123 @@ export default function HireChallansPage() {
 
   return (
     <div className="space-y-6">
-      <TableToolbar
-        moduleLabel="OPERATIONS"
+      {/* 1. Standard TMS PageHeader */}
+      <PageHeader
         title="Hire Challans"
-        recordCount={sortedData.length}
-        recordLabel={sortedData.length === 1 ? "challan" : "challans"}
-        branchScope={getActiveOffice()?.name ? toTitleCase(getActiveOffice()?.name) : "All branches"}
-        searchValue={searchTerm}
-        onSearchChange={(val) => {
-          setSearchTerm(val);
-          setCurrentPage(1);
-        }}
-        searchPlaceholder="Search challan #, vehicle, driver, vendor…"
-        onExport={handleExportHcCsv}
-        exportDisabled={sortedData.length === 0}
+        description="Issue hire challans for market vehicles, track advances, and lorry balances."
+        breadcrumbs={[
+          { label: "Transport", href: "/transport/jobs" },
+          { label: "Hire Challans" },
+        ]}
         primaryAction={{
-          label: "Issue Challan",
+          label: "Issue Hire Challan",
+          icon: <Plus className="w-3.5 h-3.5" />,
           onClick: openCreateDrawer,
         }}
       />
 
-      <StatusTabs
-        tabs={[
-          { value: "ALL", label: "All Challans", count: hcStats.total, tone: "grey" },
-          { value: "DRAFT", label: "Draft", count: hcStats.draft, tone: "amber", hideZeroBadge: true },
-          { value: "ISSUED", label: "Issued", count: hcStats.issued, tone: "blue", hideZeroBadge: true },
-          { value: "TRANSIT", label: "In Transit", count: hcStats.transit, tone: "violet", hideZeroBadge: true },
-          { value: "SETTLED", label: "Settled", count: hcStats.settled, tone: "green", hideZeroBadge: true },
-          { value: "CANCELLED", label: "Cancelled", count: hcStats.cancelled, tone: "grey", hideZeroBadge: true },
+      {/* 2. Standard TMS KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard
+          title="Total Hire Challans"
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.total)}
+          subtext="Issued lorry contracts"
+          icon={<FileText className="w-4 h-4 text-indigo-600" />}
+        />
+        <KpiCard
+          title="Active In Transit"
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.inTransit)}
+          subtext="Line-haul market trucks"
+          icon={<Truck className="w-4 h-4 text-blue-600" />}
+        />
+        <KpiCard
+          title="Pending Balances"
+          value={isInitialLoading && data.length === 0 ? "..." : formatNumber(stats.pendingSettlement)}
+          subtext="Lorry balances awaiting payout"
+          icon={<Clock className="w-4 h-4 text-amber-600" />}
+        />
+        <KpiCard
+          title="Total Lorry Hire"
+          value={isInitialLoading && data.length === 0 ? "..." : formatCurrency(stats.totalHireValue)}
+          subtext="Cumulative agreed hire & expenses"
+          icon={<IndianRupee className="w-4 h-4 text-emerald-600" />}
+        />
+      </div>
+
+      {/* 3. Filter Bar & Data Table */}
+      <FilterBar
+        searchValue={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Search challan number, vehicle, driver, vendor..."
+        filters={[
+          {
+            id: "status",
+            label: "Filter Status",
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: "All Statuses", value: "ALL" },
+              { label: "Draft", value: "DRAFT" },
+              { label: "Issued", value: "ISSUED" },
+              { label: "In Transit", value: "TRANSIT" },
+              { label: "Settled", value: "SETTLED" },
+              { label: "Cancelled", value: "CANCELLED" },
+            ],
+          },
         ]}
-        activeValue={statusFilter}
-        onChange={(v) => {
-          setStatusFilter(v);
-          setCurrentPage(1);
+        onClear={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
         }}
-        onRefresh={() => fetchChallans(true)}
-        isRefreshing={isRefreshing}
-        liveText="Live · Updated just now"
       />
 
-      <TableShell
+      <DataTable
+        tableId="hire_challans_table"
         columns={columns}
-        data={sortedData}
+        data={filteredData}
         actions={actions}
-        onRowClick={(row) => setSelectedChallanDetail(row)}
+        searchable={false}
         isLoading={isInitialLoading && data.length === 0}
         isError={isError && data.length === 0}
         errorMessage={errorMessage}
         onRetry={() => fetchChallans(false)}
-        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
-        onResetFilters={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-          setCurrentPage(1);
-        }}
-        emptyTitle="No Hire Challans Found"
-        emptyDescription="Issue a hire challan for market fleet vehicles to record lorry hire contracts."
-        emptyAction={{
-          label: "Issue Challan",
-          onClick: openCreateDrawer,
-        }}
-        sectionBar={
-          statusFilter !== "ALL" && !isInitialLoading && !isError && sortedData.length > 0 ? (
-            <SectionBar
-              title={`${statusFilter} HIRE CHALLANS`}
-              tone={resolveStatusTone(statusFilter)}
-              countText={`${formatPtCount(sortedData.length)} ${sortedData.length === 1 ? "challan" : "challans"}`}
-              hint="track lorry advances and balances"
-            />
-          ) : undefined
+        toolbarExtra={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => fetchChallans(true)}
+            disabled={isRefreshing || isInitialLoading}
+            className="gap-1.5 text-xs text-slate-600 rounded-xl"
+            title="Refresh list"
+          >
+            <RotateCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin text-indigo-600")} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
+          </Button>
         }
-        accountingTotals={
-          visiblePageRows.length > 0 ? (
-            <tr className="pt-grandtotal-row">
-              <td colSpan={3} className="px-4 2xl:px-[26px] py-3.5 text-[13px] font-extrabold uppercase tracking-[0.08em] text-[var(--pt-text)]">
-                Page Grand Total ({visiblePageRows.length} challans)
-              </td>
-              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular">
-                <div className="text-[15px] font-extrabold text-[var(--pt-text)]">
-                  {formatPtMoney(visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.hire_rate || 0)) || 0), 0))}
-                </div>
-                <div className="text-[12.5px] font-bold text-[var(--pt-amber-text)]">
-                  Bal {formatPtMoney(visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.balance_amount || 0)) || 0), 0))}
-                </div>
-              </td>
-              <td colSpan={2} />
-            </tr>
-          ) : undefined
+        emptyMessage={
+          searchTerm || statusFilter !== "ALL"
+            ? "No Matching Hire Challans"
+            : "No Hire Challans Found"
         }
-        currentPage={currentPage}
-        onPageChange={setCurrentPage}
-        pageSize={pageSize}
-        onPageSizeChange={(s) => {
-          setPageSize(s);
-          setCurrentPage(1);
-        }}
-        pageTotalChip={pageTotalChip}
-        sortKey={sortKey}
-        sortDirection={sortDirection}
-        onSortChange={(k, d) => {
-          setSortKey(k);
-          setSortDirection(d);
-        }}
+        emptySubtext={
+          searchTerm || statusFilter !== "ALL"
+            ? "Try adjusting your search terms or filters to find what you're looking for."
+            : "Issue a hire challan for market fleet vehicles to record contracts and advance settlements."
+        }
+        emptyAction={
+          searchTerm || statusFilter !== "ALL"
+            ? {
+                label: "Clear Filters",
+                onClick: () => {
+                  setSearchTerm("");
+                  setStatusFilter("ALL");
+                },
+              }
+            : {
+                label: "Issue Hire Challan",
+                onClick: openCreateDrawer,
+              }
+        }
       />
 
       {/* 4. Standard TMS EntityDrawer (Opens as clean in-app workspace tab, exactly like LR Booking & Invoicing) */}

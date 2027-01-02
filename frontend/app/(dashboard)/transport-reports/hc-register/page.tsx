@@ -948,10 +948,10 @@ export default function HCRegisterPage() {
         {/* -------------------------------------------------------------------- */}
         {/* Table Container with Horizontal Scroll                               */}
         {/* -------------------------------------------------------------------- */}
-        <div ref={tableContainerRef} tabIndex={0} aria-label="Scrollable table region" className="pt-table-root pt-focus-ring overflow-x-auto min-w-full">
-          <table className="w-full text-[13.5px] text-left border-separate border-spacing-0 pt-tabular">
-            <thead className="pt-header-gradient select-none">
-              <tr className="h-[56px]">
+        <div ref={tableContainerRef} className="overflow-x-auto min-w-full">
+          <table className="w-full text-xs text-left border-separate border-spacing-0">
+            <thead className="bg-slate-100 dark:bg-[#101116] text-slate-600 dark:text-slate-400 select-none border-b border-slate-200 dark:border-[#22232E]">
+              <tr>
                 {AVAILABLE_COLUMNS.map((col) => {
                   if (!visibleColumns[col.key]) return null;
                   const isSorted = sortKey === col.key;
@@ -963,12 +963,12 @@ export default function HCRegisterPage() {
                       onClick={() => !isActions && handleSort(col.key)}
                       style={{ minWidth: col.minWidth }}
                       className={cn(
-                        "py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)] transition-colors whitespace-nowrap",
-                        !isActions && "cursor-pointer hover:text-white",
+                        "py-3 px-3.5 font-medium tracking-normal transition-colors whitespace-nowrap border-b border-slate-200 dark:border-[#22232E]",
+                        !isActions && "cursor-pointer hover:text-slate-900 dark:hover:text-white",
                         col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left",
-                        isFirstSticky && "pt-sticky-th-left",
-                        isFirstSticky && canScrollHorizontally && scrollPosition > 10 && "shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]",
-                        isActions && "pt-sticky-th-right text-center print:hidden"
+                        isFirstSticky && "sm:sticky sm:left-0 z-20 bg-slate-100 dark:bg-[#101116]",
+                        isFirstSticky && canScrollHorizontally && scrollPosition > 10 && "sm:shadow-[3px_0_6px_-2px_rgba(0,0,0,0.35)]",
+                        isActions && "sm:sticky sm:right-0 z-20 bg-slate-100 dark:bg-[#101116] text-center print:hidden"
                       )}
                     >
                       <div className={cn("inline-flex items-center gap-1", col.align === "right" && "justify-end", isActions && "justify-center")}>
@@ -976,23 +976,18 @@ export default function HCRegisterPage() {
                         {!isActions && (
                           isSorted ? (
                             sortOrder === "asc" ? (
-                              <ChevronUp className="w-3.5 h-3.5 text-[var(--pt-sky)]" />
+                              <ChevronUp className="w-3.5 h-3.5 text-slate-900 dark:text-white font-bold" />
                             ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-[var(--pt-sky)]" />
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-900 dark:text-white font-bold" />
                             )
                           ) : (
-                            <ArrowUpDown className="w-3 h-3 opacity-50" />
+                            <ArrowUpDown className="w-3 h-3 text-slate-400 dark:text-slate-600 opacity-70" />
                           )
                         )}
                       </div>
                     </th>
                   );
                 })}
-              </tr>
-              <tr>
-                <td colSpan={AVAILABLE_COLUMNS.filter((c) => visibleColumns[c.key]).length} className="p-0">
-                  <div className="pt-header-accent-line w-full" />
-                </td>
               </tr>
             </thead>
 

@@ -25,33 +25,10 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
+import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { LRViewModal, LRViewRecord } from "@/components/modals/lr-view-modal";
 import { Button } from "@/components/ui/button";
-import {
-  TableToolbar,
-  StatusTabs,
-  TableShell,
-  IdentityCell,
-  RouteCell,
-  VehiclePlate,
-  PartyCell,
-  MoneyCell,
-  StatusNextCell,
-  SectionBar,
-  PtColumnDef,
-  StatusTabItem,
-  resolveStatusTone,
-} from "@/components/panther-table";
-import {
-  formatPtCount,
-  formatPtDate,
-  formatPtMoney,
-  formatPtWeightMT,
-  toTitleCase,
-} from "@/lib/panther-format";
-import { RowAction } from "@/types/table";
 
 // ------------------------------------------------------------------------------
 // Types & Column Definitions
@@ -125,7 +102,7 @@ const AVAILABLE_COLUMNS: ColumnConfig[] = [
 
 // Helper: Format YYYY-MM-DD or DD-MM-YYYY to DD MMM YYYY (e.g. 06 Oct 2026)
 function formatDateDisplay(dateStr?: string | null): string {
-  return formatPtDate(dateStr);
+  return formatDate(dateStr);
 }
 
 // Helper: Format location string "City(State)" to "City, State"
@@ -178,9 +155,8 @@ export default function LRRegisterPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dateValidationError, setDateValidationError] = useState<string | null>(null);
 
-  // Search & Status filter
+  // Search & Sorting
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusTab, setStatusTab] = useState<string>("ALL");
   const [sortKey, setSortKey] = useState<keyof LRRegisterRow>("lr_number");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
@@ -527,188 +503,93 @@ export default function LRRegisterPage() {
     window.print();
   };
 
-  const lrStatusTabs = useMemo(() => {
-    const counts = { all: filteredData.length, booked: 0, inTransit: 0, delivered: 0, cancelled: 0 };
-    for (const r of filteredData) {
-      const s = String(r.booking_status || r.status || "").toUpperCase().replace(/\s+/g, "_");
-      if (s === "IN_TRANSIT" || s === "DISPATCHED" || s === "LOADED") counts.inTransit++;
-      else if (s === "DELIVERED" || s === "POD_RECEIVED" || s === "POD_VERIFIED" || s === "CLOSED") counts.delivered++;
-      else if (s === "CANCELLED") counts.cancelled++;
-      else counts.booked++;
-    }
-    const items: StatusTabItem[] = [
-      { value: "ALL", label: "All LRs", count: counts.all, tone: "grey" },
-      { value: "BOOKED", label: "Booked", count: counts.booked, tone: "amber" },
-      { value: "IN_TRANSIT", label: "In Transit", count: counts.inTransit, tone: "violet" },
-      { value: "DELIVERED", label: "Delivered", count: counts.delivered, tone: "green" },
-    ];
-    if (counts.cancelled > 0) {
-      items.push({ value: "CANCELLED", label: "Cancelled", count: counts.cancelled, tone: "grey" });
-    }
-    return items;
-  }, [filteredData]);
-
-  const tabFilteredSortedData = useMemo(() => {
-    if (statusTab === "ALL") return sortedData;
-    return sortedData.filter((r) => {
-      const s = String(r.booking_status || r.status || "").toUpperCase().replace(/\s+/g, "_");
-      if (statusTab === "BOOKED") return s !== "IN_TRANSIT" && s !== "DISPATCHED" && s !== "LOADED" && s !== "DELIVERED" && s !== "POD_RECEIVED" && s !== "POD_VERIFIED" && s !== "CLOSED" && s !== "CANCELLED";
-      if (statusTab === "IN_TRANSIT") return s === "IN_TRANSIT" || s === "DISPATCHED" || s === "LOADED";
-      if (statusTab === "DELIVERED") return s === "DELIVERED" || s === "POD_RECEIVED" || s === "POD_VERIFIED" || s === "CLOSED";
-      if (statusTab === "CANCELLED") return s === "CANCELLED";
-      return true;
-    });
-  }, [sortedData, statusTab]);
-
-  const lrColumns: PtColumnDef<LRRegisterRow>[] = [
-    {
-      key: "lr_number",
-      header: "LR & Date",
-      sortable: true,
-      mobileRole: "identity",
-      cell: (row) => (
-        <IdentityCell
-          idText={row.lr_number}
-          primaryName={toTitleCase(row.client_name || row.consigner_name)}
-          meta={`${formatDateDisplay(row.lr_date)} · ${toTitleCase(formatOfficeName(row.issuing_office_name))}`}
-          onIdClick={() => handleOpenLRView(row)}
-        />
-      ),
-    },
-    {
-      key: "site_from",
-      header: "Route",
-      sortable: true,
-      mobileRole: "route",
-      cell: (row) => (
-        <RouteCell
-          origin={toTitleCase(formatLocation(row.site_from || row.origin_city))}
-          destination={toTitleCase(formatLocation(row.site_to || row.destination_city))}
-        />
-      ),
-    },
-    {
-      key: "vehicle_number",
-      header: "Vehicle & Load",
-      sortable: true,
-      mobileRole: "meta",
-      cell: (row) => (
-        <VehiclePlate
-          vehicleNumber={row.vehicle_number}
-          weightMt={row.actual_weight_mt}
-          packages={row.package_count}
-          metaText={row.party_invoice_no ? `Inv ${row.party_invoice_no}` : undefined}
-        />
-      ),
-    },
-    {
-      key: "consigner_name",
-      header: "Consignor → Consignee",
-      mobileRole: "detail",
-      cell: (row) => (
-        <PartyCell
-          primaryTag="FROM"
-          primary={toTitleCase(row.consigner_name)}
-          secondaryTag="TO"
-          secondary={toTitleCase(row.consignee_name)}
-        />
-      ),
-    },
-    {
-      key: "total_freight_amount",
-      header: "Freight & Balance",
-      align: "right",
-      isNumeric: true,
-      sortable: true,
-      mobileRole: "primary",
-      cell: (row) => (
-        <MoneyCell
-          amount={Number(row.total_freight_amount || 0)}
-          decimals={2}
-          subLabel={`Adv ${formatPtMoney(row.advance_amount, 0)} · Bal ${formatPtMoney(row.balance_amount, 0)}`}
-          subTone={Number(row.balance_amount) > 0 ? "amber" : "green"}
-        />
-      ),
-    },
-    {
-      key: "booking_status",
-      header: "Status & Next Step",
-      mobileRole: "status",
-      cell: (row) => (
-        <StatusNextCell
-          status={row.booking_status || row.status || "Booked"}
-          nextLabel="View LR"
-          nextVariant="view"
-          allowInViewOnly
-          onNext={() => handleOpenLRView(row)}
-        />
-      ),
-    },
-  ];
-
-  const lrActions: RowAction<LRRegisterRow>[] = [
-    {
-      label: "View LR Note",
-      icon: <FileText className="w-3.5 h-3.5 text-blue-600" />,
-      onClick: (row) => handleOpenLRView(row),
-      allowInViewOnly: true,
-    },
-  ];
-
   return (
-    <div className="pt-table-root space-y-5 print:p-0 print:m-0">
-      <TableToolbar
-        moduleLabel="TRANSPORT REPORTS · LR REGISTER"
-        title="LR Booking Register"
-        recordCount={tabFilteredSortedData.length}
-        recordLabel="bookings"
-        branchScope={selectedCustomer ? toTitleCase(customers.find((c) => String(c.id) === selectedCustomer)?.name) : "All customers"}
-        periodLabel={`${formatDateDisplay(appliedFromDate)} – ${formatDateDisplay(appliedToDate)}`}
-        searchValue={searchTerm}
-        onSearchChange={(val) => {
-          setSearchTerm(val);
-          setCurrentPage(1);
-        }}
-        searchPlaceholder="Search GR/LR, client, vehicle, route…"
-        onExport={handleExportExcel}
-        exportLabel="Export CSV"
-        secondaryActions={[
-          {
-            label: "Refresh",
-            icon: <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />,
-            onClick: () => loadData(fromDate, toDate, selectedCustomer),
-            disabled: isLoading,
-            allowInViewOnly: true,
-          },
-          {
-            label: "Print",
-            icon: <Printer className="w-4 h-4" />,
-            onClick: handlePrint,
-            allowInViewOnly: true,
-          },
-        ]}
-      />
+    <div className="space-y-4 print:p-0 print:m-0 font-sans">
+      {/* ---------------------------------------------------------------------- */}
+      {/* 1. Header Section (Matching reference UI)                              */}
+      {/* ---------------------------------------------------------------------- */}
+      <div className="flex flex-col gap-2.5 print:hidden">
+        {/* Title, Date Pill, Description, and Refresh Action */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mt-1">
+          <div>
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
+              LR Booking Register
+            </h1>
+
+            {/* Reporting Period Badge */}
+            <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#F1F3F6] dark:bg-[#15161D] border border-slate-200 dark:border-[#272835] text-xs font-medium text-slate-700 dark:text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+              <span>
+                {formatDateDisplay(appliedFromDate)} – {formatDateDisplay(appliedToDate)}
+              </span>
+            </div>
+
+            {/* Muted Subtitle */}
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-2">
+              Manage and review LR bookings, freight and balances.
+            </p>
+          </div>
+
+          {/* Top-Right Secondary Action: Refresh Register */}
+          <div className="shrink-0 pt-0.5">
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => loadData(fromDate, toDate, selectedCustomer)}
+              disabled={isLoading}
+              isLoading={isLoading}
+              icon={<RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />}
+            >
+              Refresh Register
+            </Button>
+          </div>
+        </div>
+      </div>
 
       {/* Printable Title (Print only) */}
       <div className="hidden print:block mb-4 pb-2 border-b border-black">
-        <h1 className="text-xl font-bold uppercase tracking-wide">LR BOOKING REGISTER</h1>
+        <h1 className="text-xl font-bold uppercase tracking-wide">
+          LR BOOKING REGISTER
+        </h1>
         <p className="text-xs text-gray-700 mt-1">
-          Period: {formatDateDisplay(appliedFromDate)} – {formatDateDisplay(appliedToDate)} | Total Bookings: {tabFilteredSortedData.length}
+          Period: {formatDateDisplay(appliedFromDate)} – {formatDateDisplay(appliedToDate)} | Total Bookings: {totalEntries}
         </p>
       </div>
 
+      {/* Date Validation Alert Banner */}
       {dateValidationError && (
-        <div className="p-3 bg-[var(--pt-red-bg)] border border-[var(--pt-red-border)] text-[var(--pt-red-text)] text-xs rounded-[var(--pt-radius-control)] font-semibold flex items-center gap-2 print:hidden">
+        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs rounded-xl font-medium flex items-center gap-2 print:hidden">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{dateValidationError}</span>
         </div>
       )}
 
-      {/* Date & Customer Filter Bar */}
-      <div className="bg-[var(--pt-card)] rounded-[var(--pt-radius-card)] border border-[var(--pt-border)] p-4 shadow-sm print:hidden">
+      {/* Error Alert Banner */}
+      {errorMessage && (
+        <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-xs rounded-xl font-medium flex items-center justify-between gap-2 print:hidden">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => loadData(fromDate, toDate, selectedCustomer)}
+            className="border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------------------------- */}
+      {/* 2. Unified Filter Section (Matching Reference Image)                   */}
+      {/* ---------------------------------------------------------------------- */}
+      <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-4 shadow-sm print:hidden">
         <form onSubmit={handleFilterSubmit} className="flex flex-wrap items-end gap-3 sm:gap-4">
+          {/* From Date Filter */}
           <div className="flex flex-col space-y-1.5">
-            <label htmlFor="lr-from-date" className="text-xs font-semibold text-[var(--pt-text-2)]">
+            <label htmlFor="lr-from-date" className="text-xs font-medium text-slate-700 dark:text-slate-300">
               From Date
             </label>
             <input
@@ -719,12 +600,13 @@ export default function LRRegisterPage() {
                 setFromDate(e.target.value);
                 setDateValidationError(null);
               }}
-              className="h-10 w-44 bg-[var(--pt-row-alt)] border border-[var(--pt-border)] rounded-xl px-3 text-xs sm:text-sm text-[var(--pt-text)] font-medium focus:border-[var(--pt-blue)] focus:outline-none"
+              className="h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus:border-[#635BFF] focus:ring-1 focus:ring-[#635BFF] focus:outline-none cursor-pointer"
             />
           </div>
 
+          {/* To Date Filter */}
           <div className="flex flex-col space-y-1.5">
-            <label htmlFor="lr-to-date" className="text-xs font-semibold text-[var(--pt-text-2)]">
+            <label htmlFor="lr-to-date" className="text-xs font-medium text-slate-700 dark:text-slate-300">
               To Date
             </label>
             <input
@@ -735,33 +617,46 @@ export default function LRRegisterPage() {
                 setToDate(e.target.value);
                 setDateValidationError(null);
               }}
-              className="h-10 w-44 bg-[var(--pt-row-alt)] border border-[var(--pt-border)] rounded-xl px-3 text-xs sm:text-sm text-[var(--pt-text)] font-medium focus:border-[var(--pt-blue)] focus:outline-none"
+              className="h-10 w-44 sm:w-48 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl px-3 text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-medium hover:border-slate-300 dark:hover:border-[#3D3E4E] transition-colors focus:border-[#635BFF] focus:ring-1 focus:ring-[#635BFF] focus:outline-none cursor-pointer"
             />
           </div>
 
+          {/* Customer Selection */}
           <div className="flex flex-col space-y-1.5 flex-1 min-w-[200px] max-w-sm">
-            <label className="text-xs font-semibold text-[var(--pt-text-2)]">Customer</label>
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Customer
+            </label>
             <div className="relative">
               <select
                 value={selectedCustomer}
                 onChange={(e) => setSelectedCustomer(e.target.value)}
-                className="w-full h-10 appearance-none px-3.5 pr-8 text-xs sm:text-sm bg-[var(--pt-row-alt)] border border-[var(--pt-border)] rounded-xl text-[var(--pt-text)] focus:outline-none focus:border-[var(--pt-blue)]"
+                className="w-full h-10 appearance-none px-3.5 pr-8 text-xs sm:text-sm bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-xl text-slate-800 dark:text-slate-200 hover:border-slate-300 dark:hover:border-[#3D3E4E] focus:outline-none focus:border-[#635BFF] focus:ring-1 focus:ring-[#635BFF] transition-colors cursor-pointer"
               >
                 <option value="">All Customers</option>
                 {customers.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {toTitleCase(c.name)}
+                  <option key={c.id} value={String(c.id)} className="bg-white dark:bg-[#121319] text-slate-900 dark:text-white">
+                    {c.name}
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-4 h-4 text-[var(--pt-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           </div>
 
+          {/* Action Buttons: Reset & Apply Filters */}
           <div className="flex items-center gap-2.5 ml-auto">
-            <Button type="button" variant="outline" size="lg" onClick={handleResetFilters} disabled={isLoading || isSubmitting}>
+            {/* Neutral Outlined Reset Button */}
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              onClick={handleResetFilters}
+              disabled={isLoading || isSubmitting}
+            >
               Reset
             </Button>
+
+            {/* Primary Violet Apply Filters Button */}
             <Button
               type="submit"
               variant="primary"
@@ -776,62 +671,581 @@ export default function LRRegisterPage() {
         </form>
       </div>
 
-      <StatusTabs
-        tabs={lrStatusTabs}
-        activeValue={statusTab}
-        onChange={(v) => {
-          setStatusTab(v);
-          setCurrentPage(1);
-        }}
-      />
+      {/* ---------------------------------------------------------------------- */}
+      {/* 3. Summary KPI Cards (Matching Reference Dimensions & Icons)           */}
+      {/* ---------------------------------------------------------------------- */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 print:grid-cols-5 print:gap-2">
+        {/* 1. Total Bookings */}
+        <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-3 sm:p-3.5 flex items-center gap-3 shadow-sm min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-50 dark:bg-[#241A3A] border border-purple-200 dark:border-[#3B2B5F] flex items-center justify-center shrink-0 text-[#7F56D9] dark:text-[#9D7CF7]">
+            <FileText className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">Total Bookings</div>
+            <div className="text-base sm:text-lg xl:text-xl font-bold text-slate-900 dark:text-white mt-0.5 tracking-tight flex items-baseline flex-wrap gap-x-1 tabular-nums">
+              <span>{totals.count.toLocaleString("en-IN")}</span>
+              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">LRs</span>
+            </div>
+          </div>
+        </div>
 
-      <TableShell
-        columns={lrColumns}
-        data={tabFilteredSortedData}
-        actions={lrActions}
-        getRowId={(r) => r.id}
-        onRowClick={(r) => handleOpenLRView(r)}
-        isLoading={isLoading}
-        isError={Boolean(errorMessage)}
-        errorMessage={errorMessage}
-        onRetry={() => loadData(fromDate, toDate, selectedCustomer)}
-        hasActiveFilters={Boolean(searchTerm.trim() || selectedCustomer || statusTab !== "ALL")}
-        onResetFilters={() => {
-          setStatusTab("ALL");
-          handleResetFilters();
-        }}
-        emptyTitle="No LR booking records found"
-        emptyDescription="No lorry receipts booked for the selected reporting period and customer filter."
-        sectionBar={
-          statusTab !== "ALL" ? (
-            <SectionBar
-              title={`${statusTab.replace(/_/g, " ")} — LR REGISTER`}
-              tone={resolveStatusTone(statusTab)}
-              countText={`${tabFilteredSortedData.length} LRs`}
-              hint={`Period ${formatDateDisplay(appliedFromDate)} – ${formatDateDisplay(appliedToDate)}`}
-            />
-          ) : undefined
-        }
-        accountingTotals={
-          tabFilteredSortedData.length > 0 ? (
-            <tr className="pt-grandtotal-row pt-tabular">
-              <td colSpan={4} className="px-4 sm:px-[26px] py-3.5 text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
-                Register Total ({totals.count} LRs · {formatPtWeightMT(totals.weight)} · {formatPtCount(totals.pkgs)} pkgs)
-              </td>
-              <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14.5px] font-extrabold text-[var(--pt-blue)]">
-                {formatPtMoney(totals.freight, 2)}
-                <div className="text-[12px] font-semibold text-[var(--pt-amber-text)]">
-                  Bal {formatPtMoney(totals.balance, 2)}
+        {/* 2. Total Weight */}
+        <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-3 sm:p-3.5 flex items-center gap-3 shadow-sm min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-50 dark:bg-[#181D28] border border-slate-200 dark:border-[#273245] flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300">
+            {/* Metric Weight Icon */}
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 10h10l2 10H5l2-10z" />
+              <path d="M12 4a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3z" />
+            </svg>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">Total Weight</div>
+            <div className="text-base sm:text-lg xl:text-xl font-bold text-slate-900 dark:text-white mt-0.5 font-mono tracking-tight tabular-nums flex items-baseline flex-wrap gap-x-1">
+              <span>{totals.weight.toLocaleString("en-IN", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}</span>
+              <span className="text-xs font-normal text-slate-500 dark:text-slate-400 font-sans">MT</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Total Freight */}
+        <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-3 sm:p-3.5 flex items-center gap-3 shadow-sm min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-50 dark:bg-[#181D28] border border-slate-200 dark:border-[#273245] flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300">
+            <Truck className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">Total Freight</div>
+            <div className="text-base sm:text-lg xl:text-xl font-bold text-slate-900 dark:text-white mt-0.5 font-mono tracking-tight tabular-nums truncate">
+              {formatCurrency(totals.freight)}
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Total Advance */}
+        <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-3 sm:p-3.5 flex items-center gap-3 shadow-sm min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-50 dark:bg-[#181D28] border border-slate-200 dark:border-[#273245] flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300">
+            <Wallet className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">Total Advance</div>
+            <div className="text-base sm:text-lg xl:text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono tracking-tight tabular-nums truncate">
+              {formatCurrency(totals.advance)}
+            </div>
+          </div>
+        </div>
+
+        {/* 5. Total Balance */}
+        <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] p-3 sm:p-3.5 flex items-center gap-3 shadow-sm sm:col-span-2 lg:col-span-1 min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-50 dark:bg-[#181D28] border border-slate-200 dark:border-[#273245] flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300">
+            <Scale className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">Total Balance</div>
+            <div className="text-base sm:text-lg xl:text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono tracking-tight tabular-nums truncate">
+              {formatCurrency(totals.balance)}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ---------------------------------------------------------------------- */}
+      {/* 4. Booking Records Table Card                                          */}
+      {/* ---------------------------------------------------------------------- */}
+      <div className="bg-white dark:bg-[#121319] rounded-xl border border-slate-200 dark:border-[#22232E] shadow-sm overflow-hidden">
+        {/* Table Toolbar Header */}
+        <div className="p-3.5 sm:p-4 border-b border-slate-200 dark:border-[#22232E] flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#121319] print:hidden">
+          {/* Left: Heading + Total records indicator badge */}
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              Booking Records
+            </h2>
+            <span className="px-2 py-0.5 text-xs text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#1C1D26] border border-slate-200 dark:border-[#2D2E3A] rounded-md font-medium">
+              {totalEntries}{" "}records
+            </span>
+          </div>
+
+          {/* Right Toolbar Controls: Search, Columns, Export Excel, Print */}
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            {/* Integrated Search Input */}
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search GR, customer, vehicle..."
+                className="h-9 w-56 sm:w-64 lg:w-72 pl-9 pr-7 text-xs bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#635BFF] focus:border-[#635BFF] transition-colors"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm("")}
+                  className="absolute right-2 text-slate-400 hover:text-slate-200 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Column Visibility Dropdown */}
+            <div className="relative" ref={colMenuRef}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsColMenuOpen(!isColMenuOpen)}
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              >
+                <span>Columns</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </Button>
+
+              {isColMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-64 bg-white dark:bg-[#181922] border border-slate-200 dark:border-[#2D2E3A] rounded-xl shadow-xl p-3 z-50 text-xs">
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-[#272835] font-semibold text-slate-900 dark:text-slate-200">
+                    <span>Columns Visibility</span>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllColumns}
+                        className="text-[#635BFF] hover:underline"
+                      >
+                        All
+                      </button>
+                      <span className="text-slate-500">·</span>
+                      <button
+                        type="button"
+                        onClick={handleResetColumns}
+                        className="text-slate-400 hover:underline"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                    {AVAILABLE_COLUMNS.map((col) => (
+                      <label
+                        key={col.key}
+                        className="flex items-center gap-2 px-2 py-1 hover:bg-slate-100 dark:hover:bg-[#20222E] rounded-md cursor-pointer text-slate-700 dark:text-slate-300 transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(visibleColumns[col.key])}
+                          onChange={() => toggleColumn(col.key)}
+                          className="rounded border-slate-300 dark:border-[#3D3E4E] text-[#635BFF] focus:ring-[#635BFF] w-3.5 h-3.5 cursor-pointer accent-[#635BFF]"
+                        />
+                        <span className="select-none">{col.label}</span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
-              </td>
-              <td colSpan={2} className="px-4 sm:px-[26px] py-3.5 text-right text-[12.5px] font-semibold text-[var(--pt-muted)]">
-                Advance {formatPtMoney(totals.advance, 2)}
-              </td>
-            </tr>
-          ) : undefined
-        }
-        pageTotalChip={`Total ${formatPtWeightMT(totals.weight)} · Freight ${formatPtMoney(totals.freight, 0)} · Bal ${formatPtMoney(totals.balance, 0)}`}
-      />
+              )}
+            </div>
+
+            {/* Neutral Outlined Export Excel Button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportExcel}
+              icon={<Download className="w-3.5 h-3.5" />}
+            >
+              Export Excel
+            </Button>
+
+            {/* Neutral Outlined Print Button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handlePrint}
+              icon={<Printer className="w-3.5 h-3.5" />}
+            >
+              Print
+            </Button>
+          </div>
+        </div>
+
+        {/* -------------------------------------------------------------------- */}
+        {/* Column Slider (Visible ONLY when columns overflow container width)   */}
+        {/* -------------------------------------------------------------------- */}
+        {canScrollHorizontally && (
+          <div className="px-4 py-2 bg-slate-50 dark:bg-[#0F1015] border-b border-slate-200 dark:border-[#22232E] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 print:hidden animate-in fade-in duration-200">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#635BFF]" />
+                <span>Columns Slider</span>
+              </span>
+              <span className="text-[10px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                (Slide to view all columns)
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleScrollBy(-240)}
+                disabled={scrollPosition <= 0}
+                aria-label="Slide Left"
+                className="w-7 h-7 rounded-md bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              <div className="relative flex items-center">
+                <input
+                  type="range"
+                  min={0}
+                  max={maxScrollLeft}
+                  value={scrollPosition}
+                  onChange={(e) => handleSliderChange(Number(e.target.value))}
+                  className="w-36 sm:w-64 h-2 bg-slate-200 dark:bg-[#1A1B24] border border-slate-300 dark:border-[#2B2C37] rounded-lg appearance-none cursor-pointer accent-[#635BFF] transition-all"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleScrollBy(240)}
+                disabled={scrollPosition >= maxScrollLeft - 2}
+                aria-label="Slide Right"
+                className="w-7 h-7 rounded-md bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+
+              <span className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 w-10 text-right tabular-nums">
+                {maxScrollLeft > 0 ? `${Math.round((scrollPosition / maxScrollLeft) * 100)}%` : "0%"}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* -------------------------------------------------------------------- */}
+        {/* Table Container with Horizontal Scroll                               */}
+        {/* -------------------------------------------------------------------- */}
+        <div ref={tableContainerRef} className="overflow-x-auto min-w-full">
+          <table className="w-full text-xs text-left border-collapse">
+            {/* Table Header: Dark Graphite Header matching Redesign Target */}
+            <thead className="bg-slate-100 dark:bg-[#101116] text-slate-600 dark:text-slate-400 select-none border-b border-slate-200 dark:border-[#22232E]">
+              <tr>
+                {AVAILABLE_COLUMNS.map((col) => {
+                  if (!visibleColumns[col.key]) return null;
+                  const isSorted = sortKey === col.key;
+                  const isFirstSticky = col.key === "lr_number";
+                  return (
+                    <th
+                      key={col.key}
+                      onClick={() => handleSort(col.key)}
+                      style={{ minWidth: col.minWidth }}
+                      className={cn(
+                        "py-3 px-3.5 font-medium tracking-normal cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap",
+                        col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left",
+                        isFirstSticky && "sticky left-0 z-20 bg-slate-100 dark:bg-[#101116]",
+                        isFirstSticky && canScrollHorizontally && scrollPosition > 10 && "shadow-[3px_0_6px_-2px_rgba(0,0,0,0.35)]"
+                      )}
+                    >
+                      <div className={cn("inline-flex items-center gap-1", col.align === "right" && "justify-end")}>
+                        <span>{col.label}</span>
+                        {isSorted ? (
+                          sortOrder === "asc" ? (
+                            <ChevronUp className="w-3.5 h-3.5 text-slate-900 dark:text-white font-bold" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-900 dark:text-white font-bold" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-400 dark:text-slate-600 opacity-70" />
+                        )}
+                      </div>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+
+            {/* Table Body */}
+            <tbody className="divide-y divide-slate-200 dark:divide-[#1C1D26]">
+              {isLoading ? (
+                // Skeleton loading state
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={idx} className="animate-pulse bg-white dark:bg-[#121319]">
+                    {AVAILABLE_COLUMNS.map((col) => {
+                      if (!visibleColumns[col.key]) return null;
+                      return (
+                        <td key={col.key} className="py-3 px-3.5">
+                          <div className="h-3.5 bg-slate-200 dark:bg-slate-800 rounded w-20" />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))
+              ) : paginatedData.length === 0 ? (
+                // Clean Empty State
+                <tr>
+                  <td
+                    colSpan={AVAILABLE_COLUMNS.filter((c) => visibleColumns[c.key]).length}
+                    className="py-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-[#121319]"
+                  >
+                    <div className="flex flex-col items-center justify-center space-y-2.5">
+                      <FileSpreadsheet className="w-9 h-9 text-slate-400 dark:text-slate-600" />
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                        No LR booking records found
+                      </div>
+                      <p className="text-xs text-slate-500 max-w-sm">
+                        No lorry receipts booked for the selected reporting period and customer filter.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="mt-2 text-xs font-medium text-[#635BFF] hover:underline cursor-pointer"
+                      >
+                        Reset filters to view all entries
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                // Populated Data Rows
+                paginatedData.map((row, idx) => (
+                  <tr
+                    key={row.id || idx}
+                    className="hover:bg-slate-50/80 dark:hover:bg-[#161720]/80 transition-colors group"
+                  >
+                    {/* 1. GR / LR No. (Purple link with underline) */}
+                    {visibleColumns["lr_number"] && (
+                      <td
+                        className={cn(
+                          "py-3 px-3.5 whitespace-nowrap sticky left-0 z-10 transition-colors bg-white dark:bg-[#121319] group-hover:bg-slate-50/90 dark:group-hover:bg-[#161720]",
+                          canScrollHorizontally && scrollPosition > 10 && "shadow-[3px_0_6px_-2px_rgba(0,0,0,0.35)]"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenLRView(row)}
+                          className="font-mono font-medium text-[#7F56D9] dark:text-[#9370DB] hover:text-[#5249E6] dark:hover:text-[#A78BFA] underline underline-offset-2 decoration-[#7F56D9]/40 hover:decoration-[#A78BFA] cursor-pointer transition-colors"
+                        >
+                          {row.lr_number}
+                        </button>
+                      </td>
+                    )}
+
+                    {/* 2. Date */}
+                    {visibleColumns["lr_date"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap font-mono text-slate-700 dark:text-slate-300">
+                        {formatDateDisplay(row.lr_date)}
+                      </td>
+                    )}
+
+                    {/* 3. Issuing Office */}
+                    {visibleColumns["issuing_office_name"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap text-slate-700 dark:text-slate-300">
+                        {formatOfficeName(row.issuing_office_name)}
+                      </td>
+                    )}
+
+                    {/* 4. Status Badge */}
+                    {visibleColumns["booking_status"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap">
+                        {(() => {
+                          const statusStr = (row.booking_status || "Booked").trim();
+                          const lower = statusStr.toLowerCase();
+
+                          if (lower === "reserved") {
+                            return (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 dark:bg-[#271E11] text-amber-700 dark:text-[#F59E0B] border border-amber-200 dark:border-[#453316]">
+                                Reserved
+                              </span>
+                            );
+                          }
+                          if (lower === "booked") {
+                            return (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 dark:bg-[#0E2417] text-emerald-700 dark:text-[#34D399] border border-emerald-200 dark:border-[#1B432B]">
+                                Booked
+                              </span>
+                            );
+                          }
+                          if (lower === "delivered") {
+                            return (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 dark:bg-[#0E2417] text-emerald-700 dark:text-[#34D399] border border-emerald-200 dark:border-[#1B432B]">
+                                Delivered
+                              </span>
+                            );
+                          }
+                          if (lower === "in transit" || lower === "in_transit") {
+                            return (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 dark:bg-[#121D33] text-blue-700 dark:text-[#60A5FA] border border-blue-200 dark:border-[#1E2E4E]">
+                                In Transit
+                              </span>
+                            );
+                          }
+                          if (lower === "cancelled") {
+                            return (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-rose-50 dark:bg-[#2B1417] text-rose-700 dark:text-[#F87171] border border-rose-200 dark:border-[#482025]">
+                                Cancelled
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                              {statusStr}
+                            </span>
+                          );
+                        })()}
+                      </td>
+                    )}
+
+                    {/* 5. Customer */}
+                    {visibleColumns["client_name"] && (
+                      <td className="py-3 px-3.5 text-slate-800 dark:text-slate-200 font-medium max-w-[220px] truncate" title={row.client_name || ""}>
+                        {row.client_name || "N/A"}
+                      </td>
+                    )}
+
+                    {/* 6. Vehicle No. */}
+                    {visibleColumns["vehicle_number"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap font-mono font-medium uppercase text-slate-700 dark:text-slate-300">
+                        {row.vehicle_number || "-"}
+                      </td>
+                    )}
+
+                    {/* 7. Origin */}
+                    {visibleColumns["site_from"] && (
+                      <td className="py-3 px-3.5 text-slate-700 dark:text-slate-300 whitespace-nowrap" title={row.site_from || ""}>
+                        {formatLocation(row.site_from)}
+                      </td>
+                    )}
+
+                    {/* 8. Destination */}
+                    {visibleColumns["site_to"] && (
+                      <td className="py-3 px-3.5 text-slate-700 dark:text-slate-300 whitespace-nowrap" title={row.site_to || ""}>
+                        {formatLocation(row.site_to)}
+                      </td>
+                    )}
+
+                    {/* 9. Balance Amount (in emerald green) */}
+                    {visibleColumns["balance_amount"] && (
+                      <td className="py-3 px-3.5 text-right tabular-nums font-mono font-medium text-emerald-600 dark:text-emerald-400">
+                        {formatCurrency(row.balance_amount)}
+                      </td>
+                    )}
+
+                    {/* Preserved Additional Columns */}
+                    {visibleColumns["consigner_name"] && (
+                      <td className="py-3 px-3.5 text-slate-700 dark:text-slate-300 max-w-[200px] truncate" title={row.consigner_name || ""}>
+                        {row.consigner_name || "-"}
+                      </td>
+                    )}
+
+                    {visibleColumns["consignee_name"] && (
+                      <td className="py-3 px-3.5 text-slate-700 dark:text-slate-300 max-w-[200px] truncate" title={row.consignee_name || ""}>
+                        {row.consignee_name || "-"}
+                      </td>
+                    )}
+
+                    {visibleColumns["party_invoice_no"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap font-mono text-slate-600 dark:text-slate-400">
+                        {row.party_invoice_no || "-"}
+                      </td>
+                    )}
+
+                    {visibleColumns["package_count"] && (
+                      <td className="py-3 px-3.5 text-right tabular-nums font-mono text-slate-700 dark:text-slate-300">
+                        {row.package_count || 0}
+                      </td>
+                    )}
+
+                    {visibleColumns["actual_weight_mt"] && (
+                      <td className="py-3 px-3.5 text-right tabular-nums font-mono text-slate-700 dark:text-slate-300">
+                        {Number(row.actual_weight_mt || 0).toFixed(3)}
+                      </td>
+                    )}
+
+                    {visibleColumns["total_freight_amount"] && (
+                      <td className="py-3 px-3.5 text-right tabular-nums font-mono font-semibold text-slate-900 dark:text-white">
+                        {formatCurrency(row.total_freight_amount)}
+                      </td>
+                    )}
+
+                    {visibleColumns["advance_amount"] && (
+                      <td className="py-3 px-3.5 text-right tabular-nums font-mono text-emerald-600 dark:text-emerald-400">
+                        {formatCurrency(row.advance_amount)}
+                      </td>
+                    )}
+
+                    {visibleColumns["eway_bill_number"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap font-mono text-slate-600 dark:text-slate-400">
+                        {row.eway_bill_number || "-"}
+                      </td>
+                    )}
+
+                    {visibleColumns["payment_type"] && (
+                      <td className="py-3 px-3.5 whitespace-nowrap text-slate-600 dark:text-slate-400">
+                        {row.payment_type || "-"}
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* -------------------------------------------------------------------- */}
+        {/* Table Footer with Exact Pagination Format                            */}
+        {/* -------------------------------------------------------------------- */}
+        <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-[#22232E] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-[#121319] print:hidden">
+          {/* Exact Entry Count Display: "Showing 1–3 of 3 bookings" */}
+          <div>
+            Showing <span className="font-semibold text-slate-900 dark:text-white">{startIndexDisplay}–{endIndexDisplay}</span> of{" "}
+            <span className="font-semibold text-slate-900 dark:text-white">{totalEntries}</span> bookings
+          </div>
+
+          {/* Rows per page & Page Navigation Chevrons */}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span>Rows per page</span>
+              <div className="relative">
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="appearance-none h-8 pl-2.5 pr-6 bg-slate-50 dark:bg-[#0D0E12] border border-slate-200 dark:border-[#2B2C37] rounded-md text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#635BFF] transition-colors cursor-pointer"
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={250}>250</option>
+                  <option value={-1}>All</option>
+                </select>
+                <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Previous and Next Navigation */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={currentPageSafe <= 1 || isShowAll}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                aria-label="Previous Page"
+                className="w-8 h-8 flex items-center justify-center rounded-md border border-slate-200 dark:border-[#2B2C37] bg-slate-50 dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={currentPageSafe >= totalPages || isShowAll}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                aria-label="Next Page"
+                className="w-8 h-8 flex items-center justify-center rounded-md border border-slate-200 dark:border-[#2B2C37] bg-slate-50 dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* ---------------------------------------------------------------------- */}
       {/* 5. Full LR Consignment Note View Modal                                 */}

@@ -802,19 +802,16 @@ export default function OpeningBalanceDetailsPage() {
             </div>
           </div>
 
-          <div className="pt-table-root overflow-x-auto border border-[var(--pt-border)] rounded-[var(--pt-radius-card)] bg-[var(--pt-card)] shadow-[var(--pt-shadow-card)]">
-            <table className="w-full text-[13.5px] pt-tabular">
-              <thead className="pt-header-gradient">
-                <tr className="h-[52px]">
-                  <th className="py-3 px-4 text-left text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Ledger Account</th>
-                  <th className="py-3 px-4 text-left text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Primary / Group</th>
-                  <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)] w-40">Opening Amount (₹)</th>
-                  <th className="py-3 px-4 text-center text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)] w-28">Dr / Cr</th>
-                  <th className="py-3 px-4 text-left text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)] w-52">Notes</th>
-                  <th className="py-3 px-4 text-left text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Source / Status</th>
-                </tr>
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 text-slate-600 uppercase text-[11px] border-b border-slate-200">
                 <tr>
-                  <td colSpan={6} className="p-0"><div className="pt-header-accent-line w-full" /></td>
+                  <th className="py-2.5 px-3 text-left">Ledger Account</th>
+                  <th className="py-2.5 px-3 text-left">Primary / Group</th>
+                  <th className="py-2.5 px-3 text-right w-40">Opening Amount (₹)</th>
+                  <th className="py-2.5 px-3 text-center w-28">Dr / Cr</th>
+                  <th className="py-2.5 px-3 text-left w-52">Notes</th>
+                  <th className="py-2.5 px-3 text-left">Source / Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

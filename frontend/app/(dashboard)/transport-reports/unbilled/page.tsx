@@ -10,8 +10,6 @@ import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
 import Link from "next/link";
-import { IdentityCell, PartyCell, MoneyCell, StatusNextCell, DocChip } from "@/components/panther-table";
-import { formatPtDate, toTitleCase } from "@/lib/panther-format";
 
 interface UnbilledLRRow {
   id: number;
@@ -89,69 +87,107 @@ export default function UnbilledReportsPage() {
   const columns: ColumnDef<UnbilledLRRow>[] = [
     {
       key: "lr_number",
-      header: "Consignment & Date",
+      header: "Consignment LR",
       sortable: true,
       cell: (row) => (
-        <IdentityCell
-          idText={row.lr_number}
-          meta={`Booked ${formatPtDate(row.lr_date)}`}
-          onIdClick={() => {
-            window.location.href = `/transport/lr-booking?lr=${row.lr_number}`;
-          }}
-        />
+        <div>
+          <span className="font-mono font-semibold text-[#101828] dark:text-white">
+            {row.lr_number}
+          </span>
+          <span className="block text-[11px] text-[#667085] dark:text-slate-400">
+            Booked: {row.lr_date}
+          </span>
+        </div>
       ),
     },
     {
       key: "consigner",
-      header: "Consignor → Consignee",
+      header: "Billing Party / Consigner",
       cell: (row) => (
-        <PartyCell
-          primaryTag="FROM"
-          primary={toTitleCase(row.consigner_name || "—")}
-          secondaryTag="TO"
-          secondary={`${toTitleCase(row.consignee_name || "—")}${row.destination_city ? ` · ${toTitleCase(row.destination_city)}` : ""}`}
-        />
+        <span className="text-[#344054] dark:text-slate-200 truncate max-w-[160px] inline-block font-medium" title={row.consigner_name || "N/A"}>
+          {row.consigner_name || "N/A"}
+        </span>
+      ),
+    },
+    {
+      key: "consignee",
+      header: "Consignee / Destination",
+      cell: (row) => (
+        <div>
+          <div className="font-medium text-[#344054] dark:text-slate-200 truncate max-w-[160px]" title={row.consignee_name || "N/A"}>
+            {row.consignee_name || "N/A"}
+          </div>
+          <div className="text-xs text-[#667085] dark:text-slate-400">
+            {row.destination_city || "Destination Hub"}
+          </div>
+        </div>
       ),
     },
     {
       key: "freight",
-      header: "Unbilled Freight ₹",
-      align: "right",
+      header: "Unbilled Freight Amount",
       isNumeric: true,
       cell: (row) => (
-        <MoneyCell
-          amount={parseFloat(String(row.total_freight_amount || 0))}
-          subTone="green"
-          decimals={2}
-        />
+        <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+          ₹{parseFloat(String(row.total_freight_amount || 0)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
       ),
     },
     {
-      key: "pod_status",
-      header: "Delivery & POD",
+      key: "delivery",
+      header: "Delivery Date",
       cell: (row) => {
         const isDelivered = row.status === "DELIVERED" || row.status === "POD_VERIFIED" || row.status === "POD_RECEIVED";
-        const podVerified = row.pod_verification_status === "VERIFIED" || row.pod_verification_status === "POD_VERIFIED";
         return (
-          <DocChip
-            label={podVerified ? "POD Verified" : row.pod_verification_status && row.pod_verification_status !== "NOT_RECEIVED" ? row.pod_verification_status.replace(/_/g, " ") : "POD Pending"}
-            state={podVerified ? "ready" : "pending"}
-            meta={row.delivery_date ? `Delivered ${formatPtDate(row.delivery_date)}` : isDelivered ? "Delivered" : "In Transit"}
-          />
+          <span className="text-xs text-[#667085] dark:text-slate-400">
+            {row.delivery_date ? row.delivery_date : isDelivered ? "Delivered" : "Pending Delivery"}
+          </span>
         );
       },
     },
     {
+      key: "pod_status",
+      header: "POD Verification",
+      cell: (row) => {
+        if (!row.pod_verification_status || row.pod_verification_status === "NOT_RECEIVED") {
+          return <Badge variant="neutral">Not Received</Badge>;
+        }
+        return <StatusBadge status={row.pod_verification_status} />;
+      },
+    },
+    {
       key: "status",
-      header: "Status & Next Step",
+      header: "LR Lifecycle",
+      cell: (row) => <StatusBadge status={row.status} />,
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      align: "center",
+      minWidth: "120px",
       cell: (row) => (
-        <StatusNextCell
-          status={row.status}
-          nextLabel="Bill LR"
-          onNext={() => {
-            window.location.href = `/accounts/transport-invoice?lr_id=${row.id}`;
-          }}
-        />
+        <div className="flex items-center justify-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-xs h-7 px-2 font-medium hover:border-[#635BFF] hover:text-[#635BFF] cursor-pointer"
+            onClick={() => {
+              window.location.href = `/transport/lr-booking?lr=${row.lr_number}`;
+            }}
+          >
+            View LR
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            className="text-xs h-7 px-2 font-medium bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+            onClick={() => {
+              window.location.href = `/accounts/transport-invoice?lr_id=${row.id}`;
+            }}
+          >
+            Bill LR
+          </Button>
+        </div>
       ),
     },
   ];

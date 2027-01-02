@@ -18,28 +18,20 @@ import {
   Printer,
 } from "lucide-react";
 import { OwnTruckChallanViewModal } from "@/components/modals/own-truck-challan-view-modal";
+import { PageHeader } from "@/components/ui/page-header";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
+import { StatusBadge } from "@/components/ui/badge";
+import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
-import { RowAction } from "@/types/table";
-import {
-  TableToolbar,
-  StatusTabs,
-  TableShell,
-  IdentityCell,
-  RouteCell,
-  VehiclePlate as PtVehiclePlate,
-  MoneyCell,
-  StatusNextCell,
-  SectionBar,
-  PtColumnDef,
-  StatusTabItem,
-  resolveStatusTone,
-} from "@/components/panther-table";
-import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
+import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { useActiveFinancialYear } from "@/lib/auth";
 import { confirmModal, toast } from "@/lib/toast";
+import { formatDate } from "@/lib/utils";
 
 interface OTCRecord {
   id: number;
@@ -123,6 +115,7 @@ export default function OwnTruckChallanPage() {
     try {
       const qs = new URLSearchParams();
       if (activeFy) qs.set("financial_year", activeFy);
+      if (statusFilter && statusFilter !== "ALL") qs.set("status", statusFilter);
 
       const otcRes = await apiClient<OTCRecord[]>(`/api/v1/transport/own-truck-challans?${qs.toString()}`);
       setChallans(Array.isArray(otcRes) ? otcRes : []);
@@ -131,7 +124,7 @@ export default function OwnTruckChallanPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeFy]);
+  }, [activeFy, statusFilter]);
 
   useEffect(() => {
     loadData();
@@ -300,52 +293,29 @@ export default function OwnTruckChallanPage() {
     }
   };
 
-  const otcTabCounts = useMemo(() => {
-    const map: Record<string, number> = { ALL: challans.length };
-    for (const c of challans) {
-      const st = String(c.status || "").toUpperCase();
-      map[st] = (map[st] || 0) + 1;
-    }
-    return map;
-  }, [challans]);
-
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return challans.filter((c) => {
-      if (statusFilter !== "ALL" && String(c.status || "").toUpperCase() !== statusFilter) {
-        return false;
-      }
       if (!q) return true;
       return (
-        c.otc_number.toLowerCase().includes(q) ||
-        (c.lr_number || "").toLowerCase().includes(q) ||
-        c.vehicle_number.toLowerCase().includes(q) ||
-        (c.driver_name || "").toLowerCase().includes(q) ||
-        c.from_location.toLowerCase().includes(q) ||
-        c.to_location.toLowerCase().includes(q)
+        c.otc_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (c.lr_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        c.vehicle_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (c.driver_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+        c.from_location.toLowerCase().trim().startsWith((q).trim()) ||
+        c.to_location.toLowerCase().trim().startsWith((q).trim())
       );
     });
-  }, [challans, searchQuery, statusFilter]);
+  }, [challans, searchQuery]);
 
-  const filteredTotals = useMemo(() => {
-    return filtered.reduce(
-      (acc, r) => ({
-        expenses: acc.expenses + (Number(r.total_trip_expenses) || 0),
-        advances: acc.advances + (Number(r.total_advances_paid) || 0),
-        variance: acc.variance + (Number(r.own_vs_market_variance) || 0),
-      }),
-      { expenses: 0, advances: 0, variance: 0 }
-    );
-  }, [filtered]);
-
-  const otcTabs: StatusTabItem[] = [
-    { value: "ALL", label: "All OTC Trips", count: otcTabCounts.ALL || 0, tone: "grey" },
-    { value: "CREATED", label: "Created", count: otcTabCounts.CREATED || 0, tone: "amber" },
-    { value: "IN_TRANSIT", label: "In Transit", count: otcTabCounts.IN_TRANSIT || 0, tone: "violet" },
-    { value: "POD_RECEIVED", label: "Arrived / POD", count: otcTabCounts.POD_RECEIVED || 0, tone: "blue" },
-    { value: "SETTLED", label: "Settled", count: otcTabCounts.SETTLED || 0, tone: "green" },
-    { value: "CLOSED", label: "Closed", count: otcTabCounts.CLOSED || 0, tone: "grey" },
-  ];
+  const kpis = useMemo(() => {
+    const active = challans.filter((c) => c.status !== "CANCELLED");
+    const totalRevenue = active.reduce((s, c) => s + Number(c.lr_freight_revenue || 0), 0);
+    const totalActualCost = active.reduce((s, c) => s + Number(c.total_trip_expenses || 0), 0);
+    const totalVariance = active.reduce((s, c) => s + Number(c.own_vs_market_variance || 0), 0);
+    const pendingClosure = active.filter((c) => c.status !== "CLOSED").length;
+    return { count: active.length, pendingClosure, totalRevenue, totalActualCost, totalVariance };
+  }, [challans]);
 
   const companyLrOptions = useMemo(() => {
     return lrs
@@ -356,118 +326,85 @@ export default function OwnTruckChallanPage() {
       }));
   }, [lrs]);
 
-  const handleOtcNextStep = (row: OTCRecord) => {
-    const st = String(row.status || "").toUpperCase();
-    if (st === "CREATED") {
-      router.push(`/fleet/trip-advance?otc_id=${row.id}`);
-      return;
-    }
-    if (st === "IN_TRANSIT") {
-      router.push(`/fleet/trip-expense?otc_id=${row.id}`);
-      return;
-    }
-    if (st === "POD_RECEIVED") {
-      router.push(`/fleet/driver-settlement?otc_id=${row.id}&driver_id=${row.driver_id}`);
-      return;
-    }
-    if (st === "SETTLED") {
-      setClosingTarget(row);
-      setClosingOdo(row.closing_odometer_km != null ? String(row.closing_odometer_km) : "");
-      return;
-    }
-    setViewingOtc(row);
-  };
-
-  const getOtcNextLabel = (status: string) => {
-    const st = String(status || "").toUpperCase();
-    if (st === "CREATED") return "Pay Advance";
-    if (st === "IN_TRANSIT") return "Add Expense";
-    if (st === "POD_RECEIVED") return "Settle Driver";
-    if (st === "SETTLED") return "Close Trip";
-    return "View";
-  };
-
-  const columns: PtColumnDef<OTCRecord>[] = [
+  const columns: ColumnDef<OTCRecord>[] = [
     {
       key: "otc_number",
-      header: "OTC & LR Ref",
-      sortable: true,
-      mobileRole: "identity",
+      header: "OTC No.",
       cell: (row) => (
-        <IdentityCell
-          idText={row.otc_number}
-          primaryName={row.lr_number ? `LR #${row.lr_number}` : "Unlinked LR"}
-          preserveNameCase
-          meta={formatPtDate(row.otc_date)}
-          onIdClick={() => setViewingOtc(row)}
-        />
+        <div>
+          <div className="font-mono font-bold text-indigo-700 text-xs">{row.otc_number}</div>
+          <div className="text-[11px] text-slate-500">{formatDate(row.otc_date)}</div>
+        </div>
       ),
     },
     {
-      key: "from_location",
-      header: "Route",
-      sortable: true,
-      mobileRole: "route",
+      key: "lr_number",
+      header: "LR & Route",
       cell: (row) => (
-        <RouteCell
-          origin={toTitleCase(row.from_location)}
-          destination={toTitleCase(row.to_location)}
-        />
+        <div>
+          <div className="font-semibold text-xs text-slate-800">{row.lr_number || "Unlinked LR"}</div>
+          <div className="text-[11px] text-slate-500">{row.from_location} → {row.to_location}</div>
+        </div>
       ),
     },
     {
       key: "vehicle_number",
       header: "Own Truck & Driver",
-      sortable: true,
-      mobileRole: "meta",
       cell: (row) => (
-        <PtVehiclePlate
-          vehicleNumber={row.vehicle_number}
-          metaText={`${toTitleCase(row.driver_name || `Driver #${row.driver_id}`)}${row.driver_phone ? ` · ${row.driver_phone}` : ""}`}
-        />
+        <div className="space-y-0.5">
+          <VehiclePlate vehicleNumber={row.vehicle_number} source="COMPANY" />
+          <div className="text-[11px] text-slate-600">{row.driver_name || `Driver #${row.driver_id}`}</div>
+        </div>
       ),
     },
     {
       key: "total_trip_expenses",
-      header: "Advance & Cost",
+      header: "Advance / Expense",
       align: "right",
-      isNumeric: true,
-      mobileRole: "detail",
       cell: (row) => (
-        <MoneyCell
-          amount={Number(row.total_trip_expenses || 0)}
-          decimals={2}
-          subLabel={`ATD ${formatPtMoney(row.total_advances_paid, 0)} · Bal ${formatPtMoney(row.driver_outstanding_balance, 0)}`}
-          subTone={Number(row.driver_outstanding_balance) > 0 ? "amber" : "green"}
-        />
+        <div className="text-right text-xs">
+          <div className="font-semibold text-slate-900">
+            Exp: ₹{Number(row.total_trip_expenses || 0).toLocaleString("en-IN")}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            ATD: ₹{Number(row.total_advances_paid || 0).toLocaleString("en-IN")}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "market_hire_benchmark",
+      header: "Market Benchmark",
+      align: "right",
+      cell: (row) => (
+        <div className="text-right text-xs">
+          <div className="font-mono text-amber-700 font-semibold">
+            ₹{Number(row.market_hire_benchmark || 0).toLocaleString("en-IN")}
+          </div>
+          <div className="text-[10px] text-slate-400">Benchmark Only</div>
+        </div>
       ),
     },
     {
       key: "own_vs_market_variance",
-      header: "Benchmark & Gain",
+      header: "Own vs Market",
       align: "right",
-      isNumeric: true,
-      mobileRole: "detail",
       cell: (row) => (
-        <MoneyCell
-          amount={Number(row.own_vs_market_variance || 0)}
-          decimals={2}
-          subLabel={`Mkt ${formatPtMoney(row.market_hire_benchmark, 0)} · Rev ${formatPtMoney(row.lr_freight_revenue, 0)}`}
-          subTone={Number(row.own_vs_market_variance) >= 0 ? "green" : "red"}
-        />
+        <span
+          className={`font-mono text-xs font-bold ${
+            Number(row.own_vs_market_variance) >= 0 ? "text-emerald-700" : "text-rose-600"
+          }`}
+        >
+          {Number(row.own_vs_market_variance) >= 0 ? "+" : ""}
+          ₹{Number(row.own_vs_market_variance || 0).toLocaleString("en-IN")}
+        </span>
       ),
     },
     {
       key: "status",
-      header: "Status & Next Step",
-      mobileRole: "status",
-      cell: (row) => (
-        <StatusNextCell
-          status={row.status}
-          nextLabel={getOtcNextLabel(row.status)}
-          onNext={() => handleOtcNextStep(row)}
-        />
-      ),
+      header: "Status",
+      align: "center",
+      cell: (row) => <StatusBadge status={row.status} />,
     },
   ];
 
@@ -539,68 +476,84 @@ export default function OwnTruckChallanPage() {
     },
   ];
 
-  const sectionBarNode =
-    statusFilter !== "ALL" ? (
-      <SectionBar
-        title={`${statusFilter.replace(/_/g, " ")} — OWN TRUCK CHALLANS`}
-        tone={resolveStatusTone(statusFilter)}
-        countText={`${filtered.length} trips`}
-        hint={`Expenses ${formatPtMoney(filteredTotals.expenses, 0)} · Variance ${formatPtMoney(filteredTotals.variance, 0)}`}
-      />
-    ) : undefined;
-
   return (
-    <div className="pt-table-root space-y-5">
-      <TableToolbar
-        moduleLabel="FLEET OPERATIONS · OWN TRUCKS"
-        title="Own Truck Challan"
-        recordCount={filtered.length}
-        recordLabel="trips"
-        branchScope="Company fleet"
-        periodLabel={`FY ${activeFy}`}
+    <div className="space-y-6">
+      <PageHeader
+        title="Own Truck Challan (OTC)"
+        description={`Company-owned truck dispatch, driver mapping, market hire benchmark (comparison only), and trip closure • FY ${activeFy}`}
+        actions={
+          <Button
+            onClick={() => {
+              resetForm();
+              setIsFormOpen(true);
+            }}
+            className="gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            New Own Truck Challan
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard title={`Active OTC Trips (FY ${activeFy})`} value={String(kpis.count)} subtext={`${kpis.pendingClosure} open / pending closure`} icon={<Truck className="w-4 h-4 text-indigo-600" />} />
+        <KpiCard
+          title="Customer Freight Revenue"
+          value={`₹${kpis.totalRevenue.toLocaleString("en-IN")}`}
+          subtext="From linked LRs"
+          icon={<Receipt className="w-4 h-4 text-emerald-600" />}
+        />
+        <KpiCard
+          title="Actual Own Trip Cost"
+          value={`₹${kpis.totalActualCost.toLocaleString("en-IN")}`}
+          subtext="Diesel, toll, batta & trip expenses"
+          icon={<Fuel className="w-4 h-4 text-amber-600" />}
+        />
+        <KpiCard
+          title="Own vs Market Savings"
+          value={`${kpis.totalVariance >= 0 ? "+" : ""}₹${kpis.totalVariance.toLocaleString("en-IN")}`}
+          subtext="Benchmark − Actual Cost"
+          icon={<TrendingUp className="w-4 h-4 text-emerald-600" />}
+        />
+      </div>
+
+      <FilterBar
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search OTC, LR, truck, driver, route…"
-        primaryAction={{
-          label: "New Own Truck Challan",
-          onClick: () => {
-            resetForm();
-            setIsFormOpen(true);
+        searchPlaceholder="Search OTC no, LR no, truck, driver, route..."
+        filters={[
+          {
+            id: "status",
+            label: "Status",
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: "All Statuses", value: "ALL" },
+              { label: "Created", value: "CREATED" },
+              { label: "In Transit", value: "IN_TRANSIT" },
+              { label: "Arrived / POD", value: "POD_RECEIVED" },
+              { label: "Settled", value: "SETTLED" },
+              { label: "Closed", value: "CLOSED" },
+            ],
           },
+        ]}
+        onClear={() => {
+          setSearchQuery("");
+          setStatusFilter("ALL");
         }}
       />
 
-      <StatusTabs
-        tabs={otcTabs}
-        activeValue={statusFilter}
-        onChange={setStatusFilter}
-        onRefresh={loadData}
-        isRefreshing={isLoading}
-      />
-
-      <TableShell
+      <DataTable
         columns={columns}
         data={filtered}
         actions={actions}
-        getRowId={(r) => r.id}
-        onRowClick={(r) => setViewingOtc(r)}
         isLoading={isLoading}
+        searchable={false}
         hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchQuery("");
           setStatusFilter("ALL");
         }}
-        emptyTitle="No own truck challans found"
-        emptyDescription="Create an Own Truck Challan to dispatch a company vehicle and track trip expenses vs market benchmark."
-        emptyAction={{
-          label: "+ New Own Truck Challan",
-          onClick: () => {
-            resetForm();
-            setIsFormOpen(true);
-          },
-        }}
-        sectionBar={sectionBarNode}
-        pageTotalChip={`Expenses ${formatPtMoney(filteredTotals.expenses, 0)} · Own vs Market ${filteredTotals.variance >= 0 ? "+" : ""}${formatPtMoney(filteredTotals.variance, 0)}`}
       />
 
       {/* Create / Edit OTC Drawer */}

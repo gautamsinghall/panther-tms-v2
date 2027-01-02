@@ -8,8 +8,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
-import { IdentityCell, PartyCell, MoneyCell, VehiclePlate as PtVehiclePlate } from "@/components/panther-table";
-import { formatPtDate, toTitleCase } from "@/lib/panther-format";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 interface PendingHCRow {
   id: number;
@@ -50,65 +49,75 @@ export default function PendingHCPage() {
   const columns: ColumnDef<PendingHCRow>[] = [
     {
       key: "challan_number",
-      header: "Hire Challan & Date",
+      header: "Challan Number",
       sortable: true,
       cell: (row) => (
-        <IdentityCell
-          idText={row.challan_number}
-          meta={formatPtDate(row.challan_date)}
-        />
+        <div>
+          <span className="font-mono font-semibold text-[#101828]">
+            {row.challan_number}
+          </span>
+          <span className="block text-[11px] text-[#667085]">
+            {formatDate(row.challan_date)}
+          </span>
+        </div>
       ),
     },
     {
       key: "vehicle_number",
-      header: "Vehicle & Driver",
+      header: "Vehicle No",
       sortable: true,
       cell: (row) => (
-        <PtVehiclePlate
-          vehicleNumber={row.vehicle_number}
-          metaText={toTitleCase(row.driver_name || "Unassigned")}
-          accentTone="amber"
-        />
+        <span className="font-mono font-semibold uppercase text-[#101828]">
+          {row.vehicle_number}
+        </span>
       ),
     },
     {
       key: "owner_name",
-      header: "Transporter / Owner",
+      header: "Owner / Transporter",
       cell: (row) => (
-        <PartyCell
-          primaryTag="PTY"
-          primary={toTitleCase(row.vendor_name || row.owner_name || "Direct Driver")}
-          secondaryTag={row.driver_name ? "DRV" : undefined}
-          secondary={row.driver_name ? toTitleCase(row.driver_name) : undefined}
-        />
+        <span className="text-[#344054]">
+          {row.vendor_name || row.owner_name || "Direct Driver"}
+        </span>
+      ),
+    },
+    {
+      key: "driver_name",
+      header: "Driver",
+      cell: (row) => (
+        <span className="text-[#667085]">
+          {row.driver_name || "Unassigned"}
+        </span>
       ),
     },
     {
       key: "hire_rate",
-      header: "Hire & Advance",
-      align: "right",
+      header: "Agreed Rate",
       isNumeric: true,
       cell: (row) => (
-        <MoneyCell
-          amount={Number(row.hire_rate || 0)}
-          subLabel={`Adv ${row.advance_amount ? `₹${Number(row.advance_amount).toLocaleString("en-IN")}` : "₹0"}`}
-          subTone="grey"
-          decimals={2}
-        />
+        <span className="font-mono tabular-nums text-[#344054]">
+          {formatCurrency(row.hire_rate)}
+        </span>
+      ),
+    },
+    {
+      key: "advance_amount",
+      header: "Advance Paid",
+      isNumeric: true,
+      cell: (row) => (
+        <span className="font-mono tabular-nums text-[#344054]">
+          {formatCurrency(row.advance_amount)}
+        </span>
       ),
     },
     {
       key: "balance_due",
-      header: "Balance Due ₹",
-      align: "right",
+      header: "Outstanding Balance",
       isNumeric: true,
       cell: (row) => (
-        <MoneyCell
-          amount={Number(row.balance_due || 0)}
-          subLabel={Number(row.balance_due || 0) > 0 ? "Pending due" : "Settled"}
-          subTone={Number(row.balance_due || 0) > 0 ? "red" : "green"}
-          decimals={2}
-        />
+        <span className="font-mono font-semibold tabular-nums text-[#B42318]">
+          {formatCurrency(row.balance_due)}
+        </span>
       ),
     },
     {

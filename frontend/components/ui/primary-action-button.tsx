@@ -44,11 +44,19 @@ export interface PrimaryActionButtonProps {
 // ---------------------------------------------------------------------------
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 font-bold select-none " +
+  "inline-flex items-center justify-center gap-2 font-semibold select-none " +
   "transition-all duration-200 ease-out " +
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--pt-blue)] " +
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 " +
   "disabled:opacity-50 disabled:pointer-events-none " +
-  "pt-primary-btn border-0 text-white hover:-translate-y-px active:translate-y-0";
+  "bg-gradient-to-b from-indigo-500 to-indigo-600 " +
+  "border border-indigo-700/40 " +
+  "text-white " +
+  "shadow-[0_1px_2px_rgba(79,70,229,0.22),0_0_0_1px_rgba(79,70,229,0.10)] " +
+  "hover:from-indigo-400 hover:to-indigo-500 " +
+  "hover:shadow-[0_2px_8px_rgba(79,70,229,0.28),0_0_0_1px_rgba(79,70,229,0.14)] " +
+  "hover:-translate-y-px " +
+  "active:from-indigo-600 active:to-indigo-700 " +
+  "active:translate-y-0 active:shadow-[0_1px_2px_rgba(79,70,229,0.18)]";
 
 const SIZE_STYLES: Record<string, string> = {
   default: "h-9 px-4 py-2 text-xs sm:text-sm rounded-xl",

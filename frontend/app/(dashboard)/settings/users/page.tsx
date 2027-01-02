@@ -12,8 +12,6 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, setStoredAuth } from "@/lib/auth";
 import { cn, formatDate } from "@/lib/utils";
-import { PtTooltipText } from "@/components/panther-table";
-import { toTitleCase } from "@/lib/panther-format";
 
 interface AssignedOfficeInfo {
   office_id: number;
@@ -267,24 +265,23 @@ export default function UsersPage() {
         const isSelf = currentAuth?.user?.id === row.id;
 
         return (
-          <div className="min-w-0 space-y-0.5">
+          <div>
             <div className="flex items-center gap-2">
-              <PtTooltipText
-                text={toTitleCase(row.full_name)}
-                className="text-[15px] font-bold text-[var(--pt-text)]"
-              />
+              <span className="font-semibold text-text-primary">
+                {row.full_name}
+              </span>
               {isDemoAdmin && (
-                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--pt-violet-bg)] text-[var(--pt-violet-text)] border border-[var(--pt-violet-border)]">
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
                   Demo Admin
                 </span>
               )}
               {isSelf && (
-                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--pt-green-bg)] text-[var(--pt-green-text)] border border-[var(--pt-green-border)]">
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                   You
                 </span>
               )}
             </div>
-            <div className="text-[13px] font-medium text-[var(--pt-muted)]">
+            <div className="text-xs text-text-muted font-mono">
               {row.email}
             </div>
           </div>

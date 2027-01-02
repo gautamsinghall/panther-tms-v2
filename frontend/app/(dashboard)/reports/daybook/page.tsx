@@ -1,23 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Printer, RefreshCw, Eye, ExternalLink, Loader2, CheckCircle2 } from "lucide-react";
-import {
-  TableShell,
-  TableToolbar,
-  StatusPill,
-  NextActionButton,
-  IdentityCell,
-  PartyCell,
-  MoneyCell,
-  PtTooltipText,
-  PtColumnDef,
-} from "@/components/panther-table";
-import { toTitleCase, formatPtDate, formatPtMoney } from "@/lib/panther-format";
+import { PageHeader } from "@/components/ui/page-header";
+import { DataTable } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
-import { SortDirection } from "@/types/table";
+import { ColumnDef } from "@/types/table";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { toast } from "@/lib/toast";
@@ -264,260 +254,190 @@ export default function DaybookReportPage() {
     }
   }
 
-  const [searchTerm, setSearchTerm] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
-
-  const filteredEntries = useMemo(() => {
-    if (!searchTerm.trim()) return entries;
-    const q = searchTerm.toLowerCase().trim();
-    return entries.filter(
-      (e) =>
-        (e.voucher_number || "").toLowerCase().includes(q) ||
-        (e.account_name || "").toLowerCase().includes(q) ||
-        (e.party_name || "").toLowerCase().includes(q) ||
-        (e.narration || "").toLowerCase().includes(q) ||
-        (e.voucher_type || "").toLowerCase().includes(q)
-    );
-  }, [entries, searchTerm]);
-
-  const sortedEntries = useMemo(() => {
-    if (!sortKey || !sortDirection) return filteredEntries;
-    return [...filteredEntries].sort((a, b) => {
-      const av = (a as any)[sortKey];
-      const bv = (b as any)[sortKey];
-      if (av === bv) return 0;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
-      return sortDirection === "asc" ? cmp : -cmp;
-    });
-  }, [filteredEntries, sortKey, sortDirection]);
-
-  const visiblePageEntries = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return sortedEntries.slice(start, start + pageSize);
-  }, [sortedEntries, currentPage, pageSize]);
-
-  const columns: PtColumnDef<DaybookEntry>[] = [
+  const columns: ColumnDef<DaybookEntry>[] = [
     {
       key: "voucher_number",
-      header: "VOUCHER & DATE",
+      header: "Voucher #",
       sortable: true,
-      sticky: "left",
-      minWidth: "165px",
       cell: (row) => (
-        <IdentityCell
-          idText={row.voucher_number}
-          meta={`${formatPtDate(row.entry_date)} · ${toTitleCase(row.voucher_type.replace(/_/g, " "))}`}
-          onIdClick={() => handleViewVoucher(row)}
-        />
+        <span className="font-mono font-semibold text-xs text-[#172033]">
+          {row.voucher_number}
+        </span>
       ),
+    },
+    {
+      key: "voucher_type",
+      header: "Type",
+      cell: (row) => (
+        <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#F2F4F7] text-[#172033] font-medium border border-[#E4E7EC]">
+          {row.voucher_type.replace(/_/g, " ")}
+        </span>
+      ),
+    },
+    {
+      key: "entry_date",
+      header: "Date",
+      sortable: true,
+      cell: (row) => <span className="text-xs text-[#475467]">{formatDate(row.entry_date)}</span>,
     },
     {
       key: "account_name",
-      header: "PARTY / LEDGER",
-      sortable: true,
-      minWidth: "185px",
-      maxWidth: "260px",
+      header: "Account / Particulars",
       cell: (row) => (
-        <div className="max-w-[235px]">
-          <PartyCell
-            primaryTag={Number(row.debit_amount) > 0 ? "DR" : "CR"}
-            secondaryTag={row.party_name ? "PTY" : undefined}
-            primary={row.account_name}
-            secondary={row.party_name || undefined}
-          />
-        </div>
-      ),
-    },
-    {
-      key: "narration",
-      header: "NARRATION",
-      minWidth: "180px",
-      maxWidth: "280px",
-      cell: (row) => (
-        <div className="max-w-[260px]">
-          <PtTooltipText
-            text={row.narration || "—"}
-            className="text-[13.5px] font-medium text-[var(--pt-muted)]"
-          />
+        <div>
+          <div className="font-semibold text-xs text-[#172033]">{row.account_name}</div>
+          <div className="text-[11px] text-[#667085] flex items-center gap-1.5 mt-0.5">
+            {row.party_name && (
+              <span className="font-medium text-[#344054]">Party: {row.party_name} •</span>
+            )}
+            <span className="truncate max-w-xs sm:max-w-sm lg:max-w-md" title={row.narration || undefined}>
+              {row.narration || "No narration"}
+            </span>
+          </div>
         </div>
       ),
     },
     {
       key: "debit_amount",
-      header: "DEBIT ₹",
+      header: "Debit (₹)",
       align: "right",
       isNumeric: true,
-      nowrap: true,
-      minWidth: "125px",
-      cell: (row) =>
-        Number(row.debit_amount) > 0 ? (
-          <MoneyCell amount={row.debit_amount} />
-        ) : (
-          <span className="text-[var(--pt-faint)]">—</span>
-        ),
+      cell: (row) => (
+        <span className="font-mono text-xs font-medium text-slate-900 dark:text-[#F5F5F7]">
+          {Number(row.debit_amount) > 0 ? formatCurrency(Number(row.debit_amount)) : <span className="text-slate-400 dark:text-slate-600 font-normal">-</span>}
+        </span>
+      ),
     },
     {
       key: "credit_amount",
-      header: "CREDIT ₹",
+      header: "Credit (₹)",
       align: "right",
       isNumeric: true,
-      nowrap: true,
-      minWidth: "125px",
-      cell: (row) =>
-        Number(row.credit_amount) > 0 ? (
-          <MoneyCell amount={row.credit_amount} />
-        ) : (
-          <span className="text-[var(--pt-faint)]">—</span>
-        ),
+      cell: (row) => (
+        <span className="font-mono text-xs font-medium text-emerald-600">
+          {Number(row.credit_amount) > 0 ? formatCurrency(Number(row.credit_amount)) : <span className="text-slate-400 dark:text-slate-600 font-normal">-</span>}
+        </span>
+      ),
     },
     {
-      key: "is_reversal",
-      header: "STATUS",
-      nowrap: true,
-      minWidth: "145px",
+      key: "actions",
+      header: "Actions",
+      align: "center",
       cell: (row) => (
-        <div className="flex items-center gap-2">
-          <StatusPill
-            status={row.is_reversal ? "CANCELLED" : "CLEARED"}
-            label={row.is_reversal ? "Reversed" : "Cleared"}
-          />
-          <NextActionButton
-            label={loadingRowId === row.id ? "Loading" : "View"}
-            variant="view"
-            showArrow={false}
-            allowInViewOnly
-            onClick={() => handleViewVoucher(row)}
-          />
-        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={loadingRowId === row.id}
+          className="text-xs h-7 px-2.5 font-medium hover:border-indigo-300 hover:text-indigo-600 flex items-center gap-1.5"
+          onClick={() => handleViewVoucher(row)}
+        >
+          {loadingRowId === row.id ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Eye className="w-3.5 h-3.5" />
+          )}
+          View
+        </Button>
       ),
     },
   ];
 
   const sourceRoute = selectedVoucher ? getVoucherSourceRoute(selectedVoucher.voucher_type) : null;
-  const pageDebit = visiblePageEntries.reduce((s, r) => s + Number(r.debit_amount || 0), 0);
-  const pageCredit = visiblePageEntries.reduce((s, r) => s + Number(r.credit_amount || 0), 0);
 
   return (
     <div className="space-y-6">
-      <TableToolbar
-        moduleLabel="FINANCIAL REPORTS"
+      <PageHeader
         title="Daybook"
-        recordCount={sortedEntries.length}
-        recordLabel={sortedEntries.length === 1 ? "posting" : "postings"}
-        periodLabel={selectedFy === "ALL" ? "All Financial Years" : `FY ${selectedFy}`}
-        searchValue={searchTerm}
-        onSearchChange={(val) => {
-          setSearchTerm(val);
-          setCurrentPage(1);
+        description="Chronological record of daily debit and credit transactions across vouchers."
+        breadcrumbs={[
+          { label: "Reports", href: "/reports/daybook" },
+          { label: "Daybook" },
+        ]}
+        primaryAction={{
+          label: isExporting ? "Exporting..." : "Export CSV",
+          icon: <Download className="w-4 h-4" />,
+          onClick: handleExport,
+          disabled: isExporting,
         }}
-        searchPlaceholder="Search voucher #, ledger, party, narration…"
-        onExport={handleExport}
-        exportLabel={isExporting ? "Exporting…" : "Export"}
-        exportDisabled={isExporting}
-        extraControls={
+        secondaryActions={[
+          {
+            label: "Refresh",
+            icon: <RefreshCw className="w-4 h-4" />,
+            variant: "outline",
+            onClick: () => loadDaybook(),
+          },
+          {
+            label: "Print",
+            icon: <Printer className="w-4 h-4" />,
+            variant: "outline",
+            onClick: () => window.print(),
+          },
+        ]}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#17171B] border border-[#E4E7EC] dark:border-[#303036] rounded-xl px-4 py-2.5">
+        <div className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Showing entries for{" "}
+          <span className="font-semibold text-slate-900 dark:text-white">
+            {selectedFy === "ALL" ? "All Financial Years" : `FY ${selectedFy}`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="daybook-fy-select" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+            Financial Year:
+          </label>
           <select
             id="daybook-fy-select"
-            aria-label="Financial Year"
             value={selectedFy}
-            onChange={(e) => {
-              setSelectedFy(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="pt-focus-ring h-[50px] px-3.5 rounded-[14px] border-[1.5px] border-[var(--pt-border)] bg-[var(--pt-card)] text-[14px] font-bold text-[var(--pt-text)] cursor-pointer"
+            onChange={(e) => setSelectedFy(e.target.value)}
+            className="h-8 px-2.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
           >
             {fyOptions.map((fy) => (
               <option key={fy} value={fy}>
                 FY {fy}
               </option>
             ))}
-            <option value="ALL">All FY</option>
+            <option value="ALL">All Financial Years</option>
           </select>
-        }
-        secondaryActions={[
-          {
-            label: "Print",
-            icon: <Printer className="w-4 h-4 text-[var(--pt-muted)]" />,
-            onClick: () => window.print(),
-            allowInViewOnly: true,
-          },
-          {
-            label: "Refresh",
-            icon: <RefreshCw className="w-4 h-4 text-[var(--pt-muted)]" />,
-            onClick: () => loadDaybook(),
-            allowInViewOnly: true,
-          },
-        ]}
-      />
+        </div>
+      </div>
 
-      <TableShell
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          {error}
+        </div>
+      )}
+
+      <DataTable
         columns={columns}
-        data={sortedEntries}
-        onRowClick={(row) => handleViewVoucher(row)}
+        data={entries}
         isLoading={isLoading}
         isError={Boolean(error)}
-        errorMessage={error}
-        onRetry={() => loadDaybook()}
-        hasActiveFilters={Boolean(searchTerm.trim())}
-        onResetFilters={() => setSearchTerm("")}
-        emptyTitle="No daybook transactions found"
-        emptyDescription="No postings match the selected financial year or search term."
-        accountingTotals={
-          sortedEntries.length > 0 ? (
-            <>
-              <tr className="pt-subtotal-row">
-                <td colSpan={3} className="px-4 2xl:px-[26px] py-3 text-[12.5px] font-bold uppercase tracking-[0.08em] text-[var(--pt-muted)]">
-                  Page Subtotal ({visiblePageEntries.length} postings)
-                </td>
-                <td className="px-4 2xl:px-[26px] py-3 text-right pt-tabular text-[14px] font-bold text-[var(--pt-text)]">
-                  {formatPtMoney(pageDebit)}
-                </td>
-                <td className="px-4 2xl:px-[26px] py-3 text-right pt-tabular text-[14px] font-bold text-[var(--pt-green-text)]">
-                  {formatPtMoney(pageCredit)}
-                </td>
-                <td />
-              </tr>
-              <tr className="pt-grandtotal-row">
-                <td colSpan={3} className="px-4 2xl:px-[26px] py-3.5 text-[13px] font-extrabold uppercase tracking-[0.08em] text-[var(--pt-text)]">
-                  Period Grand Total ({entries.length} records · Variance {formatPtMoney(Math.abs(totalDebit - totalCredit))})
-                </td>
-                <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[15px] font-extrabold text-[var(--pt-text)]">
-                  {formatPtMoney(totalDebit)}
-                </td>
-                <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[15px] font-extrabold text-[var(--pt-green-text)]">
-                  {formatPtMoney(totalCredit)}
-                </td>
-                <td />
-              </tr>
-            </>
-          ) : undefined
-        }
-        currentPage={currentPage}
-        onPageChange={setCurrentPage}
-        pageSize={pageSize}
-        onPageSizeChange={(s) => {
-          setPageSize(s);
-          setCurrentPage(1);
-        }}
-        pageTotalChip={
-          sortedEntries.length > 0
-            ? `DR ${formatPtMoney(totalDebit, 0)} · CR ${formatPtMoney(totalCredit, 0)}`
-            : null
-        }
-        sortKey={sortKey}
-        sortDirection={sortDirection}
-        onSortChange={(k, d) => {
-          setSortKey(k);
-          setSortDirection(d);
-        }}
+        errorMessage={error || undefined}
+        searchPlaceholder="Search by voucher number or account name..."
+        emptyMessage="No daybook transactions found for the selected period."
       />
+
+      {/* Summary Footer */}
+      <div className="flex items-center justify-between p-4 bg-[#F8FAFC] dark:bg-[#17171B] border border-[#E4E7EC] dark:border-[#303036] rounded-xl text-sm font-semibold text-[#172033] dark:text-white">
+        <span>Total Postings ({entries.length} records)</span>
+        <div className="flex items-center gap-8 font-mono">
+          <div>
+            <span className="text-xs text-[#667085] mr-2">Total Debit:</span>
+            <span className="text-[#172033]">{formatCurrency(totalDebit)}</span>
+          </div>
+          <div>
+            <span className="text-xs text-[#667085] mr-2">Total Credit:</span>
+            <span className="text-emerald-600">{formatCurrency(totalCredit)}</span>
+          </div>
+          <div>
+            <span className="text-xs text-[#667085] mr-2">Net Variance:</span>
+            <span className={Math.abs(totalDebit - totalCredit) === 0 ? "text-[#027A48]" : "text-[#B42318]"}>
+              {formatCurrency(Math.abs(totalDebit - totalCredit))}
+            </span>
+          </div>
+        </div>
+      </div>
 
       {/* View Voucher Entity Drawer */}
       <EntityDrawer

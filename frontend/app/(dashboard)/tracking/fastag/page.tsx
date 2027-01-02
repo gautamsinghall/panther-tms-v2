@@ -978,20 +978,17 @@ export default function FastagTrackingPage() {
         </div>
 
         {/* Trips Table */}
-        <div className="pt-table-root overflow-x-auto rounded-[var(--pt-radius-card)] border border-[var(--pt-border)]">
-          <table className="w-full text-[13px] text-left border-separate border-spacing-0 pt-tabular">
-            <thead className="pt-header-gradient">
-              <tr className="h-[52px]">
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Trip Ref</th>
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Vehicle</th>
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Route (Origin &rarr; Destination)</th>
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Status</th>
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Tolls</th>
-                <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Last Checkpoint</th>
-                <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Actions</th>
-              </tr>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 dark:bg-[#131317] text-[10px] font-extrabold uppercase text-slate-500 dark:text-slate-400 border-y border-slate-200 dark:border-[#303036]">
               <tr>
-                <td colSpan={7} className="p-0"><div className="pt-header-accent-line w-full" /></td>
+                <th className="py-2.5 px-3">Trip Ref</th>
+                <th className="py-2.5 px-3">Vehicle</th>
+                <th className="py-2.5 px-3">Route (Origin &rarr; Destination)</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 px-3">Tolls</th>
+                <th className="py-2.5 px-3">Last Checkpoint</th>
+                <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-[#26262D] text-slate-700 dark:text-slate-300">

@@ -12,9 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency } from "@/lib/utils";
-import { IdentityCell, MoneyCell, PtTooltipText } from "@/components/panther-table";
-import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 interface RegisterItem {
   id: number;
@@ -147,14 +145,23 @@ export default function TripExpenseRegisterPage() {
   const columns: ColumnDef<RegisterItem>[] = [
     {
       key: "expense_number",
-      header: "Expense & Ref",
+      header: "Expense #",
       sortable: true,
       cell: (row) => (
-        <IdentityCell
-          idText={row.expense_number}
-          primaryName={row.hc_number ? `HC #${row.hc_number}` : row.trip_no || row.expense_category}
-          meta={`${formatPtDate(row.expense_date)}${row.trip_no && row.hc_number ? ` · ${row.trip_no}` : ""}`}
-        />
+        <div>
+          <span className="font-mono font-semibold text-slate-900 dark:text-white">{row.expense_number}</span>
+          <div className="text-[11px] text-slate-500">{formatDate(row.expense_date)}</div>
+        </div>
+      ),
+    },
+    {
+      key: "hc_number",
+      header: "HC # / LR #",
+      cell: (row) => (
+        <div className="font-mono text-xs">
+          <div className="font-semibold">{row.hc_number || "—"}</div>
+          {row.trip_no && <div className="text-[11px] text-indigo-600">{row.trip_no}</div>}
+        </div>
       ),
     },
     {
@@ -162,55 +169,45 @@ export default function TripExpenseRegisterPage() {
       header: "Vehicle & Driver",
       sortable: true,
       cell: (row) => (
-        <div className="space-y-1">
+        <div>
           <VehiclePlate vehicleNumber={row.vehicle_number} />
-          <div className="text-[12.5px] text-[var(--pt-muted)]">
-            {toTitleCase(row.driver_name || "—")}{row.total_km != null ? ` · ${row.total_km} km` : ""}
-          </div>
+          <div className="text-xs text-slate-500 mt-1">{row.driver_name || "—"}</div>
         </div>
       ),
     },
     {
       key: "vendor_name",
-      header: "Broker / Category",
-      cell: (row) => (
-        <div className="space-y-0.5 min-w-0">
-          <PtTooltipText
-            text={toTitleCase(row.vendor_name || "—")}
-            className="text-[14px] font-bold text-[var(--pt-text)] block"
-          />
-          <span className="text-[12.5px] text-[var(--pt-muted)] block">{toTitleCase(row.expense_category)}</span>
-        </div>
-      ),
+      header: "Broker / Vendor",
+      cell: (row) => <span className="text-xs">{row.vendor_name || "—"}</span>,
+    },
+    {
+      key: "total_km",
+      header: "Total KM",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => <span className="font-mono text-xs">{row.total_km != null ? `${row.total_km} km` : "—"}</span>,
     },
     {
       key: "advance_total",
-      header: "Advance & FASTag",
+      header: "Advance (₹)",
       align: "right",
       isNumeric: true,
-      cell: (row) => (
-        <MoneyCell
-          amount={Number(row.advance_total || 0)}
-          subLabel={`FASTag ${formatPtMoney(row.fastag_amount, 0)}`}
-          subTone={Number(row.fastag_amount || 0) > 0 ? "blue" : "grey"}
-          decimals={2}
-        />
-      ),
+      cell: (row) => <span className="font-mono text-xs">{formatCurrency(row.advance_total)}</span>,
+    },
+    {
+      key: "fastag_amount",
+      header: "FASTag (₹)",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => <span className="font-mono text-xs text-blue-600">{formatCurrency(row.fastag_amount)}</span>,
     },
     {
       key: "amount",
-      header: "Total Exp ₹",
+      header: "Total Exp (₹)",
       align: "right",
       isNumeric: true,
       sortable: true,
-      cell: (row) => (
-        <MoneyCell
-          amount={Number(row.amount || 0)}
-          subLabel={`Net ${formatPtMoney(row.net_settlement_amount, 0)}`}
-          subTone="grey"
-          decimals={2}
-        />
-      ),
+      cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-white">{formatCurrency(row.amount)}</span>,
     },
     {
       key: "status",

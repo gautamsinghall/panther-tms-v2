@@ -349,19 +349,16 @@ export default function MonthlyPnLPage() {
                 </span>
               </div>
 
-              <div className="pt-table-root overflow-x-auto rounded-[var(--pt-radius-card)] border border-[var(--pt-border)]">
-                <table className="w-full text-[13.5px] text-left border-separate border-spacing-0 pt-tabular">
-                  <thead className="pt-header-gradient">
-                    <tr className="h-[52px]">
-                      <th className="py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Period</th>
-                      <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Revenue</th>
-                      <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Expenses</th>
-                      <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Net Profit</th>
-                      <th className="py-3 px-4 text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Margin %</th>
-                      <th className="py-3 px-4 text-center text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">Status</th>
-                    </tr>
-                    <tr>
-                      <td colSpan={6} className="p-0"><div className="pt-header-accent-line w-full" /></td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[11px] bg-slate-50/70">
+                      <th className="py-2.5 px-3">Period</th>
+                      <th className="py-2.5 px-3 text-right">Revenue</th>
+                      <th className="py-2.5 px-3 text-right">Expenses</th>
+                      <th className="py-2.5 px-3 text-right">Net Profit</th>
+                      <th className="py-2.5 px-3 text-right">Margin %</th>
+                      <th className="py-2.5 px-3 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

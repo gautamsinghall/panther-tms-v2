@@ -30,32 +30,16 @@ import {
   Check,
   RefreshCw,
 } from "lucide-react";
-import {
-  TableShell,
-  TableToolbar,
-  StatusTabs,
-  StatusNextCell,
-  VehiclePlate,
-  RouteCell,
-  PartyCell,
-  IdentityCell,
-  SectionBar,
-  PtColumnDef,
-  StatusTabItem,
-  PtTone,
-  resolveStatusTone,
-} from "@/components/panther-table";
-import {
-  toTitleCase,
-  formatPtDate,
-  formatPtCount,
-  formatPtWeightMT,
-  formatPtMoney,
-} from "@/lib/panther-format";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PageHeader } from "@/components/ui/page-header";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { DataTable } from "@/components/tables/data-table";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { Form } from "@/components/forms/form";
-import { ColumnDef, RowAction, SortDirection } from "@/types/table";
+import { StatusBadge } from "@/components/ui/badge";
+import { FullValueText } from "@/components/ui/full-value-text";
+import { VehiclePlate } from "@/components/ui/vehicle-plate";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency, formatDate, formatNumber, cn } from "@/lib/utils";
@@ -266,20 +250,9 @@ export default function LRBookingPage() {
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Filters, Search & Pagination
+  // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
-  const [pendingLrTransition, setPendingLrTransition] = useState<{
-    lr: LRRecord;
-    targetStatus: string;
-    title: string;
-    message: string;
-    confirmText: string;
-  } | null>(null);
 
   useEffect(() => {
     const requestedRecord = searchParams.get("search");
@@ -714,144 +687,43 @@ export default function LRBookingPage() {
 
   const stats = useMemo(() => {
     const total = data.length;
-    const booked = data.filter((d) => d.status === "BOOKED" || d.status === "LOADED" || d.status === "DRAFT").length;
     const inTransit = data.filter((d) => d.status === "IN_TRANSIT").length;
-    const arrived = data.filter((d) => d.status === "ARRIVED").length;
-    const delivered = data.filter((d) => d.status === "DELIVERED").length;
-    const podVerified = data.filter((d) => d.status === "POD_RECEIVED" || d.status === "POD_VERIFIED").length;
-    const closed = data.filter((d) => d.status === "CLOSED").length;
+    const pendingPOD = data.filter((d) => d.status === "ARRIVED" || d.status === "DELIVERED").length;
     const totalFreight = data.reduce((acc, d) => acc + (parseFloat(String(d.total_freight_amount)) || 0), 0);
-    return { total, booked, inTransit, arrived, delivered, podVerified, closed, totalFreight };
+    return { total, inTransit, pendingPOD, totalFreight };
   }, [data]);
 
   const filteredData = useMemo(() => {
     return data.filter((item) => {
-      if (statusFilter !== "ALL") {
-        if (statusFilter === "BOOKED") {
-          if (!["BOOKED", "LOADED", "DRAFT"].includes(item.status)) return false;
-        } else if (statusFilter === "POD_VERIFIED") {
-          if (!["POD_RECEIVED", "POD_VERIFIED"].includes(item.status)) return false;
-        } else if (item.status !== statusFilter) {
+      if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
+      if (searchTerm) {
+        const term = searchTerm.toLowerCase().trim();
+        const matchesNo = item.lr_number.toLowerCase().trim().startsWith((term).trim());
+        const matchesTruck = (item.vehicle_number || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesCustomer = (item.billing_customer_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesConsigner = (item.consigner_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesConsignee = (item.consignee_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesOrigin = (item.origin_city || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesDest = (item.destination_city || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesJob = (item.job_number || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesEwb = (item.eway_bill_number || "").toLowerCase().trim().startsWith((term).trim());
+        if (
+          !matchesNo &&
+          !matchesTruck &&
+          !matchesCustomer &&
+          !matchesConsigner &&
+          !matchesConsignee &&
+          !matchesOrigin &&
+          !matchesDest &&
+          !matchesJob &&
+          !matchesEwb
+        ) {
           return false;
         }
-      }
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase().trim();
-        const hit =
-          item.lr_number?.toLowerCase().includes(term) ||
-          item.vehicle_number?.toLowerCase().includes(term) ||
-          item.billing_customer_name?.toLowerCase().includes(term) ||
-          item.consigner_name?.toLowerCase().includes(term) ||
-          item.consignee_name?.toLowerCase().includes(term) ||
-          item.origin_city?.toLowerCase().includes(term) ||
-          item.destination_city?.toLowerCase().includes(term) ||
-          item.job_number?.toLowerCase().includes(term) ||
-          item.eway_bill_number?.toLowerCase().includes(term) ||
-          item.driver_name?.toLowerCase().includes(term);
-        if (!hit) return false;
       }
       return true;
     });
   }, [data, statusFilter, searchTerm]);
-
-  const sortedData = useMemo(() => {
-    if (!sortKey || !sortDirection) return filteredData;
-    return [...filteredData].sort((a, b) => {
-      const av = (a as any)[sortKey];
-      const bv = (b as any)[sortKey];
-      if (av === bv) return 0;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
-      return sortDirection === "asc" ? cmp : -cmp;
-    });
-  }, [filteredData, sortKey, sortDirection]);
-
-  const visiblePageRows = useMemo(() => {
-    const totalPages = Math.max(1, Math.ceil(sortedData.length / pageSize));
-    const valid = Math.min(Math.max(1, currentPage), totalPages);
-    const start = (valid - 1) * pageSize;
-    return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
-
-  const pageTotalChip = useMemo(() => {
-    if (visiblePageRows.length === 0) return null;
-    const totalMt = visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.chargeable_weight_mt || r.actual_weight_mt || 0)) || 0), 0);
-    const totalPkgs = visiblePageRows.reduce((s, r) => s + (Number(r.package_count || 0) || 0), 0);
-    const totalFr = visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.total_freight_amount || 0)) || 0), 0);
-    const parts: string[] = [];
-    if (totalMt > 0) parts.push(`${totalMt.toFixed(1)} MT`);
-    if (totalPkgs > 0) parts.push(`${formatPtCount(totalPkgs)} pkgs`);
-    if (totalFr > 0) parts.push(formatPtMoney(totalFr, 0));
-    return parts.length > 0 ? `Page total ${parts.join(" · ")}` : null;
-  }, [visiblePageRows]);
-
-  const handleConfirmLrTransition = async () => {
-    if (!pendingLrTransition) return;
-    const { lr, targetStatus } = pendingLrTransition;
-    setPendingLrTransition(null);
-    try {
-      await apiClient(`/api/v1/transport/lrs/${lr.id}/transition`, {
-        method: "POST",
-        body: JSON.stringify({ target_status: targetStatus }),
-      });
-      toast.success(`LR #${lr.lr_number} updated to ${targetStatus.replace(/_/g, " ").toLowerCase()}.`);
-      await loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update LR status.");
-    }
-  };
-
-  const handleExportLrCsv = () => {
-    if (sortedData.length === 0) return;
-    const headers = [
-      "LR Number",
-      "Date",
-      "Branch",
-      "Origin",
-      "Destination",
-      "Vehicle",
-      "Driver",
-      "Billing Customer",
-      "Consignor",
-      "Consignee",
-      "Packages",
-      "Weight (MT)",
-      "Freight Amount",
-      "Status",
-    ];
-    const rows = sortedData.map((r) => [
-      r.lr_number,
-      r.dispatch_date || r.lr_date || "",
-      r.issuing_office_name || "",
-      r.origin_city || "",
-      r.destination_city || "",
-      r.vehicle_number || "",
-      r.driver_name || "",
-      r.billing_customer_name || "",
-      r.consigner_name || "",
-      r.consignee_name || "",
-      r.package_count ?? "",
-      r.chargeable_weight_mt ?? r.actual_weight_mt ?? "",
-      r.total_freight_amount ?? "",
-      r.status,
-    ]);
-    const csv = [headers, ...rows]
-      .map((line) => line.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `panther_lrs_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
 
   // Derived options for dropdowns
   const jobOptions = useMemo(() => [
@@ -2696,157 +2568,554 @@ export default function LRBookingPage() {
     lrMode,
   ]);
 
-  const columns: PtColumnDef<LRRecord>[] = [
+  const columns: ColumnDef<LRRecord>[] = [
     {
       key: "lr_number",
-      header: "LR & DATE",
+      header: "LR / GR Number",
       sortable: true,
       sticky: "left",
-      minWidth: "165px",
-      maxWidth: "225px",
+      nowrap: true,
+      minWidth: "145px",
+      defaultVisible: true,
       cell: (row) => (
-        <div className="max-w-[140px] 2xl:max-w-[235px]">
-          <IdentityCell
-            idText={row.lr_number}
-            primaryName={row.billing_customer_name}
-            meta={[
-              formatPtDate(row.dispatch_date || row.lr_date),
-              row.issuing_office_name ? toTitleCase(row.issuing_office_name) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            badge={row.lr_type && row.lr_type !== "TRANSPORT" ? row.lr_type : null}
-            onIdClick={() => {
-              setSelectedLrForView(row);
-              setIsViewModalOpen(true);
-            }}
+        <div className="whitespace-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedLrForView(row);
+                setIsViewModalOpen(true);
+              }}
+              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors text-xs text-left cursor-pointer whitespace-nowrap"
+              title={`LR ${row.lr_number} — Click to view and print Lorry Receipt`}
+            >
+              {row.lr_number}
+            </button>
+            {row.lr_type && row.lr_type !== "TRANSPORT" && (
+              <span
+                className={cn(
+                  "text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border whitespace-nowrap",
+                  row.lr_type === "WAREHOUSE"
+                    ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                    : "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
+                )}
+              >
+                {row.lr_type}
+              </span>
+            )}
+          </div>
+          <div className="2xl:hidden text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 whitespace-nowrap">
+            {formatDate(row.dispatch_date || row.lr_date)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "lr_date",
+      header: "Dispatch Date",
+      sortable: true,
+      nowrap: true,
+      minWidth: "105px",
+      hideBelow: "2xl",
+      defaultVisible: true,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+          {formatDate(row.dispatch_date || row.lr_date)}
+        </span>
+      ),
+    },
+    {
+      key: "vehicle_number",
+      header: "Truck Number",
+      sortable: true,
+      nowrap: true,
+      minWidth: "110px",
+      hideBelow: "2xl",
+      defaultVisible: true,
+      cell: (row) => (
+        <VehiclePlate vehicleNumber={row.vehicle_number} source={row.vehicle_source as any} />
+      ),
+    },
+    {
+      key: "billing_customer_name",
+      header: "Billing Customer",
+      sortable: true,
+      minWidth: "145px",
+      maxWidth: "175px",
+      defaultVisible: true,
+      cell: (row) => (
+        <div className="min-w-[125px] max-w-[165px]">
+          <FullValueText
+            text={row.billing_customer_name}
+            maxLines={2}
+            popoverTitle="Billing Customer"
+            className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-snug"
           />
         </div>
       ),
     },
     {
       key: "origin_city",
-      header: "ROUTE",
+      header: "Origin",
       sortable: true,
-      minWidth: "120px",
-      maxWidth: "180px",
+      minWidth: "100px",
+      maxWidth: "130px",
+      hideBelow: "2xl",
+      defaultVisible: true,
       cell: (row) => (
-        <div className="max-w-[110px] 2xl:max-w-[200px]">
-          <RouteCell
-            origin={row.origin_city}
-            destination={row.destination_city}
+        <div className="min-w-[85px] max-w-[120px]">
+          <FullValueText
+            text={row.origin_location_display || row.origin_city}
+            maxLines={2}
+            popoverTitle="Origin Hub"
+            className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-snug"
           />
         </div>
       ),
     },
     {
-      key: "vehicle_number",
-      header: "VEHICLE & DRIVER",
+      key: "destination_city",
+      header: "Destination",
       sortable: true,
-      nowrap: true,
-      minWidth: "145px",
+      minWidth: "105px",
+      maxWidth: "135px",
+      defaultVisible: true,
       cell: (row) => (
-        <VehiclePlate
-          vehicleNumber={row.vehicle_number}
-          accentTone={row.vehicle_source === "MARKET" ? "amber" : "blue"}
-          metaText={
-            row.driver_name ||
-            (row.vehicle_source === "COMPANY"
-              ? "Own Truck"
-              : row.vehicle_source === "MARKET"
-              ? "Market Truck"
-              : null)
-          }
-        />
+        <div className="min-w-[88px] max-w-[125px]">
+          <FullValueText
+            text={row.destination_location_display || row.destination_city}
+            maxLines={2}
+            popoverTitle="Destination Hub"
+            className="text-xs font-medium text-slate-900 dark:text-slate-100 leading-snug"
+          />
+        </div>
       ),
     },
     {
-      key: "consigner_name",
-      header: "CONSIGNOR → CONSIGNEE",
+      key: "shipment_status",
+      header: "Shipment Status",
       sortable: true,
-      minWidth: "175px",
-      maxWidth: "280px",
+      minWidth: "120px",
+      maxWidth: "160px",
+      defaultVisible: true,
+      cell: (row) => {
+        const sStatus = row.shipment_status || "Pending";
+        const badgeColor =
+          sStatus === "Delivered"
+            ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+            : sStatus === "In Transit"
+            ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+            : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
+        return (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className={cn("inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap", badgeColor)}>
+              {sStatus}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenStatusDrawer(row);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer whitespace-nowrap"
+              title={`Update Shipment Status for LR #${row.lr_number}`}
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Update</span>
+            </button>
+          </div>
+        );
+      },
+    },
+    {
+      key: "fastag_tracking",
+      header: "FASTag Tracking",
+      align: "center",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => {
+        if (!row.vehicle_number) {
+          return <span className="text-xs text-slate-400 italic">No vehicle</span>;
+        }
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              router.push(`/tracking/fastag?vehicle=${encodeURIComponent(row.vehicle_number)}`);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 transition-colors shadow-2xs group cursor-pointer whitespace-nowrap"
+            title={`Track FASTag toll movements for ${row.vehicle_number}`}
+          >
+            <Navigation className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 group-hover:scale-110 transition-transform" />
+            <span>Track FASTag</span>
+          </button>
+        );
+      },
+    },
+    {
+      key: "linkage",
+      header: "Linked Documents",
+      minWidth: "195px",
+      maxWidth: "220px",
+      defaultVisible: true,
+      cell: (row) => {
+        const hasJob = Boolean(row.job_number || row.job_id);
+        const hasChallan = Boolean(row.challan_number || row.challan_id);
+        const hasInvoice = Boolean(row.invoice_number || row.invoice_id);
+        const jobLabel = `Job #${row.job_number || row.job_id}`;
+
+        return (
+          <div className="flex flex-col gap-1 items-start min-w-[175px] max-w-[205px]">
+            {/* Primary Document: Job Order + 360 trace icon */}
+            <div className="flex items-center gap-1.5 w-full min-w-0">
+              {hasJob ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenJobPrint(row.job_id, row.job_number);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors cursor-pointer min-w-0 max-w-[170px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title={row.job_number ? `${jobLabel} — Click to open Job Order print preview` : "Click to open Job Order print preview"}
+                >
+                  <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="font-mono truncate">{jobLabel}</span>
+                </button>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 whitespace-nowrap"
+                  title="Direct booking without prior job order"
+                >
+                  <span>Direct LR</span>
+                </span>
+              )}
+
+              {/* 360 Traceability Shortcut */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  router.push(`/transport/consignment-360?q=${encodeURIComponent(row.lr_number)}`);
+                }}
+                className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded transition-colors ml-auto cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                title={`Open 360° Traceability Lifecycle for ${row.lr_number}`}
+                aria-label={`Open 360 traceability for ${row.lr_number}`}
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Downstream Chain: Challan & Invoice */}
+            <div className="flex items-center gap-1 w-full flex-wrap min-w-0">
+              {hasChallan && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenChallanPrint(row.challan_id, row.challan_number);
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.challan_number ? `Hire Challan #${row.challan_number} — Click to open print preview` : "Click to open Hire Challan print preview"}
+                >
+                  <Check className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">{row.challan_number ? `HC #${row.challan_number}` : "Challan"}</span>
+                </button>
+              )}
+
+              {hasInvoice && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenInvoicePrint(row.invoice_id, row.invoice_number, row.id);
+                  }}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-colors cursor-pointer max-w-[185px]"
+                  title={row.invoice_number ? `Freight Invoice #${row.invoice_number} — Click to open print preview` : "Click to open Freight Invoice print preview"}
+                >
+                  <Check className="w-2.5 h-2.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                  <span className="truncate">{row.invoice_number ? `Inv #${row.invoice_number}` : "Invoiced"}</span>
+                </button>
+              )}
+
+              {!hasChallan && !hasInvoice && (
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                  {row.status === "DELIVERED" ? "Completed" : "Awaiting Challan/Inv"}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: "booking_status",
+      header: "Booking Status",
+      align: "center",
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => {
+        const bStatus = row.booking_status || (row.status === "CANCELLED" ? "Canceled" : "Booked");
+        const badgeColor =
+          bStatus === "Canceled"
+            ? "bg-rose-50 text-rose-700 border-rose-200"
+            : bStatus === "Reserved"
+            ? "bg-purple-50 text-purple-700 border-purple-200"
+            : "bg-emerald-50 text-emerald-700 border-emerald-200";
+        return (
+          <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold border ${badgeColor}`}>
+            {bStatus}
+          </span>
+        );
+      },
+    },
+    {
+      key: "status",
+      header: "Lifecycle Status",
+      align: "center",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => <StatusBadge status={row.status} />,
+    },
+    {
+      key: "consigner_name",
+      header: "Consignor (From)",
+      sortable: true,
+      minWidth: "185px",
+      defaultVisible: false,
       cell: (row) => (
-        <div className="max-w-[148px] 2xl:max-w-[275px]">
-          <PartyCell
-            primaryTag="FROM"
-            secondaryTag="TO"
-            primary={row.consigner_name}
-            secondary={row.consignee_name}
+        <div className="text-xs min-w-[165px] max-w-[230px]">
+          <FullValueText
+            text={row.consigner_name}
+            maxLines={2}
+            popoverTitle="Consignor"
+            className="font-semibold text-slate-900 dark:text-slate-100"
+          />
+          {row.consigner_address && (
+            <FullValueText
+              text={row.consigner_address}
+              maxLines={1}
+              popoverTitle="Consignor Address"
+              className="text-[11px] text-slate-400 mt-0.5"
+            />
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "consignee_name",
+      header: "Consignee (To)",
+      sortable: true,
+      minWidth: "185px",
+      defaultVisible: false,
+      cell: (row) => (
+        <div className="text-xs min-w-[165px] max-w-[230px]">
+          <FullValueText
+            text={row.consignee_name}
+            maxLines={2}
+            popoverTitle="Consignee"
+            className="font-semibold text-slate-900 dark:text-slate-100"
+          />
+          {row.consignee_address && (
+            <FullValueText
+              text={row.consignee_address}
+              maxLines={1}
+              popoverTitle="Consignee Address"
+              className="text-[11px] text-slate-400 mt-0.5"
+            />
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "vehicle_source",
+      header: "Vehicle Source",
+      minWidth: "115px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className={cn(
+          "px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wider border",
+          row.vehicle_source === "MARKET"
+            ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+            : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+        )}>
+          {row.vehicle_source === "COMPANY" ? "OWN TRUCK (OTC)" : row.vehicle_source === "MARKET" ? "MARKET (HC)" : (row.vehicle_source || "FLEET")}
+        </span>
+      ),
+    },
+    {
+      key: "driver_name",
+      header: "Driver Name",
+      minWidth: "130px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-800 dark:text-slate-200">
+          {row.driver_name || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "driver_phone",
+      header: "Driver Phone",
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-600 dark:text-slate-400">
+          {row.driver_phone || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "issuing_office_name",
+      header: "Issuing Office",
+      sortable: true,
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300">
+          {row.issuing_office_name || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "chargeable_weight_mt",
+      header: "Weight (MT)",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "115px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
+          {row.chargeable_weight_mt ? `${parseFloat(String(row.chargeable_weight_mt))} MT` : "0 MT"}
+        </span>
+      ),
+    },
+    {
+      key: "actual_weight_mt",
+      header: "Actual Wt (MT)",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "115px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300 font-mono">
+          {row.actual_weight_mt ? `${parseFloat(String(row.actual_weight_mt))} MT` : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "package_count",
+      header: "Packages",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "95px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-800 dark:text-slate-200 font-mono">
+          {row.package_count || 0}
+        </span>
+      ),
+    },
+    {
+      key: "load_type",
+      header: "Load Type",
+      minWidth: "105px",
+      defaultVisible: false,
+      cell: (row) => (
+        row.load_type_name || row.load_type ? (
+          <span className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">
+            {row.load_type_name || row.load_type}
+          </span>
+        ) : "—"
+      ),
+    },
+    {
+      key: "particulars",
+      header: "Cargo / Goods",
+      minWidth: "155px",
+      defaultVisible: false,
+      cell: (row) => (
+        <div className="min-w-[135px] max-w-[200px]">
+          <FullValueText
+            text={row.particulars}
+            maxLines={2}
+            popoverTitle="Cargo / Goods"
+            className="text-xs text-slate-700 dark:text-slate-300"
           />
         </div>
       ),
     },
     {
       key: "total_freight_amount",
-      header: "GOODS & FREIGHT",
+      header: "Freight Amount",
       sortable: true,
-      nowrap: true,
-      minWidth: "140px",
-      cell: (row) => {
-        const wt = formatPtWeightMT(row.chargeable_weight_mt || row.actual_weight_mt);
-        const pkgs = row.package_count ? `${formatPtCount(row.package_count)} pkgs` : null;
-        const freight = parseFloat(String(row.total_freight_amount || 0));
-        return (
-          <div className="flex flex-col gap-0.5 pt-tabular whitespace-nowrap">
-            <span className="text-[13.5px] font-bold text-[var(--pt-text)]">
-              {[pkgs, wt !== "—" ? wt : null].filter(Boolean).join(" · ") || "—"}
-            </span>
-            <span className="text-[13.5px] font-extrabold text-[var(--pt-text)]">
-              {freight > 0 ? formatPtMoney(freight) : "—"}
-            </span>
-          </div>
-        );
-      },
+      isNumeric: true,
+      align: "right",
+      minWidth: "125px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 font-mono">
+          {formatCurrency(row.total_freight_amount)}
+        </span>
+      ),
     },
     {
-      key: "status",
-      header: "STATUS & NEXT STEP",
-      nowrap: true,
+      key: "advance_amount",
+      header: "Advance",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "110px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs text-slate-700 dark:text-slate-300 font-mono">
+          {formatCurrency(row.advance_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "balance_amount",
+      header: "Balance",
+      sortable: true,
+      isNumeric: true,
+      align: "right",
+      minWidth: "115px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className={cn(
+          "font-mono font-bold text-xs",
+          parseFloat(String(row.balance_amount)) > 0
+            ? "text-rose-600 dark:text-rose-400"
+            : "text-emerald-600 dark:text-emerald-400"
+        )}>
+          {formatCurrency(row.balance_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "eway_bill_number",
+      header: "E-Way Bill No.",
       minWidth: "130px",
-      cell: (row) => {
-        const st = (row.status || "").toUpperCase();
-        const isBilled = Boolean(row.is_billed || row.is_invoiced || row.invoice_id || row.invoice_number);
-        let nextLabel = "View";
-        let variant: "action" | "view" = "action";
-        let onNext = () => {
-          setSelectedLrForView(row);
-          setIsViewModalOpen(true);
-        };
-
-        if (st === "DRAFT" || st === "BOOKED" || st === "LOADED") {
-          nextLabel = "Dispatch";
-          onNext = () =>
-            setPendingLrTransition({
-              lr: row,
-              targetStatus: "IN_TRANSIT",
-              title: "Dispatch Consignment",
-              message: `Mark LR #${row.lr_number} as In Transit?`,
-              confirmText: "Dispatch LR",
-            });
-        } else if (st === "IN_TRANSIT") {
-          nextLabel = "Deliver";
-          onNext = () => handleOpenStatusDrawer(row);
-        } else if (st === "ARRIVED" || st === "DELIVERED") {
-          nextLabel = "Upload POD";
-          onNext = () => router.push(`/transport/pod-records?lr_id=${row.id}`);
-        } else if ((st === "POD_RECEIVED" || st === "POD_VERIFIED") && !isBilled) {
-          nextLabel = "Create Invoice";
-          onNext = () => router.push(`/accounts/transport-invoice?lr_id=${row.id}`);
-        } else {
-          nextLabel = "View";
-          variant = "view";
-        }
-
-        return (
-          <StatusNextCell
-            status={row.status}
-            nextLabel={nextLabel}
-            nextVariant={variant}
-            onNext={onNext}
-          />
-        );
-      },
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
+          {row.eway_bill_number || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "job_number",
+      header: "Job Number",
+      minWidth: "120px",
+      defaultVisible: false,
+      cell: (row) => (
+        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
+          {row.job_number || "—"}
+        </span>
+      ),
     },
   ];
 
@@ -3299,36 +3568,26 @@ export default function LRBookingPage() {
         </div>,
         document.body
       )}
-      <TableToolbar
-        moduleLabel="OPERATIONS"
+      <PageHeader
         title="Lorry Receipts (GR / LR)"
-        recordCount={sortedData.length}
-        recordLabel={sortedData.length === 1 ? "LR" : "LRs"}
-        branchScope={activeOffice?.name ? toTitleCase(activeOffice.name) : "All branches"}
-        searchValue={searchTerm}
-        onSearchChange={(val) => {
-          setSearchTerm(val);
-          setCurrentPage(1);
-        }}
-        searchPlaceholder="Search LR #, truck, customer, route…"
-        onExport={handleExportLrCsv}
-        exportDisabled={sortedData.length === 0}
-        secondaryActions={[
-          {
-            label: "Import",
-            icon: <FileSpreadsheet className="w-4 h-4 text-[var(--pt-green)]" />,
-            onClick: () => setIsImportModalOpen(true),
-            title: "Import from Excel",
-          },
-        ]}
+        description="Track freight movements, dispatch states, arrivals, and POD verification."
         primaryAction={{
           label: "New LR Booking",
+          icon: <Plus className="w-4 h-4" />,
           onClick: openBookingModePrompt,
         }}
+        secondaryActions={[
+          {
+            label: "Import from Excel",
+            icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" />,
+            onClick: () => setIsImportModalOpen(true),
+            variant: "outline",
+          },
+        ]}
       />
 
       {!isSeriesLoading && seriesInfo && !seriesInfo.configured && (!manualSeriesData || !manualSeriesData.ranges || manualSeriesData.ranges.length === 0) && (
-        <div className="p-4 bg-[var(--pt-amber-bg)] border border-[var(--pt-amber-border)] text-[var(--pt-amber-text)] rounded-2xl text-xs flex items-center justify-between gap-3 shadow-2xs">
+        <div className="p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200 rounded-xl text-xs flex items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-2">
             <span className="font-bold">⚠️ Manual Series Required:</span>
             <span>
@@ -3343,7 +3602,7 @@ export default function LRBookingPage() {
               size="sm"
               variant="outline"
               onClick={() => router.push("/settings/series-master")}
-              className="text-xs shrink-0"
+              className="text-xs bg-white dark:bg-[#1A1823] text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800/80 hover:bg-amber-100 dark:hover:bg-amber-900/50 shrink-0"
             >
               Configure LR Series
             </Button>
@@ -3351,72 +3610,81 @@ export default function LRBookingPage() {
         </div>
       )}
 
-      <StatusTabs
-        tabs={[
-          { value: "ALL", label: "All LRs", count: stats.total, tone: "grey" },
-          { value: "BOOKED", label: "Booked", count: stats.booked, tone: "amber", hideZeroBadge: true },
-          { value: "IN_TRANSIT", label: "In Transit", count: stats.inTransit, tone: "violet", hideZeroBadge: true },
-          { value: "ARRIVED", label: "Arrived", count: stats.arrived, tone: "violet", hideZeroBadge: true },
-          { value: "DELIVERED", label: "Delivered", count: stats.delivered, tone: "green", hideZeroBadge: true },
-          { value: "POD_VERIFIED", label: "POD Done", count: stats.podVerified, tone: "green", hideZeroBadge: true },
+      {/* Operational KPI Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <KpiCard
+          title="Total Consignments"
+          value={formatNumber(stats.total)}
+          subtext="Official GR/LR receipts"
+          icon={<FileText className="w-4 h-4" />}
+        />
+        <KpiCard
+          title="In Transit Corridors"
+          value={formatNumber(stats.inTransit)}
+          subtext="Active line-haul dispatch"
+          icon={<Truck className="w-4 h-4 text-blue-600" />}
+        />
+        <KpiCard
+          title="Awaiting POD Clearance"
+          value={formatNumber(stats.pendingPOD)}
+          subtext="Arrived / Delivered consignments"
+          icon={<Clock className="w-4 h-4 text-amber-600" />}
+        />
+        <KpiCard
+          title="Total Billed Freight"
+          value={formatCurrency(stats.totalFreight)}
+          subtext="Cumulative LR booking value"
+          icon={<IndianRupee className="w-4 h-4 text-emerald-600" />}
+        />
+      </div>
+
+      <FilterBar
+        searchValue={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder="Search LR #, truck, customer, route..."
+        filters={[
+          {
+            id: "status",
+            label: "Filter Status",
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: "All Statuses", value: "ALL" },
+              { label: "Booked", value: "BOOKED" },
+              { label: "In Transit", value: "IN_TRANSIT" },
+              { label: "Arrived", value: "ARRIVED" },
+              { label: "Delivered", value: "DELIVERED" },
+              { label: "POD Verified", value: "POD_VERIFIED" },
+              { label: "Cancelled", value: "CANCELLED" },
+            ],
+          },
         ]}
-        activeValue={statusFilter}
-        onChange={(v) => {
-          setStatusFilter(v);
-          setCurrentPage(1);
+        onClear={() => {
+          setSearchTerm("");
+          setStatusFilter("ALL");
         }}
-        onRefresh={() => loadData()}
-        isRefreshing={isLoading}
-        liveText="Live · Updated just now"
       />
 
-      <TableShell
+      <DataTable
+        tableId="lr_booking_table_v2"
         columns={columns}
-        data={sortedData}
-        actions={actions}
-        onRowClick={(row) => {
-          setSelectedLrForView(row);
-          setIsViewModalOpen(true);
-        }}
+        data={filteredData}
         isLoading={isLoading}
         isError={isError}
         errorMessage={errorMessage}
         onRetry={loadData}
+        actions={actions}
+        searchable={false}
         hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");
           setStatusFilter("ALL");
-          setCurrentPage(1);
         }}
-        emptyTitle="No Lorry Receipts found"
-        emptyDescription="Create an LR booking from a confirmed job or book directly."
+        emptyMessage="No Lorry Receipts found"
+        emptySubtext="Create an LR booking from a confirmed transport trip or book directly to generate consignment notes."
         emptyAction={{
           label: "New LR Booking",
           onClick: openBookingModePrompt,
-        }}
-        sectionBar={
-          statusFilter !== "ALL" && !isLoading && !isError && sortedData.length > 0 ? (
-            <SectionBar
-              title={`${statusFilter.replace(/_/g, " ")} CONSIGNMENTS`}
-              tone={resolveStatusTone(statusFilter)}
-              countText={`${formatPtCount(sortedData.length)} ${sortedData.length === 1 ? "LR" : "LRs"}`}
-              hint="update status or proceed to next step"
-            />
-          ) : undefined
-        }
-        currentPage={currentPage}
-        onPageChange={setCurrentPage}
-        pageSize={pageSize}
-        onPageSizeChange={(s) => {
-          setPageSize(s);
-          setCurrentPage(1);
-        }}
-        pageTotalChip={pageTotalChip}
-        sortKey={sortKey}
-        sortDirection={sortDirection}
-        onSortChange={(k, d) => {
-          setSortKey(k);
-          setSortDirection(d);
         }}
       />
 
@@ -3699,18 +3967,6 @@ export default function LRBookingPage() {
           onClose={() => setViewingInvoice(null)}
         />
       )}
-
-      {/* Confirm LR Dispatch Transition */}
-      <ConfirmDialog
-        isOpen={pendingLrTransition !== null}
-        onClose={() => setPendingLrTransition(null)}
-        title={pendingLrTransition?.title || "Confirm Status Update"}
-        message={pendingLrTransition?.message || ""}
-        confirmText={pendingLrTransition?.confirmText || "Confirm"}
-        cancelText="Cancel"
-        variant="info"
-        onConfirm={handleConfirmLrTransition}
-      />
     </div>
   );
 }

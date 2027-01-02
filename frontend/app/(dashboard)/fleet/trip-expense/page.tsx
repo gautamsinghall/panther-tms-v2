@@ -24,26 +24,13 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
-import {
-  TableShell,
-  TableToolbar,
-  StatusTabs,
-  StatusNextCell,
-  DocChip,
-  VehiclePlate,
-  IdentityCell,
-  MoneyCell,
-  SectionBar,
-  PtColumnDef,
-  resolveStatusTone,
-} from "@/components/panther-table";
-import {
-  toTitleCase,
-  formatPtDate,
-  formatPtMoney,
-  formatPtCount,
-} from "@/lib/panther-format";
-import { ColumnDef, RowAction, SortDirection } from "@/types/table";
+import { PageHeader } from "@/components/ui/page-header";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { DataTable } from "@/components/tables/data-table";
+import { ColumnDef, RowAction } from "@/types/table";
+import { KpiCard } from "@/components/ui/kpi-card";
+import { StatusBadge } from "@/components/ui/badge";
+import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -793,174 +780,150 @@ export default function TripExpensePage() {
     ];
   }, [hcContext, lrs]);
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
-
-  const sortedData = useMemo(() => {
-    if (!sortKey || !sortDirection) return filteredData;
-    return [...filteredData].sort((a, b) => {
-      const av = (a as any)[sortKey];
-      const bv = (b as any)[sortKey];
-      if (av === bv) return 0;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      const cmp =
-        typeof av === "number" && typeof bv === "number"
-          ? av - bv
-          : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
-      return sortDirection === "asc" ? cmp : -cmp;
-    });
-  }, [filteredData, sortKey, sortDirection]);
-
-  const visiblePageRows = useMemo(() => {
-    const totalPages = Math.max(1, Math.ceil(sortedData.length / pageSize));
-    const valid = Math.min(Math.max(1, currentPage), totalPages);
-    const start = (valid - 1) * pageSize;
-    return sortedData.slice(start, start + pageSize);
-  }, [sortedData, currentPage, pageSize]);
-
-  const pageTotalChip = useMemo(() => {
-    if (visiblePageRows.length === 0) return null;
-    const totalExp = visiblePageRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const totalAdv = visiblePageRows.reduce((s, r) => s + (Number(r.advance_total) || 0), 0);
-    return `Page total ${formatPtMoney(totalExp, 0)} · Adv ${formatPtMoney(totalAdv, 0)}`;
-  }, [visiblePageRows]);
-
-  const columns: PtColumnDef<TripExpenseRecord>[] = useMemo(() => [
+  const columns: ColumnDef<TripExpenseRecord>[] = useMemo(() => [
     {
       key: "expense_number",
-      header: "TRIP & VEHICLE",
+      header: "Trip Exp #",
       sortable: true,
-      sticky: "left",
-      minWidth: "165px",
-      maxWidth: "235px",
       cell: (row) => (
-        <div className="max-w-[175px] 2xl:max-w-[235px]">
-          <IdentityCell
-            idText={row.expense_number}
-            primaryName={row.vendor_name || row.driver_name || (row.is_settlement ? "Trip Settlement Sheet" : row.expense_category.replaceAll("_", " "))}
-            meta={`${formatPtDate(row.expense_date)} · ${row.is_settlement ? "Sheet" : toTitleCase(row.expense_category.replaceAll("_", " "))}`}
-            onIdClick={() => setViewItem(row)}
-          />
+        <div>
+          <button
+            type="button"
+            onClick={() => setViewItem(row)}
+            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline text-left cursor-pointer"
+          >
+            {row.expense_number}
+          </button>
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+            <span>{formatDate(row.expense_date)}</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-[#202028] text-slate-600 dark:text-slate-400 font-medium">
+              {row.is_settlement ? "Sheet" : row.expense_category.replaceAll("_", " ")}
+            </span>
+          </div>
         </div>
       ),
     },
     {
       key: "hc_number",
-      header: "CHALLAN / LR",
-      minWidth: "135px",
-      cell: (row) => {
-        const refDoc = row.hc_number
-          ? `HC #${row.hc_number}`
-          : (row as any).otc_number
-          ? `OTC #${(row as any).otc_number}`
-          : "Direct Expense";
-        const isLinked = Boolean(row.hc_number || (row as any).otc_number);
-        return (
-          <DocChip
-            label={refDoc}
-            state={isLinked ? "ready" : "na"}
-            meta={[
-              row.lr_number ? `LR #${row.lr_number}` : null,
-              row.total_km != null ? `${formatPtCount(row.total_km)} km` : row.odometer_km ? `${formatPtCount(row.odometer_km)} km` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || "—"}
-          />
-        );
-      },
+      header: "Challan (HC / OTC) / LR #",
+      cell: (row) => (
+        <div className="text-xs font-mono">
+          {row.hc_number ? (
+            <div className="font-semibold text-slate-900 dark:text-slate-100">{row.hc_number}</div>
+          ) : (row as any).otc_number ? (
+            <div className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300">
+              <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-50 border border-indigo-200">OTC</span>
+              {(row as any).otc_number}
+            </div>
+          ) : (
+            <div className="font-semibold text-slate-400">—</div>
+          )}
+          {row.lr_number && <div className="text-[11px] text-slate-500">{row.lr_number}</div>}
+        </div>
+      ),
     },
     {
       key: "vehicle_number",
-      header: "VEHICLE & DRIVER",
+      header: "Vehicle & Driver",
       sortable: true,
-      nowrap: true,
-      minWidth: "140px",
       cell: (row) => (
-        <VehiclePlate
-          vehicleNumber={row.vehicle_number}
-          metaText={row.driver_name || "Unassigned"}
-        />
+        <div>
+          <VehiclePlate vehicleNumber={row.vehicle_number} />
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">{row.driver_name || "Unassigned"}</div>
+        </div>
+      ),
+    },
+    {
+      key: "vendor_name",
+      header: "Broker / Vendor",
+      cell: (row) => <span className="text-xs text-slate-700 dark:text-slate-300">{row.vendor_name || "—"}</span>,
+    },
+    {
+      key: "total_km",
+      header: "Total KM",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => (
+        <span className="font-mono text-xs text-slate-700 dark:text-slate-300">
+          {row.total_km != null ? `${row.total_km} km` : row.odometer_km ? `${row.odometer_km}` : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "advance_total",
+      header: "Advance (₹)",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => (
+        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
+          {formatCurrency(row.advance_total)}
+        </span>
+      ),
+    },
+    {
+      key: "driver_expense_total",
+      header: "Driver Exp (₹)",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => (
+        <span className="font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
+          {formatCurrency(Number(row.driver_expense_total) > 0 ? row.driver_expense_total : row.amount)}
+        </span>
+      ),
+    },
+    {
+      key: "fastag_amount",
+      header: "FASTag (₹)",
+      align: "right",
+      isNumeric: true,
+      cell: (row) => (
+        <span className="font-mono text-xs text-blue-600 dark:text-blue-400">
+          {formatCurrency(row.fastag_amount)}
+        </span>
       ),
     },
     {
       key: "amount",
-      header: "EXPENSE TOTAL",
-      sortable: true,
-      isNumeric: true,
+      header: "Total Exp (₹)",
       align: "right",
-      nowrap: true,
-      minWidth: "145px",
-      cell: (row) => {
-        const drvExp = Number(row.driver_expense_total) > 0 ? Number(row.driver_expense_total) : Number(row.amount || 0);
-        const fastag = Number(row.fastag_amount || 0);
-        const sub = [
-          drvExp > 0 ? `Drv ${formatPtMoney(drvExp, 0)}` : null,
-          fastag > 0 ? `Toll ${formatPtMoney(fastag, 0)}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        return (
-          <MoneyCell
-            amount={row.amount}
-            subLabel={sub || null}
-            subTone="grey"
-          />
-        );
-      },
+      isNumeric: true,
+      sortable: true,
+      cell: (row) => <span className="font-mono font-bold text-slate-900 dark:text-white">{formatCurrency(row.amount)}</span>,
     },
     {
       key: "net_settlement_amount",
-      header: "ADVANCE & BALANCE",
-      isNumeric: true,
+      header: "Net Balance",
       align: "right",
-      nowrap: true,
-      minWidth: "145px",
+      isNumeric: true,
       cell: (row) => {
-        const adv = Number(row.advance_total || 0);
+        if (!row.is_settlement) return <span className="text-xs text-slate-400">—</span>;
         const net = Number(row.net_settlement_amount || 0);
-        let subLabel = `Adv ${formatPtMoney(adv, 0)}`;
-        let subTone: "green" | "amber" | "grey" = "grey";
-        if (row.is_settlement) {
-          if (net > 0) {
-            subLabel = `Adv ${formatPtMoney(adv, 0)} · Payable`;
-            subTone = "amber";
-          } else if (net < 0) {
-            subLabel = `Adv ${formatPtMoney(adv, 0)} · Refund`;
-            subTone = "green";
-          } else {
-            subLabel = `Adv ${formatPtMoney(adv, 0)} · Settled`;
-            subTone = "green";
-          }
+        if (net > 0) {
+          return (
+            <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              +{formatCurrency(net)}
+            </span>
+          );
         }
-        return (
-          <MoneyCell
-            amount={row.is_settlement ? net : adv}
-            subLabel={subLabel}
-            subTone={subTone}
-          />
-        );
+        if (net < 0) {
+          return (
+            <span className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400">
+              -{formatCurrency(Math.abs(net))}
+            </span>
+          );
+        }
+        return <span className="font-mono text-xs text-slate-400">₹0.00</span>;
       },
     },
     {
       key: "status",
-      header: "STATUS & NEXT STEP",
-      nowrap: true,
-      minWidth: "130px",
-      cell: (row) => {
-        const st = (row.status || "").toUpperCase();
-        const isPending = !row.is_void && st === "PENDING";
-        return (
-          <StatusNextCell
-            status={row.status}
-            nextLabel={isPending ? "Approve" : "View"}
-            nextVariant={isPending ? "action" : "view"}
-            onNext={() => (isPending ? handleApprove(row) : setViewItem(row))}
-          />
-        );
-      },
+      header: "Status",
+      cell: (row) => (
+        <StatusBadge
+          status={row.status}
+          variant={row.status === "APPROVED" ? "completed" : row.status === "PENDING" ? "pending" : "danger"}
+        />
+      ),
     },
   ], []);
 
@@ -993,137 +956,198 @@ export default function TripExpensePage() {
 
   return (
     <div className="space-y-6">
-      <TableToolbar
-        moduleLabel="FLEET & SETTLEMENT"
+      <PageHeader
         title="Trip Expense & Settlement"
-        recordCount={sortedData.length}
-        recordLabel={sortedData.length === 1 ? "entry" : "entries"}
-        branchScope={getActiveOffice()?.name ? toTitleCase(getActiveOffice()?.name) : "All branches"}
-        searchValue={searchQuery}
-        onSearchChange={(val) => {
-          setSearchQuery(val);
-          setCurrentPage(1);
-        }}
-        searchPlaceholder="Search Exp #, OTC #, LR #, vehicle, driver, vendor…"
-        onExport={handleExportCSV}
-        exportDisabled={sortedData.length === 0}
-        extraControls={
-          <div className="flex items-center gap-2">
-            <Input
-              type="date"
-              value={fromDate}
-              onChange={(e) => {
-                setFromDate(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="h-[50px] w-36 rounded-[14px] text-xs"
-              title="From Date"
-              aria-label="From Date"
-            />
-            <Input
-              type="date"
-              value={toDate}
-              onChange={(e) => {
-                setToDate(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="h-[50px] w-36 rounded-[14px] text-xs"
-              title="To Date"
-              aria-label="To Date"
-            />
-          </div>
-        }
-        secondaryActions={[
-          {
-            label: "Quick Expense",
-            icon: <Fuel className="w-4 h-4 text-[var(--pt-amber)]" />,
-            onClick: () => openCreateForm("QUICK"),
-          },
+        description="Reconcile Hire Challan trips against Trip Advances, FASTag tolls, odometer KMs, and on-road expenses."
+        breadcrumbs={[
+          { label: "Fleet", href: "/fleet/trip-expense" },
+          { label: "Trip Expense" },
         ]}
         primaryAction={{
-          label: "New Settlement",
+          label: "New Trip Settlement",
+          icon: <Plus className="w-4 h-4" />,
           onClick: () => openCreateForm("SETTLEMENT"),
         }}
-      />
-
-      <StatusTabs
-        tabs={[
-          { value: "ALL", label: "All Records", count: data.length, tone: "grey" },
-          { value: "SETTLEMENTS", label: "HC Settlements", count: data.filter((d) => d.is_settlement).length, tone: "blue", hideZeroBadge: true },
-          { value: "FASTAG", label: "FASTag & Tolls", count: data.filter((d) => Number(d.fastag_amount) > 0 || d.expense_category === "TOLL").length, tone: "violet", hideZeroBadge: true },
-          { value: "PENDING", label: "Pending Audit", count: pendingCount, tone: "amber", hideZeroBadge: true },
+        secondaryActions={[
+          {
+            label: "Quick On-Road Expense",
+            icon: <Fuel className="w-4 h-4" />,
+            variant: "outline",
+            onClick: () => openCreateForm("QUICK"),
+          },
+          {
+            label: "Export CSV",
+            icon: <FileSpreadsheet className="w-4 h-4" />,
+            variant: "outline",
+            onClick: handleExportCSV,
+          },
+          {
+            label: "Refresh",
+            icon: <RefreshCw className="w-4 h-4" />,
+            variant: "outline",
+            onClick: () => fetchData(true),
+          },
         ]}
-        activeValue={activeTab}
-        onChange={(v) => {
-          setActiveTab(v as any);
-          setCurrentPage(1);
-        }}
-        onRefresh={() => fetchData(true)}
-        isRefreshing={isLoading}
-        liveText="Live · Updated just now"
       />
 
-      <TableShell
-        columns={columns}
-        data={sortedData}
-        actions={rowActions}
-        onRowClick={(row) => setViewItem(row)}
-        isLoading={isLoading}
-        hasActiveFilters={Boolean(searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL")}
-        onResetFilters={() => {
-          setActiveTab("ALL");
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        <KpiCard
+          title="Total Trip Expenses"
+          value={formatCurrency(totalAmount)}
+          subtext={`${filteredData.length} records`}
+          icon={<Receipt className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
+        />
+        <KpiCard
+          title="Fuel / Diesel Cost"
+          value={formatCurrency(dieselAmount)}
+          subtext="Line & direct fuel entries"
+          icon={<Fuel className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+        />
+        <KpiCard
+          title="FASTag & Tolls"
+          value={formatCurrency(totalFastag)}
+          subtext="Highway toll plaza debits"
+          icon={<CreditCard className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
+        />
+        <KpiCard
+          title="Advances Adjusted"
+          value={formatCurrency(totalAdvances)}
+          subtext="Settled against trip sheets"
+          icon={<Wallet className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
+        />
+        <KpiCard
+          title="Pending Approvals"
+          value={`${pendingCount}`}
+          subtext="Awaiting manager audit"
+          icon={<Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
+        />
+      </div>
+
+      {/* Segmented View Tabs */}
+      <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-100/90 dark:bg-[#101013] border border-slate-200/80 dark:border-[#303036] shadow-2xs gap-1">
+        {[
+          { id: "ALL", label: "All Records", count: data.length },
+          { id: "SETTLEMENTS", label: "HC Trip Settlements" },
+          { id: "FASTAG", label: "FASTag & Tolls" },
+          { id: "PENDING", label: "Pending Audit" },
+        ].map((t) => {
+          const isActive = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as any)}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                isActive
+                  ? "bg-white dark:bg-[#17171B] text-slate-900 dark:text-white shadow-2xs border border-slate-200/60 dark:border-[#303036]"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-[#17171B]/50"
+              )}
+            >
+              <span>{t.label}</span>
+              {t.count !== undefined && (
+                <span
+                  className={cn(
+                    "px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold",
+                    isActive
+                      ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60"
+                      : "bg-slate-200/70 dark:bg-[#202028] text-slate-600 dark:text-slate-400"
+                  )}
+                >
+                  {t.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <FilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search Exp #, OTC #, LR #, vehicle, driver, vendor..."
+        filters={[
+          {
+            id: "category",
+            label: "Category",
+            value: categoryFilter,
+            onChange: setCategoryFilter,
+            options: [
+              { value: "ALL", label: "All Categories" },
+              { value: "SETTLEMENT", label: "Trip Settlement Sheets" },
+              ...EXPENSE_CATEGORIES,
+            ],
+          },
+        ]}
+        extraControls={
+          <div className="flex items-center gap-2">
+            <div className="w-36">
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-9 text-xs"
+                title="From Date"
+                aria-label="From Date"
+              />
+            </div>
+            <span className="text-xs text-slate-400 font-medium">to</span>
+            <div className="w-36">
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-9 text-xs"
+                title="To Date"
+                aria-label="To Date"
+              />
+            </div>
+          </div>
+        }
+        onClear={() => {
           setSearchQuery("");
           setCategoryFilter("ALL");
           setFromDate("");
           setToDate("");
-          setCurrentPage(1);
         }}
-        emptyTitle="No Trip Expenses or Settlements yet"
-        emptyDescription="Create a Hire Challan Trip Settlement Sheet or record a Quick On-Road Expense."
-        emptyAction={{
-          label: "New Settlement",
-          onClick: () => openCreateForm("SETTLEMENT"),
-        }}
-        sectionBar={
-          activeTab !== "ALL" && !isLoading && sortedData.length > 0 ? (
-            <SectionBar
-              title={`${activeTab} TRIP EXPENSES`}
-              tone={activeTab === "PENDING" ? "amber" : activeTab === "FASTAG" ? "violet" : "blue"}
-              countText={`${formatPtCount(sortedData.length)} records`}
-              hint={`Total ${formatPtMoney(totalAmount, 0)}`}
-            />
-          ) : undefined
+        hasActiveFilters={Boolean(searchQuery || categoryFilter !== "ALL" || fromDate || toDate)}
+      />
+
+      <DataTable
+        columns={columns}
+        data={filteredData}
+        actions={rowActions}
+        isLoading={isLoading}
+        searchable={false}
+        enableColumnToggle
+        tableId="fleet-trip-expenses"
+        emptyMessage={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? "No matching Trip Expense records"
+            : "No Trip Expenses or Settlements yet"
         }
-        accountingTotals={
-          visiblePageRows.length > 0 ? (
-            <tr className="pt-grandtotal-row">
-              <td colSpan={3} className="px-4 2xl:px-[26px] py-3.5 text-[13px] font-extrabold uppercase tracking-[0.08em] text-[var(--pt-text)]">
-                Page Grand Total ({visiblePageRows.length} entries)
-              </td>
-              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[15px] font-extrabold text-[var(--pt-text)]">
-                {formatPtMoney(visiblePageRows.reduce((s, r) => s + (Number(r.amount) || 0), 0))}
-              </td>
-              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[14px] font-bold text-[var(--pt-muted)]">
-                Adv {formatPtMoney(visiblePageRows.reduce((s, r) => s + (Number(r.advance_total) || 0), 0), 0)}
-              </td>
-              <td />
-            </tr>
-          ) : undefined
+        emptySubtext={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? "Try adjusting your active filters or switching tabs."
+            : "Create a Hire Challan Trip Settlement Sheet or record a Quick On-Road Expense."
         }
-        currentPage={currentPage}
-        onPageChange={setCurrentPage}
-        pageSize={pageSize}
-        onPageSizeChange={(s) => {
-          setPageSize(s);
-          setCurrentPage(1);
-        }}
-        pageTotalChip={pageTotalChip}
-        sortKey={sortKey}
-        sortDirection={sortDirection}
-        onSortChange={(k, d) => {
-          setSortKey(k);
-          setSortDirection(d);
-        }}
+        emptyAction={
+          searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
+            ? {
+                label: "Reset Filters",
+                onClick: () => {
+                  setActiveTab("ALL");
+                  setSearchQuery("");
+                  setCategoryFilter("ALL");
+                  setFromDate("");
+                  setToDate("");
+                },
+              }
+            : {
+                label: "New Trip Settlement",
+                onClick: () => openCreateForm("SETTLEMENT"),
+              }
+        }
       />
 
       {/* Create / Edit Workspace */}

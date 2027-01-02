@@ -40,8 +40,6 @@ import { apiClient } from "@/lib/api-client";
 import { formatDate, cn } from "@/lib/utils";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 import { RcInput } from "@/components/ui/rc-input";
-import { formatPtDate, formatPtWeightMT, getDueDeltaDays, toTitleCase } from "@/lib/panther-format";
-import { PtTooltipText } from "@/components/panther-table";
 
 export interface CompanyVehicleRecord {
   id: number;
@@ -635,17 +633,26 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       header: "Type & Capacity",
       sortable: true,
       cell: (row) => (
-        <div className="max-w-[165px] 2xl:max-w-[230px] space-y-0.5">
-          <PtTooltipText
-            text={toTitleCase(row.vehicle_type)}
-            className="text-[14px] font-bold text-[var(--pt-text)] block"
-          />
-          <div className="text-[12.5px] text-[var(--pt-muted)] flex items-center gap-1 pt-tabular">
-            <span className="font-bold text-[var(--pt-text-2)]">
-              {formatPtWeightMT(row.capacity_mt)}
+        <div className="min-w-[155px] max-w-[230px]">
+          <span className="text-xs text-slate-900 dark:text-slate-100 font-semibold block">
+            {row.vehicle_type}
+          </span>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
+            <span className="font-semibold text-slate-900 dark:text-slate-200">
+              {parseFloat(String(row.capacity_mt || 0)).toFixed(2)} MT Payload
             </span>
-            {row.vehicle_class && <span>· {toTitleCase(row.vehicle_class)}</span>}
+            {row.vehicle_class && (
+              <span>• {row.vehicle_class}</span>
+            )}
           </div>
+          {row.vehicle_description && (
+            <FullValueText
+              text={row.vehicle_description}
+              maxLines={2}
+              popoverTitle="Vehicle Description"
+              className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5"
+            />
+          )}
         </div>
       ),
     },
@@ -653,55 +660,48 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       key: "owner",
       header: "Owner / Supplier",
       cell: (row) => (
-        <div className="max-w-[160px] 2xl:max-w-[220px] space-y-0.5">
-          <PtTooltipText
-            text={toTitleCase(row.owner_name || "Company Owned / In-House")}
-            className="text-[14px] font-bold text-[var(--pt-text)] block"
+        <div className="min-w-[140px] max-w-[220px]">
+          <FullValueText
+            text={row.owner_name || "Company Owned / In-House"}
+            maxLines={2}
+            popoverTitle="Owner / Supplier"
+            className="text-xs text-slate-900 dark:text-slate-100 font-semibold"
           />
-          <span className="text-[12.5px] text-[var(--pt-muted)] pt-tabular block">
-            {row.owner_phone || "No contact phone"}
-          </span>
+          {row.owner_phone ? (
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+              {row.owner_phone}
+            </span>
+          ) : (
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 italic">No contact phone</span>
+          )}
         </div>
       ),
     },
     {
       key: "documents",
-      header: "Documents Expiry",
-      cell: (row) => {
-        const docs: Array<[string, string | undefined | null]> = [
-          ["Fit", row.fitness_expiry],
-          ["Ins", row.insurance_expiry],
-          ["PUC", row.puc_expiry],
-        ];
-        return (
-          <div className="flex flex-wrap gap-1.5">
-            {docs.map(([label, dt]) => {
-              const delta = getDueDeltaDays(dt);
-              const toneClass =
-                delta === null
-                  ? "bg-[var(--pt-grey-bg)] border-[var(--pt-grey-border)] text-[var(--pt-grey-text)]"
-                  : delta > 0
-                  ? "bg-[var(--pt-red-bg)] border-[var(--pt-red-border)] text-[var(--pt-red-text)]"
-                  : delta >= -30
-                  ? "bg-[var(--pt-amber-bg)] border-[var(--pt-amber-border)] text-[var(--pt-amber-text)]"
-                  : "bg-[var(--pt-green-bg)] border-[var(--pt-green-border)] text-[var(--pt-green-text)]";
-              return (
-                <span
-                  key={label}
-                  title={`${label}: ${formatPtDate(dt)}`}
-                  className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11.5px] font-bold pt-tabular whitespace-nowrap",
-                    toneClass
-                  )}
-                >
-                  <span>{label}</span>
-                  <span>{dt ? formatPtDate(dt) : "—"}</span>
-                </span>
-              );
-            })}
+      header: "Document Validity",
+      cell: (row) => (
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+          <div className="flex items-center gap-1">
+            <span className="text-slate-400 dark:text-slate-500 w-16">Fitness:</span>
+            <span className={cn(row.fitness_expiry ? "font-medium text-slate-800 dark:text-slate-200" : "text-slate-400 dark:text-slate-500")}>
+              {formatDate(row.fitness_expiry)}
+            </span>
           </div>
-        );
-      },
+          <div className="flex items-center gap-1">
+            <span className="text-slate-400 dark:text-slate-500 w-16">Insurance:</span>
+            <span className={cn(row.insurance_expiry ? "font-medium text-slate-800 dark:text-slate-200" : "text-slate-400 dark:text-slate-500")}>
+              {formatDate(row.insurance_expiry)}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-slate-400 dark:text-slate-500 w-16">PUCC / Tax:</span>
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {formatDate(row.puc_expiry)}
+            </span>
+          </div>
+        </div>
+      ),
     },
     {
       key: "equipment",
