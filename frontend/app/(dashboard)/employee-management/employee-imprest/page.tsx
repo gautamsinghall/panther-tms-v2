@@ -425,42 +425,6 @@ export default function EmployeeImprestPage() {
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search staff by name, department, phone, ledger..."
-        filters={[
-          {
-            id: "status",
-            label: "Imprest Status",
-            options: [
-              { label: "All Staff", value: "ALL" },
-              { label: "Active Imprest", value: "ACTIVE" },
-              { label: "Not Activated", value: "INACTIVE" },
-            ],
-            value: statusFilter,
-            onChange: (val) => setStatusFilter(val as any),
-          },
-          {
-            id: "balance",
-            label: "Balance Status",
-            options: [
-              { label: "All Balances", value: "ALL" },
-              { label: "Cash in Hand (DR)", value: "CASH_IN_HAND" },
-              { label: "Fully Settled", value: "SETTLED" },
-            ],
-            value: balanceFilter,
-            onChange: (val) => setBalanceFilter(val as any),
-          },
-        ]}
-        onClear={() => {
-          setSearchQuery("");
-          setStatusFilter("ALL");
-          setBalanceFilter("ALL");
-        }}
-      />
-
       {/* Error Banner */}
       {errorMessage && (
         <div className="p-4 rounded-xl bg-danger-light border border-danger/20 text-danger text-sm flex items-center justify-between">
@@ -477,13 +441,48 @@ export default function EmployeeImprestPage() {
         </div>
       )}
 
-      {/* Data Table */}
+      {/* Data Table with Unified Search & Filter Bar */}
       <DataTable
         data={filteredData}
         columns={columns}
         isLoading={isLoading}
         onRetry={loadData}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search staff by name, department, phone, ledger...",
+          filters: [
+            {
+              id: "status",
+              label: "Imprest Status",
+              options: [
+                { label: "All Staff", value: "ALL" },
+                { label: "Active Imprest", value: "ACTIVE" },
+                { label: "Not Activated", value: "INACTIVE" },
+              ],
+              value: statusFilter,
+              onChange: (val) => setStatusFilter(val as any),
+            },
+            {
+              id: "balance",
+              label: "Balance Status",
+              options: [
+                { label: "All Balances", value: "ALL" },
+                { label: "Cash in Hand (DR)", value: "CASH_IN_HAND" },
+                { label: "Fully Settled", value: "SETTLED" },
+              ],
+              value: balanceFilter,
+              onChange: (val) => setBalanceFilter(val as any),
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setStatusFilter("ALL");
+            setBalanceFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchQuery.trim() || statusFilter !== "ALL" || balanceFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL" || balanceFilter !== "ALL")}
         onResetFilters={() => {
           setSearchQuery("");

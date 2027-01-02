@@ -1200,84 +1200,70 @@ export default function NormalPurchasePage() {
         />
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1 max-w-md">
-            <input
-              type="text"
-              placeholder="Search bill #, supplier, vehicle #, GSTIN..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-[#F5F5F7] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All Fleet Categories</option>
-              <option value="SPARES">Spare Parts</option>
-              <option value="TYRES">Tyres & Tubes</option>
-              <option value="FUEL">Fuel & Diesel</option>
-              <option value="MAINTENANCE">Vehicle Repairs</option>
-              <option value="TRUCK_HIRE">Truck Hire Freight</option>
-              <option value="TOLL">Toll & FASTag</option>
-              <option value="OTHER">Other Fleet Expenses</option>
-            </select>
-
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All Payment Statuses</option>
-              <option value="PAID">Fully Paid</option>
-              <option value="PARTIALLY_PAID">Partially Paid</option>
-              <option value="UNPAID">Unpaid Due</option>
-              <option value="VOID">Voided</option>
-            </select>
-
-            <select
-              value={selectedGstTreatment}
-              onChange={(e) => setSelectedGstTreatment(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All GST Treatments</option>
-              <option value="FCM">FCM (Forward Charge)</option>
-              <option value="RCM">RCM (Reverse Charge)</option>
-              <option value="EXEMPT">Exempt / Nil Rated</option>
-            </select>
-
-            {(searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL" || selectedGstTreatment !== "ALL") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSelectedCategory("ALL");
-                  setSelectedStatus("ALL");
-                  setSelectedGstTreatment("ALL");
-                }}
-                className="text-xs text-slate-400 hover:text-slate-200"
-              >
-                Reset
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Main DataTable */}
+      {/* Main DataTable with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
         isLoading={isLoading}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search bill #, supplier, vehicle #, GSTIN...",
+          filters: [
+            {
+              id: "category",
+              label: "Fleet Category",
+              value: selectedCategory,
+              onChange: setSelectedCategory,
+              options: [
+                { label: "All Fleet Categories", value: "ALL" },
+                { label: "Spare Parts", value: "SPARES" },
+                { label: "Tyres & Tubes", value: "TYRES" },
+                { label: "Fuel & Diesel", value: "FUEL" },
+                { label: "Vehicle Repairs", value: "MAINTENANCE" },
+                { label: "Truck Hire Freight", value: "TRUCK_HIRE" },
+                { label: "Toll & FASTag", value: "TOLL" },
+                { label: "Other Fleet Expenses", value: "OTHER" },
+              ],
+            },
+            {
+              id: "status",
+              label: "Payment Status",
+              value: selectedStatus,
+              onChange: setSelectedStatus,
+              options: [
+                { label: "All Payment Statuses", value: "ALL" },
+                { label: "Fully Paid", value: "PAID" },
+                { label: "Partially Paid", value: "PARTIALLY_PAID" },
+                { label: "Unpaid Due", value: "UNPAID" },
+                { label: "Voided", value: "VOID" },
+              ],
+            },
+            {
+              id: "gst",
+              label: "GST Treatment",
+              value: selectedGstTreatment,
+              onChange: setSelectedGstTreatment,
+              options: [
+                { label: "All GST Treatments", value: "ALL" },
+                { label: "FCM (Forward Charge)", value: "FCM" },
+                { label: "RCM (Reverse Charge)", value: "RCM" },
+                { label: "Exempt / Nil Rated", value: "EXEMPT" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setSelectedCategory("ALL");
+            setSelectedStatus("ALL");
+            setSelectedGstTreatment("ALL");
+          },
+          hasActiveFilters: Boolean(
+            searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL" || selectedGstTreatment !== "ALL"
+          ),
+        }}
         emptyState={
           <div className="py-12 text-center">
             <ShoppingBag className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto mb-3" />

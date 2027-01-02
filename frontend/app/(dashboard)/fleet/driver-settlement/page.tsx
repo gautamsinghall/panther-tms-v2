@@ -342,18 +342,19 @@ export default function DriverSettlementPage() {
         <KpiCard title="Cash Payout / Refunds" value={`₹${kpis.totalPaidOrRecovered.toLocaleString("en-IN")}`} subtext="Net cash/bank difference" icon={<ArrowRightLeft className="w-4 h-4 text-indigo-600" />} />
       </div>
 
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search settlement no, driver, OTC no, truck..."
-      />
-
       <DataTable
         columns={columns}
         data={filtered}
         actions={actions}
         isLoading={isLoading}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search settlement no, driver, OTC no, truck...",
+          onClear: () => setSearchQuery(""),
+          hasActiveFilters: Boolean(searchQuery.trim()),
+        }}
         hasActiveFilters={Boolean(searchQuery.trim())}
         onResetFilters={() => setSearchQuery("")}
       />

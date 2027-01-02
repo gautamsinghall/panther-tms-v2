@@ -1313,85 +1313,67 @@ export default function ReceiptVoucherPage() {
           icon={<Percent className="h-4 w-4" />}
         />
       </div>
-      {/* Filter and Search Bar */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
-            <input
-              type="text"
-              placeholder="Search voucher #, customer name, cheque/ref #, narration..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-[#F5F5F7] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Payment Mode Filter */}
-            <select
-              value={filterMode}
-              onChange={(e) => setFilterMode(e.target.value)}
-              className="bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            >
-              <option value="ALL">All Payment Modes</option>
-              <option value="BANK">Bank Transfer / NEFT / RTGS</option>
-              <option value="CHEQUE">Cheque</option>
-              <option value="CASH">Cash</option>
-              <option value="UPI">UPI</option>
-            </select>
-
-            {/* Receipt Type Filter */}
-            <select
-              value={filterReceiptType}
-              onChange={(e) => setFilterReceiptType(e.target.value)}
-              className="bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            >
-              <option value="ALL">All Receipt Types</option>
-              <option value="AGAINST_REF">Against Bills (Settlement)</option>
-              <option value="ADVANCE">Customer Advance</option>
-              <option value="ON_ACCOUNT">Other Accounts</option>
-            </select>
-
-            {/* Status Filter */}
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="CLEARED">Cleared / Cash</option>
-              <option value="UNCLEARED">Uncleared (BRS Pending)</option>
-              <option value="PENDING">Pending Cheque Clearance</option>
-              <option value="VOID">Voided / Reversed</option>
-            </select>
-
-            {(searchQuery || filterMode !== "ALL" || filterReceiptType !== "ALL" || filterStatus !== "ALL") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setFilterMode("ALL");
-                  setFilterReceiptType("ALL");
-                  setFilterStatus("ALL");
-                }}
-                className="text-xs text-slate-400 hover:text-slate-800 dark:text-slate-200"
-              >
-                Reset Filters
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Main DataTable */}
+      {/* Main DataTable with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
         isLoading={isLoading}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search voucher #, customer name, cheque/ref #, narration...",
+          filters: [
+            {
+              id: "mode",
+              label: "Payment Mode",
+              value: filterMode,
+              onChange: setFilterMode,
+              options: [
+                { label: "All Payment Modes", value: "ALL" },
+                { label: "Bank Transfer / NEFT / RTGS", value: "BANK" },
+                { label: "Cheque", value: "CHEQUE" },
+                { label: "Cash", value: "CASH" },
+                { label: "UPI", value: "UPI" },
+              ],
+            },
+            {
+              id: "receiptType",
+              label: "Receipt Type",
+              value: filterReceiptType,
+              onChange: setFilterReceiptType,
+              options: [
+                { label: "All Receipt Types", value: "ALL" },
+                { label: "Against Bills (Settlement)", value: "AGAINST_REF" },
+                { label: "Customer Advance", value: "ADVANCE" },
+                { label: "Other Accounts", value: "ON_ACCOUNT" },
+              ],
+            },
+            {
+              id: "status",
+              label: "Status",
+              value: filterStatus,
+              onChange: setFilterStatus,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Cleared / Cash", value: "CLEARED" },
+                { label: "Uncleared (BRS Pending)", value: "UNCLEARED" },
+                { label: "Pending Cheque Clearance", value: "PENDING" },
+                { label: "Voided / Reversed", value: "VOID" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setFilterMode("ALL");
+            setFilterReceiptType("ALL");
+            setFilterStatus("ALL");
+          },
+          hasActiveFilters: Boolean(
+            searchQuery || filterMode !== "ALL" || filterReceiptType !== "ALL" || filterStatus !== "ALL"
+          ),
+        }}
         emptyState={
           <div className="py-12 text-center">
             <ArrowDownLeft className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto mb-3" />

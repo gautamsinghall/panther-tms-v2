@@ -3638,33 +3638,6 @@ export default function LRBookingPage() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search LR #, truck, customer, route..."
-        filters={[
-          {
-            id: "status",
-            label: "Filter Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Booked", value: "BOOKED" },
-              { label: "In Transit", value: "IN_TRANSIT" },
-              { label: "Arrived", value: "ARRIVED" },
-              { label: "Delivered", value: "DELIVERED" },
-              { label: "POD Verified", value: "POD_VERIFIED" },
-              { label: "Cancelled", value: "CANCELLED" },
-            ],
-          },
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-        }}
-      />
-
       <DataTable
         tableId="lr_booking_table_v2"
         columns={columns}
@@ -3675,6 +3648,33 @@ export default function LRBookingPage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search LR #, truck, customer, route...",
+          filters: [
+            {
+              id: "status",
+              label: "Filter Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Booked", value: "BOOKED" },
+                { label: "In Transit", value: "IN_TRANSIT" },
+                { label: "Arrived", value: "ARRIVED" },
+                { label: "Delivered", value: "DELIVERED" },
+                { label: "POD Verified", value: "POD_VERIFIED" },
+                { label: "Cancelled", value: "CANCELLED" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");

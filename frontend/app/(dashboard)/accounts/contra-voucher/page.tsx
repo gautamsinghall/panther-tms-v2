@@ -729,71 +729,50 @@ export default function ContraVoucherPage() {
           icon={<Building2 className="h-4 w-4" />}
         />
       </div>
-      {/* Filter & Search Bar */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col md:flex-row items-center gap-3">
-          <div className="relative flex-1 w-full">
-            <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search contra vouchers by voucher #, account name, reference, or narration..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
-            {/* Type Filter */}
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            >
-              <option value="ALL">All Categories</option>
-              <option value="CASH_TO_BANK">Cash Deposit (Cash &rarr; Bank)</option>
-              <option value="BANK_TO_CASH">Cash Withdrawal (Bank &rarr; Cash)</option>
-              <option value="BANK_TO_BANK">Inter-Bank (Bank &rarr; Bank)</option>
-              <option value="CASH_TO_CASH">Cash to Cash (Internal Move)</option>
-            </select>
-
-            {/* Status Filter */}
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-white dark:bg-[#0E0F15] border border-slate-200 dark:border-[#2B2E42] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            >
-              <option value="ALL">All Status</option>
-              <option value="POSTED">Posted (Active)</option>
-              <option value="VOID">Voided (Reversed)</option>
-            </select>
-
-            {(searchQuery || filterType !== "ALL" || filterStatus !== "ALL") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setFilterType("ALL");
-                  setFilterStatus("ALL");
-                }}
-                className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 text-xs px-2.5 rounded-xl"
-              >
-                <X className="h-3.5 w-3.5 mr-1" />
-                Reset
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Main DataTable */}
+      {/* Main DataTable with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
         isLoading={isLoading}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search contra vouchers by voucher #, account name, reference, or narration...",
+          filters: [
+            {
+              id: "type",
+              label: "Category",
+              value: filterType,
+              onChange: setFilterType,
+              options: [
+                { label: "All Categories", value: "ALL" },
+                { label: "Cash Deposit (Cash → Bank)", value: "CASH_TO_BANK" },
+                { label: "Cash Withdrawal (Bank → Cash)", value: "BANK_TO_CASH" },
+                { label: "Inter-Bank (Bank → Bank)", value: "BANK_TO_BANK" },
+                { label: "Cash to Cash (Internal Move)", value: "CASH_TO_CASH" },
+              ],
+            },
+            {
+              id: "status",
+              label: "Status",
+              value: filterStatus,
+              onChange: setFilterStatus,
+              options: [
+                { label: "All Status", value: "ALL" },
+                { label: "Posted (Active)", value: "POSTED" },
+                { label: "Voided (Reversed)", value: "VOID" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setFilterType("ALL");
+            setFilterStatus("ALL");
+          },
+          hasActiveFilters: Boolean(searchQuery || filterType !== "ALL" || filterStatus !== "ALL"),
+        }}
         emptyState={
           <div className="py-12 text-center">
             <ArrowLeftRight className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto mb-3" />

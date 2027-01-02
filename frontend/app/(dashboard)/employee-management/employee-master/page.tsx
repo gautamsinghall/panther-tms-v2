@@ -659,57 +659,6 @@ export default function EmployeeMasterPage() {
         />
       </div>
 
-      {/* Filter Bar */}
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search name, department, phone, PAN, bank..."
-        filters={[
-          {
-            id: "status",
-            label: "Status",
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Active Only", value: "ACTIVE" },
-              { label: "Inactive Only", value: "INACTIVE" },
-            ],
-            value: statusFilter,
-            onChange: setStatusFilter,
-          },
-          {
-            id: "imprest",
-            label: "Imprest Float",
-            options: [
-              { label: "All Profiles", value: "ALL" },
-              { label: "Active Float", value: "ACTIVE" },
-              { label: "Inactive Float", value: "INACTIVE" },
-            ],
-            value: imprestFilter,
-            onChange: setImprestFilter,
-          },
-          ...(departments.length > 0
-            ? [
-                {
-                  id: "dept",
-                  label: "Department",
-                  options: [
-                    { label: "All Departments", value: "ALL" },
-                    ...departments.map((d) => ({ label: d, value: d })),
-                  ],
-                  value: departmentFilter,
-                  onChange: setDepartmentFilter,
-                },
-              ]
-            : []),
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-          setImprestFilter("ALL");
-          setDepartmentFilter("ALL");
-        }}
-      />
-
       {/* Error Banner */}
       {errorMessage && (
         <div className="p-4 rounded-xl bg-danger-light border border-danger/20 text-danger text-sm flex items-center justify-between">
@@ -726,7 +675,7 @@ export default function EmployeeMasterPage() {
         </div>
       )}
 
-      {/* Data Table */}
+      {/* Data Table with Unified Search & Filter Bar */}
       <DataTable
         data={filteredData}
         columns={columns}
@@ -734,6 +683,58 @@ export default function EmployeeMasterPage() {
         isLoading={isLoading}
         onRetry={loadData}
         searchable={false}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search name, department, phone, PAN, bank...",
+          filters: [
+            {
+              id: "status",
+              label: "Status",
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Active Only", value: "ACTIVE" },
+                { label: "Inactive Only", value: "INACTIVE" },
+              ],
+              value: statusFilter,
+              onChange: setStatusFilter,
+            },
+            {
+              id: "imprest",
+              label: "Imprest Float",
+              options: [
+                { label: "All Profiles", value: "ALL" },
+                { label: "Active Float", value: "ACTIVE" },
+                { label: "Inactive Float", value: "INACTIVE" },
+              ],
+              value: imprestFilter,
+              onChange: setImprestFilter,
+            },
+            ...(departments.length > 0
+              ? [
+                  {
+                    id: "dept",
+                    label: "Department",
+                    options: [
+                      { label: "All Departments", value: "ALL" },
+                      ...departments.map((d) => ({ label: d, value: d })),
+                    ],
+                    value: departmentFilter,
+                    onChange: setDepartmentFilter,
+                  },
+                ]
+              : []),
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+            setImprestFilter("ALL");
+            setDepartmentFilter("ALL");
+          },
+          hasActiveFilters: Boolean(
+            searchTerm.trim() || statusFilter !== "ALL" || imprestFilter !== "ALL" || departmentFilter !== "ALL"
+          ),
+        }}
         hasActiveFilters={Boolean(
           searchTerm.trim() || statusFilter !== "ALL" || imprestFilter !== "ALL" || departmentFilter !== "ALL"
         )}

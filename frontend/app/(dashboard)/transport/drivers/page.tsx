@@ -545,29 +545,6 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
             }}
           />
 
-          <FilterBar
-            searchValue={searchTerm}
-            onSearchChange={setSearchTerm}
-            searchPlaceholder="Search driver name, phone, DL status, coverage..."
-            filters={[
-              {
-                id: "status",
-                label: "Filter Status",
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: [
-                  { label: "All Statuses", value: "ALL" },
-                  { label: "Active Only", value: "ACTIVE" },
-                  { label: "Inactive Only", value: "INACTIVE" },
-                ],
-              },
-            ]}
-            onClear={() => {
-              setSearchTerm("");
-              setStatusFilter("ALL");
-            }}
-          />
-
           <DataTable
             columns={columns}
             data={filteredData}
@@ -577,6 +554,29 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
             onRetry={loadData}
             actions={actions}
             searchable={false}
+            filterBar={{
+              searchValue: searchTerm,
+              onSearchChange: setSearchTerm,
+              searchPlaceholder: "Search driver name, phone, DL status, coverage...",
+              filters: [
+                {
+                  id: "status",
+                  label: "Filter Status",
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  options: [
+                    { label: "All Statuses", value: "ALL" },
+                    { label: "Active Only", value: "ACTIVE" },
+                    { label: "Inactive Only", value: "INACTIVE" },
+                  ],
+                },
+              ],
+              onClear: () => {
+                setSearchTerm("");
+                setStatusFilter("ALL");
+              },
+              hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL"),
+            }}
             hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
             onResetFilters={() => {
               setSearchTerm("");

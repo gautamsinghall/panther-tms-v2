@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { cn, matchesPrefix } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { FilterBar, FilterBarProps } from "@/components/ui/filter-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { DataState, DataStateKind } from "@/components/ui/data-state";
@@ -67,6 +68,8 @@ export interface DataTableProps<T> {
   onResetFilters?: () => void;
   tableClassName?: string;
   defaultDensity?: TableDensity;
+  filterBar?: Omit<FilterBarProps, "className" | "inline">;
+  toolbarLeft?: React.ReactNode;
   toolbarExtra?: React.ReactNode;
   tableFooter?: (visibleKeys: string[]) => React.ReactNode;
   selectable?: boolean;
@@ -111,6 +114,8 @@ export function DataTable<T extends Record<string, any>>({
   onResetFilters,
   tableClassName,
   defaultDensity = "comfortable",
+  filterBar,
+  toolbarLeft,
   toolbarExtra,
   tableFooter,
   selectable = true,
@@ -442,9 +447,92 @@ export function DataTable<T extends Record<string, any>>({
     return pages;
   }, [validPage, totalPages]);
 
+  const showInternalSearch = searchable && !filterBar?.onSearchChange && !toolbarLeft;
+  const hasPrimaryToolbarContent = showInternalSearch || Boolean(filterBar) || Boolean(toolbarLeft) || Boolean(toolbarExtra);
+  const showColumnSliderBar = enableColumnSlider && canScrollHorizontally && !isLoading && !isError && paginatedData.length > 0;
+  const showInlineTableUtilityStrip = !hasPrimaryToolbarContent && selectedIds.size === 0;
+
+  const renderViewControls = () => (
+    <div className="flex items-center gap-2 shrink-0">
+      {toolbarExtra}
+
+      {enableColumnToggle && (
+        <div className="relative" ref={colMenuRef}>
+          <button
+            type="button"
+            onClick={() => setIsColMenuOpen(!isColMenuOpen)}
+            aria-expanded={isColMenuOpen}
+            aria-haspopup="menu"
+            className="flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>Columns</span>
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {isColMenuOpen && (
+            <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#181922] border border-slate-200 dark:border-[#2D2E3A] rounded-xl shadow-xl p-3 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
+              <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-[#272835] font-semibold text-slate-900 dark:text-slate-200">
+                <span>Columns Visibility</span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllColumns}
+                    className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    All
+                  </button>
+                  <span className="text-slate-400">·</span>
+                  <button
+                    type="button"
+                    onClick={handleResetColumns}
+                    className="text-slate-400 hover:underline cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                {columns.map((col, idx) => {
+                  const colKey = (col.key || col.id || `col-${idx}`) as string;
+                  const colLabel = col.header || col.label || colKey;
+                  return (
+                    <label
+                      key={colKey}
+                      className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-[#20222E] rounded-md cursor-pointer text-slate-700 dark:text-slate-300 transition-colors"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={visibleColumns[colKey] !== false}
+                        onChange={() => toggleColumn(colKey)}
+                        className="rounded border-slate-300 dark:border-[#3D3E4E] text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer accent-indigo-600"
+                      />
+                      <span className="select-none truncate">{colLabel}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
+        className="flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        title={`Current: ${density}. Click to switch.`}
+        aria-label={`Table density: ${density}. Activate to switch.`}
+      >
+        <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+        <span className="hidden sm:inline capitalize">{density}</span>
+      </button>
+    </div>
+  );
+
   return (
     <div className="space-y-3">
-      {/* Contextual Bulk Action Bar OR Standard Search & Density Bar */}
+      {/* Contextual Bulk Action Bar OR Unified Filter + Table Utility Bar */}
       {selectedIds.size > 0 ? (
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-indigo-50 border border-indigo-200 px-4 py-2.5 rounded-2xl transition-all duration-150 animate-in fade-in shadow-2xs">
           <div className="flex items-center gap-3">
@@ -494,163 +582,100 @@ export function DataTable<T extends Record<string, any>>({
           </div>
         </div>
       ) : (
-        (searchable || toolbarExtra || enableColumnToggle) && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 bg-white dark:bg-[#17171B] p-2.5 sm:p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden">
-            {/* Search Input */}
-            {searchable && (
-              <div className="relative w-full sm:max-w-md flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder={searchPlaceholder}
-                  className="w-full pl-9 pr-8 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#333546] bg-white dark:bg-[#111219] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-                />
-                {searchTerm && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchTerm("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Right Tools: Extra Controls + Columns Toggle + Density Toggle */}
-            <div className="flex flex-wrap items-center gap-2 justify-between sm:justify-end shrink-0 w-full sm:w-auto sm:ml-auto">
-              {toolbarExtra}
-
-              {/* Columns Visibility Dropdown */}
-              {enableColumnToggle && (
-                <div className="relative" ref={colMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => setIsColMenuOpen(!isColMenuOpen)}
-                    aria-expanded={isColMenuOpen}
-                    aria-haspopup="menu"
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    <span>Columns</span>
-                    <ChevronDown className="w-3 h-3 text-slate-400" />
-                  </button>
-
-                  {isColMenuOpen && (
-                    <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-2rem)] bg-white dark:bg-[#181922] border border-slate-200 dark:border-[#2D2E3A] rounded-xl shadow-xl p-3 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-[#272835] font-semibold text-slate-900 dark:text-slate-200">
-                        <span>Columns Visibility</span>
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={handleSelectAllColumns}
-                            className="text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                          >
-                            All
-                          </button>
-                          <span className="text-slate-400">·</span>
-                          <button
-                            type="button"
-                            onClick={handleResetColumns}
-                            className="text-slate-400 hover:underline cursor-pointer"
-                          >
-                            Reset
-                          </button>
-                        </div>
-                      </div>
-                      <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
-                        {columns.map((col, idx) => {
-                          const colKey = (col.key || col.id || `col-${idx}`) as string;
-                          const colLabel = col.header || col.label || colKey;
-                          return (
-                            <label
-                              key={colKey}
-                              className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 dark:hover:bg-[#20222E] rounded-md cursor-pointer text-slate-700 dark:text-slate-300 transition-colors"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={visibleColumns[colKey] !== false}
-                                onChange={() => toggleColumn(colKey)}
-                                className="rounded border-slate-300 dark:border-[#3D3E4E] text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer accent-indigo-600"
-                              />
-                              <span className="select-none truncate">{colLabel}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
+        hasPrimaryToolbarContent && (
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 bg-white dark:bg-[#17171B] p-2.5 sm:p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden">
+            {/* Left: Integrated FilterBar, Custom ToolbarLeft, or Built-in Search */}
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+              {filterBar && <FilterBar {...filterBar} inline />}
+              {toolbarLeft}
+              {showInternalSearch && (
+                <div className="relative w-full sm:max-w-md flex-1">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => {
+                      setSearchTerm(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    placeholder={searchPlaceholder}
+                    className="w-full h-9 pl-9 pr-8 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#333546] bg-white dark:bg-[#111219] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
               )}
-
-              {/* Density Toggle */}
-              <button
-                type="button"
-                onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#181922] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] rounded-xl transition-all shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                title={`Current: ${density}. Click to switch.`}
-                aria-label={`Table density: ${density}. Activate to switch.`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden sm:inline capitalize">{density}</span>
-              </button>
             </div>
+
+            {/* Right: Extra Controls + Columns Toggle + Density Toggle */}
+            {renderViewControls()}
           </div>
         )
       )}
 
       {/* Main Table Container */}
-      <div className="rounded-2xl border border-slate-200/90 dark:border-[#2D303E] bg-white dark:bg-[#111219] shadow-2xs overflow-hidden">
-        {/* Horizontal Column Slider (Rendered only when table has rows and columns overflow) */}
-        {enableColumnSlider && canScrollHorizontally && !isLoading && !isError && paginatedData.length > 0 && (
-          <div className="px-4 py-2 bg-slate-50/90 dark:bg-[#0F1015] border-b border-slate-200/80 dark:border-[#22232E] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 print:hidden animate-in fade-in duration-200">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 uppercase tracking-wider">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>Columns Slider</span>
-              </span>
-              <span className="text-[10px] text-slate-400 dark:text-slate-500 hidden sm:inline">
-                (Slide horizontally to view all columns)
-              </span>
-            </div>
+      <div className="rounded-2xl border border-slate-200/90 dark:border-[#2D303E] bg-white dark:bg-[#111219] shadow-2xs">
+        {/* Top Utility / Horizontal Slider Strip inside Table Container */}
+        {(showColumnSliderBar || showInlineTableUtilityStrip) && (
+          <div className="px-3 sm:px-4 py-2 bg-slate-50/90 dark:bg-[#0F1015] border-b border-slate-200/80 dark:border-[#22232E] rounded-t-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400 print:hidden">
+            {showColumnSliderBar ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 uppercase tracking-wider">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>Columns Slider</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                    (Slide horizontally to view all columns)
+                  </span>
+                </div>
 
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleScrollBy(-240)}
-                disabled={scrollPosition <= 0}
-                aria-label="Slide Left"
-                className="w-7 h-7 rounded-lg bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
+                <div className="flex items-center gap-2.5 flex-wrap justify-end ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleScrollBy(-240)}
+                    disabled={scrollPosition <= 0}
+                    aria-label="Slide Left"
+                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
 
-              <div className="relative flex items-center">
-                <input
-                  type="range"
-                  min={0}
-                  max={maxScrollLeft}
-                  value={scrollPosition}
-                  onChange={(e) => handleSliderChange(Number(e.target.value))}
-                  className="w-28 sm:w-56 md:w-64 h-2 bg-slate-200 dark:bg-[#1A1B24] border border-slate-300 dark:border-[#2B2C37] rounded-lg appearance-none cursor-pointer accent-indigo-600 transition-all"
-                />
+                  <div className="relative flex items-center">
+                    <input
+                      type="range"
+                      min={0}
+                      max={maxScrollLeft}
+                      value={scrollPosition}
+                      onChange={(e) => handleSliderChange(Number(e.target.value))}
+                      className="w-28 sm:w-56 md:w-64 h-2 bg-slate-200 dark:bg-[#1A1B24] border border-slate-300 dark:border-[#2B2C37] rounded-lg appearance-none cursor-pointer accent-indigo-600 transition-all"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleScrollBy(240)}
+                    disabled={scrollPosition >= maxScrollLeft - 2}
+                    aria-label="Slide Right"
+                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                  {showInlineTableUtilityStrip && renderViewControls()}
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-end w-full">
+                {renderViewControls()}
               </div>
-
-              <button
-                type="button"
-                onClick={() => handleScrollBy(240)}
-                disabled={scrollPosition >= maxScrollLeft - 2}
-                aria-label="Slide Right"
-                className="w-7 h-7 rounded-lg bg-white dark:bg-[#171821] hover:bg-slate-100 dark:hover:bg-[#20222E] border border-slate-200 dark:border-[#2B2C37] text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            )}
           </div>
         )}
 
@@ -662,6 +687,8 @@ export function DataTable<T extends Record<string, any>>({
           }}
           className={cn(
             "overflow-x-auto [webkit-overflow-scrolling:touch] print:overflow-visible",
+            !(showColumnSliderBar || showInlineTableUtilityStrip) && "rounded-t-2xl",
+            !(!isLoading && !isError && totalItems > 0) && "rounded-b-2xl",
             !isLoading && !isError && paginatedData.length > 0 ? "show-scrollbar" : "no-scrollbar"
           )}
         >
@@ -950,7 +977,7 @@ export function DataTable<T extends Record<string, any>>({
                               left: isStickyLeft ? (selectable ? "44px" : "0px") : undefined,
                             }}
                             className={cn(
-                              "text-xs sm:text-[13px] text-slate-800 dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E] align-middle",
+                              "text-xs sm:text-[13px] text-black dark:text-[#F5F5F7] font-medium border-b border-slate-100 dark:border-[#22232E] align-middle",
                               cellPaddingClass,
                               responsiveHideClass,
                               col.nowrap && "whitespace-nowrap",
@@ -1021,7 +1048,7 @@ export function DataTable<T extends Record<string, any>>({
                               trigger={
                                 <button
                                   type="button"
-                                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-[#202028] transition-colors cursor-pointer"
+                                  className="p-1 rounded-lg text-black hover:text-black hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-[#202028] transition-colors cursor-pointer"
                                   title="Actions"
                                   aria-label="Row actions"
                                 >
@@ -1059,7 +1086,7 @@ export function DataTable<T extends Record<string, any>>({
 
         {/* Numbered Pagination */}
         {!isLoading && !isError && totalItems > 0 && (
-          <div className="px-3.5 sm:px-4 py-3 border-t border-slate-100 dark:border-[#26262D] bg-white dark:bg-[#17171B] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 dark:text-[#898991] print:hidden">
+          <div className="px-3.5 sm:px-4 py-3 border-t border-slate-100 dark:border-[#26262D] bg-white dark:bg-[#17171B] rounded-b-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-black dark:text-[#898991] print:hidden">
             {/* Range info */}
             <div className="text-center sm:text-left">
               Showing{" "}

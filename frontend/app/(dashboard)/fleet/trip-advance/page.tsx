@@ -1098,67 +1098,6 @@ export default function TripAdvancePage() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search Adv #, OTC #, LR #, vehicle, driver..."
-        filters={[
-          {
-            id: "tx",
-            label: "Trans Type",
-            value: txFilter,
-            onChange: setTxFilter,
-            options: [{ value: "ALL", label: "All Trans Types" }, ...TRANSACTION_TYPE_OPTIONS],
-          },
-          {
-            id: "status",
-            label: "Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { value: "ALL", label: "All Active" },
-              { value: "OPEN", label: "Open" },
-              { value: "PARTIALLY_SETTLED", label: "Partially Settled" },
-              { value: "SETTLED", label: "Settled" },
-              { value: "VOIDED", label: "Voided" },
-            ],
-          },
-        ]}
-        extraControls={
-          <div className="flex items-center gap-2">
-            <div className="w-36">
-              <Input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9 text-xs"
-                title="From Date"
-                aria-label="From Date"
-              />
-            </div>
-            <span className="text-xs text-slate-400 font-medium">to</span>
-            <div className="w-36">
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9 text-xs"
-                title="To Date"
-                aria-label="To Date"
-              />
-            </div>
-          </div>
-        }
-        onClear={() => {
-          setSearchQuery("");
-          setTxFilter("ALL");
-          setStatusFilter("ALL");
-          setFromDate("");
-          setToDate("");
-        }}
-        hasActiveFilters={Boolean(searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate)}
-      />
-
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1167,6 +1106,66 @@ export default function TripAdvancePage() {
         searchable={false}
         enableColumnToggle
         tableId="fleet-trip-advances"
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search Adv #, OTC #, LR #, vehicle, driver...",
+          filters: [
+            {
+              id: "tx",
+              label: "Trans Type",
+              value: txFilter,
+              onChange: setTxFilter,
+              options: [{ value: "ALL", label: "All Trans Types" }, ...TRANSACTION_TYPE_OPTIONS],
+            },
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: "ALL", label: "All Active" },
+                { value: "OPEN", label: "Open" },
+                { value: "PARTIALLY_SETTLED", label: "Partially Settled" },
+                { value: "SETTLED", label: "Settled" },
+                { value: "VOIDED", label: "Voided" },
+              ],
+            },
+          ],
+          extraControls: (
+            <div className="flex items-center gap-2">
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="From Date"
+                  aria-label="From Date"
+                />
+              </div>
+              <span className="text-xs text-slate-400 font-medium">to</span>
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="To Date"
+                  aria-label="To Date"
+                />
+              </div>
+            </div>
+          ),
+          onClear: () => {
+            setSearchQuery("");
+            setTxFilter("ALL");
+            setStatusFilter("ALL");
+            setFromDate("");
+            setToDate("");
+          },
+          hasActiveFilters: Boolean(searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate),
+        }}
         emptyMessage={
           searchQuery || txFilter !== "ALL" || statusFilter !== "ALL" || fromDate || toDate
             ? "No matching Trip Advance vouchers"

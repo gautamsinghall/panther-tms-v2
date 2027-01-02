@@ -25,6 +25,8 @@ export interface FilterBarProps {
   hasActiveFilters?: boolean;
   extraControls?: React.ReactNode;
   className?: string;
+  /** Render controls directly inside a parent toolbar without a separate outer card. */
+  inline?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export function FilterBar({
   hasActiveFilters,
   extraControls,
   className,
+  inline = false,
 }: FilterBarProps) {
   const activeCount =
     (searchValue.trim() ? 1 : 0) +
@@ -47,17 +50,12 @@ export function FilterBar({
 
   const showClear = hasActiveFilters ?? activeCount > 0;
 
-  return (
-    <div
-      className={cn(
-        "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#17171B] p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden",
-        className
-      )}
-    >
+  const controlsContent = (
+    <>
       {/* Search & Filter Group */}
-      <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
         {onSearchChange && (
-          <div className="relative w-full sm:flex-1 sm:min-w-[260px] sm:max-w-lg">
+          <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
               type="text"
@@ -65,7 +63,7 @@ export function FilterBar({
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-[13px] font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+              className="w-full h-9 pl-9 pr-8 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
             />
             {searchValue && (
               <button
@@ -104,12 +102,17 @@ export function FilterBar({
           );
         })}
 
+        {/* Extra inline controls (e.g. date range pickers) */}
+        {extraControls && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">{extraControls}</div>
+        )}
+
         {/* Active Filter Clear Button */}
         {showClear && onClear && (
           <button
             type="button"
             onClick={onClear}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-50 dark:bg-[#171824] hover:bg-slate-100 dark:hover:bg-[#1F2133] border border-slate-200 dark:border-[#2A2B3D] rounded-xl transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-50 dark:bg-[#171824] hover:bg-slate-100 dark:hover:bg-[#1F2133] border border-slate-200 dark:border-[#2A2B3D] rounded-xl transition-all shadow-2xs cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset</span>
@@ -121,11 +124,25 @@ export function FilterBar({
           </button>
         )}
       </div>
+    </>
+  );
 
-      {/* Right Extra Controls (View toggle, custom export, etc.) */}
-      {extraControls && (
-        <div className="flex items-center gap-2 shrink-0">{extraControls}</div>
+  if (inline) {
+    return (
+      <div className={cn("flex flex-wrap items-center gap-2 flex-1 min-w-0", className)}>
+        {controlsContent}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#17171B] p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden",
+        className
       )}
+    >
+      {controlsContent}
     </div>
   );
 }

@@ -690,57 +690,6 @@ function FastagExpenseContent() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search Fastag Exp #, Trip #, vehicle, DR/CR..."
-        filters={[
-          {
-            id: "status",
-            label: "Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { value: "ALL", label: "All Active" },
-              { value: "POSTED", label: "Posted" },
-              { value: "VOIDED", label: "Voided" },
-            ],
-          },
-        ]}
-        extraControls={
-          <div className="flex items-center gap-2">
-            <div className="w-36">
-              <Input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9 text-xs"
-                title="From Date"
-                aria-label="From Date"
-              />
-            </div>
-            <span className="text-xs text-slate-400 font-medium">to</span>
-            <div className="w-36">
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9 text-xs"
-                title="To Date"
-                aria-label="To Date"
-              />
-            </div>
-          </div>
-        }
-        onClear={() => {
-          setSearchQuery("");
-          setStatusFilter("ALL");
-          setFromDate("");
-          setToDate("");
-        }}
-        hasActiveFilters={Boolean(searchQuery || statusFilter !== "ALL" || fromDate || toDate)}
-      />
-
       <DataTable
         columns={columns}
         data={filteredData}
@@ -749,6 +698,56 @@ function FastagExpenseContent() {
         searchable={false}
         enableColumnToggle
         tableId="fleet-fastag-expenses"
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search Fastag Exp #, Trip #, vehicle, DR/CR...",
+          filters: [
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { value: "ALL", label: "All Active" },
+                { value: "POSTED", label: "Posted" },
+                { value: "VOIDED", label: "Voided" },
+              ],
+            },
+          ],
+          extraControls: (
+            <div className="flex items-center gap-2">
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="From Date"
+                  aria-label="From Date"
+                />
+              </div>
+              <span className="text-xs text-slate-400 font-medium">to</span>
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="To Date"
+                  aria-label="To Date"
+                />
+              </div>
+            </div>
+          ),
+          onClear: () => {
+            setSearchQuery("");
+            setStatusFilter("ALL");
+            setFromDate("");
+            setToDate("");
+          },
+          hasActiveFilters: Boolean(searchQuery || statusFilter !== "ALL" || fromDate || toDate),
+        }}
         emptyMessage={
           searchQuery || statusFilter !== "ALL" || fromDate || toDate
             ? "No matching FASTag Expense records"

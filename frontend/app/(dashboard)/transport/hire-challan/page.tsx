@@ -1711,33 +1711,7 @@ export default function HireChallansPage() {
         />
       </div>
 
-      {/* 3. Filter Bar & Data Table */}
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search challan number, vehicle, driver, vendor..."
-        filters={[
-          {
-            id: "status",
-            label: "Filter Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Draft", value: "DRAFT" },
-              { label: "Issued", value: "ISSUED" },
-              { label: "In Transit", value: "TRANSIT" },
-              { label: "Settled", value: "SETTLED" },
-              { label: "Cancelled", value: "CANCELLED" },
-            ],
-          },
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-        }}
-      />
-
+      {/* 3. Unified Filter Bar & Data Table */}
       <DataTable
         tableId="hire_challans_table"
         columns={columns}
@@ -1748,13 +1722,39 @@ export default function HireChallansPage() {
         isError={isError && data.length === 0}
         errorMessage={errorMessage}
         onRetry={() => fetchChallans(false)}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search challan number, vehicle, driver, vendor...",
+          filters: [
+            {
+              id: "status",
+              label: "Filter Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Draft", value: "DRAFT" },
+                { label: "Issued", value: "ISSUED" },
+                { label: "In Transit", value: "TRANSIT" },
+                { label: "Settled", value: "SETTLED" },
+                { label: "Cancelled", value: "CANCELLED" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL"),
+        }}
         toolbarExtra={
           <Button
             variant="secondary"
             size="sm"
             onClick={() => fetchChallans(true)}
             disabled={isRefreshing || isInitialLoading}
-            className="gap-1.5 text-xs text-slate-600 rounded-xl"
+            className="gap-1.5 h-9 text-xs text-slate-600 rounded-xl"
             title="Refresh list"
           >
             <RotateCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin text-indigo-600")} />

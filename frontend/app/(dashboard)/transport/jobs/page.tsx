@@ -1535,33 +1535,6 @@ export default function JobsPage() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search job #, client, consignor, route, LR..."
-        filters={[
-          {
-            id: "status",
-            label: "Filter Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Open", value: "OPEN" },
-              { label: "Booked", value: "BOOKED" },
-              { label: "Dispatched", value: "DISPATCHED" },
-              { label: "Delivered", value: "DELIVERED" },
-              { label: "Closed", value: "CLOSED" },
-              { label: "Cancelled", value: "CANCELLED" },
-            ],
-          },
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-        }}
-      />
-
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1574,6 +1547,33 @@ export default function JobsPage() {
         searchable={false}
         selectable={false}
         tableId="transport-jobs-table"
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search job #, client, consignor, route, LR...",
+          filters: [
+            {
+              id: "status",
+              label: "Filter Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Open", value: "OPEN" },
+                { label: "Booked", value: "BOOKED" },
+                { label: "Dispatched", value: "DISPATCHED" },
+                { label: "Delivered", value: "DELIVERED" },
+                { label: "Closed", value: "CLOSED" },
+                { label: "Cancelled", value: "CANCELLED" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");

@@ -774,43 +774,7 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
             />
           </div>
 
-          {/* Filter & Search Bar */}
-          <FilterBar
-            searchValue={searchTerm}
-            onSearchChange={setSearchTerm}
-            searchPlaceholder="Search client name, code, GSTIN, PAN, city..."
-            filters={[
-              {
-                id: "status",
-                label: "Status",
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: [
-                  { label: "All Statuses", value: "ALL" },
-                  { label: "Active Only", value: "ACTIVE" },
-                  { label: "Inactive Only", value: "INACTIVE" },
-                ],
-              },
-              {
-                id: "gst",
-                label: "GST Compliance",
-                value: gstFilter,
-                onChange: setGstFilter,
-                options: [
-                  { label: "All Clients", value: "ALL" },
-                  { label: "GST Registered", value: "REGISTERED" },
-                  { label: "Unregistered (Non-GST)", value: "UNREGISTERED" },
-                ],
-              },
-            ]}
-            onClear={() => {
-              setSearchTerm("");
-              setStatusFilter("ALL");
-              setGstFilter("ALL");
-            }}
-          />
-
-          {/* Data Table */}
+          {/* Data Table with Unified Search & Filter Bar */}
           <DataTable
             columns={columns}
             data={filteredData}
@@ -820,6 +784,41 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
             errorMessage={errorMessage}
             onRetry={loadData}
             searchable={false}
+            filterBar={{
+              searchValue: searchTerm,
+              onSearchChange: setSearchTerm,
+              searchPlaceholder: "Search client name, code, GSTIN, PAN, city...",
+              filters: [
+                {
+                  id: "status",
+                  label: "Status",
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  options: [
+                    { label: "All Statuses", value: "ALL" },
+                    { label: "Active Only", value: "ACTIVE" },
+                    { label: "Inactive Only", value: "INACTIVE" },
+                  ],
+                },
+                {
+                  id: "gst",
+                  label: "GST Compliance",
+                  value: gstFilter,
+                  onChange: setGstFilter,
+                  options: [
+                    { label: "All Clients", value: "ALL" },
+                    { label: "GST Registered", value: "REGISTERED" },
+                    { label: "Unregistered (Non-GST)", value: "UNREGISTERED" },
+                  ],
+                },
+              ],
+              onClear: () => {
+                setSearchTerm("");
+                setStatusFilter("ALL");
+                setGstFilter("ALL");
+              },
+              hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL"),
+            }}
             hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL")}
             onResetFilters={() => {
               setSearchTerm("");

@@ -867,42 +867,6 @@ export default function VendorMasterPage(props: any = {}) {
             />
           </div>
 
-          {/* Filter Bar */}
-          <FilterBar
-            searchValue={searchTerm}
-            onSearchChange={setSearchTerm}
-            searchPlaceholder="Search vendor, phone, GSTIN, PAN, city..."
-            filters={[
-              {
-                id: "status",
-                label: "Status",
-                options: [
-                  { label: "All Statuses", value: "ALL" },
-                  { label: "Active Only", value: "ACTIVE" },
-                  { label: "Inactive Only", value: "INACTIVE" },
-                ],
-                value: statusFilter,
-                onChange: setStatusFilter,
-              },
-              {
-                id: "gst",
-                label: "GST Status",
-                options: [
-                  { label: "All GST Profiles", value: "ALL" },
-                  { label: "GST Registered", value: "GST" },
-                  { label: "Non-GST / Exempt", value: "NON_GST" },
-                ],
-                value: gstFilter,
-                onChange: setGstFilter,
-              },
-            ]}
-            onClear={() => {
-              setSearchTerm("");
-              setStatusFilter("ALL");
-              setGstFilter("ALL");
-            }}
-          />
-
           {/* Error Banner */}
           {isError && (
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm font-medium">
@@ -910,7 +874,7 @@ export default function VendorMasterPage(props: any = {}) {
             </div>
           )}
 
-          {/* Data Table */}
+          {/* Data Table with Unified Search & Filter Bar */}
           <DataTable
             columns={columns}
             data={filteredData}
@@ -920,6 +884,41 @@ export default function VendorMasterPage(props: any = {}) {
             onRetry={loadData}
             actions={actions}
             searchable={false}
+            filterBar={{
+              searchValue: searchTerm,
+              onSearchChange: setSearchTerm,
+              searchPlaceholder: "Search vendor, phone, GSTIN, PAN, city...",
+              filters: [
+                {
+                  id: "status",
+                  label: "Status",
+                  options: [
+                    { label: "All Statuses", value: "ALL" },
+                    { label: "Active Only", value: "ACTIVE" },
+                    { label: "Inactive Only", value: "INACTIVE" },
+                  ],
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                },
+                {
+                  id: "gst",
+                  label: "GST Status",
+                  options: [
+                    { label: "All GST Profiles", value: "ALL" },
+                    { label: "GST Registered", value: "GST" },
+                    { label: "Non-GST / Exempt", value: "NON_GST" },
+                  ],
+                  value: gstFilter,
+                  onChange: setGstFilter,
+                },
+              ],
+              onClear: () => {
+                setSearchTerm("");
+                setStatusFilter("ALL");
+                setGstFilter("ALL");
+              },
+              hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL"),
+            }}
             hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || gstFilter !== "ALL")}
             onResetFilters={() => {
               setSearchTerm("");

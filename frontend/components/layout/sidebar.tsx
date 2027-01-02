@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
+  Search,
   Building2,
   Truck,
   Radio,
@@ -680,6 +681,27 @@ function normalizeNavGroups(groups: NavGroup[]): NavGroup[] {
   });
 }
 
+const SECTION_BY_GROUP_ID: Record<string, { id: string; label: string }> = {
+  home: { id: "workspace", label: "Workspace" },
+  general: { id: "workspace", label: "Workspace" },
+  transport: { id: "operations", label: "Operations & Tracking" },
+  tracking: { id: "operations", label: "Operations & Tracking" },
+  "transport-reports": { id: "operations", label: "Operations & Tracking" },
+  einvoicing: { id: "finance", label: "Accounts & Finance" },
+  accounts: { id: "finance", label: "Accounts & Finance" },
+  employee_management: { id: "finance", label: "Accounts & Finance" },
+  "employee-management": { id: "finance", label: "Accounts & Finance" },
+  misc: { id: "finance", label: "Accounts & Finance" },
+  reports: { id: "finance", label: "Accounts & Finance" },
+  statements: { id: "finance", label: "Accounts & Finance" },
+  fleet: { id: "fleet", label: "Fleet Management" },
+  api_center: { id: "admin", label: "System & Admin" },
+  "api-center": { id: "admin", label: "System & Admin" },
+  company: { id: "admin", label: "System & Admin" },
+  settings: { id: "admin", label: "System & Admin" },
+  profile: { id: "admin", label: "System & Admin" },
+};
+
 function getGroupRoute(group: NavGroup): string {
   if (group.id === "home") return "/";
   if (group.id === "transport") return "/transport";
@@ -825,6 +847,58 @@ export function Sidebar() {
     return false;
   });
   const [planGate, setPlanGate] = useState<{ featureName: string; requiredPlan: string } | null>(null);
+  const [menuSearch, setMenuSearch] = useState("");
+
+  const filteredNavGroups = useMemo(() => {
+    const q = menuSearch.trim().toLowerCase();
+    if (!q) return navGroups;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matchesAll = (text: string) => {
+      const low = text.toLowerCase();
+      return tokens.every((t) => low.includes(t));
+    };
+    return navGroups
+      .map((g) => {
+        if (matchesAll(g.title)) return g;
+        const matchedItems = (g.items || []).filter(
+          (it) => matchesAll(it.title) || matchesAll(`${g.title} ${it.title}`)
+        );
+        if (matchedItems.length === 0) return null;
+        return { ...g, items: matchedItems };
+      })
+      .filter((g): g is NavGroup => g !== null);
+  }, [navGroups, menuSearch]);
+
+  const isSearchingMenu = menuSearch.trim().length > 0;
+
+  const renderMenuSearch = (paddingClass: string) => (
+    <div className={cn(paddingClass, "pt-2.5 pb-1.5 border-b border-slate-100 dark:border-[#1D1E28] bg-white dark:bg-[#101013] shrink-0")}>
+      <div className="relative flex items-center">
+        <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 pointer-events-none" />
+        <input
+          type="text"
+          value={menuSearch}
+          onChange={(e) => setMenuSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && menuSearch) setMenuSearch("");
+          }}
+          placeholder="Find menu... (e.g. FASTag, LR)"
+          aria-label="Find sidebar menu"
+          className="w-full h-8 pl-8 pr-7 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#2A2B37] bg-slate-50/90 dark:bg-[#16171E] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-[#1A1B24] focus:border-indigo-500 dark:focus:border-indigo-500 transition-colors"
+        />
+        {menuSearch && (
+          <button
+            type="button"
+            onClick={() => setMenuSearch("")}
+            aria-label="Clear menu search"
+            className="absolute right-2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   // Motion accessibility & session-based entrance sequence (runs once per session / login)
   const shouldReduceMotion = useReducedMotion();
@@ -1086,12 +1160,15 @@ export function Sidebar() {
           </button>
         </div>
 
-        {/* Navigation List — Linear-style Inset Item Hierarchy */}
+        {/* Quick Menu Search (when expanded) */}
+        {!isCollapsed && renderMenuSearch("px-2.5")}
+
+        {/* Navigation List — High-Contrast Grouped Hierarchy */}
         <motion.div
           variants={navListVariants}
           initial={hasEntered ? false : "hidden"}
           animate="visible"
-          className="flex-1 overflow-y-auto py-3 pb-16 px-2 space-y-1 custom-sidebar-scroll"
+          className="flex-1 overflow-y-auto py-2.5 pb-16 px-2.5 space-y-1 custom-sidebar-scroll"
         >
           {isLoadingNav && navGroups.length === 0 ? (
             <div className="py-2 px-1 space-y-2 animate-pulse">
@@ -1108,15 +1185,18 @@ export function Sidebar() {
                 </div>
               ))}
             </div>
-          ) : navGroups.length === 0 ? (
-            <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {!isCollapsed && "No authorized modules found."}
+          ) : filteredNavGroups.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              {!isCollapsed && (isSearchingMenu ? `No menu matching "${menuSearch}"` : "No authorized modules found.")}
             </div>
           ) : (
-            navGroups.map((group) => {
-              const isExpanded = expandedGroups[group.id] ?? false;
+            filteredNavGroups.map((group, gIdx) => {
+              const isExpanded = isSearchingMenu || (expandedGroups[group.id] ?? false);
               const hasActiveChild = isGroupActive(group, normalizedPathname);
-              const icon = MODULE_ICONS[group.id] || <Layers className="w-5 h-5" />;
+              const icon = MODULE_ICONS[group.id] || <Layers className="w-4 h-4" />;
+              const section = SECTION_BY_GROUP_ID[group.id];
+              const prevSection = gIdx > 0 ? SECTION_BY_GROUP_ID[filteredNavGroups[gIdx - 1].id] : null;
+              const showSectionHeader = !isCollapsed && !isSearchingMenu && section && section.id !== prevSection?.id;
 
               return (
                 <motion.div
@@ -1124,6 +1204,11 @@ export function Sidebar() {
                   variants={navItemVariants}
                   className="space-y-0.5"
                 >
+                  {showSectionHeader && (
+                    <div className={cn("px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500", gIdx > 0 && "pt-3")}>
+                      {section.label}
+                    </div>
+                  )}
                   {isCollapsed ? (
                     <Tooltip content={group.title} side="right">
                       {group.items && group.items.length > 0 ? (
@@ -1214,22 +1299,33 @@ export function Sidebar() {
                         toggleGroup(group.id);
                       }}
                       className={cn(
-                        "group flex w-full items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 select-none cursor-pointer",
+                        "group flex w-full items-center justify-between px-2 py-1.5 rounded-xl text-[13px] font-semibold transition-all duration-150 select-none cursor-pointer",
                         hasActiveChild
-                          ? "text-slate-900 dark:text-[#F5F5F7] font-semibold bg-slate-100/90 dark:bg-[#17171B] border border-slate-200/80 dark:border-[#303036] shadow-2xs"
-                          : "text-slate-700 dark:text-[#CACAD0] hover:bg-slate-100 dark:hover:bg-[#1C1C22] hover:text-slate-900 dark:hover:text-[#F5F5F7] active:bg-slate-200/50"
+                          ? "text-indigo-800 dark:text-indigo-200 bg-indigo-50/90 dark:bg-indigo-950/45 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs"
+                          : "text-slate-900 dark:text-[#F5F5F7] hover:bg-slate-100/90 dark:hover:bg-[#1C1C24] border border-transparent active:bg-slate-200/50"
                       )}
                       aria-label={`${group.title} section`}
                       aria-expanded={isExpanded}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1 py-0.5">
-                        <span className={cn(
-                          "shrink-0 transition-all duration-150",
-                          hasActiveChild ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500"
-                        )}>
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1">
+                        <span
+                          className={cn(
+                            "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150 [&_svg]:w-4 [&_svg]:h-4",
+                            hasActiveChild
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-slate-100 dark:bg-[#1B1C24] text-slate-600 dark:text-slate-300 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950/60 dark:group-hover:text-indigo-300"
+                          )}
+                        >
                           {icon}
                         </span>
-                        <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F5F7] truncate">
+                        <span
+                          className={cn(
+                            "text-[13px] font-semibold tracking-[-0.01em] truncate",
+                            hasActiveChild
+                              ? "text-indigo-800 dark:text-indigo-200"
+                              : "text-slate-900 dark:text-[#F5F5F7]"
+                          )}
+                        >
                           {group.title}
                         </span>
                       </div>
@@ -1243,11 +1339,11 @@ export function Sidebar() {
                             <Lock className="w-2.5 h-2.5 shrink-0" />
                           </span>
                         )}
-                        <span className="p-1 -m-1 rounded-md text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 transition-colors inline-flex items-center justify-center">
+                        <span className="p-1 -m-1 rounded-md text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors inline-flex items-center justify-center">
                           {isExpanded ? (
-                            <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <ChevronDown className={cn("w-4 h-4", hasActiveChild ? "text-indigo-600 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400")} />
                           ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <ChevronRight className="w-4 h-4 text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-300" />
                           )}
                         </span>
                       </div>
@@ -1270,20 +1366,31 @@ export function Sidebar() {
                         setActiveTab("list");
                       }}
                       className={cn(
-                        "group flex w-full items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 select-none cursor-pointer",
+                        "group flex w-full items-center justify-between px-2 py-1.5 rounded-xl text-[13px] font-semibold transition-all duration-150 select-none cursor-pointer",
                         hasActiveChild
-                          ? "text-slate-900 dark:text-[#F5F5F7] font-semibold bg-slate-100/90 dark:bg-[#17171B] border border-slate-200/80 dark:border-[#303036] shadow-2xs"
-                          : "text-slate-700 dark:text-[#CACAD0] hover:bg-slate-100 dark:hover:bg-[#1C1C22] hover:text-slate-900 dark:hover:text-[#F5F5F7] active:bg-slate-200/50"
+                          ? "text-indigo-800 dark:text-indigo-200 bg-indigo-50/90 dark:bg-indigo-950/45 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs"
+                          : "text-slate-900 dark:text-[#F5F5F7] hover:bg-slate-100/90 dark:hover:bg-[#1C1C24] border border-transparent active:bg-slate-200/50"
                       )}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1 py-0.5">
-                        <span className={cn(
-                          "shrink-0 transition-all duration-150",
-                          hasActiveChild ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500"
-                        )}>
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-1">
+                        <span
+                          className={cn(
+                            "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150 [&_svg]:w-4 [&_svg]:h-4",
+                            hasActiveChild
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-slate-100 dark:bg-[#1B1C24] text-slate-600 dark:text-slate-300 group-hover:bg-indigo-50 group-hover:text-indigo-600 dark:group-hover:bg-indigo-950/60 dark:group-hover:text-indigo-300"
+                          )}
+                        >
                           {icon}
                         </span>
-                        <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F5F7] truncate">
+                        <span
+                          className={cn(
+                            "text-[13px] font-semibold tracking-[-0.01em] truncate",
+                            hasActiveChild
+                              ? "text-indigo-800 dark:text-indigo-200"
+                              : "text-slate-900 dark:text-[#F5F5F7]"
+                          )}
+                        >
                           {group.title}
                         </span>
                       </div>
@@ -1299,7 +1406,7 @@ export function Sidebar() {
                         : "grid-rows-[0fr] opacity-0 pointer-events-none"
                     )}
                   >
-                    <div className="min-h-0 overflow-hidden pl-3.5 pr-1 space-y-0.5 pt-0.5 border-l border-slate-100/90 dark:border-[#22232E] ml-4 my-0.5 relative">
+                    <div className="min-h-0 overflow-hidden pl-3 pr-1 space-y-0.5 py-0.5 border-l-2 border-slate-200/90 dark:border-[#282936] ml-[21px] my-0.5 relative">
                       {group.items?.map((sub) => {
                         const isActive = normalizedPathname === sub.href;
                         const SubIcon = getSubItemIcon(sub);
@@ -1331,12 +1438,12 @@ export function Sidebar() {
                               }
                             }}
                             className={cn(
-                              "group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs sm:text-[13px] transition-colors duration-100 select-none",
+                              "group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12.5px] transition-colors duration-100 select-none",
                               sub.is_locked
                                 ? "text-slate-400 opacity-80 cursor-not-allowed"
                                 : isActive
-                                  ? "bg-indigo-50/90 text-indigo-700 font-semibold border border-indigo-200/60 shadow-2xs"
-                                  : "text-slate-600 dark:text-[#CACAD0] hover:bg-slate-100/80 dark:hover:bg-[#1C1C22] hover:text-slate-900 dark:hover:text-[#F5F5F7]"
+                                  ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 font-semibold border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs"
+                                  : "font-medium text-slate-700 dark:text-[#D4D4DC] hover:bg-slate-100 dark:hover:bg-[#1C1C24] hover:text-slate-950 dark:hover:text-white"
                             )}
                           >
                             {/* Slim Vertical Accent Indicator */}
@@ -1353,8 +1460,8 @@ export function Sidebar() {
                                   sub.is_locked
                                     ? "text-slate-300"
                                     : isActive
-                                      ? "text-indigo-600 scale-105"
-                                      : "text-slate-400"
+                                      ? "text-indigo-600 dark:text-indigo-300 scale-105"
+                                      : "text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-300"
                                 )}
                               >
                                 <SubIcon className="w-3.5 h-3.5" />
@@ -1480,15 +1587,30 @@ export function Sidebar() {
                 </button>
               </div>
 
+              {/* Mobile Menu Search */}
+              {renderMenuSearch("px-3")}
+
               {/* Navigation List inside Mobile Drawer */}
-              <div className="flex-1 overflow-y-auto py-3 pb-16 px-2 space-y-1 custom-sidebar-scroll">
-                {navGroups.map((group) => {
-                  const isExpanded = expandedGroups[group.id] ?? false;
+              <div className="flex-1 overflow-y-auto py-2.5 pb-16 px-2.5 space-y-1 custom-sidebar-scroll">
+                {filteredNavGroups.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {isSearchingMenu ? `No menu matching "${menuSearch}"` : "No authorized modules found."}
+                  </div>
+                ) : filteredNavGroups.map((group, gIdx) => {
+                  const isExpanded = isSearchingMenu || (expandedGroups[group.id] ?? false);
                   const hasActiveChild = isGroupActive(group, normalizedPathname);
-                  const icon = MODULE_ICONS[group.id] || <Layers className="w-5 h-5" />;
+                  const icon = MODULE_ICONS[group.id] || <Layers className="w-4 h-4" />;
+                  const section = SECTION_BY_GROUP_ID[group.id];
+                  const prevSection = gIdx > 0 ? SECTION_BY_GROUP_ID[filteredNavGroups[gIdx - 1].id] : null;
+                  const showSectionHeader = !isSearchingMenu && section && section.id !== prevSection?.id;
 
                   return (
                     <div key={`mobile-${group.id}`} className="space-y-0.5">
+                      {showSectionHeader && (
+                        <div className={cn("px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500", gIdx > 0 && "pt-3")}>
+                          {section.label}
+                        </div>
+                      )}
                       {group.items && group.items.length > 0 ? (
                         <button
                           type="button"
@@ -1503,26 +1625,26 @@ export function Sidebar() {
                             toggleGroup(group.id);
                           }}
                           className={cn(
-                            "w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer",
+                            "w-full flex items-center justify-between px-2 py-2 rounded-xl text-[13px] font-semibold transition-all duration-150 cursor-pointer",
                             hasActiveChild
-                              ? "bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/40"
-                              : "text-slate-700 dark:text-[#CACAD0] hover:bg-slate-100/70 dark:hover:bg-[#1C1C22]"
+                              ? "bg-indigo-50/90 dark:bg-indigo-950/45 text-indigo-800 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs"
+                              : "text-slate-900 dark:text-[#F5F5F7] hover:bg-slate-100/90 dark:hover:bg-[#1C1C24]"
                           )}
                           aria-label={`Toggle ${group.title} submenu`}
                           aria-expanded={isExpanded}
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <span className={cn(
-                              "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-slate-500 dark:text-[#CACAD0] bg-slate-100/80 dark:bg-[#1A1A20]",
-                              hasActiveChild && "text-indigo-600 dark:text-indigo-400 bg-indigo-100/70 dark:bg-indigo-900/60"
+                              "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 [&_svg]:w-4 [&_svg]:h-4",
+                              hasActiveChild ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1B1C24]"
                             )}>
                               {icon}
                             </span>
                             <span className="truncate">{group.title}</span>
                           </div>
-                          <span className="p-1 -m-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 inline-flex items-center justify-center">
+                          <span className="p-1 -m-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 inline-flex items-center justify-center">
                             {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                              <ChevronDown className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
                             ) : (
                               <ChevronRight className="w-4 h-4 text-slate-400" />
                             )}
@@ -1547,24 +1669,26 @@ export function Sidebar() {
                             setActiveTab("list");
                           }}
                           className={cn(
-                            "w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer",
+                            "w-full flex items-center justify-between px-2 py-2 rounded-xl text-[13px] font-semibold transition-all duration-150 cursor-pointer",
                             hasActiveChild
-                              ? "bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/40"
-                              : "text-slate-700 dark:text-[#CACAD0] hover:bg-slate-100/70 dark:hover:bg-[#1C1C22]"
+                              ? "bg-indigo-50/90 dark:bg-indigo-950/45 text-indigo-800 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs"
+                              : "text-slate-900 dark:text-[#F5F5F7] hover:bg-slate-100/90 dark:hover:bg-[#1C1C24]"
                           )}
                         >
-                          <span className={cn(
-                            "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-slate-500 dark:text-[#CACAD0] bg-slate-100/80 dark:bg-[#1A1A20]",
-                            hasActiveChild && "text-indigo-600 dark:text-indigo-400 bg-indigo-100/70 dark:bg-indigo-900/60"
-                          )}>
-                            {icon}
-                          </span>
-                          <span className="truncate">{group.title}</span>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className={cn(
+                              "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 [&_svg]:w-4 [&_svg]:h-4",
+                              hasActiveChild ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1B1C24]"
+                            )}>
+                              {icon}
+                            </span>
+                            <span className="truncate">{group.title}</span>
+                          </div>
                         </Link>
                       )}
 
                       {isExpanded && (
-                        <div className="overflow-hidden pl-3.5 pr-1 space-y-0.5 pt-0.5 border-l border-slate-100 dark:border-[#22232E] ml-4 my-0.5">
+                        <div className="overflow-hidden pl-3 pr-1 space-y-0.5 py-0.5 border-l-2 border-slate-200/90 dark:border-[#282936] ml-[21px] my-0.5">
                           {group.items?.map((sub) => {
                             const isActive = normalizedPathname === sub.href;
                             const SubIcon = getSubItemIcon(sub);
@@ -1597,18 +1721,18 @@ export function Sidebar() {
                                   }
                                 }}
                                 className={cn(
-                                  "group relative flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors",
+                                  "group relative flex items-center justify-between px-2.5 py-2 rounded-lg text-[12.5px] transition-colors",
                                   sub.is_locked
                                     ? "text-slate-400 opacity-80 cursor-not-allowed"
                                     : isActive
-                                      ? "bg-indigo-50/90 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold border border-indigo-200/60 dark:border-indigo-800/60"
-                                      : "text-slate-600 dark:text-[#CACAD0] hover:bg-slate-100/80 dark:hover:bg-[#1C1C22] hover:text-slate-900 dark:hover:text-[#F5F5F7]"
+                                      ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 font-semibold border border-indigo-200/80 dark:border-indigo-800/60"
+                                      : "font-medium text-slate-700 dark:text-[#D4D4DC] hover:bg-slate-100 dark:hover:bg-[#1C1C24] hover:text-slate-950 dark:hover:text-white"
                                 )}
                               >
                                 <span className="truncate flex items-center gap-2 min-w-0">
                                   <SubIcon className={cn(
                                     "w-3.5 h-3.5 shrink-0",
-                                    isActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"
+                                    isActive ? "text-indigo-600 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400"
                                   )} />
                                   <span className="truncate">{sub.title}</span>
                                 </span>

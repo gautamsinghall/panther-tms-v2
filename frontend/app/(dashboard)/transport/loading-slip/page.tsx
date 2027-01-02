@@ -1120,19 +1120,19 @@ export default function LoadingSlipPage() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search slip #, truck, consignor, route, LR..."
-        onClear={() => setSearchTerm("")}
-      />
-
       <DataTable
         columns={columns}
         data={filteredData}
         actions={actions}
         actionLayout="dropdown"
         searchable={false}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search slip #, truck, consignor, route, LR...",
+          onClear: () => setSearchTerm(""),
+          hasActiveFilters: Boolean(searchTerm.trim()),
+        }}
         hasActiveFilters={Boolean(searchTerm.trim())}
         onResetFilters={() => setSearchTerm("")}
         selectable={false}

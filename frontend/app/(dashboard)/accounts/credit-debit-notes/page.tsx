@@ -879,105 +879,104 @@ export default function CreditDebitNotesPage() {
         </button>
       </div>
 
-      {/* Filter Tabs & Search Bar */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 sm:p-5 shadow-2xs space-y-3.5">
-        {/* Category Filter Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={activeTab === "ALL" ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("ALL")}
-            className="text-xs whitespace-nowrap h-8 px-3"
-          >
-            All Notes ({data.length})
-          </Button>
-          <Button
-            variant={activeTab === "SALES_CREDIT_NOTE" ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("SALES_CREDIT_NOTE")}
-            className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "SALES_CREDIT_NOTE" && "text-blue-700 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 border-blue-200 dark:border-blue-500/30")}
-          >
-            Customer Reductions (CN)
-          </Button>
-          <Button
-            variant={activeTab === "SALES_DEBIT_NOTE" ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("SALES_DEBIT_NOTE")}
-            className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "SALES_DEBIT_NOTE" && "text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 border-amber-200 dark:border-amber-500/30")}
-          >
-            Customer Charges (DN)
-          </Button>
-          <Button
-            variant={activeTab === "PURCHASE_DEBIT_NOTE" ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("PURCHASE_DEBIT_NOTE")}
-            className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "PURCHASE_DEBIT_NOTE" && "text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 border-emerald-200 dark:border-emerald-500/30")}
-          >
-            Supplier Returns (DN)
-          </Button>
-          <Button
-            variant={activeTab === "PURCHASE_CREDIT_NOTE" ? "primary" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("PURCHASE_CREDIT_NOTE")}
-            className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "PURCHASE_CREDIT_NOTE" && "text-purple-700 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 border-purple-200 dark:border-purple-500/30")}
-          >
-            Supplier Charges (CN)
-          </Button>
-        </div>
-
-        {/* Search & Select Filters */}
-        <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-slate-100 dark:border-[#303036]">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search note #, party, invoice #..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs transition-all"
-            />
-          </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e: any) => setStatusFilter(e.target.value)}
-            className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-          >
-            <option value="ALL">All Status</option>
-            <option value="ACTIVE">Active Only</option>
-            <option value="VOID">Voided Only</option>
-          </select>
-
-          <select
-            value={gstFilter}
-            onChange={(e: any) => setGstFilter(e.target.value)}
-            className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-          >
-            <option value="ALL">All Tax Types</option>
-            <option value="GST">Statutory GST Notes</option>
-            <option value="COMMERCIAL">Financial Commercial Notes</option>
-          </select>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => { loadData(); }}
-            disabled={isLoading}
-            className="h-8 w-8 p-0 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl"
-            title="Refresh Notes"
-          >
-            <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
-          </Button>
-        </div>
+      {/* Category Filter Pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant={activeTab === "ALL" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setActiveTab("ALL")}
+          className="text-xs whitespace-nowrap h-8 px-3"
+        >
+          All Notes ({data.length})
+        </Button>
+        <Button
+          variant={activeTab === "SALES_CREDIT_NOTE" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setActiveTab("SALES_CREDIT_NOTE")}
+          className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "SALES_CREDIT_NOTE" && "text-blue-700 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 border-blue-200 dark:border-blue-500/30")}
+        >
+          Customer Reductions (CN)
+        </Button>
+        <Button
+          variant={activeTab === "SALES_DEBIT_NOTE" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setActiveTab("SALES_DEBIT_NOTE")}
+          className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "SALES_DEBIT_NOTE" && "text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 border-amber-200 dark:border-amber-500/30")}
+        >
+          Customer Charges (DN)
+        </Button>
+        <Button
+          variant={activeTab === "PURCHASE_DEBIT_NOTE" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setActiveTab("PURCHASE_DEBIT_NOTE")}
+          className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "PURCHASE_DEBIT_NOTE" && "text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 border-emerald-200 dark:border-emerald-500/30")}
+        >
+          Supplier Returns (DN)
+        </Button>
+        <Button
+          variant={activeTab === "PURCHASE_CREDIT_NOTE" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setActiveTab("PURCHASE_CREDIT_NOTE")}
+          className={cn("text-xs whitespace-nowrap h-8 px-3", activeTab !== "PURCHASE_CREDIT_NOTE" && "text-purple-700 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 border-purple-200 dark:border-purple-500/30")}
+        >
+          Supplier Charges (CN)
+        </Button>
       </div>
 
-      {/* Main Table */}
+      {/* Main Table with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
         actions={rowActions}
         searchable={false}
         isLoading={isLoading}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search note #, party, invoice #...",
+          filters: [
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: (val) => setStatusFilter(val as any),
+              options: [
+                { label: "All Status", value: "ALL" },
+                { label: "Active Only", value: "ACTIVE" },
+                { label: "Voided Only", value: "VOID" },
+              ],
+            },
+            {
+              id: "gst",
+              label: "Tax Type",
+              value: gstFilter,
+              onChange: (val) => setGstFilter(val as any),
+              options: [
+                { label: "All Tax Types", value: "ALL" },
+                { label: "Statutory GST Notes", value: "GST" },
+                { label: "Financial Commercial Notes", value: "COMMERCIAL" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setStatusFilter("ALL");
+            setGstFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchQuery || statusFilter !== "ALL" || gstFilter !== "ALL"),
+        }}
+        toolbarExtra={
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => { loadData(); }}
+            disabled={isLoading}
+            className="h-9 w-9 p-0 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl border border-slate-200 dark:border-[#2B2C37]"
+            title="Refresh Notes"
+          >
+            <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
+          </Button>
+        }
         emptyState={
           <div className="py-12 flex flex-col items-center justify-center text-center">
             <FileText className="w-12 h-12 text-slate-300 dark:text-slate-600 mb-3" />

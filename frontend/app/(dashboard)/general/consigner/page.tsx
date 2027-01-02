@@ -536,31 +536,7 @@ export default function ConsignerPage({ embedded = false, onCreated, onCancel }:
             }}
           />
 
-          {/* Filter & Search Bar per docs/design.md §14 */}
-          <FilterBar
-            searchValue={searchTerm}
-            onSearchChange={setSearchTerm}
-            searchPlaceholder="Search by name, city, contact, GSTIN, PAN..."
-            filters={[
-              {
-                id: "status",
-                label: "Filter Status",
-                value: statusFilter,
-                onChange: setStatusFilter,
-                options: [
-                  { label: "All Statuses", value: "ALL" },
-                  { label: "Active Only", value: "ACTIVE" },
-                  { label: "Inactive Only", value: "INACTIVE" },
-                ],
-              },
-            ]}
-            onClear={() => {
-              setSearchTerm("");
-              setStatusFilter("ALL");
-            }}
-          />
-
-          {/* Standardized DataTable per docs/design.md §12 */}
+          {/* Standardized DataTable with Unified Search & Filter Bar */}
           <DataTable
             columns={columns}
             data={filteredData}
@@ -569,7 +545,30 @@ export default function ConsignerPage({ embedded = false, onCreated, onCancel }:
             errorMessage={errorMessage}
             onRetry={loadData}
             actions={actions}
-            searchable={false} // FilterBar handles search seamlessly
+            searchable={false}
+            filterBar={{
+              searchValue: searchTerm,
+              onSearchChange: setSearchTerm,
+              searchPlaceholder: "Search by name, city, contact, GSTIN, PAN...",
+              filters: [
+                {
+                  id: "status",
+                  label: "Filter Status",
+                  value: statusFilter,
+                  onChange: setStatusFilter,
+                  options: [
+                    { label: "All Statuses", value: "ALL" },
+                    { label: "Active Only", value: "ACTIVE" },
+                    { label: "Inactive Only", value: "INACTIVE" },
+                  ],
+                },
+              ],
+              onClear: () => {
+                setSearchTerm("");
+                setStatusFilter("ALL");
+              },
+              hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL"),
+            }}
             hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
             onResetFilters={() => {
               setSearchTerm("");

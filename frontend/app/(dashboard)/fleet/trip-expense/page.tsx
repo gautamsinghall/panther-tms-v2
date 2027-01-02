@@ -1062,57 +1062,6 @@ export default function TripExpensePage() {
         })}
       </div>
 
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search Exp #, OTC #, LR #, vehicle, driver, vendor..."
-        filters={[
-          {
-            id: "category",
-            label: "Category",
-            value: categoryFilter,
-            onChange: setCategoryFilter,
-            options: [
-              { value: "ALL", label: "All Categories" },
-              { value: "SETTLEMENT", label: "Trip Settlement Sheets" },
-              ...EXPENSE_CATEGORIES,
-            ],
-          },
-        ]}
-        extraControls={
-          <div className="flex items-center gap-2">
-            <div className="w-36">
-              <Input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9 text-xs"
-                title="From Date"
-                aria-label="From Date"
-              />
-            </div>
-            <span className="text-xs text-slate-400 font-medium">to</span>
-            <div className="w-36">
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9 text-xs"
-                title="To Date"
-                aria-label="To Date"
-              />
-            </div>
-          </div>
-        }
-        onClear={() => {
-          setSearchQuery("");
-          setCategoryFilter("ALL");
-          setFromDate("");
-          setToDate("");
-        }}
-        hasActiveFilters={Boolean(searchQuery || categoryFilter !== "ALL" || fromDate || toDate)}
-      />
-
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1121,6 +1070,56 @@ export default function TripExpensePage() {
         searchable={false}
         enableColumnToggle
         tableId="fleet-trip-expenses"
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search Exp #, OTC #, LR #, vehicle, driver, vendor...",
+          filters: [
+            {
+              id: "category",
+              label: "Category",
+              value: categoryFilter,
+              onChange: setCategoryFilter,
+              options: [
+                { value: "ALL", label: "All Categories" },
+                { value: "SETTLEMENT", label: "Trip Settlement Sheets" },
+                ...EXPENSE_CATEGORIES,
+              ],
+            },
+          ],
+          extraControls: (
+            <div className="flex items-center gap-2">
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="From Date"
+                  aria-label="From Date"
+                />
+              </div>
+              <span className="text-xs text-slate-400 font-medium">to</span>
+              <div className="w-36">
+                <Input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9 text-xs"
+                  title="To Date"
+                  aria-label="To Date"
+                />
+              </div>
+            </div>
+          ),
+          onClear: () => {
+            setSearchQuery("");
+            setCategoryFilter("ALL");
+            setFromDate("");
+            setToDate("");
+          },
+          hasActiveFilters: Boolean(searchQuery || categoryFilter !== "ALL" || fromDate || toDate),
+        }}
         emptyMessage={
           searchQuery || categoryFilter !== "ALL" || fromDate || toDate || activeTab !== "ALL"
             ? "No matching Trip Expense records"

@@ -1046,32 +1046,7 @@ function GroupCompanyPageContent() {
         }}
       />
 
-      {/* FilterBar per docs/design.md §5 */}
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search by group company name or assigned client..."
-        filters={[
-          {
-            id: "status",
-            label: "All Statuses",
-            value: statusFilter,
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Active", value: "ACTIVE" },
-              { label: "Inactive", value: "INACTIVE" },
-            ],
-            onChange: setStatusFilter,
-          },
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-        }}
-        hasActiveFilters={Boolean(searchTerm || statusFilter !== "ALL")}
-      />
-
-      {/* DataTable per docs/design.md §5 */}
+      {/* DataTable with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1081,6 +1056,29 @@ function GroupCompanyPageContent() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search by group company name or assigned client...",
+          filters: [
+            {
+              id: "status",
+              label: "All Statuses",
+              value: statusFilter,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Active", value: "ACTIVE" },
+                { label: "Inactive", value: "INACTIVE" },
+              ],
+              onChange: setStatusFilter,
+            },
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchTerm || statusFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");

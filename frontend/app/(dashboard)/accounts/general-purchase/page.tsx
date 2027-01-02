@@ -1129,85 +1129,71 @@ export default function GeneralPurchasePage() {
         />
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1 max-w-md">
-            <input
-              type="text"
-              placeholder="Search bill #, supplier, GSTIN..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-[#F5F5F7] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All Overhead Categories</option>
-              <option value="OFFICE_ADMIN">Office Supplies</option>
-              <option value="RENT">Office Rent</option>
-              <option value="LEGAL_PROFESSIONAL">Legal & Professional</option>
-              <option value="SOFTWARE_IT">Software & IT</option>
-              <option value="PRINTING_STATIONERY">Printing & Stationery</option>
-              <option value="UTILITIES">Utilities & Electricity</option>
-              <option value="EQUIPMENT">Office Equipment</option>
-              <option value="OTHER">Other Overheads</option>
-            </select>
-
-            <select
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All Payment Statuses</option>
-              <option value="PAID">Fully Paid</option>
-              <option value="PARTIALLY_PAID">Partially Paid</option>
-              <option value="UNPAID">Unpaid Due</option>
-              <option value="VOID">Voided</option>
-            </select>
-
-            <select
-              value={selectedGstTreatment}
-              onChange={(e) => setSelectedGstTreatment(e.target.value)}
-              className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
-            >
-              <option value="ALL">All GST Treatments</option>
-              <option value="FCM">FCM (Forward Charge)</option>
-              <option value="RCM">RCM (Reverse Charge)</option>
-              <option value="EXEMPT">Exempt / Nil Rated</option>
-            </select>
-
-            {(searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL" || selectedGstTreatment !== "ALL") && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setSearchQuery("");
-                  setSelectedCategory("ALL");
-                  setSelectedStatus("ALL");
-                  setSelectedGstTreatment("ALL");
-                }}
-                className="text-xs text-slate-400 hover:text-slate-200"
-              >
-                Reset
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Main DataTable */}
+      {/* Main DataTable with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
         isLoading={isLoading}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search bill #, supplier, GSTIN...",
+          filters: [
+            {
+              id: "category",
+              label: "Category",
+              value: selectedCategory,
+              onChange: setSelectedCategory,
+              options: [
+                { label: "All Overhead Categories", value: "ALL" },
+                { label: "Office Supplies", value: "OFFICE_ADMIN" },
+                { label: "Office Rent", value: "RENT" },
+                { label: "Legal & Professional", value: "LEGAL_PROFESSIONAL" },
+                { label: "Software & IT", value: "SOFTWARE_IT" },
+                { label: "Printing & Stationery", value: "PRINTING_STATIONERY" },
+                { label: "Utilities & Electricity", value: "UTILITIES" },
+                { label: "Office Equipment", value: "EQUIPMENT" },
+                { label: "Other Overheads", value: "OTHER" },
+              ],
+            },
+            {
+              id: "status",
+              label: "Payment Status",
+              value: selectedStatus,
+              onChange: setSelectedStatus,
+              options: [
+                { label: "All Payment Statuses", value: "ALL" },
+                { label: "Fully Paid", value: "PAID" },
+                { label: "Partially Paid", value: "PARTIALLY_PAID" },
+                { label: "Unpaid Due", value: "UNPAID" },
+                { label: "Voided", value: "VOID" },
+              ],
+            },
+            {
+              id: "gst",
+              label: "GST Treatment",
+              value: selectedGstTreatment,
+              onChange: setSelectedGstTreatment,
+              options: [
+                { label: "All GST Treatments", value: "ALL" },
+                { label: "FCM (Forward Charge)", value: "FCM" },
+                { label: "RCM (Reverse Charge)", value: "RCM" },
+                { label: "Exempt / Nil Rated", value: "EXEMPT" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setSelectedCategory("ALL");
+            setSelectedStatus("ALL");
+            setSelectedGstTreatment("ALL");
+          },
+          hasActiveFilters: Boolean(
+            searchQuery || selectedCategory !== "ALL" || selectedStatus !== "ALL" || selectedGstTreatment !== "ALL"
+          ),
+        }}
         emptyState={
           <div className="py-12 text-center">
             <Receipt className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto mb-3" />

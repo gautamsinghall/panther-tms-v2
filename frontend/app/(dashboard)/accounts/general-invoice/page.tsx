@@ -1449,45 +1449,7 @@ export default function GeneralInvoicePage() {
         </div>
       )}
 
-      {/* FilterBar */}
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search invoice #, customer, PO, GSTIN, IRN..."
-        filters={[
-          {
-            id: "status",
-            label: "Voucher Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Vouchers", value: "ALL" },
-              { label: "Active Invoices", value: "ACTIVE" },
-              { label: "Voided Invoices", value: "VOID" },
-              { label: "IRN Generated", value: "IRN_GENERATED" },
-            ],
-          },
-          {
-            id: "paymentStatus",
-            label: "Bill-Wise Status",
-            value: paymentStatusFilter,
-            onChange: setPaymentStatusFilter,
-            options: [
-              { label: "All Payment States", value: "ALL" },
-              { label: "Unpaid / Pending", value: "UNPAID" },
-              { label: "Partially Paid", value: "PARTIALLY_PAID" },
-              { label: "Fully Settled", value: "PAID" },
-            ],
-          },
-        ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-          setPaymentStatusFilter("ALL");
-        }}
-      />
-
-      {/* Table */}
+      {/* Table with Unified Search & Filter Bar */}
       <DataTable
         tableId="general-invoices-v2"
         columns={columns}
@@ -1496,6 +1458,43 @@ export default function GeneralInvoicePage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchTerm,
+          onSearchChange: setSearchTerm,
+          searchPlaceholder: "Search invoice #, customer, PO, GSTIN, IRN...",
+          filters: [
+            {
+              id: "status",
+              label: "Voucher Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { label: "All Vouchers", value: "ALL" },
+                { label: "Active Invoices", value: "ACTIVE" },
+                { label: "Voided Invoices", value: "VOID" },
+                { label: "IRN Generated", value: "IRN_GENERATED" },
+              ],
+            },
+            {
+              id: "paymentStatus",
+              label: "Bill-Wise Status",
+              value: paymentStatusFilter,
+              onChange: setPaymentStatusFilter,
+              options: [
+                { label: "All Payment States", value: "ALL" },
+                { label: "Unpaid / Pending", value: "UNPAID" },
+                { label: "Partially Paid", value: "PARTIALLY_PAID" },
+                { label: "Fully Settled", value: "PAID" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchTerm("");
+            setStatusFilter("ALL");
+            setPaymentStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchTerm.trim() || statusFilter !== "ALL" || paymentStatusFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || paymentStatusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");

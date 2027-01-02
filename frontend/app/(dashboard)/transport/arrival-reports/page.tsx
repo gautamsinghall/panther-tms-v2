@@ -1187,15 +1187,7 @@ export default function ArrivalReportsPage() {
         />
       </div>
 
-      {/* Standardized Filter & Search Bar */}
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search report #, LR, challan, vendor, vehicle..."
-        onClear={() => setSearchQuery("")}
-      />
-
-      {/* Main Data Table */}
+      {/* Main Data Table with Unified Search & Filter Bar */}
       <DataTable
         columns={columns}
         data={filteredData}
@@ -1205,6 +1197,13 @@ export default function ArrivalReportsPage() {
         onRetry={loadData}
         actions={actions}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search report #, LR, challan, vendor, vehicle...",
+          onClear: () => setSearchQuery(""),
+          hasActiveFilters: Boolean(searchQuery.trim()),
+        }}
         hasActiveFilters={Boolean(searchQuery.trim())}
         onResetFilters={() => setSearchQuery("")}
         emptyMessage="No arrival reports filed yet"

@@ -517,38 +517,38 @@ export default function OwnTruckChallanPage() {
         />
       </div>
 
-      <FilterBar
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search OTC no, LR no, truck, driver, route..."
-        filters={[
-          {
-            id: "status",
-            label: "Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Statuses", value: "ALL" },
-              { label: "Created", value: "CREATED" },
-              { label: "In Transit", value: "IN_TRANSIT" },
-              { label: "Arrived / POD", value: "POD_RECEIVED" },
-              { label: "Settled", value: "SETTLED" },
-              { label: "Closed", value: "CLOSED" },
-            ],
-          },
-        ]}
-        onClear={() => {
-          setSearchQuery("");
-          setStatusFilter("ALL");
-        }}
-      />
-
       <DataTable
         columns={columns}
         data={filtered}
         actions={actions}
         isLoading={isLoading}
         searchable={false}
+        filterBar={{
+          searchValue: searchQuery,
+          onSearchChange: setSearchQuery,
+          searchPlaceholder: "Search OTC no, LR no, truck, driver, route...",
+          filters: [
+            {
+              id: "status",
+              label: "Status",
+              value: statusFilter,
+              onChange: setStatusFilter,
+              options: [
+                { label: "All Statuses", value: "ALL" },
+                { label: "Created", value: "CREATED" },
+                { label: "In Transit", value: "IN_TRANSIT" },
+                { label: "Arrived / POD", value: "POD_RECEIVED" },
+                { label: "Settled", value: "SETTLED" },
+                { label: "Closed", value: "CLOSED" },
+              ],
+            },
+          ],
+          onClear: () => {
+            setSearchQuery("");
+            setStatusFilter("ALL");
+          },
+          hasActiveFilters: Boolean(searchQuery.trim() || statusFilter !== "ALL"),
+        }}
         hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchQuery("");

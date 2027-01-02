@@ -1095,72 +1095,34 @@ export default function SeriesMasterPage() {
         </div>
       )}
 
-      {/* Filters Bar & Quick Action */}
-      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
-        {/* Category Pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: "ALL", label: `All Series (${seriesList.length})` },
-            { id: "AUTOMATIC", label: "Automatic" },
-            {
-              id: "MANDATORY_MANUAL",
-              label: `Manual Ranges (${
-                seriesList.filter((s) => s.series_mode === "MANUAL" || s.is_mandatory_manual)
-                  .length
-              })`,
-            },
-            { id: "TRANSPORT", label: "Transport (JOB, LR, HC, LS)" },
-            { id: "BILLING", label: "Invoicing & Billing" },
-            { id: "ACCOUNTS", label: "Accounting Vouchers" },
-          ].map((pill) => (
-            <button
-              key={pill.id}
-              onClick={() => setFilterCategory(pill.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                filterCategory === pill.id
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/60"
-              }`}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Search & Import Defaults */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[180px]">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search series or prefix..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
-          </div>
-
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={handleInitializeDefaults}
-            disabled={initializingDefaults || manualCount > 0}
-            className="gap-1.5 text-xs shrink-0"
-            title={
-              manualCount > 0
-                ? "Disabled once a manual series is created"
-                : "Import all 17 standard automatic voucher templates for this issuing office"
-            }
+      {/* Category Pills Bar */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          { id: "ALL", label: `All Series (${seriesList.length})` },
+          { id: "AUTOMATIC", label: "Automatic" },
+          {
+            id: "MANDATORY_MANUAL",
+            label: `Manual Ranges (${
+              seriesList.filter((s) => s.series_mode === "MANUAL" || s.is_mandatory_manual)
+                .length
+            })`,
+          },
+          { id: "TRANSPORT", label: "Transport (JOB, LR, HC, LS)" },
+          { id: "BILLING", label: "Invoicing & Billing" },
+          { id: "ACCOUNTS", label: "Accounting Vouchers" },
+        ].map((pill) => (
+          <button
+            key={pill.id}
+            onClick={() => setFilterCategory(pill.id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              filterCategory === pill.id
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80"
+            }`}
           >
-            {initializingDefaults ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            Import Default Templates
-          </Button>
-        </div>
+            {pill.label}
+          </button>
+        ))}
       </div>
 
       {/* Unconfigured Office Warning Banner */}
@@ -1215,6 +1177,35 @@ export default function SeriesMasterPage() {
           actions={seriesActions}
           selectable={false}
           searchable={false}
+          filterBar={{
+            searchValue: searchQuery,
+            onSearchChange: setSearchQuery,
+            searchPlaceholder: "Search series or prefix...",
+            onClear: () => setSearchQuery(""),
+            hasActiveFilters: Boolean(searchQuery),
+          }}
+          toolbarExtra={
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleInitializeDefaults}
+              disabled={initializingDefaults || manualCount > 0}
+              className="gap-1.5 text-xs shrink-0 h-9"
+              title={
+                manualCount > 0
+                  ? "Disabled once a manual series is created"
+                  : "Import all 17 standard automatic voucher templates for this issuing office"
+              }
+            >
+              {initializingDefaults ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              Import Default Templates
+            </Button>
+          }
           emptyMessage="No document series matching filter"
           emptySubtext="Click 'Add Series Range / Batch' to create a manual series booklet or verify default sequences."
         />
