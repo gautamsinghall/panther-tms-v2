@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import List, Optional, Type, TypeVar
+from typing import Any, List, Optional, Type, TypeVar
 from sqlalchemy import func, select, or_, text
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -820,10 +820,60 @@ async def list_vendors(
 async def get_vendor(db: AsyncSession, vid: int) -> Vendor:
     return await _get_by_id(db, Vendor, vid)
 
+async def normalize_and_resolve_route_lanes(
+    db: AsyncSession,
+    raw_lanes: Optional[List[Any]],
+) -> List[dict]:
+    """Validate location IDs against general_locations, enrich canonical names, and deduplicate lanes."""
+    if not raw_lanes:
+        return []
+    parsed: List[tuple[int, int]] = []
+    loc_ids = set()
+    for lane in raw_lanes:
+        if hasattr(lane, "model_dump"):
+            lane = lane.model_dump()
+        elif not isinstance(lane, dict):
+            continue
+        from_id = lane.get("from_location_id")
+        to_id = lane.get("to_location_id")
+        if from_id is None or to_id is None:
+            raise AppException(status_code=400, error_code="INVALID_ROUTE_LANE", message="Each route lane must select both From and To locations.")
+        from_int, to_int = int(from_id), int(to_id)
+        if from_int == to_int:
+            raise AppException(status_code=400, error_code="INVALID_ROUTE_LANE", message="From and To locations in a route lane cannot be the same.")
+        loc_ids.add(from_int)
+        loc_ids.add(to_int)
+        parsed.append((from_int, to_int))
+
+    if not parsed:
+        return []
+
+    loc_rows = (await db.execute(select(Location).where(Location.id.in_(loc_ids)))).scalars().all()
+    loc_map = {loc.id: loc for loc in loc_rows}
+    missing = [lid for lid in loc_ids if lid not in loc_map]
+    if missing:
+        raise AppException(status_code=400, error_code="LOCATION_NOT_FOUND", message=f"Selected location ID not found: {missing[0]}.")
+
+    seen = set()
+    resolved: List[dict] = []
+    for f_id, t_id in parsed:
+        if (f_id, t_id) in seen:
+            continue
+        seen.add((f_id, t_id))
+        resolved.append({
+            "from_location_id": f_id,
+            "from_location_name": loc_map[f_id].name,
+            "to_location_id": t_id,
+            "to_location_name": loc_map[t_id].name,
+        })
+    return resolved
+
+
 async def create_vendor(db: AsyncSession, data, office_id: Optional[int] = None) -> Vendor:
     data_dict = data.model_dump() if hasattr(data, "model_dump") else dict(data)
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    data_dict["route_lanes"] = await normalize_and_resolve_route_lanes(db, data_dict.get("route_lanes"))
     entity = Vendor(**data_dict)
     db.add(entity)
     await db.commit()
@@ -833,6 +883,8 @@ async def create_vendor(db: AsyncSession, data, office_id: Optional[int] = None)
 async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
     entity = await _get_by_id(db, Vendor, vid)
     data_dict = data.model_dump(exclude_unset=True) if hasattr(data, "model_dump") else dict(data)
+    if "route_lanes" in data_dict:
+        data_dict["route_lanes"] = await normalize_and_resolve_route_lanes(db, data_dict.get("route_lanes"))
 
     # Synchronize is_active and account_status seamlessly
     if data_dict.get("is_active") is False and "account_status" not in data_dict:

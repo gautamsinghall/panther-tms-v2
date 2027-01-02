@@ -156,10 +156,13 @@ async def create_vehicle_owner(
     data: VehicleOwnerCreate,
     office_id: Optional[int] = None,
 ) -> VehicleOwner:
+    from app.modules.general.service import normalize_and_resolve_route_lanes
+
     owner_data = data.model_dump()
     if office_id is not None and not owner_data.get("issuing_office_id"):
         owner_data["issuing_office_id"] = office_id
     eff_office_id = owner_data.get("issuing_office_id") or office_id
+    owner_data["route_lanes"] = await normalize_and_resolve_route_lanes(db, owner_data.get("route_lanes"))
     owner = VehicleOwner(**owner_data)
     db.add(owner)
     await db.flush()
@@ -186,6 +189,7 @@ async def create_vehicle_owner(
             address=owner.address,
             industry="Transporter / Fleet Owner",
             account_status="Active",
+            route_lanes=owner.route_lanes,
             is_active=True,
         )
         db.add(v_cand)
@@ -201,10 +205,15 @@ async def create_vehicle_owner(
     return owner
 
 async def update_vehicle_owner(db: AsyncSession, owner_id: int, data: VehicleOwnerUpdate) -> VehicleOwner:
+    from app.modules.general.service import normalize_and_resolve_route_lanes
+
     owner = await db.get(VehicleOwner, owner_id)
     if not owner:
         raise AppException(status_code=404, error_code="NOT_FOUND", message="Vehicle Owner not found.")
-    for field, val in data.model_dump(exclude_unset=True).items():
+    update_dict = data.model_dump(exclude_unset=True)
+    if "route_lanes" in update_dict:
+        update_dict["route_lanes"] = await normalize_and_resolve_route_lanes(db, update_dict.get("route_lanes"))
+    for field, val in update_dict.items():
         setattr(owner, field, val)
     await db.commit()
     await db.refresh(owner)

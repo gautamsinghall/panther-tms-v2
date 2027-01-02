@@ -500,6 +500,7 @@ class Vendor(TenantBase):
     legal_status = Column(String(100), nullable=True)
     group_company = Column(String(150), nullable=True)
     account_status = Column(String(50), default="Active", nullable=True)
+    route_lanes = Column(JSON, default=list, nullable=True)
 
     is_active = Column(Boolean, default=True, nullable=False)
     issuing_office_id = Column(Integer, ForeignKey("profile_branches.id"), nullable=True, index=True)
@@ -599,6 +600,7 @@ class VehicleOwner(TenantBase):
     bank_name = Column(String(100), nullable=True)
     bank_account_no = Column(String(50), nullable=True)
     bank_ifsc = Column(String(20), nullable=True)
+    route_lanes = Column(JSON, default=list, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(

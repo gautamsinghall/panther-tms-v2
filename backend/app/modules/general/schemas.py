@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from decimal import Decimal
 from typing import Any, List, Optional, Union
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # --- Billing Client ---
 class BillingClientBase(BaseModel):
@@ -437,6 +437,13 @@ class VehicleTypeResponse(VehicleTypeBase):
     model_config = ConfigDict(from_attributes=True)
 
 # --- Vendor ---
+class RouteLaneItem(BaseModel):
+    from_location_id: int
+    from_location_name: Optional[str] = None
+    to_location_id: int
+    to_location_name: Optional[str] = None
+
+
 class VendorBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     incorporation_date: Optional[date] = None
@@ -471,6 +478,7 @@ class VendorBase(BaseModel):
     legal_status: Optional[str] = None
     group_company: Optional[str] = None
     account_status: Optional[str] = "Active"
+    route_lanes: List[RouteLaneItem] = Field(default_factory=list)
     issuing_office_id: Optional[int] = None
 
     @model_validator(mode="before")
@@ -489,6 +497,8 @@ class VendorBase(BaseModel):
             ):
                 if data.get(k) == "":
                     data[k] = None
+            if data.get("route_lanes") is None:
+                data["route_lanes"] = []
         return data
 
 class VendorCreate(VendorBase):
@@ -528,6 +538,7 @@ class VendorUpdate(BaseModel):
     legal_status: Optional[str] = None
     group_company: Optional[str] = None
     account_status: Optional[str] = None
+    route_lanes: Optional[List[RouteLaneItem]] = None
     issuing_office_id: Optional[int] = None
     is_active: Optional[bool] = None
 
@@ -556,5 +567,10 @@ class VendorResponse(VendorBase):
     issuing_office_name: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+
+    @field_validator("route_lanes", mode="before")
+    @classmethod
+    def coerce_route_lanes(cls, v: Any) -> Any:
+        return v if v is not None else []
 
     model_config = ConfigDict(from_attributes=True)

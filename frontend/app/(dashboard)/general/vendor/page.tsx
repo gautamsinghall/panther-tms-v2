@@ -29,6 +29,12 @@ import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 import { DEFAULT_COUNTRY } from "@/lib/countries";
 import { FetchButton } from "@/components/ui/fetch-button";
+import {
+  RouteLaneBadges,
+  RouteLanesSelector,
+  RouteLaneValue,
+  sanitizeRouteLanes,
+} from "@/components/forms/route-lanes-selector";
 
 export interface VendorRecord {
   id: number;
@@ -61,6 +67,7 @@ export interface VendorRecord {
   legal_status?: string | null;
   group_company?: string | null;
   account_status?: string | null;
+  route_lanes?: RouteLaneValue[] | null;
   is_active: boolean;
   issuing_office_id?: number | null;
   created_at?: string | null;
@@ -97,6 +104,7 @@ const defaultInitialValues = {
   legal_status: "Private Limited",
   group_company: "",
   account_status: "Active",
+  route_lanes: [] as RouteLaneValue[],
 };
 
 const isRecordActive = (d: VendorRecord): boolean =>
@@ -186,6 +194,7 @@ export default function VendorMasterPage(props: any = {}) {
       industry: editingRecord.industry || defaultInitialValues.industry,
       legal_status: editingRecord.legal_status || defaultInitialValues.legal_status,
       account_status: editingRecord.account_status || (isRecordActive(editingRecord) ? "Active" : "Inactive"),
+      route_lanes: Array.isArray(editingRecord.route_lanes) ? editingRecord.route_lanes : [],
       incorporation_date: editingRecord.incorporation_date
         ? String(editingRecord.incorporation_date).slice(0, 10)
         : "",
@@ -193,6 +202,11 @@ export default function VendorMasterPage(props: any = {}) {
   }, [editingRecord]);
 
   const handleFormSubmit = async (values: Record<string, any>) => {
+    const laneCheck = sanitizeRouteLanes(values.route_lanes);
+    if (laneCheck.error) {
+      toast.error(laneCheck.error);
+      return;
+    }
     setIsSubmitting(true);
     try {
       const isInactive = values.account_status === "Inactive";
@@ -226,6 +240,7 @@ export default function VendorMasterPage(props: any = {}) {
         legal_status: values.legal_status || null,
         group_company: values.group_company ? String(values.group_company).trim() : null,
         account_status: values.account_status || (isInactive ? "Inactive" : "Active"),
+        route_lanes: laneCheck.lanes,
         is_active: isInactive ? false : (editingRecord ? editingRecord.is_active : true),
       };
 
@@ -600,6 +615,23 @@ export default function VendorMasterPage(props: any = {}) {
         },
       ],
     },
+    {
+      id: "route_lanes_section",
+      title: "Serviceable Route Lanes",
+      description: "Select one or more From → To location corridors operated by this vendor.",
+      columns: 1,
+      fields: [
+        {
+          name: "route_lanes",
+          label: "Route Lanes (From → To)",
+          type: "custom",
+          defaultValue: [],
+          customRender: ({ value, onChange }) => (
+            <RouteLanesSelector value={Array.isArray(value) ? value : []} onChange={onChange} />
+          ),
+        },
+      ],
+    },
   ];
 
   // KPI Metrics
@@ -633,7 +665,12 @@ export default function VendorMasterPage(props: any = {}) {
           item.state?.toLowerCase().includes(term) ||
           item.pincode?.toLowerCase().includes(term) ||
           item.industry?.toLowerCase().includes(term) ||
-          item.legal_status?.toLowerCase().includes(term);
+          item.legal_status?.toLowerCase().includes(term) ||
+          item.route_lanes?.some(
+            (l) =>
+              l.from_location_name?.toLowerCase().includes(term) ||
+              l.to_location_name?.toLowerCase().includes(term)
+          );
         if (!match) return false;
       }
       return true;
@@ -729,6 +766,11 @@ export default function VendorMasterPage(props: any = {}) {
           )}
         </div>
       ),
+    },
+    {
+      key: "route_lanes",
+      header: "Route Lanes",
+      cell: (row) => <RouteLaneBadges lanes={row.route_lanes} />,
     },
     {
       key: "account_status",

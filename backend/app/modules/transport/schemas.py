@@ -11,6 +11,7 @@ from app.tenant_db.models import (
     TrackingMode,
     SIMConsentStatus,
 )
+from app.modules.general.schemas import RouteLaneItem
 
 # ---------------------------------------------------------------------------
 # Vehicle Owner Schemas
@@ -27,6 +28,7 @@ class VehicleOwnerBase(BaseModel):
     bank_name: Optional[str] = None
     bank_account_no: Optional[str] = None
     bank_ifsc: Optional[str] = None
+    route_lanes: List[RouteLaneItem] = Field(default_factory=list)
     is_active: bool = True
 
 class VehicleOwnerCreate(VehicleOwnerBase):
@@ -44,12 +46,19 @@ class VehicleOwnerUpdate(BaseModel):
     bank_name: Optional[str] = None
     bank_account_no: Optional[str] = None
     bank_ifsc: Optional[str] = None
+    route_lanes: Optional[List[RouteLaneItem]] = None
     is_active: Optional[bool] = None
 
 class VehicleOwnerResponse(VehicleOwnerBase):
     id: int
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("route_lanes", mode="before")
+    @classmethod
+    def coerce_route_lanes(cls, v: Any) -> Any:
+        return v if v is not None else []
+
     model_config = ConfigDict(from_attributes=True)
 
 # ---------------------------------------------------------------------------

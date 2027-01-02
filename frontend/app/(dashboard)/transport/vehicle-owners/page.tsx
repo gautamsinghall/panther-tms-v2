@@ -13,6 +13,12 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { DEFAULT_COUNTRY } from "@/lib/countries";
 import { apiClient } from "@/lib/api-client";
+import {
+  RouteLaneBadges,
+  RouteLanesSelector,
+  RouteLaneValue,
+  sanitizeRouteLanes,
+} from "@/components/forms/route-lanes-selector";
 
 interface VehicleOwnerRecord {
   id: number;
@@ -25,6 +31,7 @@ interface VehicleOwnerRecord {
   bank_name?: string;
   bank_account_no?: string;
   bank_ifsc?: string;
+  route_lanes?: RouteLaneValue[];
   is_active: boolean;
 }
 
@@ -123,6 +130,11 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
           {row.bank_ifsc && <span className="font-mono text-[10px]">{row.bank_ifsc}</span>}
         </div>
       ),
+    },
+    {
+      key: "route_lanes",
+      header: "Route Lanes",
+      cell: (row) => <RouteLaneBadges lanes={row.route_lanes} />,
     },
     {
       key: "status",
@@ -286,12 +298,35 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
         },
       ],
     },
+    {
+      id: "route_lanes_section",
+      title: "Serviceable Route Lanes",
+      description: "Select one or more From → To location corridors operated by this vehicle owner",
+      columns: 1,
+      fields: [
+        {
+          name: "route_lanes",
+          label: "Route Lanes (From → To)",
+          type: "custom",
+          defaultValue: [],
+          customRender: ({ value, onChange }) => (
+            <RouteLanesSelector value={Array.isArray(value) ? value : []} onChange={onChange} />
+          ),
+        },
+      ],
+    },
   ];
 
   const handleSubmit = async (values: Record<string, any>) => {
+    const laneCheck = sanitizeRouteLanes(values.route_lanes);
+    if (laneCheck.error) {
+      toast.error(laneCheck.error);
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const { pincode, country, ...payload } = values;
+      const { pincode, country, ...rest } = values;
+      const payload = { ...rest, route_lanes: laneCheck.lanes };
       if (editingRecord) {
         const updated = await apiClient<VehicleOwnerRecord>(`/api/v1/transport/vehicle-owners/${editingRecord.id}`, {
           method: "PUT",
@@ -386,6 +421,7 @@ export default function VehicleOwnersPage({ embedded = false, onCreated, onCance
         width="xl"
       >
         <Form
+          key={editingRecord ? `edit-${editingRecord.id}` : "create"}
           sections={formSections}
           initialValues={editingRecord || undefined}
           onSubmit={handleSubmit}
