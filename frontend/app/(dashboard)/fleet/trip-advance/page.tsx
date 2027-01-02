@@ -21,6 +21,7 @@ import {
   Route,
   Clock,
   Truck,
+  Building2,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { PageHeader } from "@/components/ui/page-header";
@@ -64,6 +65,7 @@ const TRANSACTION_TYPE_OPTIONS = [
   { value: "BANK_PAYMENT", label: "Bank Payment" },
   { value: "CASH_PAYMENT", label: "Cash Payment" },
   { value: "STAFF_PAYMENT", label: "Staff Payment (Imprest)" },
+  { value: "VENDOR_PAYMENT", label: "Vendor Payment" },
 ];
 
 const INSTRUMENT_OPTIONS = [
@@ -104,6 +106,7 @@ export default function TripAdvancePage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [employees, setEmployees] = useState<any[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [nextSeriesNumber, setNextSeriesNumber] = useState<string>("");
 
   // Form State
@@ -164,7 +167,7 @@ export default function TripAdvancePage() {
     const activeOff = getActiveOffice();
     const lrQs = activeOff?.id ? `?office_id=${activeOff.id}&limit=200` : "?limit=200";
     const officeParam = activeOff?.id ? `?office_id=${activeOff.id}` : "";
-    const [otcRes, lrRes, drvRes, cvRes, accRes, bankRes, empRes, serRes] =
+    const [otcRes, lrRes, drvRes, cvRes, accRes, bankRes, empRes, vendRes, serRes] =
       await Promise.all([
         apiClient<any[]>("/api/v1/transport/own-truck-challans").catch(() => []),
         apiClient<any[]>(`/api/v1/transport/lrs${lrQs}`).catch(() => []),
@@ -173,6 +176,7 @@ export default function TripAdvancePage() {
         apiClient<any[]>("/api/v1/misc/accounts").catch(() => []),
         apiClient<any[]>("/api/v1/accounts/bank-accounts").catch(() => []),
         apiClient<any[]>("/api/v1/misc/employees").catch(() => []),
+        apiClient<any[]>("/api/v1/general/vendors").catch(() => []),
         apiClient<any>(`/api/v1/settings/series/check/TRIP_ADVANCE${officeParam}`).catch(() => null),
       ]);
 
@@ -183,6 +187,7 @@ export default function TripAdvancePage() {
     setAccounts(Array.isArray(accRes) ? accRes : []);
     setBankAccounts(Array.isArray(bankRes) ? bankRes : []);
     setEmployees(Array.isArray(empRes) ? empRes : []);
+    setVendors(Array.isArray(vendRes) ? vendRes : []);
     setNextSeriesNumber(serRes?.next_number_formatted || "");
   }, []);
 
@@ -200,8 +205,23 @@ export default function TripAdvancePage() {
     return def ? String(def.id) : "";
   }, [bankAccounts]);
 
+  const findVendorAccount = useCallback(
+    (vendorIdStr?: string, vendorName?: string) => {
+      if (!vendorIdStr && !vendorName) return undefined;
+      const padded4 = vendorIdStr ? vendorIdStr.padStart(4, "0") : "";
+      const normName = (vendorName || "").trim().toLowerCase();
+      return accounts.find(
+        (a) =>
+          (vendorIdStr && String(a.vendor_id || "") === vendorIdStr) ||
+          (vendorIdStr && (a.code === `VEND_${vendorIdStr}` || a.code === `VEND_${padded4}` || a.code === `VEND-${padded4}`)) ||
+          (normName && a.name.trim().toLowerCase() === normName)
+      );
+    },
+    [accounts]
+  );
+
   const resolveCreditAccountForTx = useCallback(
-    (txType: string, bankId: string, empId: string) => {
+    (txType: string, bankId: string, empId: string, vendorId: string = "") => {
       if (txType === "CASH_PAYMENT") return cashAccountId;
       if (txType === "STAFF_PAYMENT") {
         const emp = employees.find((e) => String(e.id) === empId);
@@ -209,10 +229,15 @@ export default function TripAdvancePage() {
         const impAcc = accounts.find((a) => String(a.employee_id) === empId || a.code === `EMP_IMP_${String(empId).padStart(4, "0")}`);
         return impAcc ? String(impAcc.id) : "";
       }
+      if (txType === "VENDOR_PAYMENT") {
+        const vend = vendors.find((v) => String(v.id) === vendorId);
+        const vAcc = findVendorAccount(vendorId, vend?.name);
+        return vAcc ? String(vAcc.id) : "";
+      }
       const bank = bankAccounts.find((b) => String(b.id) === bankId);
       return bank?.account_id ? String(bank.account_id) : "";
     },
-    [accounts, bankAccounts, cashAccountId, employees]
+    [accounts, bankAccounts, cashAccountId, employees, findVendorAccount, vendors]
   );
 
   const resetForm = () => {
@@ -298,7 +323,8 @@ export default function TripAdvancePage() {
       const crAcc = resolveCreditAccountForTx(
         adv.transaction_type || "BANK_PAYMENT",
         adv.company_bank_account_id ? String(adv.company_bank_account_id) : defaultBankAccId,
-        adv.employee_id ? String(adv.employee_id) : ""
+        adv.employee_id ? String(adv.employee_id) : "",
+        adv.vendor_id ? String(adv.vendor_id) : ""
       );
       setLines([
         {
@@ -354,7 +380,7 @@ export default function TripAdvancePage() {
       lr_id: lrIdStr,
       own_truck_challan_id: "",
       hire_challan_id: "",
-      vendor_id: "",
+      vendor_id: prev.transaction_type === "VENDOR_PAYMENT" ? prev.vendor_id : "",
       vehicle_number: selectedLr?.vehicle_number || prev.vehicle_number,
       driver_id: drvId || prev.driver_id,
       driver_name: drv?.name || selectedLr?.driver_name || prev.driver_name,
@@ -393,7 +419,7 @@ export default function TripAdvancePage() {
       voucher_type: "PAYMENT_ATD",
       lr_id: preserveLrId || (otc.lr_id ? String(otc.lr_id) : prev.lr_id),
       vehicle_number: otc.vehicle_number || prev.vehicle_number,
-      vendor_id: "",
+      vendor_id: prev.transaction_type === "VENDOR_PAYMENT" ? prev.vendor_id : "",
       driver_id: drvId,
       driver_name: drv?.name || otc.driver_name || "",
       driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
@@ -413,17 +439,19 @@ export default function TripAdvancePage() {
 
   const handleTransactionTypeChange = (txType: string) => {
     const newBankId = txType === "BANK_PAYMENT" ? formData.company_bank_account_id || defaultBankAccId : "";
-    const crAcc = resolveCreditAccountForTx(txType, newBankId, formData.employee_id);
+    const newEmpId = txType === "STAFF_PAYMENT" ? formData.employee_id : "";
+    const newVendorId = txType === "VENDOR_PAYMENT" ? formData.vendor_id : "";
+    const crAcc = resolveCreditAccountForTx(txType, newBankId, newEmpId, newVendorId);
     setFormData((prev) => ({
       ...prev,
       transaction_type: txType,
       company_bank_account_id: newBankId,
+      employee_id: newEmpId,
+      vendor_id: newVendorId,
       instrument_type: txType === "BANK_PAYMENT" ? prev.instrument_type || "NEFT" : "",
       instrument_number: txType === "BANK_PAYMENT" ? prev.instrument_number : "",
     }));
-    if (crAcc) {
-      setLines((prev) => prev.map((row, idx) => (idx === 1 ? { ...row, account_id: crAcc } : row)));
-    }
+    setLines((prev) => prev.map((row, idx) => (idx === 1 ? { ...row, account_id: crAcc } : row)));
   };
 
   const handleDebitAccountChange = (accIdStr: string) => {
@@ -529,7 +557,9 @@ export default function TripAdvancePage() {
         bankAccIds.has(idStr) ||
         empImprestAccIds.has(idStr) ||
         Boolean(a.employee_id) ||
+        Boolean(a.vendor_id) ||
         code.startsWith("EMP_IMP_") ||
+        code.startsWith("VEND_") ||
         subName.includes("imprest")
       );
     });
@@ -574,6 +604,16 @@ export default function TripAdvancePage() {
     [employees]
   );
 
+  const vendorOptions = useMemo(
+    () =>
+      vendors.map((v) => ({
+        value: String(v.id),
+        label: v.name,
+        subLabel: v.phone || v.city || undefined,
+      })),
+    [vendors]
+  );
+
   // Dr/Cr totals calculation
   const { drTotal, crTotal, balanceDiff, isBalanced } = useMemo(() => {
     let dr = 0;
@@ -598,12 +638,23 @@ export default function TripAdvancePage() {
       toast.error("Vehicle number is required.");
       return;
     }
+    if (formData.transaction_type === "VENDOR_PAYMENT" && !formData.vendor_id) {
+      toast.error("Please select a Vendor for Vendor Payment.");
+      return;
+    }
     if (!isBalanced) {
       toast.error("Dr Total and Cr Total must be greater than zero and exactly balanced.");
       return;
     }
     const validLines = lines.filter((l) => l.account_id && (parseFloat(l.amount) || 0) > 0);
-    if (validLines.length < 2) {
+    // Allow auto-provisioning the Vendor's ledger account on backend when saving a brand-new Vendor Payment.
+    const isPendingVendorAccount =
+      formData.transaction_type === "VENDOR_PAYMENT" &&
+      Boolean(formData.vendor_id) &&
+      lines.length === 2 &&
+      Boolean(lines[0]?.account_id) &&
+      !lines[1]?.account_id;
+    if (!isPendingVendorAccount && validLines.length < 2) {
       toast.error("Please select ledger accounts for both Debit and Credit rows.");
       return;
     }
@@ -613,6 +664,8 @@ export default function TripAdvancePage() {
         ? "CASH"
         : formData.transaction_type === "STAFF_PAYMENT"
         ? "STAFF_IMPREST"
+        : formData.transaction_type === "VENDOR_PAYMENT"
+        ? "VENDOR_DIRECT"
         : formData.instrument_type === "UPI"
         ? "UPI"
         : "BANK_TRANSFER";
@@ -631,19 +684,21 @@ export default function TripAdvancePage() {
       vendor_id: formData.vendor_id ? Number(formData.vendor_id) : null,
       driver_id: formData.driver_id ? Number(formData.driver_id) : null,
       driver_name: formData.driver_name || null,
-      debit_account_id: formData.debit_account_id ? Number(formData.debit_account_id) : Number(validLines[0].account_id),
+      debit_account_id: formData.debit_account_id ? Number(formData.debit_account_id) : Number(lines[0].account_id),
       driver_account_id: formData.driver_account_id ? Number(formData.driver_account_id) : null,
-      employee_id: formData.employee_id ? Number(formData.employee_id) : null,
-      company_bank_account_id: formData.company_bank_account_id ? Number(formData.company_bank_account_id) : null,
+      employee_id: formData.transaction_type === "STAFF_PAYMENT" && formData.employee_id ? Number(formData.employee_id) : null,
+      company_bank_account_id: formData.transaction_type === "BANK_PAYMENT" && formData.company_bank_account_id ? Number(formData.company_bank_account_id) : null,
       instrument_type: formData.transaction_type === "BANK_PAYMENT" ? formData.instrument_type : null,
       instrument_number: formData.transaction_type === "BANK_PAYMENT" ? formData.instrument_number : null,
       remarks: formData.remarks || null,
-      lines: validLines.map((l) => ({
-        account_id: Number(l.account_id),
-        ref_no: l.ref_no || null,
-        dr_cr: l.dr_cr,
-        amount: parseFloat(l.amount),
-      })),
+      lines: isPendingVendorAccount
+        ? []
+        : validLines.map((l) => ({
+            account_id: Number(l.account_id),
+            ref_no: l.ref_no || null,
+            dr_cr: l.dr_cr,
+            amount: parseFloat(l.amount),
+          })),
     };
 
     if (!editingItem && formData.advance_number.trim()) {
@@ -668,6 +723,9 @@ export default function TripAdvancePage() {
       }
       setIsFormOpen(false);
       resetForm();
+      if (isPendingVendorAccount) {
+        lookupsLoadedRef.current = false;
+      }
       await Promise.all([fetchData(), refreshNextSeries()]);
       setViewItem(saved);
     } catch (err: any) {
@@ -844,12 +902,16 @@ export default function TripAdvancePage() {
             ? "Cash Payment"
             : row.transaction_type === "STAFF_PAYMENT"
             ? "Staff Imprest"
+            : row.transaction_type === "VENDOR_PAYMENT"
+            ? "Vendor Payment"
             : "Bank Payment";
         const TxIcon =
           row.transaction_type === "CASH_PAYMENT"
             ? Banknote
             : row.transaction_type === "STAFF_PAYMENT"
             ? Wallet
+            : row.transaction_type === "VENDOR_PAYMENT"
+            ? Building2
             : Landmark;
         return (
           <div className="text-xs">
@@ -858,6 +920,9 @@ export default function TripAdvancePage() {
               <span>{txLabel}</span>
             </div>
             <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+              {row.transaction_type === "VENDOR_PAYMENT" && row.vendor_name
+                ? `${row.vendor_name} · `
+                : ""}
               {(row.payment_type || "TRIP_ADVANCE").replaceAll("_", " ")}
               {row.instrument_number ? ` · ${row.instrument_number}` : ""}
             </div>
@@ -1168,7 +1233,7 @@ export default function TripAdvancePage() {
             </div>
 
             {/* Payment Source Selector Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {TRANSACTION_TYPE_OPTIONS.map((opt) => {
                 const active = formData.transaction_type === opt.value;
                 const hint =
@@ -1176,7 +1241,9 @@ export default function TripAdvancePage() {
                     ? "NEFT, RTGS, UPI or Cheque from company bank"
                     : opt.value === "CASH_PAYMENT"
                     ? "Disburse directly from cash / petty cash ledger"
-                    : "Pay from employee staff imprest float";
+                    : opt.value === "STAFF_PAYMENT"
+                    ? "Pay from employee staff imprest float"
+                    : "Vendor pays driver directly (diesel/petrol) — no company cash/bank";
                 return (
                   <button
                     key={opt.value}
@@ -1200,6 +1267,7 @@ export default function TripAdvancePage() {
                       {opt.value === "BANK_PAYMENT" && <Landmark className="w-4 h-4" />}
                       {opt.value === "CASH_PAYMENT" && <Banknote className="w-4 h-4" />}
                       {opt.value === "STAFF_PAYMENT" && <Wallet className="w-4 h-4" />}
+                      {opt.value === "VENDOR_PAYMENT" && <Building2 className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0">
                       <div
@@ -1320,7 +1388,33 @@ export default function TripAdvancePage() {
                   />
                 </div>
               )}
+
+              {formData.transaction_type === "VENDOR_PAYMENT" && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                    Vendor (Paid By) <span className="text-rose-500">*</span>
+                  </label>
+                  <SearchableSelect
+                    portal
+                    value={formData.vendor_id}
+                    onChange={(val) => {
+                      const vId = String(val);
+                      const crAcc = resolveCreditAccountForTx("VENDOR_PAYMENT", "", "", vId);
+                      setFormData((prev) => ({ ...prev, vendor_id: vId }));
+                      setLines((prev) => prev.map((r, i) => (i === 1 ? { ...r, account_id: crAcc } : r)));
+                    }}
+                    options={vendorOptions}
+                    placeholder="Select vendor (e.g. Fuel Pump)..."
+                  />
+                </div>
+              )}
             </div>
+
+            {formData.transaction_type === "VENDOR_PAYMENT" && (
+              <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
+                Direct Vendor-to-Driver Payment: Vendor is <strong>Credited</strong> (Payable) and Driver is <strong>Debited</strong> (Advance), with zero Company Bank or Cash interference.
+              </div>
+            )}
 
             {formData.transaction_type === "BANK_PAYMENT" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1586,7 +1680,13 @@ export default function TripAdvancePage() {
                                 ]
                               : crAccountOptions
                           }
-                          placeholder={idx === 0 ? "Debit Account (Receiver)..." : "Credit Account (Bank / Staff Imprest)..."}
+                          placeholder={
+                            idx === 0
+                              ? "Debit Account (Receiver)..."
+                              : formData.transaction_type === "VENDOR_PAYMENT" && formData.vendor_id && !row.account_id
+                              ? "Auto-create Vendor Ledger (Cr) on save"
+                              : "Credit Account (Bank / Staff / Vendor)..."
+                          }
                         />
                       </td>
                       <td className="p-2">

@@ -445,3 +445,105 @@ async def test_trip_advance_staff_imprest_and_expense_edit_resettlement(fleet_se
     assert quick.expense_category == "MAINTENANCE"
     assert quick.amount == Decimal("1200.00")
 
+
+@pytest.mark.asyncio
+async def test_trip_advance_vendor_payment_direct_to_driver(fleet_session):
+    session: AsyncSession = fleet_session["session"]
+    driver = fleet_session["driver"]
+    drv_acc = fleet_session["drv_acc"]
+    lr = fleet_session["lr"]
+
+    vendor = Vendor(id=2, name="HPCL Highway Pump", phone="9111122222", issuing_office_id=1, is_active=True)
+    session.add(vendor)
+    await session.flush()
+
+    # 1. Missing vendor_id on VENDOR_PAYMENT must be rejected
+    with pytest.raises(AppException) as exc_info:
+        await fleet_service.create_trip_advance(
+            session,
+            TripAdvanceCreate(
+                advance_date=date(2026, 4, 15),
+                lr_id=lr.id,
+                vehicle_number="DL1GE0874",
+                driver_id=driver.id,
+                driver_account_id=drv_acc.id,
+                debit_account_id=drv_acc.id,
+                transaction_type="VENDOR_PAYMENT",
+                payment_type="OWNED_VEHICLE_FUEL",
+                advance_amount=Decimal("5000.00"),
+            ),
+            office_id=1,
+        )
+    assert exc_info.value.error_code == "VENDOR_REQUIRED"
+
+    # 2. Vendor pays ₹5,000 diesel directly to driver -> Cr Vendor, Dr Driver, zero Bank/Cash entry
+    adv = await fleet_service.create_trip_advance(
+        session,
+        TripAdvanceCreate(
+            advance_date=date(2026, 4, 15),
+            lr_id=lr.id,
+            vendor_id=vendor.id,
+            vehicle_number="DL1GE0874",
+            driver_id=driver.id,
+            driver_account_id=drv_acc.id,
+            debit_account_id=drv_acc.id,
+            transaction_type="VENDOR_PAYMENT",
+            payment_type="OWNED_VEHICLE_FUEL",
+            advance_amount=Decimal("5000.00"),
+            remarks="Diesel filled directly at vendor fuel pump",
+        ),
+        office_id=1,
+    )
+    assert adv.transaction_type == "VENDOR_PAYMENT"
+    assert adv.payment_mode == "VENDOR_DIRECT"
+    assert adv.company_bank_account_id is None
+    assert adv.vendor_id == vendor.id
+    assert len(adv.lines) == 2
+
+    dr_line = next(l for l in adv.lines if l.dr_cr == "DR")
+    cr_line = next(l for l in adv.lines if l.dr_cr == "CR")
+    assert dr_line.account_id == drv_acc.id
+    assert dr_line.amount == Decimal("5000.00")
+    assert cr_line.account_id not in (1, 2, 8)  # Must NOT hit Bank, Cash, or Staff Imprest
+    assert cr_line.amount == Decimal("5000.00")
+
+    # Verify balanced Voucher LedgerEntry rows
+    le_rows = (await session.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == adv.voucher_id))).scalars().all()
+    assert len(le_rows) == 2
+    assert sum(e.debit_amount for e in le_rows) == Decimal("5000.00")
+    assert sum(e.credit_amount for e in le_rows) == Decimal("5000.00")
+
+    # Verify Vendor Ledger summary & detail show ₹5,000 CR (Payable to Vendor)
+    v_list = await master_ledger_service.list_vendor_ledgers(session, office_id=1)
+    v_row = next(v for v in v_list if v.id == vendor.id)
+    assert v_row.total_credit == Decimal("5000.00")
+    assert v_row.outstanding_payable == Decimal("5000.00")
+    assert v_row.balance_type == "CR"
+
+    v_detail = await master_ledger_service.get_vendor_ledger_detail(session, vendor.id, office_id=1)
+    assert v_detail.closing_balance == Decimal("5000.00")
+    assert v_detail.closing_balance_type == "CR"
+    assert len(v_detail.transactions) == 1
+    assert v_detail.transactions[0].credit_amount == Decimal("5000.00")
+
+    # Verify Driver Ledger summary & detail show ₹5,000 DR (Advance to Driver)
+    d_list = await master_ledger_service.list_driver_ledgers(session)
+    d_row = next(d for d in d_list if d.id == driver.id)
+    assert d_row.total_advances == Decimal("5000.00")
+    assert d_row.current_balance == Decimal("5000.00")
+    assert d_row.balance_type == "DR"
+
+    d_detail = await master_ledger_service.get_driver_ledger_detail(session, driver.id)
+    assert d_detail.closing_balance == Decimal("5000.00")
+    assert d_detail.closing_balance_type == "DR"
+    assert vendor.name in d_detail.transactions[0].particulars
+
+    # 3. Voiding reverses both Driver and Vendor effects
+    await fleet_service.void_trip_advance(session, adv.id, "Duplicate entry")
+    v_list_after = await master_ledger_service.list_vendor_ledgers(session, office_id=1)
+    v_row_after = next(v for v in v_list_after if v.id == vendor.id)
+    assert v_row_after.outstanding_payable == Decimal("0.00")
+    d_list_after = await master_ledger_service.list_driver_ledgers(session)
+    d_row_after = next(d for d in d_list_after if d.id == driver.id)
+    assert d_row_after.current_balance == Decimal("0.00")
+

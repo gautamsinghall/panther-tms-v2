@@ -114,7 +114,7 @@ export function TripAdvanceViewModal({
       value: crSources,
     },
     Boolean(advance.vendor_name) && {
-      label: "Vendor / Fleet Owner",
+      label: advance.transaction_type === "VENDOR_PAYMENT" ? "Paid By Vendor" : "Vendor / Fleet Owner",
       value: advance.vendor_name,
     },
     Boolean(advance.employee_name) && {
@@ -184,7 +184,7 @@ export function TripAdvanceViewModal({
         { label: "STATUS", value: statusLabel, toneClass: `${statusToneText} uppercase`, colSpan: "col-span-2" },
       ]}
       highlightItems={[
-        { label: "TRANSACTION TYPE", value: advance.transaction_type || "Trip Advance" },
+        { label: "TRANSACTION TYPE", value: (advance.transaction_type || "Trip Advance").replace(/_/g, " ") },
         {
           label: "PAYMENT MODE",
           value: [advance.payment_mode, advance.instrument_type].filter(Boolean).join(" · ") || "—",

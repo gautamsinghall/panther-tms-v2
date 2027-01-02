@@ -2205,29 +2205,67 @@ async def get_vendor_ledger_detail(
     # Build raw transaction timeline
     raw_txs: List[Dict[str, Any]] = []
 
+    # For trip vouchers (TRIP_ADVANCE / PAYMENT_ATD / TRIP_EXPENSE), only include those that
+    # actually posted Dr/Cr entries to this vendor's ledger account (e.g., VENDOR_PAYMENT advances).
+    trip_v_ids = [
+        v.id for v in all_vouchers
+        if v.voucher_type in ("TRIP_ADVANCE", "PAYMENT_ATD", "TRIP_EXPENSE")
+    ]
+    trip_v_le_map: Dict[int, Tuple[Decimal, Decimal]] = {}
+    if trip_v_ids:
+        le_rows = (
+            await session.execute(
+                select(
+                    LedgerEntry.voucher_id,
+                    func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                    func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                )
+                .where(
+                    LedgerEntry.voucher_id.in_(trip_v_ids),
+                    LedgerEntry.account_id == account.id,
+                    LedgerEntry.is_reversal == False,
+                )
+                .group_by(LedgerEntry.voucher_id)
+            )
+        ).all()
+        trip_v_le_map = {
+            vid: (Decimal(str(dr or "0.00")), Decimal(str(cr or "0.00")))
+            for vid, dr, cr in le_rows
+        }
+
     for v in all_vouchers:
         amt = Decimal(str(v.net_amount or "0.00"))
         v_tds, v_sec = _extract_vendor_voucher_tds(v)
-        is_payment = v.voucher_type in [
-            VoucherType.PAYMENT_VOUCHER.value,
-            VoucherType.PAYMENT_ATH.value,
-            VoucherType.PAYMENT_BTH.value,
-            "ATH_PAYMENT",
-            "BTH_PAYMENT",
-            VoucherType.DEBIT_NOTE.value,
-        ]
-        has_separate_tds = v_tds > Decimal("0.00") and (
-            is_payment
-            or v.voucher_type in [
-                VoucherType.HIRE_CHALLAN.value,
-                VoucherType.NORMAL_PURCHASE.value,
-                VoucherType.GENERAL_PURCHASE.value,
+        if v.voucher_type in ("TRIP_ADVANCE", "PAYMENT_ATD", "TRIP_EXPENSE"):
+            le_pair = trip_v_le_map.get(v.id)
+            if not le_pair or (le_pair[0] <= Decimal("0.00") and le_pair[1] <= Decimal("0.00")):
+                continue
+            debit, credit = le_pair
+            has_separate_tds = False
+        else:
+            is_payment = v.voucher_type in [
+                VoucherType.PAYMENT_VOUCHER.value,
+                VoucherType.PAYMENT_ATH.value,
+                VoucherType.PAYMENT_BTH.value,
+                "ATH_PAYMENT",
+                "BTH_PAYMENT",
+                VoucherType.DEBIT_NOTE.value,
             ]
-        )
-        debit = amt if is_payment else Decimal("0.00")
-        credit = Decimal("0.00") if is_payment else (amt + (v_tds if has_separate_tds else Decimal("0.00")))
+            has_separate_tds = v_tds > Decimal("0.00") and (
+                is_payment
+                or v.voucher_type in [
+                    VoucherType.HIRE_CHALLAN.value,
+                    VoucherType.NORMAL_PURCHASE.value,
+                    VoucherType.GENERAL_PURCHASE.value,
+                ]
+            )
+            debit = amt if is_payment else Decimal("0.00")
+            credit = Decimal("0.00") if is_payment else (amt + (v_tds if has_separate_tds else Decimal("0.00")))
         ref_str = v.reference_number or (f"LR {v.lr.lr_number}" if v.lr else None)
-        src_type = "HIRE_CHALLAN" if v.hire_challan_id else ("LR" if v.lr_id else "VOUCHER")
+        src_type = (
+            "TRIP_ADVANCE" if v.voucher_type in ("TRIP_ADVANCE", "PAYMENT_ATD")
+            else ("HIRE_CHALLAN" if v.hire_challan_id else ("LR" if v.lr_id else "VOUCHER"))
+        )
         src_id = v.hire_challan_id or v.lr_id or v.id
 
         raw_txs.append({
@@ -2767,7 +2805,7 @@ async def get_driver_ledger_detail(
     initial_cr = initial_bal if _init_t == "CR" else Decimal("0.00")
 
     # Fetch Trip Advances (exclude voided)
-    adv_stmt = select(TripAdvance).options(selectinload(TripAdvance.lr)).where(
+    adv_stmt = select(TripAdvance).options(selectinload(TripAdvance.lr), selectinload(TripAdvance.vendor)).where(
         TripAdvance.is_void == False,
         or_(
             TripAdvance.driver_id == driver.id,
@@ -2844,6 +2882,11 @@ async def get_driver_ledger_detail(
     for adv in advances:
         adv_amt = Decimal(str(adv.advance_amount or "0.00"))
         settled_amt = Decimal(str(adv.settled_amount or "0.00"))
+        if (getattr(adv, "transaction_type", None) or "").upper() == "VENDOR_PAYMENT" or (adv.payment_mode or "").upper() == "VENDOR_DIRECT":
+            v_label = f" ({adv.vendor.name})" if getattr(adv, "vendor", None) else ""
+            adv_desc = f"Trip Fuel/Direct Advance paid by Vendor{v_label}"
+        else:
+            adv_desc = f"Trip Cash/Fuel Advance via {adv.payment_mode or 'Cash'}"
         raw_txs.append({
             "id": f"adv-{adv.id}",
             "date": adv.advance_date,
@@ -2851,7 +2894,7 @@ async def get_driver_ledger_detail(
             "voucher_number": adv.advance_number,
             "voucher_type": "TRIP_ADVANCE",
             "reference_number": (f"LR {adv.lr.lr_number}" if adv.lr else f"Vehicle {adv.vehicle_number}"),
-            "particulars": f"Trip Cash/Fuel Advance via {adv.payment_mode or 'Cash'}" + (f" - {adv.remarks}" if adv.remarks else ""),
+            "particulars": adv_desc + (f" - {adv.remarks}" if adv.remarks else ""),
             "debit_amount": adv_amt,
             "credit_amount": Decimal("0.00"),
             "status": adv.status or "POSTED",

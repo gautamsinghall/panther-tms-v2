@@ -244,11 +244,24 @@ async def _resolve_credit_account_for_advance(
     employee_id: Optional[int],
     company_bank_account_id: Optional[int],
     office_id: Optional[int] = None,
+    vendor_id: Optional[int] = None,
 ) -> int:
+    from app.modules.accounts.master_ledger_service import get_or_create_party_account
     from app.modules.accounts.service import get_account_by_code, get_fallback_account_id
 
     tx_type = (transaction_type or "BANK_PAYMENT").strip().upper()
     pmode = (payment_mode or "BANK_TRANSFER").strip().upper()
+
+    if tx_type == "VENDOR_PAYMENT" or pmode == "VENDOR_DIRECT":
+        if not vendor_id:
+            raise AppException(status_code=400, error_code="VENDOR_REQUIRED", message="Vendor is required for Vendor Payment.")
+        vend = await session.get(models.Vendor, vendor_id)
+        if not vend:
+            raise AppException(status_code=404, error_code="NOT_FOUND", message=f"Vendor #{vendor_id} not found.")
+        v_acc = await get_or_create_party_account(
+            session, "VENDOR", vend.id, vend.name, vend.pan, office_id=office_id or getattr(vend, "issuing_office_id", None)
+        )
+        return v_acc.id
 
     if tx_type == "STAFF_PAYMENT" or pmode == "STAFF_IMPREST":
         if employee_id:
@@ -1416,7 +1429,7 @@ async def _build_and_validate_advance_lines(
     from app.modules.accounts.service import get_fallback_account_id
 
     dr_acc_id = debit_account_id or driver_account_id
-    if not dr_acc_id and vendor_id:
+    if not dr_acc_id and vendor_id and (transaction_type or "").strip().upper() != "VENDOR_PAYMENT":
         vend = await session.get(models.Vendor, vendor_id)
         if vend:
             v_acc = await get_or_create_party_account(
@@ -1427,7 +1440,7 @@ async def _build_and_validate_advance_lines(
         dr_acc_id = await get_fallback_account_id(session, "ACC_DRIVER_ADVANCES", "ASSET", office_id=office_id)
 
     cr_acc_id = await _resolve_credit_account_for_advance(
-        session, transaction_type, payment_mode, employee_id, company_bank_account_id, office_id=office_id
+        session, transaction_type, payment_mode, employee_id, company_bank_account_id, office_id=office_id, vendor_id=vendor_id
     )
     auto_lines = [
         (dr_acc_id, advance_amount, Decimal("0.00"), ref_no, "DR"),
@@ -1510,13 +1523,23 @@ async def create_trip_advance(
 
     tx_type = (data.transaction_type or "BANK_PAYMENT").strip().upper()
     pmode = (data.payment_mode or "BANK_TRANSFER").strip().upper()
-    if tx_type == "CASH_PAYMENT" and not data.payment_mode:
+    if tx_type == "CASH_PAYMENT" and (not data.payment_mode or pmode == "BANK_TRANSFER"):
         pmode = "CASH"
-    elif tx_type == "STAFF_PAYMENT" and not data.payment_mode:
+    elif tx_type == "STAFF_PAYMENT" and (not data.payment_mode or pmode == "BANK_TRANSFER"):
         pmode = "STAFF_IMPREST"
+    elif tx_type == "VENDOR_PAYMENT":
+        if not eff_vendor_id:
+            raise AppException(status_code=400, error_code="VENDOR_REQUIRED", message="Vendor is required for Vendor Payment.")
+        # Direct vendor-to-driver payment bypasses company bank & staff imprest.
+        eff_bank_acc_id = None
+        eff_employee_id = None
+        if not data.payment_mode or pmode in ("BANK_TRANSFER", "CASH", "STAFF_IMPREST"):
+            pmode = "VENDOR_DIRECT"
 
     instr_type = data.instrument_type if tx_type == "BANK_PAYMENT" else None
     instr_no = data.instrument_number if tx_type == "BANK_PAYMENT" else None
+
+    vend_obj = await session.get(models.Vendor, eff_vendor_id) if eff_vendor_id else None
 
     eff_amount, resolved_dr_acc_id, parsed_lines = await _build_and_validate_advance_lines(
         session=session,
@@ -1560,6 +1583,7 @@ async def create_trip_advance(
         + (f" | OTC {otc.otc_number}" if otc else "")
         + (f" | HC {hc.challan_number}" if hc else "")
         + (f" | Driver {eff_driver_name}" if eff_driver_name else "")
+        + (f" | Paid by Vendor {vend_obj.name}" if tx_type == "VENDOR_PAYMENT" and vend_obj else "")
         + (f" | {data.remarks}" if data.remarks else "")
     )
 
@@ -1633,7 +1657,7 @@ async def create_trip_advance(
             vendor_id=eff_vendor_id,
             driver_id=eff_driver_id,
             account_id=resolved_dr_acc_id,
-            company_bank_account_id=data.company_bank_account_id,
+            company_bank_account_id=eff_bank_acc_id,
             ledger_lines=ledger_entries_input,
             own_truck_challan_id=eff_otc_id,
             company_vehicle_id=eff_company_vehicle_id,
@@ -1772,16 +1796,25 @@ async def update_trip_advance(
     if adv.transaction_type != "BANK_PAYMENT":
         adv.instrument_type = None
         adv.instrument_number = None
+        adv.company_bank_account_id = None
+    if adv.transaction_type == "VENDOR_PAYMENT":
+        if not adv.vendor_id:
+            raise AppException(status_code=400, error_code="VENDOR_REQUIRED", message="Vendor is required for Vendor Payment.")
+        adv.employee_id = None
+        if not adv.payment_mode or adv.payment_mode in ("BANK_TRANSFER", "CASH", "STAFF_IMPREST"):
+            adv.payment_mode = "VENDOR_DIRECT"
 
     hc = await session.get(models.HireChallan, adv.hire_challan_id) if adv.hire_challan_id else None
+    vend_obj = await session.get(models.Vendor, adv.vendor_id) if adv.vendor_id else None
     narration = (
         f"Trip Advance {adv.advance_number} | Vehicle {adv.vehicle_number}"
         + (f" | HC {hc.challan_number}" if hc else "")
         + (f" | Driver {adv.driver_name}" if adv.driver_name else "")
+        + (f" | Paid by Vendor {vend_obj.name}" if adv.transaction_type == "VENDOR_PAYMENT" and vend_obj else "")
         + (f" | {adv.remarks}" if adv.remarks else "")
     )
 
-    if data.lines is not None or "advance_amount" in upd:
+    if data.lines is not None or "advance_amount" in upd or "transaction_type" in upd or "vendor_id" in upd:
         eff_amt, resolved_dr_acc, parsed_lines = await _build_and_validate_advance_lines(
             session=session,
             data_lines=data.lines if data.lines is not None else [],
@@ -1841,11 +1874,16 @@ async def update_trip_advance(
         if ledger_entries_input:
             party_name = adv.driver_name or (hc.vendor.name if hc and hc.vendor else adv.vehicle_number)
             party_type = "DRIVER" if adv.driver_id else ("VENDOR" if adv.vendor_id else "OTHER")
+            voucher_type_val = (
+                models.VoucherType.PAYMENT_ATD.value
+                if getattr(adv, "own_truck_challan_id", None)
+                else models.VoucherType.TRIP_ADVANCE.value
+            )
             voucher = await _sync_voucher_ledger(
                 session=session,
                 existing_voucher_id=adv.voucher_id,
                 voucher_number=adv.advance_number,
-                voucher_type=models.VoucherType.TRIP_ADVANCE.value,
+                voucher_type=voucher_type_val,
                 voucher_date=adv.advance_date,
                 party_name=party_name,
                 party_type=party_type,
@@ -1860,6 +1898,10 @@ async def update_trip_advance(
                 account_id=adv.debit_account_id,
                 company_bank_account_id=adv.company_bank_account_id,
                 ledger_lines=ledger_entries_input,
+                own_truck_challan_id=getattr(adv, "own_truck_challan_id", None),
+                company_vehicle_id=getattr(adv, "company_vehicle_id", None),
+                financial_year=getattr(adv, "financial_year", None) or derive_financial_year(adv.advance_date),
+                cost_center=adv.vehicle_number,
             )
             if voucher:
                 adv.voucher_id = voucher.id

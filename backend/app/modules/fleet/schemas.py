@@ -198,11 +198,11 @@ class TripAdvanceBase(BaseModel):
     employee_id: Optional[int] = None
     company_bank_account_id: Optional[int] = None
     payment_type: str = Field("TRIP_ADVANCE", description="TRIP_ADVANCE, DRIVER_FOODING, OWNED_VEHICLE_FUEL, FASTAG, OTHERS")
-    transaction_type: str = Field("BANK_PAYMENT", description="BANK_PAYMENT, CASH_PAYMENT, STAFF_PAYMENT")
+    transaction_type: str = Field("BANK_PAYMENT", description="BANK_PAYMENT, CASH_PAYMENT, STAFF_PAYMENT, VENDOR_PAYMENT")
     instrument_type: Optional[str] = None
     instrument_number: Optional[str] = None
     advance_amount: Decimal = Field(..., ge=0)
-    payment_mode: str = Field("BANK_TRANSFER", description="BANK_TRANSFER, CASH, UPI, PETROCARD, STAFF_IMPREST")
+    payment_mode: str = Field("BANK_TRANSFER", description="BANK_TRANSFER, CASH, UPI, PETROCARD, STAFF_IMPREST, VENDOR_DIRECT")
     advance_date: date = Field(default_factory=date.today)
     remarks: Optional[str] = None
 
