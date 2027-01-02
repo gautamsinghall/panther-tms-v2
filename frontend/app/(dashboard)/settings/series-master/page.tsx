@@ -49,6 +49,8 @@ interface SeriesMasterItem {
   starting_number: number;
   current_number: number;
   end_number?: number | null;
+  include_month?: boolean;
+  number_length?: number;
   financial_year: string;
   series_mode: "AUTOMATIC" | "MANUAL";
   is_default?: boolean;
@@ -296,6 +298,8 @@ export default function SeriesMasterPage() {
   const [quickFormatSeries, setQuickFormatSeries] = useState<SeriesMasterItem | null>(null);
   const [quickPrefix, setQuickPrefix] = useState("");
   const [quickSuffix, setQuickSuffix] = useState("");
+  const [quickIncludeMonth, setQuickIncludeMonth] = useState(false);
+  const [quickNumberLength, setQuickNumberLength] = useState(4);
   const [isSavingQuickFormat, setIsSavingQuickFormat] = useState(false);
   const [quickFormatError, setQuickFormatError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -315,6 +319,8 @@ export default function SeriesMasterPage() {
   const [startingNum, setStartingNum] = useState(1);
   const [endNum, setEndNum] = useState<number | undefined>(undefined);
   const [currentNum, setCurrentNum] = useState(0);
+  const [includeMonth, setIncludeMonth] = useState(false);
+  const [numberLength, setNumberLength] = useState(4);
   const [finYear, setFinYear] = useState("2026-2027");
   const [seriesMode, setSeriesMode] = useState<"AUTOMATIC" | "MANUAL">("MANUAL");
   const [isDefault, setIsDefault] = useState(true);
@@ -401,6 +407,8 @@ export default function SeriesMasterPage() {
     setQuickFormatSeries(series);
     setQuickPrefix(series.prefix || "");
     setQuickSuffix(series.suffix || "");
+    setQuickIncludeMonth(Boolean(series.include_month));
+    setQuickNumberLength(series.number_length || 4);
     setQuickFormatError(null);
   };
 
@@ -422,12 +430,15 @@ export default function SeriesMasterPage() {
           body: JSON.stringify({
             prefix: quickPrefix.trim(),
             suffix: quickSuffix.trim(),
+            include_month: Boolean(quickIncludeMonth),
+            number_length: Math.max(1, Math.min(12, Number(quickNumberLength) || 4)),
           }),
         }
       );
       setSeriesList((prev) =>
         prev.map((s) => (s.id === quickFormatSeries.id ? { ...s, ...updated } : s))
       );
+      invalidateApiCache("/api/v1/settings/series");
       setSuccessMessage(`Number format updated for ${quickFormatSeries.document_type}`);
       setTimeout(() => setSuccessMessage(null), 3000);
       setQuickFormatSeries(null);
@@ -448,6 +459,8 @@ export default function SeriesMasterPage() {
     setStartingNum(1);
     setEndNum(undefined);
     setCurrentNum(0);
+    setIncludeMonth(false);
+    setNumberLength(4);
     setFinYear("2026-2027");
     setSeriesMode("MANUAL");
     setIsDefault(true);
@@ -473,6 +486,8 @@ export default function SeriesMasterPage() {
     setStartingNum(series.starting_number);
     setEndNum(series.end_number || undefined);
     setCurrentNum(series.current_number);
+    setIncludeMonth(Boolean(series.include_month));
+    setNumberLength(series.number_length || 4);
     setFinYear(series.financial_year);
     setSeriesMode(series.series_mode);
     setIsDefault(Boolean(series.is_default));
@@ -526,6 +541,8 @@ export default function SeriesMasterPage() {
         starting_number: startingNum,
         current_number: currentNum,
         end_number: endNum ? Number(endNum) : null,
+        include_month: Boolean(includeMonth),
+        number_length: Math.max(1, Math.min(12, Number(numberLength) || 4)),
         financial_year: finYear,
         series_mode: seriesMode,
         is_default: Boolean(isDefault),
@@ -797,9 +814,11 @@ export default function SeriesMasterPage() {
       header: "Format & Next Sequence",
       cell: (row) => {
         const nextNum = row.next_number || row.starting_number || 1;
+        const padLen = Math.max(1, Math.min(12, Number(row.number_length || 4)));
+        const monthTag = row.include_month ? String(new Date().getMonth() + 1).padStart(2, "0") : "";
         const previewNumber =
           row.next_number_formatted ||
-          `${row.prefix}${String(nextNum).padStart(4, "0")}${row.suffix || ""}`;
+          `${row.prefix}${monthTag}${String(nextNum).padStart(padLen, "0")}${row.suffix || ""}`;
 
         return (
           <div className="flex items-center gap-2 py-1">
@@ -814,15 +833,23 @@ export default function SeriesMasterPage() {
                     e.stopPropagation();
                     handleOpenQuickFormat(row);
                   }}
-                  title="Quick Edit Prefix & Postfix (No screen jumping)"
+                  title="Quick Edit Prefix, Postfix, Month & Length"
                   className="p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-200 transition-colors cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="flex items-center gap-1 text-[10px] font-mono text-slate-500">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono text-slate-500">
                 <span>
                   Pre: <strong className="text-slate-700">{row.prefix}</strong>
+                </span>
+                {row.include_month ? (
+                  <span>
+                    · <strong className="text-indigo-700">Month: {monthTag}</strong>
+                  </span>
+                ) : null}
+                <span>
+                  · Len: <strong className="text-slate-700">{padLen}</strong>
                 </span>
                 {row.suffix ? (
                   <span>
@@ -963,8 +990,11 @@ export default function SeriesMasterPage() {
   ];
 
   // Live computed voucher number in the Creation / Edit Drawer
+  const currentMonthTag = String(new Date().getMonth() + 1).padStart(2, "0");
+  const effNumberLength = Math.max(1, Math.min(12, Number(numberLength) || 4));
+  const paddedStartPreview = String(startingNum || 1).padStart(effNumberLength, "0");
   const livePreviewDoc = STANDARD_VOUCHERS.find((v) => v.code === docType);
-  const livePreviewNumber = `${prefix || ""}${String(startingNum || 1).padStart(4, "0")}${
+  const livePreviewNumber = `${prefix || ""}${includeMonth ? currentMonthTag : ""}${paddedStartPreview}${
     suffix || ""
   }`;
   const companyCode = (getStoredAuth()?.companyCode || "").toUpperCase().trim();
@@ -1224,9 +1254,10 @@ export default function SeriesMasterPage() {
                 </span>
                 <span className="text-xl font-mono font-extrabold text-indigo-900 dark:text-indigo-200 tracking-wide">
                   {quickPrefix}
+                  {quickIncludeMonth ? currentMonthTag : ""}
                   {String(
                     quickFormatSeries.next_number || quickFormatSeries.starting_number || 1
-                  ).padStart(4, "0")}
+                  ).padStart(Math.max(1, Math.min(12, Number(quickNumberLength) || 4)), "0")}
                   {quickSuffix}
                 </span>
               </div>
@@ -1263,6 +1294,42 @@ export default function SeriesMasterPage() {
                   placeholder="Enter series suffix (optional)"
                   className="w-full px-3 py-2 text-sm font-mono font-semibold rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1">
+                    Series Number Length
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={quickNumberLength}
+                    onChange={(e) => setQuickNumberLength(Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1)))}
+                    className="w-full px-3 py-2 text-sm font-mono font-semibold rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all"
+                  />
+                  <span className="text-[10px] text-slate-500 mt-1 block">
+                    e.g. 3 → 001, 4 → 0001
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={quickIncludeMonth}
+                    onChange={(e) => setQuickIncludeMonth(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-800">
+                      Month Count (01–12)
+                    </span>
+                    <span className="block text-[10px] text-slate-500 mt-0.5">
+                      Auto-adds voucher month (Jan 01, Dec 12) after prefix
+                    </span>
+                  </div>
+                </label>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
@@ -1335,9 +1402,15 @@ export default function SeriesMasterPage() {
                 <span className="text-indigo-300 text-[10px]">Prefix:</span>
                 <strong>{prefix || "(none)"}</strong>
               </div>
+              {includeMonth && (
+                <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-100 font-mono text-[11px]">
+                  <span className="text-emerald-300 text-[10px]">Month:</span>
+                  <strong>{currentMonthTag}</strong>
+                </div>
+              )}
               <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 text-indigo-100 font-mono text-[11px]">
-                <span className="text-indigo-300 text-[10px]">Start No:</span>
-                <strong>{String(startingNum).padStart(4, "0")}</strong>
+                <span className="text-indigo-300 text-[10px]">Start No (Len {effNumberLength}):</span>
+                <strong>{paddedStartPreview}</strong>
               </div>
               {suffix && (
                 <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 text-indigo-100 font-mono text-[11px]">
@@ -1533,6 +1606,55 @@ export default function SeriesMasterPage() {
                   <span className="text-[11px] text-slate-400 mt-2 block">
                     Optional suffix tag appended to the end of voucher numbers.
                   </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Series Number Length (Zero Padding)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={numberLength}
+                    onChange={(e) => setNumberLength(Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1)))}
+                    className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="text-[11px] text-slate-400">Presets:</span>
+                    {[3, 4, 5].map((lenOpt) => (
+                      <button
+                        key={lenOpt}
+                        type="button"
+                        onClick={() => setNumberLength(lenOpt)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-medium transition-colors cursor-pointer ${
+                          effNumberLength === lenOpt
+                            ? "bg-indigo-600 text-white"
+                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {lenOpt} ({String(1).padStart(lenOpt, "0")})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                  <input
+                    type="checkbox"
+                    id="includeMonthSeries"
+                    checked={includeMonth}
+                    onChange={(e) => setIncludeMonth(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <label htmlFor="includeMonthSeries" className="flex-1 cursor-pointer">
+                    <span className="text-xs font-bold text-slate-900 block">
+                      Activate Month Count (01–12)
+                    </span>
+                    <span className="text-[11px] text-slate-600 block mt-0.5 leading-relaxed">
+                      Deactivated by default. When active, automatically adds the 2-digit voucher date month (Jan = 01, Dec = 12) after Prefix: <strong>Prefix + Month + Series No + Suffix</strong>.
+                    </span>
+                  </label>
                 </div>
               </div>
             </div>

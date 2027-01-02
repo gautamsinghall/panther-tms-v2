@@ -626,11 +626,17 @@ async def create_job(db: AsyncSession, data: JobCreate, user_id: Optional[int] =
         job_dict["consigner_id"] = None
         job_dict["consignee_id"] = None
         # Packing Job numbers always generate from the configured office-scoped Packing series and cannot be linked to LRs
-        job_number = await allocate_or_validate_voucher_number(db, "PACKING_JOB", manual_number=None, issuing_office_id=target_office_id, series_id=series_id)
+        job_number = await allocate_or_validate_voucher_number(
+            db, "PACKING_JOB", manual_number=None, issuing_office_id=target_office_id, series_id=series_id,
+            voucher_date=data.job_date or data.expected_dispatch_date or date.today(),
+        )
     else:
         if not job_dict.get("consigner_id") or not job_dict.get("consignee_id"):
             raise AppException(status_code=400, error_code="CONSIGNER_CONSIGNEE_REQUIRED", message="Consigner and Consignee are required for Transport Jobs.")
-        job_number = await allocate_or_validate_voucher_number(db, "JOB", manual_number=data.job_number, issuing_office_id=target_office_id, series_id=series_id)
+        job_number = await allocate_or_validate_voucher_number(
+            db, "JOB", manual_number=data.job_number, issuing_office_id=target_office_id, series_id=series_id,
+            voucher_date=data.job_date or data.expected_dispatch_date or date.today(),
+        )
 
     job_dict["job_number"] = job_number
     job_dict["status"] = JobStatus.OPEN.value
@@ -823,7 +829,11 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
         from app.tenant_db.models import Branch
         br_res = await db.execute(select(Branch.id).where(Branch.is_active == True).order_by(Branch.is_head_office.desc(), Branch.id.asc()).limit(1))
         target_office_id = br_res.scalar_one_or_none()
-    lr_number = await allocate_or_validate_voucher_number(db, "LR", manual_number=data.lr_number, issuing_office_id=target_office_id, series_id=data.lr_series_id)
+    canonical_date = data.dispatch_date or data.lr_date or date.today()
+    lr_number = await allocate_or_validate_voucher_number(
+        db, "LR", manual_number=data.lr_number, issuing_office_id=target_office_id, series_id=data.lr_series_id,
+        voucher_date=canonical_date,
+    )
     lr_dict = data.model_dump()
     lr_dict["lr_number"] = lr_number
     lr_dict["created_by_user_id"] = user_id
@@ -953,7 +963,7 @@ async def create_lr(db: AsyncSession, data: LRCreate, user_id: Optional[int] = N
         job.status = JobStatus.BOOKED.value
     elif b_status != "Reserved" or (data.consigner_id and data.consignee_id):
         auto_job_number = await allocate_or_validate_voucher_number(
-            db, "JOB", manual_number=None, issuing_office_id=target_office_id
+            db, "JOB", manual_number=None, issuing_office_id=target_office_id, voucher_date=canonical_date
         )
         billing_party_name = None
         if data.billing_customer_id:
@@ -1275,7 +1285,10 @@ async def create_hire_challan(
                 message=f"Vehicle {clean_v_num} is a Company-Owned Vehicle. Create an Own Truck Challan (OTC) instead of a Market Hire Challan.",
             )
 
-    challan_number = await allocate_or_validate_voucher_number(db, "HIRE_CHALLAN", manual_number=data.challan_number, issuing_office_id=target_office_id, series_id=data.hc_series_id)
+    challan_number = await allocate_or_validate_voucher_number(
+        db, "HIRE_CHALLAN", manual_number=data.challan_number, issuing_office_id=target_office_id, series_id=data.hc_series_id,
+        voucher_date=data.challan_date or date.today(),
+    )
     from app.core.fy import derive_financial_year
     hc_dict = data.model_dump()
     hc_dict["challan_number"] = challan_number
@@ -1633,6 +1646,7 @@ async def _allocate_otc_number(
     manual_number: Optional[str],
     issuing_office_id: Optional[int],
     series_id: Optional[int],
+    voucher_date: Optional[date] = None,
 ) -> str:
     from app.tenant_db.models import OwnTruckChallan, SeriesMaster
     if manual_number and manual_number.strip():
@@ -1652,7 +1666,8 @@ async def _allocate_otc_number(
             sq = sq.where(SeriesMaster.issuing_office_id == issuing_office_id)
         if (await db.execute(sq.limit(1))).scalar_one_or_none():
             return await allocate_or_validate_voucher_number(
-                db, "OWN_TRUCK_CHALLAN", manual_number=manual_number, issuing_office_id=issuing_office_id, series_id=series_id
+                db, "OWN_TRUCK_CHALLAN", manual_number=manual_number, issuing_office_id=issuing_office_id, series_id=series_id,
+                voucher_date=voucher_date,
             )
     except AppException:
         raise
@@ -2013,7 +2028,7 @@ async def create_own_truck_challan(
         await get_or_create_party_account(db, "DRIVER", drv.id, drv.name, f"DRV_{drv.id:04d}", office_id=target_office_id)
         await get_or_create_party_account(db, "COMPANY_VEHICLE", cv.id, cv.vehicle_number, f"VEH_{cv.id:04d}", office_id=target_office_id)
 
-    otc_num = await _allocate_otc_number(db, data.otc_number, target_office_id, data.series_id)
+    otc_num = await _allocate_otc_number(db, data.otc_number, target_office_id, data.series_id, voucher_date=data.otc_date)
     fy = normalize_financial_year(data.financial_year) or (lr_obj.financial_year if lr_obj and lr_obj.financial_year else None) or derive_financial_year(data.otc_date)
 
     from_loc = data.from_location or (lr_obj.origin_location.city_name if lr_obj and lr_obj.origin_location else None)
@@ -2463,7 +2478,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             dn_voucher = await db.get(Voucher, ar.debit_note_voucher_id)
         if not dn_voucher:
             dn_num = await allocate_or_validate_voucher_number(
-                db, "DEBIT_NOTE", issuing_office_id=ar.issuing_office_id
+                db, "DEBIT_NOTE", issuing_office_id=ar.issuing_office_id, voucher_date=v_date
             )
             dn_voucher = Voucher(
                 voucher_number=dn_num,
@@ -2541,7 +2556,7 @@ async def sync_arrival_report_accounting_vouchers(db: AsyncSession, ar: ArrivalR
             cn_voucher = await db.get(Voucher, ar.credit_note_voucher_id)
         if not cn_voucher:
             cn_num = await allocate_or_validate_voucher_number(
-                db, "CREDIT_NOTE", issuing_office_id=ar.issuing_office_id
+                db, "CREDIT_NOTE", issuing_office_id=ar.issuing_office_id, voucher_date=v_date
             )
             cn_voucher = Voucher(
                 voucher_number=cn_num,
@@ -2631,6 +2646,7 @@ async def create_arrival_report(
         manual_number=data.report_number,
         issuing_office_id=target_office_id,
         series_id=data.series_id,
+        voucher_date=data.arrival_date or data.delivered_date or date.today(),
     )
 
     ar_dict = data.model_dump()
@@ -3037,6 +3053,7 @@ async def create_loading_slip(
         manual_number=data.slip_number,
         issuing_office_id=target_office_id,
         series_id=data.slip_series_id,
+        voucher_date=data.slip_date or data.loading_date or date.today(),
     )
 
     slip_dict = data.model_dump()

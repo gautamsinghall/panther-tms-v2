@@ -1,4 +1,5 @@
 import logging
+from datetime import date, datetime
 from typing import Optional, List, Dict, Any, Set, Tuple, Union
 from sqlalchemy import select, text, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -387,13 +388,46 @@ def replace_hq_series_name(series_name: Optional[str], company_code: Optional[st
     return series_name
 
 
+def _resolve_month_tag(
+    include_month: bool = False,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
+) -> str:
+    """Returns 2-digit month ('01'..'12') from voucher_date (or today) when month count is active."""
+    if not include_month:
+        return ""
+    if voucher_date is not None:
+        if isinstance(voucher_date, datetime):
+            return f"{voucher_date.month:02d}"
+        if isinstance(voucher_date, date):
+            return f"{voucher_date.month:02d}"
+        if isinstance(voucher_date, str):
+            raw = voucher_date.strip()
+            try:
+                return f"{date.fromisoformat(raw[:10]).month:02d}"
+            except ValueError:
+                pass
+    return f"{date.today().month:02d}"
+
+
+def _strip_leading_month(core: str, include_month: bool = False, number_length: int = 4) -> Tuple[str, str]:
+    """Splits a leading 2-digit month ('01'..'12') off core digits when month count is active."""
+    pad = max(1, min(12, int(number_length or 4)))
+    if include_month and core.isdigit() and len(core) >= 2 + pad and "01" <= core[:2] <= "12":
+        return core[:2], core[2:]
+    return "", core
+
+
 def canonical_series_token(
-    voucher: str, prefix: str = "", suffix: str = ""
+    voucher: str,
+    prefix: str = "",
+    suffix: str = "",
+    include_month: bool = False,
+    number_length: int = 4,
 ) -> Optional[Tuple[str, int, str]]:
     """
-    Normalize padded/unpadded identifiers sharing the same prefix and suffix
-    (e.g. 'DEMOLOGISTICS-LR-89' and 'DEMOLOGISTICS-LR-0089' -> ('demologistics-lr-', 89, ''))
-    so collision checks catch zero-padding and casing differences without mutating existing data.
+    Normalize padded/unpadded identifiers sharing the same prefix (plus month when active)
+    and suffix so collision checks catch zero-padding and casing differences without
+    causing false collisions across distinct months.
     """
     if not voucher:
         return None
@@ -409,17 +443,24 @@ def canonical_series_token(
             return None
         core = core[:-len(s)]
     if core and core.isdigit():
-        return (p.lower(), int(core), s.lower())
+        month_part, seq_part = _strip_leading_month(core, include_month=include_month, number_length=number_length)
+        return (f"{p.lower()}{month_part}", int(seq_part), s.lower())
     return None
 
 
 def build_used_lookup(
-    used_numbers: Set[str], prefix: str = "", suffix: str = ""
+    used_numbers: Set[str],
+    prefix: str = "",
+    suffix: str = "",
+    include_month: bool = False,
+    number_length: int = 4,
 ) -> Tuple[Set[str], Set[Tuple[str, int, str]]]:
     used_lower = {str(u).strip().lower() for u in used_numbers if u}
     used_tokens: Set[Tuple[str, int, str]] = set()
     for u in used_numbers:
-        tok = canonical_series_token(str(u), prefix, suffix)
+        tok = canonical_series_token(
+            str(u), prefix, suffix, include_month=include_month, number_length=number_length
+        )
         if tok is not None:
             used_tokens.add(tok)
     return used_lower, used_tokens
@@ -431,25 +472,45 @@ def is_voucher_used(
     used_tokens: Set[Tuple[str, int, str]],
     prefix: str = "",
     suffix: str = "",
+    include_month: bool = False,
+    number_length: int = 4,
 ) -> bool:
     if not candidate:
         return False
     if str(candidate).strip().lower() in used_lower:
         return True
-    tok = canonical_series_token(str(candidate), prefix, suffix)
+    tok = canonical_series_token(
+        str(candidate), prefix, suffix, include_month=include_month, number_length=number_length
+    )
     return tok is not None and tok in used_tokens
 
 
-def format_series_number(prefix: str, num: int, suffix: Optional[str] = "") -> str:
+def format_series_number(
+    prefix: str,
+    num: int,
+    suffix: Optional[str] = "",
+    number_length: int = 4,
+    include_month: bool = False,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
+) -> str:
     s = suffix or ""
-    return f"{prefix}{num:04d}{s}"
+    pad = max(1, min(12, int(number_length or 4)))
+    month_tag = _resolve_month_tag(include_month=include_month, voucher_date=voucher_date)
+    return f"{prefix or ''}{month_tag}{num:0{pad}d}{s}"
 
 
-def extract_sequence_number(voucher: str, prefix: str = "", suffix: str = "") -> Optional[int]:
+def extract_sequence_number(
+    voucher: str,
+    prefix: str = "",
+    suffix: str = "",
+    include_month: bool = False,
+    number_length: int = 4,
+) -> Optional[int]:
     """
     Extracts the pure integer sequence number from a formatted voucher string.
-    Properly strips prefix and suffix (e.g. 'LR-2026-0001' with prefix 'LR-2026-' yields 1, not 20260001).
-    Also detects and heals legacy corrupted numbers where prefix digits were concatenated (e.g. 'LR-2026-20260002').
+    Properly strips prefix, optional 2-digit month count, and suffix
+    (e.g. 'LR-12001' with prefix 'LR-', include_month=True, number_length=3 yields 1).
+    Also detects and heals legacy corrupted numbers where prefix digits were concatenated.
     """
     if not voucher:
         return None
@@ -459,6 +520,9 @@ def extract_sequence_number(voucher: str, prefix: str = "", suffix: str = "") ->
     if suffix and core.lower().endswith(suffix.lower()):
         core = core[:-len(suffix)]
 
+    if include_month:
+        _, core = _strip_leading_month(core, include_month=True, number_length=number_length)
+
     digits = "".join(filter(str.isdigit, core))
     if not digits:
         import re
@@ -467,6 +531,9 @@ def extract_sequence_number(voucher: str, prefix: str = "", suffix: str = "") ->
             digits = match.group(1)
 
     if digits:
+        if include_month and len(digits) >= 2 + max(1, min(12, int(number_length or 4))):
+            _, stripped = _strip_leading_month(digits, include_month=True, number_length=number_length)
+            digits = stripped
         # Check if digits were accidentally prefixed with year/digits from the prefix (e.g. '20260002' when prefix had '2026')
         pref_digits = "".join(filter(str.isdigit, prefix))
         if pref_digits and digits.startswith(pref_digits) and len(digits) > len(pref_digits):
@@ -645,20 +712,28 @@ async def get_real_voucher_usage(
     }
 
 
-def compute_series_display_data(s: SeriesMaster, real_usage: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def compute_series_display_data(
+    s: SeriesMaster,
+    real_usage: Optional[Dict[str, Any]] = None,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
+) -> Dict[str, Any]:
     """
     Computes formatted last used series and formatted next series number based on REAL database vouchers.
     """
     start_num = s.starting_number if s.starting_number is not None else 1
     prefix = s.prefix or ""
     suffix = s.suffix or ""
+    inc_month = bool(getattr(s, "include_month", False))
+    num_len = max(1, min(12, int(getattr(s, "number_length", 4) or 4)))
 
     last_used_fmt = None
     curr_num = 0
 
     if real_usage and real_usage.get("count", 0) > 0 and real_usage.get("last_voucher_number"):
         last_used_fmt = real_usage["last_voucher_number"]
-        parsed_seq = extract_sequence_number(last_used_fmt, prefix, suffix)
+        parsed_seq = extract_sequence_number(
+            last_used_fmt, prefix, suffix, include_month=inc_month, number_length=num_len
+        )
         if parsed_seq is not None:
             curr_num = parsed_seq
         else:
@@ -672,14 +747,18 @@ def compute_series_display_data(s: SeriesMaster, real_usage: Optional[Dict[str, 
             if remainder and remainder.isdigit():
                 c_num = int(remainder)
         curr_num = c_num
-        last_used_fmt = format_series_number(prefix, curr_num, suffix)
+        last_used_fmt = format_series_number(
+            prefix, curr_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+        )
 
     if curr_num >= start_num:
         next_num = curr_num + 1
     else:
         next_num = start_num
 
-    next_num_fmt = format_series_number(prefix, next_num, suffix)
+    next_num_fmt = format_series_number(
+        prefix, next_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+    )
     norm_doc = DOC_TYPE_ALIASES.get(s.document_type.upper().strip(), s.document_type.upper().strip())
     is_mandatory = norm_doc in MANDATORY_MANUAL_DOC_TYPES
 
@@ -688,6 +767,8 @@ def compute_series_display_data(s: SeriesMaster, real_usage: Optional[Dict[str, 
         "last_used_formatted": last_used_fmt,
         "next_number": next_num,
         "next_number_formatted": next_num_fmt,
+        "include_month": inc_month,
+        "number_length": num_len,
         "is_mandatory_manual": is_mandatory,
         "series_mode": s.series_mode or ("MANUAL" if is_mandatory else "AUTOMATIC"),
         "series_name": s.series_name,
@@ -822,6 +903,7 @@ async def get_manual_series_ranges(
     document_type: str,
     issuing_office_id: Optional[int] = None,
     office_id: Optional[int] = None,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
 ) -> Dict[str, Any]:
     """
     Returns all configured manual series ranges for a document type.
@@ -861,16 +943,22 @@ async def get_manual_series_ranges(
 
         prefix = s.prefix or ""
         suffix = s.suffix or ""
+        inc_month = bool(getattr(s, "include_month", False))
+        num_len = max(1, min(12, int(getattr(s, "number_length", 4) or 4)))
         total_in_range = end - start + 1
-        used_lower, used_tokens = build_used_lookup(used_numbers_set, prefix, suffix)
+        used_lower, used_tokens = build_used_lookup(
+            used_numbers_set, prefix, suffix, include_month=inc_month, number_length=num_len
+        )
 
         available_options = []
         used_count_in_range = 0
 
         # Scan batch range
         for num in range(start, end + 1):
-            formatted = format_series_number(prefix, num, suffix)
-            if is_voucher_used(formatted, used_lower, used_tokens, prefix, suffix):
+            formatted = format_series_number(
+                prefix, num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+            )
+            if is_voucher_used(formatted, used_lower, used_tokens, prefix, suffix, include_month=inc_month, number_length=num_len):
                 used_count_in_range += 1
             else:
                 if len(available_options) < 500:
@@ -1011,6 +1099,7 @@ async def allocate_or_validate_voucher_number(
     financial_year: str = "2026-2027",
     issuing_office_id: Optional[int] = None,
     series_id: Optional[int] = None,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
 ) -> str:
     """
     Allocates the voucher number according to configured SeriesMaster.
@@ -1075,22 +1164,32 @@ async def allocate_or_validate_voucher_number(
         mode = (series.series_mode or "AUTOMATIC").upper().strip()
         prefix = series.prefix or ""
         suffix = series.suffix or ""
+        inc_month = bool(getattr(series, "include_month", False))
+        num_len = max(1, min(12, int(getattr(series, "number_length", 4) or 4)))
         start_num = series.starting_number or 1
 
         if mode == "MANUAL":
             if manual_number and manual_number.strip():
                 clean_val = manual_number.strip()
-                final_number = clean_val
-                # Ensure configured series prefix and postfix are attached if not already present
-                if prefix and not final_number.lower().startswith(prefix.lower()):
-                    final_number = f"{prefix}{final_number}"
-                if suffix and not final_number.lower().endswith(suffix.lower()):
-                    final_number = f"{final_number}{suffix}"
+                if inc_month and not clean_val.lower().startswith(prefix.lower()) and clean_val.isdigit() and len(clean_val) < 2 + num_len:
+                    final_number = format_series_number(
+                        prefix, int(clean_val), suffix, number_length=num_len, include_month=True, voucher_date=voucher_date
+                    )
+                else:
+                    final_number = clean_val
+                    # Ensure configured series prefix and postfix are attached if not already present
+                    if prefix and not final_number.lower().startswith(prefix.lower()):
+                        month_tag = _resolve_month_tag(include_month=inc_month, voucher_date=voucher_date)
+                        final_number = f"{prefix}{month_tag}{final_number}"
+                    if suffix and not final_number.lower().endswith(suffix.lower()):
+                        final_number = f"{final_number}{suffix}"
 
                 # Check if this voucher number (or unpadded/padded equivalent) is already used anywhere in database
                 all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-                used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
-                if is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix) or is_voucher_used(clean_val, used_lower, used_tokens, prefix, suffix):
+                used_lower, used_tokens = build_used_lookup(
+                    all_used, prefix, suffix, include_month=inc_month, number_length=num_len
+                )
+                if is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix, include_month=inc_month, number_length=num_len) or is_voucher_used(clean_val, used_lower, used_tokens, prefix, suffix, include_month=inc_month, number_length=num_len):
                     raise AppException(
                         status_code=400,
                         error_code="VOUCHER_NUMBER_ALREADY_USED",
@@ -1113,8 +1212,10 @@ async def allocate_or_validate_voucher_number(
                     range_stmt = range_stmt.order_by(SeriesMaster.is_default.desc(), SeriesMaster.id.asc())
                 all_ranges = (await db.execute(range_stmt)).scalars().all()
 
-                # Extract pure sequence number by stripping prefix and suffix first
-                num_val = extract_sequence_number(clean_val, prefix, suffix)
+                # Extract pure sequence number by stripping prefix, optional month, and suffix first
+                num_val = extract_sequence_number(
+                    clean_val, prefix, suffix, include_month=inc_month, number_length=num_len
+                )
 
                 matched_series = None
                 for sr in all_ranges:
@@ -1142,26 +1243,38 @@ async def allocate_or_validate_voucher_number(
                         await db.flush()
             else:
                 real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix, issuing_office_id=issuing_office_id)
-                disp = compute_series_display_data(series, real_usage=real_usage)
+                disp = compute_series_display_data(series, real_usage=real_usage, voucher_date=voucher_date)
                 next_num = disp["next_number"]
-                final_number = format_series_number(prefix, next_num, suffix)
+                final_number = format_series_number(
+                    prefix, next_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+                )
                 all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-                used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
-                while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix):
+                used_lower, used_tokens = build_used_lookup(
+                    all_used, prefix, suffix, include_month=inc_month, number_length=num_len
+                )
+                while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix, include_month=inc_month, number_length=num_len):
                     next_num += 1
-                    final_number = format_series_number(prefix, next_num, suffix)
+                    final_number = format_series_number(
+                        prefix, next_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+                    )
                 series.current_number = next_num
         else:
             # AUTOMATIC Mode: Always auto-allocate next sequential number from series master
             real_usage = await get_real_voucher_usage(db, norm_type, prefix=prefix, issuing_office_id=issuing_office_id)
-            disp = compute_series_display_data(series, real_usage=real_usage)
+            disp = compute_series_display_data(series, real_usage=real_usage, voucher_date=voucher_date)
             next_num = disp["next_number"]
-            final_number = format_series_number(prefix, next_num, suffix)
+            final_number = format_series_number(
+                prefix, next_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+            )
             all_used = await get_all_used_numbers_for_doc(db, norm_type, issuing_office_id=issuing_office_id)
-            used_lower, used_tokens = build_used_lookup(all_used, prefix, suffix)
-            while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix):
+            used_lower, used_tokens = build_used_lookup(
+                all_used, prefix, suffix, include_month=inc_month, number_length=num_len
+            )
+            while is_voucher_used(final_number, used_lower, used_tokens, prefix, suffix, include_month=inc_month, number_length=num_len):
                 next_num += 1
-                final_number = format_series_number(prefix, next_num, suffix)
+                final_number = format_series_number(
+                    prefix, next_num, suffix, number_length=num_len, include_month=inc_month, voucher_date=voucher_date
+                )
             series.current_number = next_num
 
         # Check end number bounds if configured
@@ -1207,6 +1320,7 @@ async def check_series_status(
     office_id: Optional[int] = None,
     series_id: Optional[int] = None,
     company_code: Optional[str] = None,
+    voucher_date: Optional[Union[date, datetime, str]] = None,
 ) -> Dict[str, Any]:
     """
     Returns the series configuration and next available series number for a given document type.
@@ -1299,13 +1413,19 @@ async def check_series_status(
                 s.prefix = replace_hq_prefix(s.prefix, target_code)
                 s.series_name = replace_hq_series_name(s.series_name, target_code)
                 healed_hq = True
-        s_disp = compute_series_display_data(s, real_usage=s_usage)
+        s_inc_month = bool(getattr(s, "include_month", False))
+        s_num_len = max(1, min(12, int(getattr(s, "number_length", 4) or 4)))
+        s_disp = compute_series_display_data(s, real_usage=s_usage, voucher_date=voucher_date)
         s_next_fmt = s_disp["next_number_formatted"]
         s_next_num = s_disp["next_number"]
-        s_used_lower, s_used_tokens = build_used_lookup(all_used, s.prefix or "", s.suffix or "")
-        while is_voucher_used(s_next_fmt, s_used_lower, s_used_tokens, s.prefix or "", s.suffix or ""):
+        s_used_lower, s_used_tokens = build_used_lookup(
+            all_used, s.prefix or "", s.suffix or "", include_month=s_inc_month, number_length=s_num_len
+        )
+        while is_voucher_used(s_next_fmt, s_used_lower, s_used_tokens, s.prefix or "", s.suffix or "", include_month=s_inc_month, number_length=s_num_len):
             s_next_num += 1
-            s_next_fmt = format_series_number(s.prefix or "", s_next_num, s.suffix or "")
+            s_next_fmt = format_series_number(
+                s.prefix or "", s_next_num, s.suffix or "", number_length=s_num_len, include_month=s_inc_month, voucher_date=voucher_date
+            )
 
         opt_label = s.series_name or s.prefix
         series_options.append({
@@ -1315,6 +1435,8 @@ async def check_series_status(
             "suffix": s.suffix or "",
             "starting_number": s.starting_number,
             "end_number": s.end_number,
+            "include_month": s_inc_month,
+            "number_length": s_num_len,
             "current_number": s_disp["current_number"],
             "next_number": s_next_num,
             "next_number_formatted": s_next_fmt,
@@ -1354,6 +1476,8 @@ async def check_series_status(
         "starting_number": series.starting_number,
         "current_number": disp["current_number"],
         "end_number": series.end_number,
+        "include_month": bool(getattr(series, "include_month", False)),
+        "number_length": max(1, min(12, int(getattr(series, "number_length", 4) or 4))),
         "last_used_formatted": disp.get("last_used_formatted"),
         "next_number": next_num,
         "next_number_formatted": next_fmt,
@@ -1467,6 +1591,8 @@ async def initialize_all_standard_series(
                     "suffix": series_obj.suffix,
                     "starting_number": series_obj.starting_number,
                     "current_number": disp["current_number"],
+                    "include_month": bool(getattr(series_obj, "include_month", False)),
+                    "number_length": max(1, min(12, int(getattr(series_obj, "number_length", 4) or 4))),
                     "last_used_formatted": disp["last_used_formatted"],
                     "next_number": disp["next_number"],
                     "next_number_formatted": disp["next_number_formatted"],

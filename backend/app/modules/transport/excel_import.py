@@ -995,6 +995,7 @@ async def import_jobs_from_excel(
                         "JOB",
                         manual_number=effective_job_no if effective_job_no else None,
                         issuing_office_id=resolved_office_id,
+                        voucher_date=job_creation_date,
                     )
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
@@ -1832,6 +1833,8 @@ async def import_lrs_from_excel(
 
     lr_series_prefix = (lr_series.prefix or "") if lr_series else (f"{branch_code}-LR-2026-" if branch_code else "LR-2026-")
     lr_series_suffix = (lr_series.suffix or "") if lr_series else ""
+    lr_inc_month = bool(getattr(lr_series, "include_month", False)) if lr_series else False
+    lr_num_len = max(1, min(12, int(getattr(lr_series, "number_length", 4) or 4))) if lr_series else 4
 
     # Fetch active SeriesMaster for JOB
     job_series = None
@@ -1861,6 +1864,8 @@ async def import_lrs_from_excel(
 
     job_series_prefix = (job_series.prefix or "") if job_series else (f"{branch_code}-JOB-2026-" if branch_code else "JOB-2026-")
     job_series_suffix = (job_series.suffix or "") if job_series else ""
+    job_inc_month = bool(getattr(job_series, "include_month", False)) if job_series else False
+    job_num_len = max(1, min(12, int(getattr(job_series, "number_length", 4) or 4))) if job_series else 4
 
     # Tracking sets for deduplication & collision prevention
     seen_excel_lr_numbers: Dict[str, int] = {}
@@ -2216,29 +2221,30 @@ async def import_lrs_from_excel(
                         "LR",
                         manual_number=None,
                         issuing_office_id=resolved_office_id,
+                        voucher_date=lr_date,
                     )
-                    if is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
+                    if is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix, include_month=lr_inc_month, number_length=lr_num_len):
                         real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
-                        disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
+                        disp = compute_series_display_data(lr_series, real_usage=real_usage, voucher_date=lr_date) if lr_series else {"next_number": 1}
                         n_seq = disp["next_number"]
-                        allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix)
-                        while is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix):
+                        allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix, number_length=lr_num_len, include_month=lr_inc_month, voucher_date=lr_date)
+                        while is_voucher_used(allocated_lr_number, used_lr_numbers, used_lr_tokens, lr_series_prefix, lr_series_suffix, include_month=lr_inc_month, number_length=lr_num_len):
                             n_seq += 1
-                            allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix)
+                            allocated_lr_number = format_series_number(lr_series_prefix, n_seq, lr_series_suffix, number_length=lr_num_len, include_month=lr_inc_month, voucher_date=lr_date)
                     used_lr_numbers.add(allocated_lr_number.lower())
-                    tok = canonical_series_token(allocated_lr_number, lr_series_prefix, lr_series_suffix)
+                    tok = canonical_series_token(allocated_lr_number, lr_series_prefix, lr_series_suffix, include_month=lr_inc_month, number_length=lr_num_len)
                     if tok is not None:
                         used_lr_tokens.add(tok)
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
                         real_usage = await get_real_voucher_usage(db, "LR", prefix=lr_series_prefix, issuing_office_id=resolved_office_id)
-                        disp = compute_series_display_data(lr_series, real_usage=real_usage) if lr_series else {"next_number": 1}
+                        disp = compute_series_display_data(lr_series, real_usage=real_usage, voucher_date=lr_date) if lr_series else {"next_number": 1}
                         next_seq = disp["next_number"]
                         prefix_to_use = lr_series_prefix or (f"{branch_code}-LR-2026-" if branch_code else "LR-2026-")
-                        fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix)
-                        while is_voucher_used(fmt_num, used_lr_numbers, used_lr_tokens, prefix_to_use, lr_series_suffix):
+                        fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix, number_length=lr_num_len, include_month=lr_inc_month, voucher_date=lr_date)
+                        while is_voucher_used(fmt_num, used_lr_numbers, used_lr_tokens, prefix_to_use, lr_series_suffix, include_month=lr_inc_month, number_length=lr_num_len):
                             next_seq += 1
-                            fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix)
+                            fmt_num = format_series_number(prefix_to_use, next_seq, lr_series_suffix, number_length=lr_num_len, include_month=lr_inc_month, voucher_date=lr_date)
                         allocated_lr_number = fmt_num
                         used_lr_numbers.add(allocated_lr_number.lower())
                         tok = canonical_series_token(allocated_lr_number, prefix_to_use, lr_series_suffix)
@@ -2277,23 +2283,24 @@ async def import_lrs_from_excel(
                         "JOB",
                         manual_number=None,
                         issuing_office_id=resolved_office_id,
+                        voucher_date=lr_date,
                     )
                     while allocated_job_number.lower() in used_job_numbers:
                         real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix, issuing_office_id=resolved_office_id)
-                        disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
+                        disp = compute_series_display_data(job_series, real_usage=real_usage, voucher_date=lr_date) if job_series else {"next_number": 1}
                         j_seq = disp["next_number"] + len(used_job_numbers)
-                        allocated_job_number = format_series_number(job_series_prefix, j_seq, job_series_suffix)
+                        allocated_job_number = format_series_number(job_series_prefix, j_seq, job_series_suffix, number_length=job_num_len, include_month=job_inc_month, voucher_date=lr_date)
                     used_job_numbers.add(allocated_job_number.lower())
                 except AppException as ae:
                     if ae.error_code in ("SERIES_NOT_CONFIGURED", "MANUAL_SERIES_NOT_CONFIGURED"):
                         real_usage = await get_real_voucher_usage(db, "JOB", prefix=job_series_prefix, issuing_office_id=resolved_office_id)
-                        disp = compute_series_display_data(job_series, real_usage=real_usage) if job_series else {"next_number": 1}
+                        disp = compute_series_display_data(job_series, real_usage=real_usage, voucher_date=lr_date) if job_series else {"next_number": 1}
                         next_j_seq = disp["next_number"]
                         j_prefix_to_use = job_series_prefix or (f"{branch_code}-JOB-2026-" if branch_code else "JOB-2026-")
-                        j_fmt_num = format_series_number(j_prefix_to_use, next_j_seq, job_series_suffix)
+                        j_fmt_num = format_series_number(j_prefix_to_use, next_j_seq, job_series_suffix, number_length=job_num_len, include_month=job_inc_month, voucher_date=lr_date)
                         while j_fmt_num.lower() in used_job_numbers:
                             next_j_seq += 1
-                            j_fmt_num = format_series_number(j_prefix_to_use, next_j_seq, job_series_suffix)
+                            j_fmt_num = format_series_number(j_prefix_to_use, next_j_seq, job_series_suffix, number_length=job_num_len, include_month=job_inc_month, voucher_date=lr_date)
                         allocated_job_number = j_fmt_num
                         used_job_numbers.add(allocated_job_number.lower())
                         if job_series:

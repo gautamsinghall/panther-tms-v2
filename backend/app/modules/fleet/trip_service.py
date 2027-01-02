@@ -64,6 +64,7 @@ async def _allocate_trip_number(
     model_cls: Any,
     number_col: Any,
     financial_year: Optional[str] = None,
+    voucher_date: Optional[date] = None,
 ) -> str:
     """
     Use SeriesMaster when configured for the issuing office; otherwise fall back
@@ -99,6 +100,7 @@ async def _allocate_trip_number(
                 financial_year=financial_year or derive_financial_year(),
                 issuing_office_id=issuing_office_id,
                 series_id=series_id,
+                voucher_date=voucher_date,
             )
     except AppException:
         raise
@@ -1550,6 +1552,7 @@ async def create_trip_advance(
         model_cls=models.TripAdvance,
         number_col=models.TripAdvance.advance_number,
         financial_year=eff_fy,
+        voucher_date=data.advance_date,
     )
 
     narration = (
@@ -2322,6 +2325,7 @@ async def create_trip_expense(
         fallback_prefix="EXP",
         model_cls=models.TripExpense,
         number_col=models.TripExpense.expense_number,
+        voucher_date=data.expense_date,
     )
 
     drv_exp_tot, fastag_amt, tot_amt, min_open, max_close, eff_km, eff_odo = _compute_expense_totals_from_payload(
@@ -3032,6 +3036,7 @@ async def create_driver_settlement(
         fallback_prefix="DS",
         model_cls=models.DriverSettlement,
         number_col=models.DriverSettlement.settlement_number,
+        voucher_date=data.settlement_date,
     )
     eff_fy = normalize_financial_year(data.financial_year) or (otc.financial_year if otc and otc.financial_year else None) or derive_financial_year(data.settlement_date)
     eff_cv_id = otc.company_vehicle_id if otc else (lr.company_vehicle_id if lr else None)

@@ -366,6 +366,128 @@ async def test_series_preview_and_allocation_prevent_unpadded_padded_collision()
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_series_month_count_and_number_length():
+    """
+    Verify SeriesMaster defaults (include_month=False, number_length=4),
+    and when include_month=True with custom length (e.g. 3 -> 001),
+    voucher numbers format as Prefix + MM + zero-padded number + Suffix
+    using voucher_date, without breaking sequential numbering across months.
+    """
+    from datetime import date
+    from app.tenant_db.models import Branch, Consigner, Consignee, LR, LRStatus
+    from app.modules.settings.schemas import SeriesMasterCreate, SeriesMasterUpdate
+    from app.modules.settings.service import create_series_master, update_series_master
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(TenantBase.metadata.create_all)
+
+        async with async_session() as session:
+            session.add(Branch(id=1, code="DEL", name="Delhi", is_head_office=True, is_active=True))
+            session.add(Consigner(id=1, name="Shipper", is_active=True, issuing_office_id=1))
+            session.add(Consignee(id=1, name="Receiver", is_active=True, issuing_office_id=1))
+            await session.commit()
+
+            # Default created series must have include_month=False and number_length=4
+            default_created = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="PAYMENT_VOUCHER",
+                    issuing_office_id=1,
+                    prefix="PV-",
+                    suffix="",
+                    starting_number=1,
+                    financial_year="2026-2027",
+                    series_mode="AUTOMATIC",
+                ),
+            )
+            assert default_created["include_month"] is False
+            assert default_created["number_length"] == 4
+            assert default_created["next_number_formatted"] == "PV-0001"
+
+            # Activate month count and length=3 via update
+            updated = await update_series_master(
+                session,
+                default_created["id"],
+                SeriesMasterUpdate(include_month=True, number_length=3, suffix="/HO"),
+            )
+            assert updated["include_month"] is True
+            assert updated["number_length"] == 3
+
+            # December voucher date -> month 12, length 3 -> 001
+            pv_dec = await allocate_or_validate_voucher_number(
+                db=session,
+                document_type="PAYMENT_VOUCHER",
+                issuing_office_id=1,
+                voucher_date=date(2026, 12, 20),
+            )
+            assert pv_dec == "PV-12001/HO"
+
+            # January voucher date -> month 01, seq increments cleanly to 002
+            pv_jan = await allocate_or_validate_voucher_number(
+                db=session,
+                document_type="PAYMENT_VOUCHER",
+                issuing_office_id=1,
+                voucher_date=date(2027, 1, 5),
+            )
+            assert pv_jan == "PV-01002/HO"
+
+            # Real DB usage extraction with include_month=True & length=3 on LR
+            lr_series = await create_series_master(
+                session,
+                SeriesMasterCreate(
+                    document_type="LR",
+                    issuing_office_id=1,
+                    prefix="LR-",
+                    suffix="/26-27",
+                    starting_number=1,
+                    end_number=999,
+                    include_month=True,
+                    number_length=3,
+                    financial_year="2026-2027",
+                    series_mode="MANUAL",
+                    is_default=True,
+                ),
+            )
+            assert lr_series["include_month"] is True
+            assert lr_series["number_length"] == 3
+
+            lr1_num = await allocate_or_validate_voucher_number(
+                db=session,
+                document_type="LR",
+                issuing_office_id=1,
+                voucher_date=date(2026, 12, 10),
+            )
+            assert lr1_num == "LR-12001/26-27"
+            session.add(
+                LR(
+                    lr_number=lr1_num,
+                    lr_date=date(2026, 12, 10),
+                    consigner_id=1,
+                    consignee_id=1,
+                    vehicle_number="DL01AA1111",
+                    status=LRStatus.BOOKED.value,
+                    issuing_office_id=1,
+                )
+            )
+            await session.commit()
+
+            # Real usage extracts seq=1 from LR-12001/26-27 and previews next for Jan as LR-01002/26-27
+            jan_check = await check_series_status(
+                session, "LR", issuing_office_id=1, voucher_date=date(2027, 1, 2)
+            )
+            assert jan_check["include_month"] is True
+            assert jan_check["number_length"] == 3
+            assert jan_check["current_number"] == 1
+            assert jan_check["next_number"] == 2
+            assert jan_check["next_number_formatted"] == "LR-01002/26-27"
+    finally:
+        await engine.dispose()
+
+
 
 
 

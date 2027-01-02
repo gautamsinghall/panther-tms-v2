@@ -212,6 +212,8 @@ async def lifespan(app: FastAPI):
                             "ALTER TABLE accounts_ledger_entries ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;",
                             "ALTER TABLE general_vendors ADD COLUMN IF NOT EXISTS route_lanes JSON DEFAULT '[]'::json;",
                             "ALTER TABLE transport_vehicle_owners ADD COLUMN IF NOT EXISTS route_lanes JSON DEFAULT '[]'::json;",
+                            "ALTER TABLE settings_series_masters ADD COLUMN IF NOT EXISTS include_month BOOLEAN NOT NULL DEFAULT FALSE;",
+                            "ALTER TABLE settings_series_masters ADD COLUMN IF NOT EXISTS number_length INTEGER NOT NULL DEFAULT 4;",
                         ]
                         perf_indexes = [
                             "CREATE INDEX IF NOT EXISTS ix_transport_lrs_lr_date ON transport_lrs (lr_date);",

@@ -450,6 +450,8 @@ async def get_all_series_masters(
             "starting_number": s.starting_number,
             "current_number": disp["current_number"],
             "end_number": s.end_number,
+            "include_month": bool(getattr(s, "include_month", False)),
+            "number_length": max(1, min(12, int(getattr(s, "number_length", 4) or 4))),
             "financial_year": s.financial_year,
             "series_mode": disp["series_mode"],
             "series_name": s.series_name,
@@ -501,6 +503,8 @@ async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> di
         starting_number=data.starting_number,
         current_number=data.current_number if data.current_number is not None else (data.starting_number - 1),
         end_number=data.end_number,
+        include_month=bool(data.include_month),
+        number_length=max(1, min(12, int(data.number_length or 4))),
         financial_year=data.financial_year.strip(),
         series_mode=mode,
         is_default=bool(data.is_default),
@@ -537,6 +541,8 @@ async def create_series_master(db: AsyncSession, data: SeriesMasterCreate) -> di
         "starting_number": series.starting_number,
         "current_number": disp["current_number"],
         "end_number": series.end_number,
+        "include_month": bool(getattr(series, "include_month", False)),
+        "number_length": max(1, min(12, int(getattr(series, "number_length", 4) or 4))),
         "financial_year": series.financial_year,
         "series_mode": disp["series_mode"],
         "is_default": bool(series.is_default),
@@ -611,6 +617,10 @@ async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMas
         series.current_number = data.current_number
     if data.end_number is not None:
         series.end_number = data.end_number
+    if data.include_month is not None:
+        series.include_month = bool(data.include_month)
+    if data.number_length is not None:
+        series.number_length = max(1, min(12, int(data.number_length)))
     if data.financial_year:
         series.financial_year = data.financial_year.strip()
     if data.is_active is not None:
@@ -640,6 +650,8 @@ async def update_series_master(db: AsyncSession, series_id: int, data: SeriesMas
         "starting_number": series.starting_number,
         "current_number": disp["current_number"],
         "end_number": series.end_number,
+        "include_month": bool(getattr(series, "include_month", False)),
+        "number_length": max(1, min(12, int(getattr(series, "number_length", 4) or 4))),
         "financial_year": series.financial_year,
         "series_mode": disp["series_mode"],
         "is_default": bool(series.is_default),

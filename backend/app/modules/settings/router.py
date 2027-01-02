@@ -490,6 +490,7 @@ async def check_series(
     document_type: str,
     office_id: Optional[int] = Query(None),
     series_id: Optional[int] = Query(None),
+    voucher_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_any_permission(("settings", "series_master", "view"), ("accounts", "*", "view"), ("transport", "*", "view"), ("fleet", "*", "view"))),
     db: AsyncSession = Depends(get_tenant_db),
@@ -506,6 +507,7 @@ async def check_series(
         office_id=target_office_id,
         series_id=series_id,
         company_code=getattr(request.state, "company_code", None),
+        voucher_date=voucher_date,
     )
 
 @router.get(
@@ -515,6 +517,7 @@ async def check_series(
 async def get_manual_series_ranges(
     document_type: str,
     office_id: Optional[int] = Query(None),
+    voucher_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     current_user: User = Depends(require_any_permission(("settings", "series_master", "view"), ("accounts", "*", "view"), ("transport", "*", "view"), ("fleet", "*", "view"))),
     db: AsyncSession = Depends(get_tenant_db),
@@ -525,7 +528,7 @@ async def get_manual_series_ranges(
         target_office_id = office_id
     else:
         target_office_id = scoped_office_id
-    return await service.get_manual_series_ranges(db, document_type, office_id=target_office_id)
+    return await service.get_manual_series_ranges(db, document_type, office_id=target_office_id, voucher_date=voucher_date)
 
 @router.post(
     "/series/{series_id}/set-default",

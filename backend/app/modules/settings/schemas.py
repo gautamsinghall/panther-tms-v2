@@ -117,6 +117,8 @@ class SeriesMasterBase(BaseModel):
     starting_number: int = 1
     current_number: int = 0
     end_number: Optional[int] = None
+    include_month: bool = False
+    number_length: int = Field(default=4, ge=1, le=12)
     financial_year: str = Field(default="2026-2027")
     series_mode: str = Field(default="AUTOMATIC", description="'AUTOMATIC' or 'MANUAL'")
     is_default: bool = False
@@ -135,6 +137,8 @@ class SeriesMasterUpdate(BaseModel):
     starting_number: Optional[int] = None
     current_number: Optional[int] = None
     end_number: Optional[int] = None
+    include_month: Optional[bool] = None
+    number_length: Optional[int] = Field(default=None, ge=1, le=12)
     financial_year: Optional[str] = None
     series_mode: Optional[str] = None
     is_default: Optional[bool] = None
@@ -163,6 +167,8 @@ class SeriesCheckResponse(BaseModel):
     starting_number: Optional[int] = None
     current_number: Optional[int] = None
     end_number: Optional[int] = None
+    include_month: bool = False
+    number_length: int = 4
     last_used_formatted: Optional[str] = None
     next_number: Optional[int] = None
     next_number_formatted: Optional[str] = None

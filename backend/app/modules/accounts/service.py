@@ -819,6 +819,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         manual_number=data.voucher_number,
         issuing_office_id=target_office_id,
         series_id=getattr(data, "series_id", None),
+        voucher_date=data.voucher_date,
     )
 
     net_amt = data.net_amount
@@ -1935,6 +1936,7 @@ async def create_general_invoice(
         series_id=data.series_id,
         issuing_office_id=target_office,
         manual_number=data.invoice_number or data.voucher_number,
+        voucher_date=p["v_date"],
     )
 
     voucher = Voucher(
@@ -2112,6 +2114,7 @@ async def create_receipt_against_invoice(
         session,
         VoucherType.RECEIPT_VOUCHER.value,
         issuing_office_id=target_office,
+        voucher_date=data.voucher_date or date.today(),
     )
 
     # Determine bank / cash account cleanly without silently routing BANK to CASH
@@ -2463,6 +2466,7 @@ async def create_receipt_voucher(
         VoucherType.RECEIPT_VOUCHER.value,
         issuing_office_id=office_id,
         series_id=data.series_id,
+        voucher_date=data.voucher_date or date.today(),
     )
 
     net_cash = data.amount
@@ -3425,7 +3429,9 @@ async def create_purchase_bill(
     if data.voucher_number:
         v_num = data.voucher_number
     else:
-        v_num = await allocate_or_validate_voucher_number(session, v_type, issuing_office_id=target_office)
+        v_num = await allocate_or_validate_voucher_number(
+            session, v_type, issuing_office_id=target_office, voucher_date=data.voucher_date or date.today()
+        )
 
     # 6. Calculate Line Items & Taxes
     is_rcm = (data.gst_treatment or "FCM").upper() == "RCM"
@@ -4035,6 +4041,7 @@ async def create_payment_against_purchase(
         session,
         VoucherType.PAYMENT_VOUCHER.value,
         issuing_office_id=target_office,
+        voucher_date=data.payment_date or date.today(),
     )
 
     # Determine bank / cash account
@@ -4354,6 +4361,7 @@ async def create_payment_voucher(
             v_type,
             issuing_office_id=office_id,
             series_id=data.series_id,
+            voucher_date=data.voucher_date or date.today(),
         )
     except Exception:
         v_num = await allocate_or_validate_voucher_number(
@@ -4361,6 +4369,7 @@ async def create_payment_voucher(
             VoucherType.PAYMENT_VOUCHER.value,
             issuing_office_id=office_id,
             series_id=data.series_id,
+            voucher_date=data.voucher_date or date.today(),
         )
 
     net_cash = data.amount
@@ -5394,6 +5403,7 @@ async def create_contra_voucher(
             VoucherType.CONTRA_VOUCHER.value,
             issuing_office_id=office_id,
             series_id=data.series_id,
+            voucher_date=data.voucher_date,
         )
     except Exception:
         v_num = await generate_voucher_number(session, VoucherType.CONTRA_VOUCHER.value, issuing_office_id=office_id)
@@ -5805,6 +5815,7 @@ async def create_credit_debit_note(
         data.note_type,
         issuing_office_id=target_office,
         series_id=data.series_id,
+        voucher_date=data.voucher_date or date.today(),
     )
 
     # 5. Calculate GST breakdown
@@ -8025,6 +8036,7 @@ async def create_journal_voucher(
             issuing_office_id=target_office_id,
             series_id=data.series_id,
             manual_number=data.voucher_number,
+            voucher_date=data.voucher_date,
         )
     except Exception:
         v_num = await generate_voucher_number(session, VoucherType.JOURNAL_VOUCHER.value, issuing_office_id=target_office_id)

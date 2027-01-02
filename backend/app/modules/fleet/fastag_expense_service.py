@@ -179,6 +179,7 @@ async def create_fastag_expense(
         fallback_prefix="FE",
         model_cls=models.FastagExpense,
         number_col=models.FastagExpense.expense_number,
+        voucher_date=data.expense_date,
     )
 
     fe = models.FastagExpense(

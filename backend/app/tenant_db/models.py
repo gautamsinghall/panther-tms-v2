@@ -2404,6 +2404,8 @@ class SeriesMaster(TenantBase):
     starting_number = Column(Integer, default=1, nullable=False)
     current_number = Column(Integer, default=1, nullable=False)
     end_number = Column(Integer, nullable=True)
+    include_month = Column(Boolean, default=False, nullable=False)
+    number_length = Column(Integer, default=4, nullable=False)
     financial_year = Column(String(20), default="2026-2027", nullable=False)
     series_mode = Column(String(20), default="AUTOMATIC", nullable=False)
     series_name = Column(String(100), nullable=True)
