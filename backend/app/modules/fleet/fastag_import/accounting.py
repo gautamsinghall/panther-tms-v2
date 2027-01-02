@@ -302,18 +302,13 @@ def _row_needs_vehicle_mapping(row: models.FastagImportRow) -> bool:
 
 
 def _row_has_non_vehicle_review_question(row: models.FastagImportRow) -> bool:
-    if row.row_type == "OTHER":
-        return True
-    if row.row_type == "TOLL" and row.trip_match_status == "MULTIPLE" and not row.lr_id:
-        return True
-    return False
+    return row.row_type == "OTHER"
 
 
 def recompute_batch_review_counts(batch: models.FastagImportBatch) -> None:
     """Compute plate-level unknown vehicle count and decision-level review count."""
     unknown_plates = set()
     non_vehicle_review_rows = 0
-    unassigned_trips = 0
     for r in batch.rows:
         if r.status in ("DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"):
             continue
@@ -322,11 +317,9 @@ def recompute_batch_review_counts(batch: models.FastagImportBatch) -> None:
             unknown_plates.add(plate_key)
         if _row_has_non_vehicle_review_question(r):
             non_vehicle_review_rows += 1
-        if r.row_type == "TOLL" and not r.lr_id:
-            unassigned_trips += 1
     batch.unknown_vehicle_count = len(unknown_plates)
     batch.review_pending_count = len(unknown_plates) + non_vehicle_review_rows
-    batch.unassigned_trip_count = unassigned_trips
+    batch.unassigned_trip_count = 0
 
 
 async def apply_review_decisions(
@@ -417,19 +410,6 @@ async def apply_review_decisions(
                                 raw_value=mr.tag_id,
                                 created_by_id=user.id if user else None,
                             ))
-
-        if getattr(dec, "lr_id", None):
-            lr = await session.get(models.LR, dec.lr_id)
-            if not lr:
-                raise AppException(status_code=404, error_code="LR_NOT_FOUND", message="Selected trip/LR not found.")
-            row.lr_id = lr.id
-            row.own_truck_challan_id = lr.own_truck_challan.id if getattr(lr, "own_truck_challan", None) else None
-            row.trip_match_status = "MATCHED"
-        elif getattr(dec, "mark_trip_unassigned", False):
-            row.lr_id = None
-            row.own_truck_challan_id = None
-            row.trip_match_status = "UNASSIGNED"
-            row.review_resolution = "UNASSIGNED"
 
         if getattr(dec, "target_account_id", None):
             row.target_account_id = dec.target_account_id
@@ -522,6 +502,13 @@ async def post_import_batch(
             message=f"Debit total check failed ({batch.reconciliation_message}). Nothing posted.",
         )
 
+    # Clear any legacy LR-based NEEDS_REVIEW rows on existing draft batches so they post directly.
+    for r in batch.rows:
+        if r.status == "NEEDS_REVIEW" and not _row_needs_vehicle_mapping(r) and not _row_has_non_vehicle_review_question(r):
+            r.status = "READY"
+            r.needs_review = False
+            r.review_resolved = True
+
     unresolved = [r for r in batch.rows if r.status == "NEEDS_REVIEW"]
     if unresolved:
         raise AppException(
@@ -610,13 +597,12 @@ async def post_import_batch(
                     model_cls=models.FastagExpense,
                     number_col=models.FastagExpense.expense_number,
                 )
-                lr_obj = await session.get(models.LR, row.lr_id) if row.lr_id else None
                 fe = models.FastagExpense(
                     expense_number=fe_no[:50],
                     expense_date=txn_date,
                     issuing_office_id=office_id,
-                    lr_id=row.lr_id,
-                    trip_no=lr_obj.lr_number[:100] if lr_obj else None,
+                    lr_id=None,
+                    trip_no=None,
                     vehicle_number=veh_label[:20],
                     from_location=row.plaza_code[:150] if row.plaza_code else None,
                     from_date=txn_date,
@@ -661,7 +647,7 @@ async def post_import_batch(
                     total_amount=amt,
                     narration=base_narr,
                     issuing_office_id=office_id,
-                    lr_id=row.lr_id,
+                    lr_id=None,
                     hire_challan_id=None,
                     vendor_id=None,
                     driver_id=veh.default_driver_id if veh else None,

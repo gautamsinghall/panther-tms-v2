@@ -185,31 +185,6 @@ async def get_fastag_reports_overview(
             by_plaza[p_key]["count"] += 1
             by_plaza[p_key]["amount"] += Decimal(str(r.amount))
 
-            if r.lr_id:
-                lr_num = r.lr.lr_number if r.lr else f"LR-{r.lr_id}"
-                if lr_num not in by_trip:
-                    by_trip[lr_num] = {
-                        "lr_id": r.lr_id,
-                        "lr_number": lr_num,
-                        "vehicle_number": v_key,
-                        "toll_count": 0,
-                        "toll_amount": Decimal("0.00"),
-                    }
-                by_trip[lr_num]["toll_count"] += 1
-                by_trip[lr_num]["toll_amount"] += Decimal(str(r.amount))
-            else:
-                unassigned_tolls.append({
-                    "row_id": r.id,
-                    "batch_id": r.batch_id,
-                    "txn_date": r.txn_date,
-                    "vehicle_number": v_key,
-                    "plaza": r.plaza_code,
-                    "txn_id": r.txn_id,
-                    "amount": r.amount,
-                    "voucher_number": r.voucher.voucher_number if r.voucher else None,
-                    "alert_flags": r.alert_flags or [],
-                })
-
     return {
         "wallets": wallets,
         "vehicle_tolls": sorted(by_vehicle.values(), key=lambda x: x["toll_amount"], reverse=True),

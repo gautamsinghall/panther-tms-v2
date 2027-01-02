@@ -68,9 +68,7 @@ function rowNeedsVehicleMapping(r: FastagImportRow): boolean {
 
 function rowHasNonVehicleQuestion(r: FastagImportRow): boolean {
   if (["DUPLICATE_SKIPPED", "ZERO_SKIPPED", "POSTED", "REVERSED"].includes(r.status)) return false;
-  if (r.row_type === "OTHER") return true;
-  if (r.row_type === "TOLL" && r.trip_match_status === "MULTIPLE" && !r.lr_id) return true;
-  return false;
+  return r.row_type === "OTHER";
 }
 
 const MAPPING_FIELDS: Array<{ key: string; label: string }> = [
@@ -157,8 +155,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         row_type: r.row_type,
         company_vehicle_id: r.company_vehicle_id ?? "",
         save_vehicle_alias: true,
-        lr_id: r.lr_id ?? "",
-        mark_trip_unassigned: r.trip_match_status === "UNASSIGNED",
         proof_attachment: r.proof_attachment ?? "",
         edited_amount: "",
       };
@@ -267,7 +263,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       };
     }
 
-    // 2. Row-specific decisions (classification, multiple-trip selection, etc.)
+    // 2. Row-specific decisions (classification, etc.)
     for (const r of activeBatch.rows || []) {
       if (!rowHasNonVehicleQuestion(r)) continue;
       const d = decisions[r.id];
@@ -276,8 +272,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
       byRowId[r.id] = {
         ...existing,
         row_type: d.row_type || existing.row_type || undefined,
-        lr_id: d.lr_id ? Number(d.lr_id) : null,
-        mark_trip_unassigned: Boolean(d.mark_trip_unassigned),
         proof_attachment: d.proof_attachment || null,
         edited_amount: d.edited_amount ? Number(d.edited_amount) : null,
       };
@@ -446,7 +440,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
     currentPreviewBatch && currentPreviewBatch.status === "IN_REVIEW"
       ? currentPreviewBatch.review_pending_count
       : 0;
-  const unassignedTollsCount = overview?.unassigned_tolls?.length || 0;
+  const skippedRowsCount = overview?.skipped_rows?.length || 0;
 
   return (
     <div className="space-y-5">
@@ -461,7 +455,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
         {[
           { id: "upload", label: "Upload & Review", icon: Upload },
           { id: "history", label: `Import History (${batches.length})`, icon: History },
-          { id: "unassigned", label: `Unassigned & Skipped (${unassignedTollsCount})`, icon: Clock },
+          { id: "unassigned", label: `Skipped Rows (${skippedRowsCount})`, icon: Clock },
           { id: "reports", label: "Toll Reports", icon: FileSpreadsheet },
         ].map((t) => {
           const Icon = t.icon;
@@ -639,8 +633,8 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                 />
                 <KpiCard
                   title="Needs Review"
-                  value={activeBatch.review_pending_count}
-                  subtext={`${activeBatch.unknown_vehicle_count} unknown vehicles · ${activeBatch.unassigned_trip_count} unassigned trips`}
+                  value={unknownVehiclePlates.length + rowSpecificReviewItems.length}
+                  subtext={`${unknownVehiclePlates.length} unknown vehicles · ${rowSpecificReviewItems.length} classification`}
                 />
                 <KpiCard
                   title="Debit Total Check"
@@ -720,7 +714,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         Resolve Doubtful Items ({unknownVehiclePlates.length} vehicle{unknownVehiclePlates.length === 1 ? "" : "s"} · {rowSpecificReviewItems.length} row question{rowSpecificReviewItems.length === 1 ? "" : "s"})
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Map each unknown plate once (applies to all its rows and saves for future imports), and answer remaining source/trip questions.
+                        Map each unknown plate once (applies to all its rows and saves for future imports), and classify any uncategorized debit rows.
                       </p>
                     </div>
                     <Button type="button" size="sm" variant="outline" disabled={isPosting} onClick={handleSaveReviewAnswers}>
@@ -864,25 +858,6 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                                   <option value="DEPOSIT">Security Deposit</option>
                                 </select>
                               )}
-
-                              {/* Multiple Trip Question */}
-                              {r.trip_match_status === "MULTIPLE" && (
-                                <select
-                                  value={d.mark_trip_unassigned ? "__UNASSIGNED__" : (d.lr_id || "")}
-                                  onChange={(e) =>
-                                    e.target.value === "__UNASSIGNED__"
-                                      ? updateDecision(r.id, { lr_id: "", mark_trip_unassigned: true })
-                                      : updateDecision(r.id, { lr_id: e.target.value, mark_trip_unassigned: false })
-                                  }
-                                  className="h-9 rounded-lg border px-2 bg-white dark:bg-[#17171B]"
-                                >
-                                  <option value="">Select Trip (LR)...</option>
-                                  {(r.candidate_trip_ids || []).map((t) => (
-                                    <option key={t.lr_id} value={t.lr_id}>{t.lr_number} ({t.lr_date})</option>
-                                  ))}
-                                  <option value="__UNASSIGNED__">I don&apos;t know / Leave Unassigned</option>
-                                </select>
-                              )}
                             </div>
                           </div>
                         );
@@ -961,7 +936,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                         <th className="py-2 px-2">Plaza / Description</th>
                         <th className="py-2 px-2">Type</th>
                         <th className="py-2 px-2 text-right">Amount</th>
-                        <th className="py-2 px-2">Trip</th>
+                        <th className="py-2 px-2">Voucher</th>
                         <th className="py-2 px-2">Status</th>
                       </tr>
                     </thead>
@@ -990,8 +965,7 @@ export function FastagImportWorkspace({ initialTab = "upload" }: { initialTab?: 
                             {r.dr_cr} {formatCurrency(Number(r.amount))}
                           </td>
                           <td className="py-2 px-2 text-slate-600">
-                            {r.matched_lr_number || (r.trip_match_status === "UNASSIGNED" ? "Unassigned Trip" : "-")}
-                            {r.voucher_number && <div className="text-[10px] text-indigo-600">{r.voucher_number}</div>}
+                            {r.voucher_number ? <span className="text-[11px] text-indigo-600">{r.voucher_number}</span> : "-"}
                           </td>
                           <td className="py-2 px-2">
                             <Badge

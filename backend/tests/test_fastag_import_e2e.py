@@ -260,10 +260,9 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
     wallet_summary = await reports.get_issuer_account_wallet_summary(s, await s.get(type(batch.issuer_account), ia.id))
     assert wallet_summary["ledger_balance"] == Decimal("-618.00")
 
-    # Check Trip Profitability (LR-2026-101 gets +500 toll_cost)
-    trip_prof = await fleet_service.get_trip_profitability_report(s, office_id=1)
-    lr1_item = next(t for t in trip_prof.items if t.lr_id == 1)
-    assert lr1_item.toll_cost == Decimal("500.00")
+    # Check Vehicle Toll Summary (LR matching is omitted so tolls post directly without LR prompts)
+    ov = await reports.get_fastag_reports_overview(s, office_id=1)
+    assert any(v["vehicle_number"] == "MH43BP6879" and Decimal(str(v["toll_amount"])) == Decimal("500.00") for v in ov["vehicle_tolls"])
 
     # Check Company Vehicle Master Ledger includes Toll Expense voucher
     veh_detail = await master_ledger_service.get_company_vehicle_ledger_detail(s, 1, office_id=1)
@@ -609,6 +608,15 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
 
     app.dependency_overrides[get_tenant_db] = _override_db
 
+    # Add a second overlapping active LR for MH43BP6879 -> must NOT trigger LR review prompts!
+    s.add(LR(
+        id=2, lr_number="LR-2026-102", lr_date=date(2026, 9, 10), dispatch_date=date(2026, 9, 10),
+        vehicle_source="COMPANY", vehicle_number="MH43BP6879", company_vehicle_id=1,
+        freight_amount=Decimal("25000.00"), total_freight_amount=Decimal("25000.00"),
+        issuing_office_id=1, status="DISPATCHED", is_closed=False,
+    ))
+    await s.commit()
+
     xlsx_bytes = _build_icici_xlsx([
         ["2026-09-12 08:15:00", "2026-09-12 09:00:00", "MH43BP6879", "TAG1", "G1", "TRIP (RRN NO)", "KHALAPUR", "Toll Crossing", "DIRECT-DR-1", 0, 320],
         ["2026-09-12 09:00:00", "2026-09-12 09:05:00", "MH43BP6879", "TAG1", "G1", "PAYMENT", "-", "Recharge", "DIRECT-CR-1", 1500, 0],
@@ -622,6 +630,8 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
         assert up_resp.status_code == 200, up_resp.text
         batch_data = up_resp.json()
         assert batch_data["total_rows"] == 1
+        assert batch_data["review_pending_count"] == 0
+        assert batch_data["rows"][0]["lr_id"] is None
         assert Decimal(str(batch_data["parsed_dr_total"])) == Decimal("320.00")
 
         post_resp = await client.post(

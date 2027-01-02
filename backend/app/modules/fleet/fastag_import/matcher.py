@@ -96,18 +96,7 @@ async def match_batch_rows(
         if er.row_type == "TOLL" and er.txn_datetime and er.vehicle_no_norm and er.plaza_code:
             recent_toll_signatures[(er.vehicle_no_norm, er.plaza_code.upper())].append((er.txn_datetime, er.amount))
 
-    # 3. Candidate trips (non-cancelled LRs for company vehicles)
-    lr_stmt = select(models.LR).where(models.LR.status != "CANCELLED")
-    if office_id is not None:
-        lr_stmt = lr_stmt.where(models.LR.issuing_office_id == office_id)
-    lrs = (await session.execute(lr_stmt)).scalars().all()
-    lrs_by_veh: Dict[str, List[models.LR]] = defaultdict(list)
-    for lr in lrs:
-        nv = normalize_vehicle_number(lr.vehicle_number)
-        if nv:
-            lrs_by_veh[nv].append(lr)
-
-    # 4. Cash toll trip expenses (for driver cash toll conflict check)
+    # 3. Cash toll trip expenses (for driver cash toll conflict check)
     te_stmt = select(models.TripExpense).where(
         models.TripExpense.is_void == False,
         func.upper(models.TripExpense.expense_category).in_(["TOLL", "FASTAG"]),
@@ -190,43 +179,9 @@ async def match_batch_rows(
                 q = f"Map unknown vehicle/tag '{v_disp}' to an existing fleet vehicle"
                 review_question = f"{review_question} | {q}" if review_question else q
 
-            # Trip matching for TOLL
+            # Toll checks (direct entry without per-row LR matching)
             if pr.row_type == "TOLL":
                 veh_key = normalize_vehicle_number(matched_veh.vehicle_number) if matched_veh else veh_norm
-                veh_lrs = lrs_by_veh.get(veh_key, []) if veh_key else []
-                hits: List[models.LR] = []
-                for lr in veh_lrs:
-                    start_dt = lr.dispatch_date or lr.lr_date
-                    otc = getattr(lr, "own_truck_challan", None)
-                    if getattr(lr, "pod_record", None) and lr.pod_record.delivery_date:
-                        end_dt = lr.pod_record.delivery_date
-                    elif otc and otc.closed_at:
-                        end_dt = otc.closed_at.date()
-                    elif lr.is_closed:
-                        end_dt = lr.lr_date
-                    else:
-                        end_dt = max(date.today(), start_dt)
-                    if start_dt <= txn_date <= end_dt:
-                        hits.append(lr)
-
-                if len(hits) == 1:
-                    trip_match_status = "MATCHED"
-                    lr_id = hits[0].id
-                    otc = getattr(hits[0], "own_truck_challan", None)
-                    otc_id = otc.id if otc else None
-                elif len(hits) > 1:
-                    trip_match_status = "MULTIPLE"
-                    candidate_trips = [
-                        {"lr_id": h.id, "lr_number": h.lr_number, "lr_date": str(h.lr_date)}
-                        for h in hits
-                    ]
-                    needs_review = True
-                    q = f"Multiple active trips matched on {txn_date}; select trip or mark Unassigned"
-                    review_question = f"{review_question} | {q}" if review_question else q
-                else:
-                    trip_match_status = "UNASSIGNED"
-                    if veh_lrs:
-                        alert_flags.append("OUTSIDE_TRIP_WINDOW")
 
                 # Duplicate plaza check within 60 minutes
                 if pr.txn_datetime and veh_key and pr.plaza_code:

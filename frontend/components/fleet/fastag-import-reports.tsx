@@ -6,7 +6,6 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { getApiBaseUrl } from "@/lib/api-client";
 import { getStoredAuth } from "@/lib/auth";
 import { toast } from "@/lib/toast";
@@ -47,54 +46,10 @@ export function FastagImportReportsPanel({
   };
 
   if (activeSection === "unassigned") {
-    const unassignedList = overview?.unassigned_tolls || [];
     const skippedList = overview?.skipped_rows || [];
 
     return (
       <div className="space-y-6">
-        {/* Unassigned Tolls Report */}
-        <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-              Unassigned Tolls — Posted to Vehicle Ledger ({unassignedList.length})
-            </h3>
-            <Button variant="outline" size="sm" onClick={() => handleExportSection("unassigned_tolls")}>
-              <Download className="w-3.5 h-3.5 mr-1.5" /> Export CSV
-            </Button>
-          </div>
-          <div className="overflow-x-auto max-h-72">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-[#303036] text-left text-slate-500 uppercase">
-                  <th className="py-2 px-3">Date</th>
-                  <th className="py-2 px-3">Vehicle</th>
-                  <th className="py-2 px-3">Toll Plaza</th>
-                  <th className="py-2 px-3">Reference</th>
-                  <th className="py-2 px-3 text-right">Amount</th>
-                  <th className="py-2 px-3">Flags</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#26262C]">
-                {unassignedList.length === 0 && (
-                  <tr><td colSpan={6} className="py-6 text-center text-slate-500">All posted tolls are matched to trips.</td></tr>
-                )}
-                {unassignedList.map((u) => (
-                  <tr key={u.row_id}>
-                    <td className="py-2 px-3">{formatDate(u.txn_date)}</td>
-                    <td className="py-2 px-3 font-medium">{u.vehicle_number}</td>
-                    <td className="py-2 px-3">{u.plaza || "-"}</td>
-                    <td className="py-2 px-3 text-slate-500">{u.txn_id || u.voucher_number || "-"}</td>
-                    <td className="py-2 px-3 text-right font-medium">{formatCurrency(Number(u.amount))}</td>
-                    <td className="py-2 px-3">
-                      {(u.alert_flags || []).map((f: string) => <Badge key={f} variant="warning" className="mr-1">{f.replace(/_/g, " ")}</Badge>)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         {/* Skipped Rows Report */}
         <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200 dark:border-[#303036] p-5">
           <div className="flex items-center justify-between mb-3">
@@ -105,7 +60,7 @@ export function FastagImportReportsPanel({
               <Download className="w-3.5 h-3.5 mr-1.5" /> Export CSV
             </Button>
           </div>
-          <div className="overflow-x-auto max-h-64">
+          <div className="overflow-x-auto max-h-96">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-[#303036] text-left text-slate-500 uppercase">
