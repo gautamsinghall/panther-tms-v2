@@ -1986,9 +1986,9 @@
     "semantic_hash": ""
   },
   "frontend/components/tables/data-table.tsx": {
-    "mtime": 1798898704.9299169,
-    "seen": 1798898726.6835625,
-    "ast_hash": "87d5117ad10e59fd37a52dc48d5b7a38",
+    "mtime": 1798899339.460469,
+    "seen": 1798899353.6207595,
+    "ast_hash": "91a93f9d0ba0a3d93e89ec6f16e22490",
     "semantic_hash": ""
   },
   "frontend/components/tracking/fastag-map.tsx": {

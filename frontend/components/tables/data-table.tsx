@@ -667,13 +667,13 @@ export function DataTable<T extends Record<string, any>>({
         >
           <table className={cn("w-full text-left border-separate border-spacing-0", tableClassName)}>
             {/* Sticky Header */}
-            <thead className="sticky top-0 z-30 bg-[#F8FAFC] dark:bg-[#131317] border-b border-slate-200/90 dark:border-[#2B2C37]">
+            <thead className="sticky top-0 z-30 bg-gradient-to-b from-indigo-500 to-indigo-600 border-b border-indigo-700/40 text-white">
               <tr>
                 {/* Select All Checkbox Column */}
                 {selectable && (
                   <th
                     className={cn(
-                      "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th print:hidden",
+                      "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-r border-indigo-400/35 border-b-indigo-700/40 panther-sticky-th print:hidden",
                       hasLeftStickyCol && "sticky left-0 z-40 panther-sticky-left",
                       checkboxPaddingClass
                     )}
@@ -682,7 +682,7 @@ export function DataTable<T extends Record<string, any>>({
                       type="checkbox"
                       checked={allCurrentPageSelected}
                       onChange={toggleSelectAll}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      className="rounded border-white/70 bg-white text-indigo-600 focus:ring-white cursor-pointer"
                       aria-label="Select all current page"
                     />
                   </th>
@@ -711,15 +711,16 @@ export function DataTable<T extends Record<string, any>>({
                         left: isStickyLeft ? (selectable ? "44px" : "0px") : undefined,
                       }}
                       className={cn(
-                        "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none whitespace-normal leading-tight border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th",
+                        "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white select-none whitespace-normal leading-tight border-b border-indigo-700/40 panther-sticky-th",
+                        cIdx < activeColumns.length - 1 && !isActionsCol && "border-r border-indigo-400/35",
                         cellPaddingClass,
                         responsiveHideClass,
                         col.align === "right" || col.isNumeric ? "text-right" : "",
                         col.align === "center" ? "text-center" : "",
-                        col.sortable ? "cursor-pointer hover:text-slate-900 dark:hover:text-white" : "",
-                        isStickyLeft && "sticky z-40 panther-sticky-left border-r border-slate-200/90 dark:border-[#303036]",
+                        col.sortable ? "cursor-pointer hover:text-indigo-100" : "",
+                        isStickyLeft && "sticky z-40 panther-sticky-left border-r border-indigo-400/35",
                         isStickyLeft && canScrollHorizontally && scrollPosition > 2 && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.16)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.65)]",
-                        isActionsCol && "sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036]",
+                        isActionsCol && "sticky right-0 z-40 panther-sticky-right border-l border-indigo-400/35",
                         isActionsCol && canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]"
                       )}
                       onClick={() => col.sortable && handleSort(colKey)}
@@ -733,14 +734,14 @@ export function DataTable<T extends Record<string, any>>({
                       >
                         <span className="line-clamp-2">{headerText}</span>
                         {col.sortable && (
-                          <span className="text-slate-400 shrink-0 w-3.5 inline-flex items-center justify-center">
+                          <span className="text-white/80 shrink-0 w-3.5 inline-flex items-center justify-center">
                             {isSorted && sortDirection === "asc" && (
-                              <ChevronUp className="w-3.5 h-3.5 text-indigo-600" />
+                              <ChevronUp className="w-3.5 h-3.5 text-white" />
                             )}
                             {isSorted && sortDirection === "desc" && (
-                              <ChevronDown className="w-3.5 h-3.5 text-indigo-600" />
+                              <ChevronDown className="w-3.5 h-3.5 text-white" />
                             )}
-                            {!isSorted && <ChevronsUpDown className="w-3.5 h-3.5 opacity-40" />}
+                            {!isSorted && <ChevronsUpDown className="w-3.5 h-3.5 opacity-75" />}
                           </span>
                         )}
                       </div>
@@ -753,7 +754,7 @@ export function DataTable<T extends Record<string, any>>({
                   <th
                     title="Actions"
                     className={cn(
-                      "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-[#2B2C37] panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-slate-200/90 dark:border-[#303036] print:hidden",
+                      "text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-white border-b border-indigo-700/40 panther-sticky-th sticky right-0 z-40 panther-sticky-right border-l border-indigo-400/35 print:hidden",
                       canScrollHorizontally && "shadow-[-6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[-8px_0_14px_-6px_rgba(0,0,0,0.65)]",
                       cellPaddingClass,
                       actionLayout === "inline" ? "w-[112px] min-w-[112px] text-center" : "w-[88px] min-w-[88px] max-w-[88px] text-right"
@@ -774,7 +775,7 @@ export function DataTable<T extends Record<string, any>>({
                     {selectable && (
                       <td
                         className={cn(
-                          "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle",
+                          "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] border-r border-slate-200/80 dark:border-[#303036] align-middle",
                           hasLeftStickyCol && "sticky left-0 z-20 panther-sticky-left",
                           checkboxPaddingClass
                         )}
@@ -799,6 +800,7 @@ export function DataTable<T extends Record<string, any>>({
                             cellPaddingClass,
                             responsiveHideClass,
                             "border-b border-slate-100 dark:border-[#22232E] align-middle",
+                            idx < activeColumns.length - 1 && !isActionsCol && "border-r border-slate-200/80 dark:border-[#303036]",
                             isStickyLeft && "sticky z-20 panther-sticky-left border-r border-slate-200/80 dark:border-[#303036]",
                             isActionsCol && "sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]"
                           )}
@@ -912,7 +914,7 @@ export function DataTable<T extends Record<string, any>>({
                       {selectable && (
                         <td
                           className={cn(
-                            "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] align-middle print:hidden",
+                            "w-[44px] min-w-[44px] max-w-[44px] px-2 text-center border-b border-slate-100 dark:border-[#22232E] border-r border-slate-200/80 dark:border-[#303036] align-middle print:hidden",
                             hasLeftStickyCol && "sticky left-0 z-20 panther-sticky-left",
                             checkboxPaddingClass
                           )}
@@ -955,6 +957,7 @@ export function DataTable<T extends Record<string, any>>({
                               col.align === "right" || col.isNumeric ? "text-right tabular-nums" : "",
                               col.align === "center" ? "text-center" : "",
                               !isStickyLeft && !isActionsCol && "relative z-0",
+                              cIdx < activeColumns.length - 1 && !isActionsCol && "border-r border-slate-200/80 dark:border-[#303036]",
                               isStickyLeft && "sticky z-20 panther-sticky-left border-r border-slate-200/80 dark:border-[#303036]",
                               isStickyLeft && canScrollHorizontally && scrollPosition > 2 && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.6)]",
                               isActionsCol && "sticky right-0 z-20 panther-sticky-right border-l border-slate-200/80 dark:border-[#303036]",

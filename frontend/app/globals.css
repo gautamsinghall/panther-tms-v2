@@ -436,8 +436,12 @@ div.show-scrollbar::-webkit-scrollbar-thumb:hover {
 
 /* Guarantee 100%-opaque sticky columns across default, hover, and selected states */
 html:not(.dark) th.panther-sticky-th,
-html:not(.dark) .panther-sticky-th {
-  background-color: #f8fafc !important;
+html:not(.dark) .panther-sticky-th,
+html.dark th.panther-sticky-th,
+html.dark .panther-sticky-th {
+  background-color: #4f46e5 !important;
+  background-image: linear-gradient(to bottom, #6366f1, #4f46e5) !important;
+  color: #ffffff !important;
 }
 html:not(.dark) td.panther-sticky-left,
 html:not(.dark) td.panther-sticky-right {
@@ -452,10 +456,6 @@ html:not(.dark) tbody tr[data-selected="true"] td.panther-sticky-right {
   background-color: #eef2ff !important;
 }
 
-html.dark th.panther-sticky-th,
-html.dark .panther-sticky-th {
-  background-color: #131317 !important;
-}
 html.dark td.panther-sticky-left,
 html.dark td.panther-sticky-right {
   background-color: #17171b !important;
@@ -1192,10 +1192,39 @@ html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([da
   border-color: #303036 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th {
-  background-color: #131317 !important;
-  border-color: #303036 !important;
-  color: #898991 !important;
+@media screen {
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead,
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead tr,
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th,
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead,
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead tr,
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th {
+    background-color: #4f46e5 !important;
+    background-image: linear-gradient(to bottom, #6366f1, #4f46e5) !important;
+    border-color: rgba(67, 56, 202, 0.45) !important;
+    color: #ffffff !important;
+  }
+
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th *,
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th * {
+    color: #ffffff !important;
+  }
+
+  /* Global vertical column dividers matching Job Number / LR Number sticky borders */
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th:not(:last-child):not(:has(+ .panther-sticky-right)),
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th:not(:last-child):not(:has(+ .panther-sticky-right)) {
+    border-right: 1px solid rgba(199, 210, 254, 0.35) !important;
+  }
+
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td:not(:last-child):not(:has(+ .panther-sticky-right)),
+  html:not(.dark) table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tfoot td:not(:last-child):not(:has(+ .panther-sticky-right)) {
+    border-right: 1px solid rgba(226, 232, 240, 0.8) !important;
+  }
+
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td:not(:last-child):not(:has(+ .panther-sticky-right)),
+  html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tfoot td:not(:last-child):not(:has(+ .panther-sticky-right)) {
+    border-right: 1px solid #303036 !important;
+  }
 }
 
 html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr {
@@ -1218,15 +1247,6 @@ html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet 
 html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td {
   color: #F5F5F7 !important;
   border-color: #303036 !important;
-}
-
-/* Light Mode Data Tables: Guaranteed crisp reset when switching from Dark to Light */
-html:not(.dark) table thead,
-html:not(.dark) table thead tr,
-html:not(.dark) table thead th {
-  background-color: #F8FAFC !important;
-  border-color: #E2E8F0 !important;
-  color: #64748B !important;
 }
 
 html:not(.dark) table tbody tr {
