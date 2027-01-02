@@ -1478,6 +1478,7 @@ async def get_driver_ledger_report(
         models.TripExpense.is_void == False,
         models.TripExpense.status != "REJECTED",
         or_(models.TripExpense.paid_by.is_(None), models.TripExpense.paid_by != "COMPANY"),
+        func.upper(func.coalesce(models.TripExpense.payment_mode, "")) != "FASTAG",
         models.TripExpense.driver_id.in_(d_ids),
     ]
     ds_base = [models.DriverSettlement.is_void == False, models.DriverSettlement.driver_id.in_(d_ids)]
@@ -1517,7 +1518,7 @@ async def get_driver_ledger_report(
     ).where(*adv_base).group_by(models.TripAdvance.driver_id)
 
     exp_eff_expr = case(
-        ((models.TripExpense.is_settlement == True) & (models.TripExpense.driver_expense_total > Decimal("0.00")), models.TripExpense.driver_expense_total),
+        (models.TripExpense.is_settlement == True, models.TripExpense.driver_expense_total),
         else_=models.TripExpense.amount,
     )
     exp_agg_q = select(

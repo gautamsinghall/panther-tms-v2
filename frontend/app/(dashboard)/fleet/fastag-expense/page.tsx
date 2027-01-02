@@ -169,6 +169,46 @@ function FastagExpenseContent() {
     await Promise.all([ensureLookupsLoaded(), refreshNextSeries()]);
   }, [ensureLookupsLoaded, refreshNextSeries, resetForm]);
 
+  const normVeh = (v: string) => String(v || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+
+  // Auto-select Toll Expense (DR) & the selected truck's FASTag ledger (CR) for new manual entries
+  useEffect(() => {
+    if (!isFormOpen || editingItem || accounts.length === 0) return;
+    const tollExpAcc = accounts.find(
+      (a) => a.code === "ACC_TOLL_EXP" || a.code === "EXP_TOLL_FASTAG"
+    );
+    const targetVehNorm = normVeh(formData.vehicle_number);
+    const matchedVeh = targetVehNorm
+      ? companyVehicles.find((v) => normVeh(v?.vehicle_number) === targetVehNorm)
+      : null;
+    const truckFastagAcc = targetVehNorm
+      ? accounts.find(
+          (a) =>
+            (matchedVeh && a.fastag_vehicle_id === matchedVeh.id) ||
+            (a.ledger_type === "VEHICLE_FASTAG_LEDGER" &&
+              normVeh(a.name).endsWith(targetVehNorm))
+        )
+      : null;
+
+    setLines((prev) => {
+      if (prev.length < 2) return prev;
+      let changed = false;
+      const next = [...prev];
+      if (!next[0].account_id && tollExpAcc) {
+        next[0] = { ...next[0], account_id: String(tollExpAcc.id) };
+        changed = true;
+      }
+      if (truckFastagAcc && String(truckFastagAcc.id) !== next[1].account_id) {
+        const curCr = accounts.find((a) => String(a.id) === next[1].account_id);
+        if (!next[1].account_id || curCr?.ledger_type === "VEHICLE_FASTAG_LEDGER") {
+          next[1] = { ...next[1], account_id: String(truckFastagAcc.id) };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [isFormOpen, editingItem, accounts, companyVehicles, formData.vehicle_number]);
+
   const openEditForm = async (item: FastagExpenseRecord) => {
     setEditingItem(item);
     setFormData({

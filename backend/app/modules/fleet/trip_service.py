@@ -741,16 +741,14 @@ async def _get_driver_ledger_balance_fast(
         else (models.TripExpense.driver_id == driver_id)
     )
     exp_amt_expr = case(
-        (
-            (models.TripExpense.is_settlement == True) & (models.TripExpense.driver_expense_total > Decimal("0.00")),
-            models.TripExpense.driver_expense_total,
-        ),
+        (models.TripExpense.is_settlement == True, models.TripExpense.driver_expense_total),
         else_=models.TripExpense.amount,
     )
     exp_conds = [
         models.TripExpense.is_void == False,
         models.TripExpense.status != "REJECTED",
         or_(models.TripExpense.paid_by.is_(None), models.TripExpense.paid_by != "COMPANY"),
+        func.upper(func.coalesce(models.TripExpense.payment_mode, "")) != "FASTAG",
         exp_filter,
     ]
     if office_id is not None:
@@ -2089,6 +2087,37 @@ async def _apply_advance_settlements(
     return total_adv, allocations
 
 
+async def _resolve_vehicle_fastag_credit_account_id(
+    session: AsyncSession,
+    exp: models.TripExpense,
+) -> int:
+    """Credit the truck's own FASTag ledger (or company fallback for market trucks); never credit Driver."""
+    from app.modules.accounts.master_ledger_service import get_or_create_party_account
+    from app.modules.accounts.service import get_fallback_account_id
+
+    cv = await session.get(models.CompanyVehicle, exp.company_vehicle_id) if exp.company_vehicle_id else None
+    if not cv and exp.vehicle_number:
+        veh_norm = exp.vehicle_number.replace(" ", "").replace("-", "").upper()
+        cv_q = select(models.CompanyVehicle).where(
+            func.replace(func.replace(func.upper(models.CompanyVehicle.vehicle_number), " ", ""), "-", "") == veh_norm
+        )
+        if exp.issuing_office_id is not None:
+            cv_q = cv_q.where(models.CompanyVehicle.issuing_office_id == exp.issuing_office_id)
+        cv = (await session.execute(cv_q.limit(1))).scalar_one_or_none()
+    if cv:
+        ft_acc = await get_or_create_party_account(
+            session,
+            party_type="VEHICLE_FASTAG",
+            party_id=cv.id,
+            party_name=cv.vehicle_number,
+            office_id=cv.issuing_office_id or exp.issuing_office_id,
+        )
+        return ft_acc.id
+    if exp.credit_account_id:
+        return exp.credit_account_id
+    return await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=exp.issuing_office_id)
+
+
 async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) -> None:
     if exp.status != "APPROVED" or exp.is_void or Decimal(str(exp.amount or "0.00")) <= Decimal("0.00"):
         if exp.voucher_id:
@@ -2100,7 +2129,12 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
 
     from app.modules.accounts.service import get_account_by_code, get_fallback_account_id
 
-    # Group Debits by expense category
+    pmode = (exp.payment_mode or "").strip().upper()
+    paid_by_mode = (getattr(exp, "paid_by", None) or "").strip().upper()
+    if pmode == "FASTAG":
+        paid_by_mode = "COMPANY"
+
+    # Keep driver/cash lines strictly separate from FASTag tolls so FASTag never credits the driver account.
     cat_totals: Dict[str, Decimal] = {}
     if exp.lines:
         for ln in exp.lines:
@@ -2108,13 +2142,47 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
             if ln_amt > Decimal("0.00"):
                 cat = (ln.expense_category or "MISC").strip().upper()
                 cat_totals[cat] = cat_totals.get(cat, Decimal("0.00")) + ln_amt
-        if Decimal(str(exp.fastag_amount or "0.00")) > Decimal("0.00"):
-            cat_totals["TOLL"] = cat_totals.get("TOLL", Decimal("0.00")) + Decimal(str(exp.fastag_amount))
-    if not cat_totals:
-        cat_totals[(exp.expense_category or "MISC").strip().upper()] = Decimal(str(exp.amount))
+    else:
+        base_amt = (
+            Decimal(str(exp.driver_expense_total or "0.00"))
+            if exp.is_settlement
+            else Decimal(str(exp.amount or "0.00"))
+        )
+        if base_amt > Decimal("0.00"):
+            cat_totals[(exp.expense_category or "MISC").strip().upper()] = base_amt
 
-    total_dr = sum(cat_totals.values(), Decimal("0.00"))
-    if total_dr <= Decimal("0.00"):
+    fastag_amt = Decimal(str(exp.fastag_amount or "0.00"))
+    uncovered_fastag = Decimal("0.00")
+    if fastag_amt > Decimal("0.00"):
+        veh_norm = exp.vehicle_number.replace(" ", "").replace("-", "").upper() if exp.vehicle_number else ""
+        fe_match_conds = [models.FastagExpense.trip_expense_id == exp.id]
+        if exp.lr_id:
+            fe_match_conds.append(models.FastagExpense.lr_id == exp.lr_id)
+        if veh_norm:
+            norm_col = func.replace(func.replace(func.upper(models.FastagExpense.vehicle_number), " ", ""), "-", "")
+            d_from = exp.from_date or exp.expense_date
+            d_to = exp.to_date or exp.expense_date
+            fe_match_conds.append(
+                (norm_col == veh_norm)
+                & (models.FastagExpense.expense_date >= d_from)
+                & (models.FastagExpense.expense_date <= d_to)
+            )
+        fe_stmt = select(func.coalesce(func.sum(models.FastagExpense.amount), Decimal("0.00"))).where(
+            models.FastagExpense.is_void == False,
+            models.FastagExpense.status != "VOIDED",
+            or_(*fe_match_conds),
+        )
+        if exp.issuing_office_id is not None:
+            fe_stmt = fe_stmt.where(models.FastagExpense.issuing_office_id == exp.issuing_office_id)
+        already_booked = Decimal(str((await session.execute(fe_stmt)).scalar() or "0.00"))
+        uncovered_fastag = max(Decimal("0.00"), (fastag_amt - already_booked).quantize(Decimal("0.01")))
+
+    driver_dr_tot = sum(cat_totals.values(), Decimal("0.00"))
+    total_voucher_amt = driver_dr_tot + uncovered_fastag
+    if total_voucher_amt <= Decimal("0.00"):
+        if exp.voucher_id:
+            await _void_linked_voucher(session, exp.voucher_id, f"Trip Expense {exp.expense_number} covered by FASTag Expense")
+            exp.voucher_id = None
         return
 
     narration = (
@@ -2123,42 +2191,48 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
     )
     ledger_lines: List[Tuple[int, Decimal, Decimal, str]] = []
     exp_office_id = exp.issuing_office_id
-    for cat, amt in cat_totals.items():
-        acc_id = await _resolve_account_for_expense_category(session, cat, office_id=exp_office_id)
-        ledger_lines.append((acc_id, amt, Decimal("0.00"), f"{narration} [{cat}]"))
+    cr_acc_id: Optional[int] = None
 
-    # Resolve Credit account:
-    # - When explicitly paid_by == COMPANY, credit Bank/Cash/FASTag/Outstanding (never Driver's advance account)
-    # - Otherwise Driver Account -> Credit Account -> Payment Mode Cash/Bank
-    paid_by_mode = (getattr(exp, "paid_by", None) or "").strip().upper()
-    if paid_by_mode == "COMPANY":
-        cr_acc_id = exp.credit_account_id
-    else:
-        cr_acc_id = exp.credit_account_id or exp.driver_account_id
-    if not cr_acc_id:
-        pmode = (exp.payment_mode or "").strip().upper()
-        if pmode == "CASH":
-            cash_acc = await get_account_by_code(session, "ACC_CASH", office_id=exp_office_id)
-            cr_acc_id = cash_acc.id if cash_acc else await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH", office_id=exp_office_id)
-        elif pmode == "FASTAG" and exp.company_vehicle_id:
-            ft_acc = (
-                await session.execute(
-                    select(models.Account).where(models.Account.fastag_vehicle_id == exp.company_vehicle_id).limit(1)
-                )
-            ).scalar_one_or_none()
-            cr_acc_id = ft_acc.id if ft_acc else await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=exp_office_id)
-        elif pmode in ("BANK", "UPI"):
-            cr_acc_id = await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=exp_office_id)
-        elif exp.driver_id and paid_by_mode != "COMPANY":
-            drv_acc = await get_account_by_code(session, "ACC_DRIVER_ADVANCES", office_id=exp_office_id)
-            cr_acc_id = drv_acc.id if drv_acc else await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
+    if driver_dr_tot > Decimal("0.00"):
+        for cat, amt in cat_totals.items():
+            acc_id = await _resolve_account_for_expense_category(session, cat, office_id=exp_office_id)
+            ledger_lines.append((acc_id, amt, Decimal("0.00"), f"{narration} [{cat}]"))
+
+        if pmode == "FASTAG":
+            cr_acc_id = await _resolve_vehicle_fastag_credit_account_id(session, exp)
+        elif paid_by_mode == "COMPANY":
+            cr_acc_id = exp.credit_account_id
         else:
-            cr_acc_id = await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
+            cr_acc_id = exp.credit_account_id or exp.driver_account_id
 
-    ledger_lines.append((cr_acc_id, Decimal("0.00"), total_dr, narration))
+        if not cr_acc_id:
+            if pmode == "CASH":
+                cash_acc = await get_account_by_code(session, "ACC_CASH", office_id=exp_office_id)
+                cr_acc_id = cash_acc.id if cash_acc else await get_fallback_account_id(session, "ACC_PETTY_CASH", "CASH", office_id=exp_office_id)
+            elif pmode in ("BANK", "UPI"):
+                cr_acc_id = await get_fallback_account_id(session, "ACC_HDFC_BANK", "BANK", office_id=exp_office_id)
+            elif exp.driver_id and paid_by_mode != "COMPANY":
+                drv_acc = await get_account_by_code(session, "ACC_DRIVER_ADVANCES", office_id=exp_office_id)
+                cr_acc_id = drv_acc.id if drv_acc else await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
+            else:
+                cr_acc_id = await get_fallback_account_id(session, "ACC_OUTSTANDING_EXP", "LIABILITY", office_id=exp_office_id)
 
+        ledger_lines.append((cr_acc_id, Decimal("0.00"), driver_dr_tot, narration))
+
+    ft_cr_acc_id: Optional[int] = None
+    if uncovered_fastag > Decimal("0.00"):
+        toll_acc_id = await _resolve_account_for_expense_category(session, "TOLL", office_id=exp_office_id)
+        ft_cr_acc_id = await _resolve_vehicle_fastag_credit_account_id(session, exp)
+        ledger_lines.append((toll_acc_id, uncovered_fastag, Decimal("0.00"), f"{narration} [FASTAG TOLL]"))
+        ledger_lines.append((ft_cr_acc_id, Decimal("0.00"), uncovered_fastag, f"{narration} [FASTAG WALLET]"))
+
+    header_acc_id = cr_acc_id or ft_cr_acc_id
     party_name = exp.driver_name or exp.vehicle_number
-    party_type = "DRIVER" if (exp.driver_id and paid_by_mode != "COMPANY") else ("VENDOR" if exp.vendor_id else "OTHER")
+    party_type = (
+        "DRIVER"
+        if (driver_dr_tot > Decimal("0.00") and exp.driver_id and paid_by_mode != "COMPANY")
+        else ("VENDOR" if exp.vendor_id else "OTHER")
+    )
     voucher = await _sync_voucher_ledger(
         session=session,
         existing_voucher_id=exp.voucher_id,
@@ -2168,14 +2242,14 @@ async def _sync_expense_voucher(session: AsyncSession, exp: models.TripExpense) 
         party_name=party_name,
         party_type=party_type,
         reference_number=exp.receipt_number or exp.vehicle_number,
-        total_amount=total_dr,
+        total_amount=total_voucher_amt,
         narration=narration,
         issuing_office_id=exp.issuing_office_id,
         lr_id=exp.lr_id,
         hire_challan_id=exp.hire_challan_id,
         vendor_id=exp.vendor_id,
         driver_id=exp.driver_id,
-        account_id=cr_acc_id,
+        account_id=header_acc_id,
         company_bank_account_id=None,
         ledger_lines=ledger_lines,
         own_truck_challan_id=getattr(exp, "own_truck_challan_id", None),
@@ -2355,8 +2429,10 @@ async def create_trip_expense(
     eff_fy = normalize_financial_year(getattr(data, "financial_year", None)) or (otc.financial_year if otc and otc.financial_year else None) or derive_financial_year(data.expense_date)
     pmode_clean = (data.payment_mode or "PETROCARD").strip().upper()
     eff_paid_by = (getattr(data, "paid_by", None) or "").strip().upper()
-    if not eff_paid_by:
-        eff_paid_by = "COMPANY" if (pmode_clean in ("PETROCARD", "FASTAG", "BANK", "UPI") and not is_settlement and not data.driver_account_id) else "DRIVER"
+    if pmode_clean == "FASTAG":
+        eff_paid_by = "COMPANY"
+    elif not eff_paid_by:
+        eff_paid_by = "COMPANY" if (pmode_clean in ("PETROCARD", "BANK", "UPI") and not is_settlement and not data.driver_account_id) else "DRIVER"
 
     exp_no = await _allocate_trip_number(
         session,
@@ -2714,6 +2790,8 @@ async def update_trip_expense(
             if field in ("vehicle_number", "expense_category", "payment_mode", "status") and isinstance(val, str):
                 val = val.strip().upper()
             setattr(exp, field, val)
+    if (exp.payment_mode or "").strip().upper() == "FASTAG":
+        exp.paid_by = "COMPANY"
 
     if exp.is_settlement and exp.hire_challan_id:
         dup_hc = (
@@ -2951,6 +3029,7 @@ async def _gather_driver_settlement_scope(
         models.TripExpense.is_void == False,
         models.TripExpense.status == "APPROVED",
         or_(models.TripExpense.paid_by.is_(None), models.TripExpense.paid_by != "COMPANY"),
+        func.upper(func.coalesce(models.TripExpense.payment_mode, "")) != "FASTAG",
         or_(models.TripExpense.driver_id == drv_id, models.TripExpense.driver_name.ilike(drv_name or "")),
     ]
     if otc:
@@ -2968,7 +3047,9 @@ async def _gather_driver_settlement_scope(
     total_adv = sum((Decimal(str(a.advance_amount or "0.00")) for a in advances), Decimal("0.00"))
     total_exp = sum(
         (
-            Decimal(str(e.driver_expense_total if (e.is_settlement and Decimal(str(e.driver_expense_total or 0)) > 0) else e.amount or "0.00"))
+            Decimal(str(e.driver_expense_total or "0.00"))
+            if e.is_settlement
+            else Decimal(str(e.amount or "0.00"))
             for e in expenses
         ),
         Decimal("0.00"),

@@ -190,14 +190,14 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
     s: AsyncSession = fastag_db["session"]
     admin = fastag_db["admin"]
 
-    # Create SHARED_POOL Issuer Account
+    # Create Issuer Account (per-vehicle truck FASTag ledgers)
     ia = await service.create_issuer_account(
         s,
         schemas.FastagIssuerAccountCreate(
             issuer_name="ICICI Bank",
             account_label="ICICI Fleet Pool",
             account_identifier="FLEETGROUP1",
-            wallet_mode="SHARED_POOL",
+            wallet_mode="PER_VEHICLE",
             low_balance_threshold=Decimal("1000.00"),
         ),
         office_id=1,
@@ -256,9 +256,13 @@ async def test_icici_real_format_double_entry_reports_and_bank_match(fastag_db):
     bank_ledger = await reports_service.get_account_ledger(s, account_id=1, office_id=1)
     assert bank_ledger.closing_balance == Decimal("100000.00")
 
-    # Check Wallet balance = -(500 + 100 + 18) = -618.00
+    # Check Per-Vehicle Truck FASTag Ledgers: MH43BP6879 (-500.00) & MH43BY2249 (-118.00) -> total -618.00
     wallet_summary = await reports.get_issuer_account_wallet_summary(s, await s.get(type(batch.issuer_account), ia.id))
     assert wallet_summary["ledger_balance"] == Decimal("-618.00")
+    ft_ledgers = await master_ledger_service.list_vehicle_fastag_ledgers(s, office_id=1)
+    by_ft = {l.vehicle_number: (l.current_balance if l.balance_type == "DR" else -l.current_balance) for l in ft_ledgers}
+    assert by_ft["MH43BP6879"] == Decimal("-500.00")
+    assert by_ft["MH43BY2249"] == Decimal("-118.00")
 
     # Check Vehicle Toll Summary (LR matching is omitted so tolls post directly without LR prompts)
     ov = await reports.get_fastag_reports_overview(s, office_id=1)
@@ -639,7 +643,17 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
             json={"confirm_pdf_preview": False, "decisions": []},
         )
         assert post_resp.status_code == 200, post_resp.text
-        assert post_resp.json()["posted_count"] == 1
+        posted_json = post_resp.json()
+        assert posted_json["posted_count"] == 1
+
+        # Credit ledger must be the truck's own FASTag ledger (Fastag MH43BP6879), not a shared pool!
+        v_id = posted_json["rows"][0]["voucher_id"]
+        le_rows = (
+            await s.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == v_id, LedgerEntry.credit_amount > 0))
+        ).scalars().all()
+        assert len(le_rows) == 1
+        cr_acc = await s.get(Account, le_rows[0].account_id)
+        assert cr_acc is not None and cr_acc.fastag_vehicle_id == 1
 
 
 @pytest.mark.asyncio

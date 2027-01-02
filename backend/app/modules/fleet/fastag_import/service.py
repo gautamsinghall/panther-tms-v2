@@ -437,14 +437,12 @@ async def get_or_create_default_issuer_account(
         issuing_office_id=eff_office_id,
         issuer_name="FASTag Portal",
         account_label="Default FASTag Account",
-        wallet_mode="SHARED_POOL",
+        wallet_mode="PER_VEHICLE",
         low_balance_threshold=Decimal("0.00"),
         is_active=True,
         created_by_id=user.id if user else None,
     )
     session.add(ia)
-    await session.flush()
-    await accounting.ensure_shared_wallet_account(session, ia)
     await session.flush()
     return ia
 

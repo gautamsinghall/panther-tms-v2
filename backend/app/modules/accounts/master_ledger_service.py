@@ -2577,6 +2577,7 @@ async def list_driver_ledgers(
         TripExpense.is_void == False,
         TripExpense.status != "REJECTED",
         or_(TripExpense.paid_by.is_(None), TripExpense.paid_by != "COMPANY"),
+        func.upper(func.coalesce(TripExpense.payment_mode, "")) != "FASTAG",
     )
     if office_id is not None:
         exp_stmt = exp_stmt.where(TripExpense.issuing_office_id == office_id)
@@ -2588,11 +2589,7 @@ async def list_driver_ledgers(
     exp_by_name = defaultdict(list)
     for row in exp_rows:
         eid, did, dname, e_amt, drv_exp_amt, is_set, e_date = row
-        eff_amt = (
-            Decimal(str(drv_exp_amt or "0.00"))
-            if is_set and Decimal(str(drv_exp_amt or "0.00")) > Decimal("0.00")
-            else Decimal(str(e_amt or "0.00"))
-        )
+        eff_amt = Decimal(str(drv_exp_amt or "0.00")) if is_set else Decimal(str(e_amt or "0.00"))
         item = {
             "id": eid,
             "amount": eff_amt,
@@ -2841,6 +2838,7 @@ async def get_driver_ledger_detail(
         TripExpense.is_void == False,
         TripExpense.status != "REJECTED",
         or_(TripExpense.paid_by.is_(None), TripExpense.paid_by != "COMPANY"),
+        func.upper(func.coalesce(TripExpense.payment_mode, "")) != "FASTAG",
         or_(
             TripExpense.driver_id == driver.id,
             TripExpense.driver_name.ilike(driver.name),
@@ -2949,7 +2947,7 @@ async def get_driver_ledger_detail(
     for exp in expenses:
         is_set = bool(getattr(exp, "is_settlement", False))
         drv_exp = Decimal(str(getattr(exp, "driver_expense_total", 0) or "0.00"))
-        exp_amt = drv_exp if (is_set and drv_exp > Decimal("0.00")) else Decimal(str(exp.amount or "0.00"))
+        exp_amt = drv_exp if is_set else Decimal(str(exp.amount or "0.00"))
         cat = exp.expense_category or "GENERAL"
         raw_txs.append({
             "id": f"exp-{exp.id}",

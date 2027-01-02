@@ -223,8 +223,8 @@ async def test_fastag_expense_full_lifecycle_without_hc(fastag_session):
     hc_ctx = await fleet_service.get_trip_context_by_hc(session, hc_company.id)
     assert hc_ctx.recorded_fastag_toll_amount == Decimal("0.00")
 
-    # 5. Create TripExpense with fastag_amount on same LR -> Truck P&L must not double-count
-    await fleet_service.create_trip_expense(
+    # 5. Create TripExpense with fastag_amount on same LR -> Truck P&L & GL must not double-count or credit Driver/Credit with FASTag
+    te_with_ft = await fleet_service.create_trip_expense(
         session,
         TripExpenseCreate(
             hire_challan_id=hc_company.id,
@@ -241,6 +241,15 @@ async def test_fastag_expense_full_lifecycle_without_hc(fastag_session):
     )
     pnl = await fleet_service.get_truck_pnl(session, vehicle_number="DL1GE0874")
     assert pnl.vehicles[0].toll_cost == Decimal("3200.00")
+
+    # Verify TripExpense GL voucher only posts ₹12,000 Diesel (since ₹3,200 FASTag is already booked by FastagExpense)
+    te_le = (
+        await session.execute(
+            select(LedgerEntry).where(LedgerEntry.voucher_id == te_with_ft.voucher_id, LedgerEntry.is_reversal == False)
+        )
+    ).scalars().all()
+    assert sum(r.debit_amount for r in te_le) == Decimal("12000.00")
+    assert sum(r.credit_amount for r in te_le) == Decimal("12000.00")
 
     # 6. Edit FASTag Expense -> resyncs Voucher amount
     updated = await fleet_service.update_fastag_expense(
@@ -268,3 +277,59 @@ async def test_fastag_expense_full_lifecycle_without_hc(fastag_session):
         )
     ).scalars().all()
     assert len(reversals) == 2
+
+
+@pytest.mark.asyncio
+async def test_trip_expense_fastag_never_credits_driver_account(fastag_session):
+    """Per Indian accounting standards, FASTag tolls credit the truck's FASTag ledger and never the driver."""
+    from app.modules.accounts import master_ledger_service
+
+    session: AsyncSession = fastag_session["session"]
+    lr1 = fastag_session["lr1"]
+    hc_company = fastag_session["hc_company"]
+
+    drv_acc = await master_ledger_service.get_or_create_party_account(
+        session, "DRIVER", 1, "Ramesh Kumar", "DRV_0001", office_id=1
+    )
+    await session.commit()
+
+    # Create TripExpense with ₹5,000 Diesel (driver-paid) + ₹1,800 FASTag (with NO prior FastagExpense)
+    exp = await fleet_service.create_trip_expense(
+        session,
+        TripExpenseCreate(
+            hire_challan_id=hc_company.id,
+            lr_id=lr1.id,
+            vehicle_number="DL1GE0874",
+            driver_id=1,
+            driver_account_id=drv_acc.id,
+            expense_date=date(2026, 4, 16),
+            fastag_amount=Decimal("1800.00"),
+            is_settlement=True,
+            lines=[TripExpenseLineInput(expense_category="DIESEL", amount_release=Decimal("5000.00"))],
+        ),
+        office_id=1,
+    )
+
+    le_rows = (
+        await session.execute(
+            select(LedgerEntry).where(LedgerEntry.voucher_id == exp.voucher_id, LedgerEntry.is_reversal == False)
+        )
+    ).scalars().all()
+    assert sum(r.debit_amount for r in le_rows) == Decimal("6800.00")
+    assert sum(r.credit_amount for r in le_rows) == Decimal("6800.00")
+
+    # Driver Account gets credited ONLY ₹5,000 (not ₹6,800!)
+    drv_cr = sum(r.credit_amount for r in le_rows if r.account_id == drv_acc.id)
+    assert drv_cr == Decimal("5000.00")
+
+    # Truck's FASTag ledger gets credited ₹1,800
+    ft_acc = (
+        await session.execute(select(Account).where(Account.fastag_vehicle_id == 1))
+    ).scalars().first()
+    assert ft_acc is not None
+    ft_cr = sum(r.credit_amount for r in le_rows if r.account_id == ft_acc.id)
+    assert ft_cr == Decimal("1800.00")
+
+    # Driver Ledger & Balance API only see ₹5,000
+    drv_list = await master_ledger_service.list_driver_ledgers(session)
+    assert drv_list[0].total_expenses == Decimal("5000.00")

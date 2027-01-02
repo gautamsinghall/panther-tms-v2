@@ -193,9 +193,9 @@ async def delete_subgroup(session: AsyncSession, item_id: int) -> bool:
 # Account Service
 # ------------------------------------------------------------------------------
 async def _ensure_driver_accounts(session: AsyncSession, office_id: Optional[int] = None) -> None:
-    """Provision missing driver ledger accounts in the active issuing office."""
+    """Provision missing driver and vehicle FASTag ledger accounts in the active issuing office."""
     from sqlalchemy import exists
-    from app.tenant_db.models import Driver
+    from app.tenant_db.models import CompanyVehicle, Driver
 
     has_coa = (await session.execute(select(Account.id).limit(1))).scalar_one_or_none()
     if not has_coa:
@@ -221,6 +221,27 @@ async def _ensure_driver_accounts(session: AsyncSession, office_id: Optional[int
                 drv_name,
                 f"DRV_{drv_id:04d}",
                 office_id=drv_office_id if drv_office_id is not None else office_id,
+            )
+        dirty = True
+
+    missing_ft_q = select(CompanyVehicle.id, CompanyVehicle.vehicle_number, CompanyVehicle.issuing_office_id).where(
+        or_(CompanyVehicle.is_active == True, CompanyVehicle.is_active.is_(None)),
+        ~exists(select(1).where(Account.fastag_vehicle_id == CompanyVehicle.id)),
+    )
+    if office_id is not None:
+        missing_ft_q = missing_ft_q.where(CompanyVehicle.issuing_office_id == office_id)
+    missing_vehs = (await session.execute(missing_ft_q)).all()
+    if missing_vehs:
+        from app.modules.accounts.master_ledger_service import get_or_create_party_account
+
+        for veh_id, veh_no, veh_office_id in missing_vehs:
+            await get_or_create_party_account(
+                session,
+                "VEHICLE_FASTAG",
+                veh_id,
+                veh_no,
+                f"FTAG_{veh_id:04d}",
+                office_id=veh_office_id if veh_office_id is not None else office_id,
             )
         dirty = True
 

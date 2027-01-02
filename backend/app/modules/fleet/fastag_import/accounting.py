@@ -231,7 +231,7 @@ async def resolve_wallet_account_for_row(
     vehicle: Optional[models.CompanyVehicle],
     office_id: Optional[int],
 ) -> models.Account:
-    if issuer_acc.wallet_mode == "PER_VEHICLE" and vehicle is not None:
+    if vehicle is not None:
         return await master_ledger_service.get_or_create_party_account(
             session=session,
             party_type="VEHICLE_FASTAG",
