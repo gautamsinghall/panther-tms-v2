@@ -310,15 +310,6 @@ export default function GPSTrackingPage() {
       {/* 1. Header Section (Matching reference UI)                              */}
       {/* ---------------------------------------------------------------------- */}
       <div className="flex flex-col gap-1.5 shrink-0">
-        {/* Breadcrumb */}
-        <nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
-          <Link href="/" className="hover:text-slate-700 dark:hover:text-slate-200 transition-colors">
-            Tracking
-          </Link>
-          <span className="text-slate-400 dark:text-slate-600">/</span>
-          <span className="text-slate-800 dark:text-slate-200 font-semibold">GPS Tracking</span>
-        </nav>
-
         {/* Title, Subtitle, and Right Actions */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-center gap-2.5">

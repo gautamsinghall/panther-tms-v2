@@ -175,7 +175,6 @@ export interface PageHeaderProps {
 export function PageHeader({
   title,
   description,
-  breadcrumbs,
   badge,
   primaryAction,
   secondaryActions = [],
@@ -183,113 +182,10 @@ export function PageHeader({
   children,
   className,
 }: PageHeaderProps) {
-  const pathname = usePathname();
   const isViewOnly = useIsAllOfficesViewOnly();
 
-  // Compute standard, consistent route-driven breadcrumbs if omitted or incomplete
-  const resolvedBreadcrumbs = useMemo<BreadcrumbItem[]>(() => {
-    let tenantPrefix = "";
-    if (typeof window !== "undefined") {
-      const auth = getStoredAuth();
-      if (auth?.tenantId) {
-        tenantPrefix = `/${auth.tenantId}`;
-      } else {
-        const parts = window.location.pathname.split("/").filter(Boolean);
-        if (parts.length > 0 && (/^[a-z0-9]{10}$/.test(parts[0]) || parts[0] === "demo123456" || parts[0] === "demo")) {
-          tenantPrefix = `/${parts[0]}`;
-        }
-      }
-    }
-
-    const withPrefix = (href: string) => {
-      if (!href || href === "#") return href;
-      if (tenantPrefix && !href.startsWith(tenantPrefix)) {
-        return `${tenantPrefix}${href === "/" ? "" : href}`;
-      }
-      return href;
-    };
-
-    // If caller provided full breadcrumbs (with at least 2 segments), use them with prefix normalization
-    if (breadcrumbs && breadcrumbs.length >= 2) {
-      return breadcrumbs.map((b) => ({
-        ...b,
-        href: b.href ? withPrefix(b.href) : undefined,
-      }));
-    }
-
-    // Otherwise, generate route-driven breadcrumbs from pathname
-    const cleanPath = (pathname || "")
-      .replace(/^\/[a-z0-9]{10}/, "")
-      .replace(/^\/demo123456/, "")
-      .replace(/^\/demo/, "") || "/";
-
-    const segments = cleanPath.split("/").filter(Boolean);
-    if (segments.length === 0) {
-      return [
-        { label: "Dashboard", href: withPrefix("/") },
-        { label: typeof title === "string" ? title : "Overview" },
-      ];
-    }
-
-    const items: BreadcrumbItem[] = [
-      { label: "Dashboard", href: withPrefix("/") },
-    ];
-
-    const moduleKey = segments[0];
-    const moduleInfo = MODULE_TITLES[moduleKey];
-    if (moduleInfo) {
-      items.push({
-        label: moduleInfo.label,
-        href: withPrefix(moduleInfo.defaultHref),
-      });
-    } else {
-      items.push({
-        label: moduleKey.charAt(0).toUpperCase() + moduleKey.slice(1),
-        href: withPrefix(`/${moduleKey}`),
-      });
-    }
-
-    if (segments.length > 1) {
-      const subKey = segments[1];
-      const pageName = typeof title === "string"
-        ? title
-        : SUBROUTE_TITLES[subKey] || subKey.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-      items.push({ label: pageName });
-    } else if (typeof title === "string") {
-      // If single level route e.g. /transport
-      items[items.length - 1] = { label: title };
-    }
-
-    return items;
-  }, [breadcrumbs, pathname, title]);
   return (
     <div className={cn("space-y-2.5 pb-4 border-b border-slate-200/80 dark:border-[#22232E]", className)}>
-      {/* Breadcrumb Row */}
-      {resolvedBreadcrumbs && resolvedBreadcrumbs.length > 0 && (
-        <div className="overflow-x-auto no-scrollbar py-0.5 print:hidden"><nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-400 font-medium whitespace-nowrap">
-          {resolvedBreadcrumbs.map((crumb, idx) => {
-            const isLast = idx === resolvedBreadcrumbs.length - 1;
-            return (
-              <React.Fragment key={`${crumb.label}-${idx}`}>
-                {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />}
-                {crumb.href && !isLast ? (
-                  <Link
-                    href={crumb.href}
-                    className="hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
-                  >
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span className={isLast ? "font-semibold text-slate-700 dark:text-slate-200" : ""}>
-                    {crumb.label}
-                  </span>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </nav></div>
-      )}
-
       {/* Main Title & Action Row */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
         <div className="min-w-0 flex-1">

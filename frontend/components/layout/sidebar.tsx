@@ -99,6 +99,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getStoredNavigation, updateStoredNavigation } from "@/lib/auth";
+import { isAdminRole } from "@/lib/permissions";
 import { useWorkspaceTabs } from "@/lib/workspace-tabs-context";
 import { PlanGateDialog, formatPlanName } from "@/components/ui/plan-gate";
 
@@ -629,6 +630,7 @@ function getSubItemIcon(sub: NavSubItem): React.ComponentType<{ className?: stri
 }
 
 function normalizeNavGroups(groups: NavGroup[]): NavGroup[] {
+  const isAdmin = isAdminRole(getStoredAuth()?.user?.role);
   return groups.map((g) => {
     let items = g.items?.map((it) => {
       if (it.href === "/tracking/sim" || it.href === "/transport/tracking" || it.feature === "tracking") {
@@ -648,26 +650,26 @@ function normalizeNavGroups(groups: NavGroup[]): NavGroup[] {
       ];
     }
 
-    // Ensure Company Bank Accounts, Journal Voucher, and Master Ledger are always present under Accounts module
-    if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/journal-voucher" || it.feature === "journal_voucher")) {
+    // Admin fallback: ensure newly added Accounts sub-items are present; non-admins must keep exact backend RBAC permissions
+    if (isAdmin && g.id === "accounts" && !items.some((it) => it.href === "/accounts/journal-voucher" || it.feature === "journal_voucher")) {
       items = [
         ...items,
         { feature: "journal_voucher", title: "Journal Voucher", href: "/accounts/journal-voucher" },
       ];
     }
-    if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/bank-accounts" || it.feature === "company_bank_accounts")) {
+    if (isAdmin && g.id === "accounts" && !items.some((it) => it.href === "/accounts/bank-accounts" || it.feature === "company_bank_accounts")) {
       items = [
         ...items,
         { feature: "company_bank_accounts", title: "Company Bank Accounts", href: "/accounts/bank-accounts" },
       ];
     }
-    if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/fastag-ledger" || it.feature === "fastag_ledger")) {
+    if (isAdmin && g.id === "accounts" && !items.some((it) => it.href === "/accounts/fastag-ledger" || it.feature === "fastag_ledger")) {
       items = [
         ...items,
         { feature: "fastag_ledger", title: "Fastag Ledger", href: "/accounts/fastag-ledger" },
       ];
     }
-    if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/master-ledger" || it.feature === "master_ledger")) {
+    if (isAdmin && g.id === "accounts" && !items.some((it) => it.href === "/accounts/master-ledger" || it.feature === "master_ledger")) {
       items = [
         ...items,
         { feature: "master_ledger", title: "Master Ledger", href: "/accounts/master-ledger" },

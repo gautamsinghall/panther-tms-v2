@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { getWorkspaceUrl } from "@/lib/auth";
+import { canAccessRoute } from "@/lib/permissions";
 import { ALL_NAVIGATION_MODULES } from "@/components/layout/sidebar";
 
 interface CommandItem {
@@ -365,12 +366,34 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const [mounted, setMounted] = useState(false);
   const [recordItems, setRecordItems] = useState<CommandItem[]>([]);
   const [searchStatus, setSearchStatus] = useState<SearchStatus>("idle");
+  const [navVersion, setNavVersion] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     setMounted(true);
+    const syncNav = () => setNavVersion((v) => v + 1);
+    window.addEventListener("panther_navigation_updated", syncNav);
+    window.addEventListener("panther_auth_changed", syncNav);
+    window.addEventListener("storage", syncNav);
+    return () => {
+      window.removeEventListener("panther_navigation_updated", syncNav);
+      window.removeEventListener("panther_auth_changed", syncNav);
+      window.removeEventListener("storage", syncNav);
+    };
   }, []);
+
+  const permittedItems = React.useMemo(
+    () => ALL_COMMAND_ITEMS.filter((item) => canAccessRoute(item.href)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isOpen, navVersion]
+  );
+
+  const canSearchLrs = React.useMemo(
+    () => canAccessRoute("/transport/lr-booking") || canAccessRoute("/transport/consignment-360"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isOpen, navVersion]
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -384,7 +407,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (!isOpen || trimmed.length < 2) {
+    if (!isOpen || trimmed.length < 2 || !canSearchLrs) {
       setRecordItems([]);
       setSearchStatus("idle");
       return;
@@ -444,7 +467,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [isOpen, query]);
+  }, [isOpen, query, canSearchLrs]);
 
   const trimmedQuery = query.trim().toLowerCase();
   const scoreMatch = (item: CommandItem, q: string): number => {
@@ -457,8 +480,8 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     return 5;
   };
 
-  // Filter items matching query across title, description, category, and keywords
-  const filteredItems = ALL_COMMAND_ITEMS.filter((item) => {
+  // Filter permitted items matching query across title, description, category, and keywords
+  const filteredItems = permittedItems.filter((item) => {
     if (!trimmedQuery) return true;
     return (
       item.title.toLowerCase().includes(trimmedQuery) ||
@@ -471,6 +494,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const allResults = query.trim().length >= 2 ? [...recordItems, ...filteredItems] : filteredItems;
 
   const handleSelect = (item: CommandItem) => {
+    if (!canAccessRoute(item.href)) return;
     onClose();
     router.push(getWorkspaceUrl(item.href));
   };

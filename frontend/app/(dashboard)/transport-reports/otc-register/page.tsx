@@ -477,18 +477,6 @@ export default function OTCRegisterPage() {
     <div className="space-y-4 print:p-0 print:m-0 font-sans">
       {/* Header */}
       <div className="flex flex-col gap-2.5 print:hidden">
-        <nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
-          <Link href="/" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
-            Dashboard
-          </Link>
-          <span>›</span>
-          <Link href="/transport-reports" className="hover:text-slate-900 dark:hover:text-slate-200 transition-colors">
-            Transport Reports
-          </Link>
-          <span>›</span>
-          <span className="text-slate-900 dark:text-slate-200 font-semibold">OTC Register</span>
-        </nav>
-
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mt-1">
           <div>
             <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight">

@@ -509,19 +509,6 @@ export default function LRRegisterPage() {
       {/* 1. Header Section (Matching reference UI)                              */}
       {/* ---------------------------------------------------------------------- */}
       <div className="flex flex-col gap-2.5 print:hidden">
-        {/* Breadcrumb Bar */}
-        <nav aria-label="Breadcrumb" className="flex items-center space-x-1.5 text-xs text-slate-400 font-medium">
-          <Link href="/" className="hover:text-slate-200 transition-colors">
-            Dashboard
-          </Link>
-          <span className="text-slate-600">›</span>
-          <Link href="/transport-reports" className="hover:text-slate-200 transition-colors">
-            Transport Reports
-          </Link>
-          <span className="text-slate-600">›</span>
-          <span className="text-slate-200 font-semibold">LR Booking Register</span>
-        </nav>
-
         {/* Title, Date Pill, Description, and Refresh Action */}
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mt-1">
           <div>

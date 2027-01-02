@@ -493,15 +493,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* 1. Breadcrumb navigation */}
-      <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-medium">
-        <Home className="w-3.5 h-3.5 text-slate-400" />
-        <Link href="/" className="hover:text-slate-800 dark:hover:text-slate-200 transition-colors">Home</Link>
-        <ChevronRight className="w-3 h-3 text-slate-400" />
-        <span className="text-slate-700 dark:text-slate-200 font-semibold">Overview</span>
-      </div>
-
-      {/* 2. Top Header Title & Actions */}
+      {/* Top Header Title & Actions */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
         {/* Title and Telemetry Badge */}
         <div className="space-y-1 min-w-0">
