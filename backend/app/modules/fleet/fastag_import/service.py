@@ -427,9 +427,15 @@ async def get_or_create_default_issuer_account(
     if office_id is not None:
         acc = (await session.execute(stmt.where(models.FastagIssuerAccount.issuing_office_id == office_id).order_by(models.FastagIssuerAccount.id))).scalars().first()
         if acc:
+            if acc.wallet_mode != "PER_VEHICLE" and acc.account_label == "Default FASTag Account":
+                acc.wallet_mode = "PER_VEHICLE"
+                await session.flush()
             return acc
     acc = (await session.execute(stmt.order_by(models.FastagIssuerAccount.id))).scalars().first()
     if acc:
+        if acc.wallet_mode != "PER_VEHICLE" and acc.account_label == "Default FASTag Account":
+            acc.wallet_mode = "PER_VEHICLE"
+            await session.flush()
         return acc
 
     eff_office_id = await _existing_fk(session, models.Branch, office_id)

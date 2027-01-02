@@ -621,8 +621,10 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
     ))
     await s.commit()
 
+    # Even if an old DB issuer account has wallet_mode="SHARED_POOL", multi-vehicle rows credit each truck's own FASTag ledger
     xlsx_bytes = _build_icici_xlsx([
         ["2026-09-12 08:15:00", "2026-09-12 09:00:00", "MH43BP6879", "TAG1", "G1", "TRIP (RRN NO)", "KHALAPUR", "Toll Crossing", "DIRECT-DR-1", 0, 320],
+        ["2026-09-12 08:30:00", "2026-09-12 09:02:00", "MH43BY2249", "TAG2", "G1", "TRIP (RRN NO)", "TALEGAON", "Toll Crossing", "DIRECT-DR-2", 0, 480],
         ["2026-09-12 09:00:00", "2026-09-12 09:05:00", "MH43BP6879", "TAG1", "G1", "PAYMENT", "-", "Recharge", "DIRECT-CR-1", 1500, 0],
     ])
 
@@ -633,10 +635,10 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
         )
         assert up_resp.status_code == 200, up_resp.text
         batch_data = up_resp.json()
-        assert batch_data["total_rows"] == 1
+        assert batch_data["total_rows"] == 2
         assert batch_data["review_pending_count"] == 0
         assert batch_data["rows"][0]["lr_id"] is None
-        assert Decimal(str(batch_data["parsed_dr_total"])) == Decimal("320.00")
+        assert Decimal(str(batch_data["parsed_dr_total"])) == Decimal("800.00")
 
         post_resp = await client.post(
             f"/api/v1/fleet/fastag-import/batches/{batch_data['id']}/post",
@@ -644,16 +646,18 @@ async def test_direct_upload_without_issuer_account_records_dr_only(fastag_db):
         )
         assert post_resp.status_code == 200, post_resp.text
         posted_json = post_resp.json()
-        assert posted_json["posted_count"] == 1
+        assert posted_json["posted_count"] == 2
 
-        # Credit ledger must be the truck's own FASTag ledger (Fastag MH43BP6879), not a shared pool!
-        v_id = posted_json["rows"][0]["voucher_id"]
-        le_rows = (
-            await s.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == v_id, LedgerEntry.credit_amount > 0))
-        ).scalars().all()
-        assert len(le_rows) == 1
-        cr_acc = await s.get(Account, le_rows[0].account_id)
-        assert cr_acc is not None and cr_acc.fastag_vehicle_id == 1
+        # Each truck row credits its own vehicle FASTag ledger (MH43BP6879 -> truck 1, MH43BY2249 -> truck 2)
+        v_id_1 = posted_json["rows"][0]["voucher_id"]
+        v_id_2 = posted_json["rows"][1]["voucher_id"]
+        le_1 = (await s.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == v_id_1, LedgerEntry.credit_amount > 0))).scalars().one()
+        le_2 = (await s.execute(select(LedgerEntry).where(LedgerEntry.voucher_id == v_id_2, LedgerEntry.credit_amount > 0))).scalars().one()
+        cr_acc_1 = await s.get(Account, le_1.account_id)
+        cr_acc_2 = await s.get(Account, le_2.account_id)
+        assert cr_acc_1 is not None and cr_acc_1.fastag_vehicle_id == 1
+        assert cr_acc_2 is not None and cr_acc_2.fastag_vehicle_id == 2
+        assert cr_acc_1.id != cr_acc_2.id
 
 
 @pytest.mark.asyncio

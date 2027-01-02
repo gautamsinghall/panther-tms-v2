@@ -564,7 +564,7 @@ async def post_import_batch(
                     veh = await session.get(models.CompanyVehicle, row.company_vehicle_id)
                     if veh is not None:
                         veh_cache[row.company_vehicle_id] = veh
-            w_key = veh.id if (issuer_acc.wallet_mode == "PER_VEHICLE" and veh is not None) else None
+            w_key = veh.id if veh is not None else None
             wallet_acc = wallet_cache.get(w_key)
             if wallet_acc is None:
                 wallet_acc = await resolve_wallet_account_for_row(session, issuer_acc, veh, office_id)
@@ -700,7 +700,7 @@ async def post_import_batch(
                     row.voucher_id = voucher.id
 
             elif row.row_type == "TRANSFER":
-                if issuer_acc.wallet_mode == "PER_VEHICLE":
+                if veh is not None or issuer_acc.wallet_mode == "PER_VEHICLE":
                     jv_no = await _allocate_trip_number(
                         session, "GENERAL_VOUCHER", None, office_id, None, "JV",
                         models.Voucher, models.Voucher.voucher_number,
