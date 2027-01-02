@@ -230,9 +230,10 @@ export default function TripAdvancePage() {
         return impAcc ? String(impAcc.id) : "";
       }
       if (txType === "VENDOR_PAYMENT") {
+        if (!vendorId) return "";
         const vend = vendors.find((v) => String(v.id) === vendorId);
         const vAcc = findVendorAccount(vendorId, vend?.name);
-        return vAcc ? String(vAcc.id) : "";
+        return vAcc ? String(vAcc.id) : `__VENDOR_NEW__:${vendorId}`;
       }
       const bank = bankAccounts.find((b) => String(b.id) === bankId);
       return bank?.account_id ? String(bank.account_id) : "";
@@ -404,7 +405,18 @@ export default function TripAdvancePage() {
 
   const handleSelectOTC = (otcIdStr: string, preserveLrId?: string) => {
     if (!otcIdStr) {
-      setFormData((prev) => ({ ...prev, own_truck_challan_id: "", voucher_type: "PAYMENT_ADVANCE" }));
+      setFormData((prev) => ({
+        ...prev,
+        own_truck_challan_id: "",
+        voucher_type: "PAYMENT_ADVANCE",
+        lr_id: "",
+        vehicle_number: "",
+        driver_id: "",
+        driver_name: "",
+        driver_account_id: "",
+        debit_account_id: "",
+      }));
+      setLines((prev) => prev.map((row, idx) => (idx === 0 ? { ...row, account_id: "", ref_no: "" } : row)));
       return;
     }
     const otc = otcs.find((o) => String(o.id) === String(otcIdStr));
@@ -422,12 +434,14 @@ export default function TripAdvancePage() {
       vendor_id: prev.transaction_type === "VENDOR_PAYMENT" ? prev.vendor_id : "",
       driver_id: drvId,
       driver_name: drv?.name || otc.driver_name || "",
-      driver_account_id: drvAcc ? String(drvAcc.id) : prev.driver_account_id,
-      debit_account_id: drvAcc ? String(drvAcc.id) : prev.debit_account_id,
+      driver_account_id: drvAcc ? String(drvAcc.id) : "",
+      debit_account_id: drvAcc ? String(drvAcc.id) : "",
     }));
-    if (drvAcc) {
-      setLines((prev) => prev.map((row, idx) => (idx === 0 ? { ...row, account_id: String(drvAcc.id), ref_no: otc.otc_number } : row)));
-    }
+    setLines((prev) =>
+      prev.map((row, idx) =>
+        idx === 0 ? { ...row, account_id: drvAcc ? String(drvAcc.id) : "", ref_no: otc.otc_number } : row
+      )
+    );
   };
 
   useEffect(() => {
@@ -580,8 +594,23 @@ export default function TripAdvancePage() {
         existingVals.add(String(b.account_id));
       }
     }
+
+    // Ensure a newly selected Vendor without an existing ledger account still renders directly in the CR row
+    if (formData.transaction_type === "VENDOR_PAYMENT" && formData.vendor_id) {
+      const vend = vendors.find((v) => String(v.id) === formData.vendor_id);
+      const vAcc = findVendorAccount(formData.vendor_id, vend?.name);
+      if (!vAcc && vend) {
+        const synthVal = `__VENDOR_NEW__:${formData.vendor_id}`;
+        if (!existingVals.has(synthVal)) {
+          opts.unshift({
+            value: synthVal,
+            label: `${vend.name} [VEND_${String(formData.vendor_id).padStart(4, "0")}]`,
+          });
+        }
+      }
+    }
     return opts;
-  }, [accounts, bankAccounts, employees, formatBankLabel]);
+  }, [accounts, bankAccounts, employees, findVendorAccount, formData.transaction_type, formData.vendor_id, formatBankLabel, vendors]);
 
   const bankAccountOptions = useMemo(
     () =>
@@ -646,14 +675,20 @@ export default function TripAdvancePage() {
       toast.error("Dr Total and Cr Total must be greater than zero and exactly balanced.");
       return;
     }
-    const validLines = lines.filter((l) => l.account_id && (parseFloat(l.amount) || 0) > 0);
+    const validLines = lines.filter(
+      (l) => l.account_id && !String(l.account_id).startsWith("__VENDOR_NEW__:") && (parseFloat(l.amount) || 0) > 0
+    );
     // Allow auto-provisioning the Vendor's ledger account on backend when saving a brand-new Vendor Payment.
     const isPendingVendorAccount =
       formData.transaction_type === "VENDOR_PAYMENT" &&
       Boolean(formData.vendor_id) &&
       lines.length === 2 &&
       Boolean(lines[0]?.account_id) &&
-      !lines[1]?.account_id;
+      (!lines[1]?.account_id || String(lines[1].account_id).startsWith("__VENDOR_NEW__:"));
+    if (!isPendingVendorAccount && lines.some((l) => String(l.account_id).startsWith("__VENDOR_NEW__:"))) {
+      toast.error("Please save without credit split rows to initialize this new vendor ledger first.");
+      return;
+    }
     if (!isPendingVendorAccount && validLines.length < 2) {
       toast.error("Please select ledger accounts for both Debit and Credit rows.");
       return;
@@ -1486,19 +1521,6 @@ export default function TripAdvancePage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                  LR No. (Auto-fills OTC)
-                </label>
-                <SearchableSelect
-                  portal
-                  value={formData.lr_id}
-                  onChange={(val) => handleSelectLR(String(val))}
-                  options={lrOptions}
-                  placeholder="Select LR..."
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 block mb-1.5">
                   Own Truck Challan (ATD — Own Vehicle)
                 </label>
                 <SearchableSelect
@@ -1518,11 +1540,26 @@ export default function TripAdvancePage() {
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  LR No. (Auto-fills OTC)
+                </label>
+                <SearchableSelect
+                  portal
+                  disabled={Boolean(formData.own_truck_challan_id)}
+                  value={formData.lr_id}
+                  onChange={(val) => handleSelectLR(String(val))}
+                  options={lrOptions}
+                  placeholder="Select LR..."
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                   Vehicle No <span className="text-rose-500">*</span>
                 </label>
                 <SearchableSelect
                   portal
                   allowCustom
+                  disabled={Boolean(formData.own_truck_challan_id)}
                   value={formData.vehicle_number}
                   onChange={(val) => setFormData({ ...formData, vehicle_number: String(val).toUpperCase() })}
                   options={vehicleOptions}
@@ -1536,6 +1573,7 @@ export default function TripAdvancePage() {
                 </label>
                 <SearchableSelect
                   portal
+                  disabled={Boolean(formData.own_truck_challan_id)}
                   value={formData.driver_id}
                   onChange={(val) => {
                     const dId = String(val);
@@ -1563,6 +1601,7 @@ export default function TripAdvancePage() {
                 </label>
                 <SearchableSelect
                   portal
+                  disabled={Boolean(formData.own_truck_challan_id) && Boolean(formData.debit_account_id)}
                   value={formData.debit_account_id}
                   onChange={(val) => handleDebitAccountChange(String(val))}
                   options={accountOptions}
@@ -1664,6 +1703,7 @@ export default function TripAdvancePage() {
                         <SearchableSelect
                           portal
                           size="sm"
+                          disabled={idx === 0 && Boolean(formData.own_truck_challan_id) && Boolean(formData.debit_account_id)}
                           value={row.account_id}
                           onChange={(val) => {
                             const accId = String(val);
