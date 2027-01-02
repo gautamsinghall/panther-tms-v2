@@ -801,3 +801,63 @@ async def test_place_of_supply_uses_lr_origin_hub_state_and_decides_gst_split(e2
     assert inv_inter.tax_breakup["cgst_amount"] == 0.0
     assert inv_inter.tax_breakup["sgst_amount"] == 0.0
     assert any("IGST" in (e.narration or "") for e in inv_inter.ledger_entries)
+
+
+@pytest.mark.asyncio
+async def test_transport_invoice_routes_tariff_fields_via_charge_head_accounts(e2e_session: AsyncSession):
+    """
+    When Hamali/Loading or Other Surcharges ChargeHeads map to specific ledgers,
+    create_transport_invoice_from_lr credits those ledgers accurately even with discount.
+    """
+    from app.tenant_db.models import ChargeHead, Account
+
+    session = e2e_session
+    handling_acc = (
+        await session.execute(select(Account).where(Account.code == "ACC_HANDLING_REV"))
+    ).scalar_one_or_none()
+    if not handling_acc:
+        rev_acc = (await session.execute(select(Account).where(Account.code == "ACC_FREIGHT_REV"))).scalar_one()
+        handling_acc = Account(
+            code="ACC_HANDLING_REV",
+            name="Loading & Handling Income",
+            account_type="REVENUE",
+            group_id=rev_acc.group_id,
+            subgroup_id=rev_acc.subgroup_id,
+            issuing_office_id=1,
+            is_active=True,
+        )
+        session.add(handling_acc)
+        await session.flush()
+
+    session.add(
+        ChargeHead(
+            code="HAMALI_LOADING",
+            name="Hamali / Loading Charges",
+            charge_type="ADDITION",
+            account_id=handling_acc.id,
+            issuing_office_id=1,
+            is_active=True,
+        )
+    )
+    await session.commit()
+
+    inv = await accounts_service.create_transport_invoice_from_lr(
+        session,
+        TransportInvoiceCreate(
+            lr_id=1,
+            voucher_number="TI-2026-0201",
+            tax_category_id=1,
+            gst_treatment="RCM",
+            basic_freight=Decimal("10000.00"),
+            loading_charges=Decimal("1500.00"),
+            unloading_charges=Decimal("0.00"),
+            other_charges=Decimal("500.00"),
+            discount_amount=Decimal("200.00"),
+        ),
+        office_id=1,
+    )
+
+    assert inv.total_amount == Decimal("11800.00")
+    cr_by_acc = {e.account_id: e.credit_amount for e in inv.ledger_entries if e.credit_amount > 0}
+    assert cr_by_acc.get(handling_acc.id) == Decimal("1500.00")
+    assert sum(e.debit_amount for e in inv.ledger_entries) == sum(e.credit_amount for e in inv.ledger_entries) == Decimal("11800.00")

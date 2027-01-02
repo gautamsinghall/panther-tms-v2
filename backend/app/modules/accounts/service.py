@@ -554,8 +554,9 @@ async def _resolve_charge_head_ledger_splits(
     session: AsyncSession,
     lines: List[Dict[str, Any]],
     default_account_id: int,
+    discount_amount: Decimal = Decimal("0.00"),
 ) -> List[tuple[int, Decimal]]:
-    """Aggregate line amounts by ChargeHead.account_id when mapped, falling back to default_account_id."""
+    """Aggregate line amounts by ChargeHead.account_id when mapped, adjusting for discount."""
     ch_ids = list({itm.get("charge_head_id") for itm in lines if itm.get("charge_head_id")})
     ch_acc_map: Dict[int, int] = {}
     if ch_ids:
@@ -571,6 +572,21 @@ async def _resolve_charge_head_ledger_splits(
             continue
         acc_id = ch_acc_map.get(itm.get("charge_head_id")) or default_account_id
         grouped[acc_id] = grouped.get(acc_id, Decimal("0.00")) + amt
+
+    rem_disc = Decimal(str(discount_amount or "0.00"))
+    if rem_disc > Decimal("0.00") and grouped:
+        # Deduct discount from default freight revenue first, then remaining largest splits.
+        order = ([default_account_id] if default_account_id in grouped else []) + [
+            k for k, _ in sorted(grouped.items(), key=lambda kv: kv[1], reverse=True) if k != default_account_id
+        ]
+        for acc_id in order:
+            if rem_disc <= Decimal("0.00"):
+                break
+            take = min(grouped[acc_id], rem_disc)
+            grouped[acc_id] -= take
+            rem_disc -= take
+        grouped = {k: v for k, v in grouped.items() if v > Decimal("0.00")}
+
     return list(grouped.items())
 
 
@@ -936,7 +952,10 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             for item in data.items
         ]
         # Adjust line sum for invoice-level discount so revenue credits still equal taxable tot_amt
-        rev_splits = await _resolve_charge_head_ledger_splits(session, rev_lines, rev_default_id)
+        ti_disc = Decimal(str(tb_payload.get("discount_amount") or "0.00"))
+        rev_splits = await _resolve_charge_head_ledger_splits(
+            session, rev_lines, rev_default_id, discount_amount=ti_disc
+        )
         if sum((a for _, a in rev_splits), Decimal("0.00")) != tot_amt:
             rev_splits = [(rev_default_id, tot_amt)]
 
@@ -1369,9 +1388,29 @@ async def _prepare_transport_invoice_payload(
         tax_amount = igst_amt
         net_amount = taxable_freight + tax_amount
 
+    # Resolve ChargeHead mappings for itemized freight components
+    ch_rows = (
+        await session.execute(
+            select(ChargeHead.id, ChargeHead.code, ChargeHead.issuing_office_id)
+            .where(ChargeHead.is_active == True)
+            .order_by(ChargeHead.id.asc())
+        )
+    ).all()
+    ch_by_code: Dict[str, int] = {}
+    for ch_id, ch_code, ch_off in ch_rows:
+        cu = (ch_code or "").strip().upper()
+        if cu and (ch_off == target_office or cu not in ch_by_code):
+            ch_by_code[cu] = ch_id
+
+    def _ch_id(*codes: str) -> Optional[int]:
+        for c in codes:
+            if c in ch_by_code:
+                return ch_by_code[c]
+        return None
+
     # Build line items
     items = [{
-        "charge_head_id": None,
+        "charge_head_id": _ch_id("FREIGHT", "FREIGHT_CHARGES", "LORRY_FREIGHT"),
         "description": f"Freight Charges for LR {lr.lr_number} ({lr.package_count} pkgs, {lr.chargeable_weight_mt} MT)",
         "quantity": lr.chargeable_weight_mt or Decimal("1.00"),
         "rate": lr.freight_rate or basic_freight,
@@ -1381,7 +1420,7 @@ async def _prepare_transport_invoice_payload(
     }]
     if loading_amt > Decimal("0.00"):
         items.append({
-            "charge_head_id": None,
+            "charge_head_id": _ch_id("HAMALI_LOADING", "LOADING", "HAMALI"),
             "description": f"Hamali / Loading Charges for LR {lr.lr_number}",
             "quantity": Decimal("1.00"),
             "rate": loading_amt,
@@ -1391,7 +1430,7 @@ async def _prepare_transport_invoice_payload(
         })
     if unloading_amt > Decimal("0.00"):
         items.append({
-            "charge_head_id": None,
+            "charge_head_id": _ch_id("UNLOADING"),
             "description": f"Unloading Charges for LR {lr.lr_number}",
             "quantity": Decimal("1.00"),
             "rate": unloading_amt,
@@ -1401,7 +1440,7 @@ async def _prepare_transport_invoice_payload(
         })
     if detention_amt > Decimal("0.00"):
         items.append({
-            "charge_head_id": None,
+            "charge_head_id": _ch_id("DETENTION"),
             "description": f"Detention / Halting Charges for LR {lr.lr_number}",
             "quantity": Decimal("1.00"),
             "rate": detention_amt,
@@ -1411,13 +1450,23 @@ async def _prepare_transport_invoice_payload(
         })
     if toll_amt > Decimal("0.00"):
         items.append({
-            "charge_head_id": None,
+            "charge_head_id": _ch_id("TOLL", "TOLL_OCTROI"),
             "description": f"Toll Charges for LR {lr.lr_number}",
             "quantity": Decimal("1.00"),
             "rate": toll_amt,
             "tax_category_id": data.tax_category_id,
             "tax_amount": Decimal("0.00"),
             "total_amount": toll_amt,
+        })
+    if other_amt > Decimal("0.00"):
+        items.append({
+            "charge_head_id": _ch_id("OTHER_CHARGES", "OTHER_OPERATIONAL"),
+            "description": f"Other Surcharges for LR {lr.lr_number}",
+            "quantity": Decimal("1.00"),
+            "rate": other_amt,
+            "tax_category_id": data.tax_category_id,
+            "tax_amount": Decimal("0.00"),
+            "total_amount": other_amt,
         })
     for itm in data.additional_charges:
         items.append(itm.model_dump())
@@ -1652,7 +1701,12 @@ async def update_transport_invoice(
         {"charge_head_id": item.get("charge_head_id"), "amount": item.get("total_amount", Decimal("0.00"))}
         for item in p["items"]
     ]
-    ti_rev_splits = await _resolve_charge_head_ledger_splits(session, ti_rev_lines, rev_default_id)
+    ti_rev_splits = await _resolve_charge_head_ledger_splits(
+        session,
+        ti_rev_lines,
+        rev_default_id,
+        discount_amount=Decimal(str((p.get("tax_breakup") or {}).get("discount_amount") or "0.00")),
+    )
     if sum((a for _, a in ti_rev_splits), Decimal("0.00")) != p["taxable_freight"]:
         ti_rev_splits = [(rev_default_id, p["taxable_freight"])]
 

@@ -282,15 +282,15 @@
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/schemas.py": {
-    "mtime": 1798880559.8985748,
-    "seen": 1798880623.7479289,
+    "mtime": 1798880730.1092937,
+    "seen": 1798880733.459886,
     "ast_hash": "7aa987a93a8bb900803c7fab883694b2",
     "semantic_hash": ""
   },
   "backend/app/modules/accounts/service.py": {
-    "mtime": 1798880559.9284108,
-    "seen": 1798880623.7479303,
-    "ast_hash": "254753393793e0dbadd80532221ab271",
+    "mtime": 1798883311.538206,
+    "seen": 1798883353.519601,
+    "ast_hash": "fc81e83bc9f2e1294bcf09bcfe3c8f06",
     "semantic_hash": ""
   },
   "backend/app/modules/ai/__init__.py": {
@@ -1110,8 +1110,8 @@
     "semantic_hash": ""
   },
   "backend/tests/test_series_master_all_vouchers.py": {
-    "mtime": 1798880659.2608323,
-    "seen": 1798880683.6765814,
+    "mtime": 1798880730.1134584,
+    "seen": 1798880733.460111,
     "ast_hash": "11a221cd3f18fdd6813d562004aa6e52",
     "semantic_hash": ""
   },
@@ -1146,9 +1146,9 @@
     "semantic_hash": "68eac13c77b37f1eb9486898e7cec270"
   },
   "backend/tests/test_transport_invoice_voucher_e2e.py": {
-    "mtime": 1796665111.1143193,
-    "seen": 1796667377.7585995,
-    "ast_hash": "78cf62fab660fb4880611a5c51bb3720",
+    "mtime": 1798883365.4225242,
+    "seen": 1798883378.0640483,
+    "ast_hash": "62cfff0cf653e3a13e8c804c4480a9f1",
     "semantic_hash": ""
   },
   "backend/tests/test_transport_masters.py": {
@@ -1200,8 +1200,8 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/contra-voucher/page.tsx": {
-    "mtime": 1798880583.421268,
-    "seen": 1798880623.7481453,
+    "mtime": 1798880730.1145024,
+    "seen": 1798880733.4601338,
     "ast_hash": "62f5d0aa31fd424fffefd39efa1720a8",
     "semantic_hash": ""
   },
@@ -1236,8 +1236,8 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/payment-voucher/page.tsx": {
-    "mtime": 1798880583.3872383,
-    "seen": 1798880623.7481549,
+    "mtime": 1798880730.1181703,
+    "seen": 1798880733.4601436,
     "ast_hash": "f350fdab4b8fdda47081ced5b30318ea",
     "semantic_hash": ""
   },
@@ -1248,15 +1248,15 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/receipt-voucher/page.tsx": {
-    "mtime": 1798880583.355386,
-    "seen": 1798880623.748157,
+    "mtime": 1798880730.1181703,
+    "seen": 1798880733.4601457,
     "ast_hash": "ac0c6a8ff47402be56cec31f47d2d938",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/transport-invoice/page.tsx": {
-    "mtime": 1798714084.0859513,
-    "seen": 1798714133.0369923,
-    "ast_hash": "b7237d50fa92e25dcdb172674a42cfe6",
+    "mtime": 1798883311.6466386,
+    "seen": 1798883353.5198345,
+    "ast_hash": "a2e2bcf35cae83aa4e6bf76fdec629f1",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/api-center/dl/page.tsx": {
@@ -1980,9 +1980,9 @@
     "semantic_hash": "02c0a1eb8b990c8ac5bd04af9bb9580b"
   },
   "frontend/components/modals/transport-invoice-print-modal.tsx": {
-    "mtime": 1798714084.138176,
-    "seen": 1798714133.037161,
-    "ast_hash": "3abb465c727f92d17f7103613eedd384",
+    "mtime": 1798880729.9394786,
+    "seen": 1798880733.4603524,
+    "ast_hash": "e16550696e55543dfbfe009139bbb57a",
     "semantic_hash": ""
   },
   "frontend/components/tables/data-table.tsx": {
@@ -2580,14 +2580,14 @@
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/general-purchase/page.tsx": {
-    "mtime": 1798880596.443609,
-    "seen": 1798880623.7481499,
+    "mtime": 1798880730.1155434,
+    "seen": 1798880733.4601383,
     "ast_hash": "87f9197341059e3cfd6402ad195cd80e",
     "semantic_hash": ""
   },
   "frontend/app/(dashboard)/accounts/normal-purchase/page.tsx": {
-    "mtime": 1798880596.4080215,
-    "seen": 1798880623.7481525,
+    "mtime": 1798880730.1165817,
+    "seen": 1798880733.4601417,
     "ast_hash": "a8cacd3f146cf15f768f00c711e50a4a",
     "semantic_hash": ""
   },
@@ -3150,9 +3150,9 @@
     "semantic_hash": ""
   },
   "frontend/components/accounts/voucher-series-fields.tsx": {
-    "mtime": 1798880559.9652374,
-    "seen": 1798880623.7482848,
-    "ast_hash": "84cec7e6472d2d96b44de0c98e4eed21",
+    "mtime": 1798880730.1181703,
+    "seen": 1798880733.4602883,
+    "ast_hash": "2950e789f61013ed73632a5dd47e8e5a",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

@@ -238,12 +238,31 @@ interface TaxCategoryRecord {
   is_rcm?: boolean;
 }
 
+interface BillingClientRecord {
+  id: number;
+  name: string;
+  gstin?: string | null;
+  is_active?: boolean;
+}
+
+interface ChargeHeadRecord {
+  id: number;
+  code: string;
+  name: string;
+  charge_type?: string;
+  account_id?: number | null;
+  account_name?: string | null;
+  account_code?: string | null;
+}
+
 function TransportInvoiceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const handledLrParamRef = useRef<string | null>(null);
   const [data, setData] = useState<VoucherRecord[]>([]);
   const [lrs, setLrs] = useState<LRRecord[]>([]);
+  const [billingClients, setBillingClients] = useState<BillingClientRecord[]>([]);
+  const [chargeHeads, setChargeHeads] = useState<ChargeHeadRecord[]>([]);
   const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [taxCategories, setTaxCategories] = useState<TaxCategoryRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -259,6 +278,7 @@ function TransportInvoiceContent() {
   // Create / Edit Invoice Drawer state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingVoucher, setEditingVoucher] = useState<VoucherRecord | null>(null);
+  const [selectedBillingClientId, setSelectedBillingClientId] = useState<string>("");
   const [selectedLrId, setSelectedLrId] = useState<string>("");
   const [selectedTaxCatId, setSelectedTaxCatId] = useState<string>("");
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
@@ -349,14 +369,18 @@ function TransportInvoiceContent() {
     invoiceLookupsLoadedRef.current = true;
     const activeOffice = getActiveOffice();
     const officeParam = activeOffice?.id ? `?office_id=${activeOffice.id}` : "";
-    const [lrsRes, taxesRes, branchesRes, seriesRes, manualRangesRes] = await Promise.all([
-      apiClient<LRRecord[]>("/api/v1/transport/lrs?limit=200").catch(() => []),
+    const [lrsRes, clientsRes, chargeHeadsRes, taxesRes, branchesRes, seriesRes, manualRangesRes] = await Promise.all([
+      apiClient<LRRecord[]>("/api/v1/transport/lrs?limit=500").catch(() => []),
+      apiClient<BillingClientRecord[]>("/api/v1/general/billing-clients").catch(() => []),
+      apiClient<ChargeHeadRecord[]>("/api/v1/misc/charge-heads").catch(() => []),
       apiClient<TaxCategoryRecord[]>("/api/v1/misc/tax-categories").catch(() => []),
       apiClient<BranchRecord[]>("/api/v1/profile/branches").catch(() => []),
-      apiClient<any>(`/api/v1/settings/series/check/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
+      apiClient<any>(`/api/v1/settings/series/check/TRANSPORT_INVOICE${officeParam}`, { skipCache: true }).catch(() => null),
       apiClient<any>(`/api/v1/settings/series/manual-ranges/TRANSPORT_INVOICE${officeParam}`).catch(() => null),
     ]);
     setLrs(Array.isArray(lrsRes) ? lrsRes : []);
+    setBillingClients(Array.isArray(clientsRes) ? clientsRes : []);
+    setChargeHeads(Array.isArray(chargeHeadsRes) ? chargeHeadsRes : []);
     setTaxCategories(Array.isArray(taxesRes) ? taxesRes : []);
     setBranches(Array.isArray(branchesRes) ? branchesRes : []);
     setSeriesInfo(seriesRes);
@@ -423,6 +447,61 @@ function TransportInvoiceContent() {
     [lrs, selectedLrId]
   );
 
+  const billingClientOptions = useMemo(() => {
+    const unbilledCountByClient = new Map<string, number>();
+    const clientMap = new Map<string, { id: string; name: string; gstin?: string | null }>();
+    for (const c of billingClients) {
+      if (c && c.id != null) {
+        clientMap.set(String(c.id), { id: String(c.id), name: c.name, gstin: c.gstin });
+      }
+    }
+    for (const lr of lrs) {
+      if (lr.billing_customer_id != null) {
+        const cid = String(lr.billing_customer_id);
+        if (!lr.is_billed) {
+          unbilledCountByClient.set(cid, (unbilledCountByClient.get(cid) || 0) + 1);
+        }
+        if (!clientMap.has(cid)) {
+          clientMap.set(cid, {
+            id: cid,
+            name: lr.billing_customer_name || lr.consigner_name || `Client #${cid}`,
+          });
+        }
+      }
+    }
+    return Array.from(clientMap.values())
+      .sort((a, b) => {
+        const diff = (unbilledCountByClient.get(b.id) || 0) - (unbilledCountByClient.get(a.id) || 0);
+        return diff !== 0 ? diff : a.name.localeCompare(b.name);
+      })
+      .map((c) => {
+        const cnt = unbilledCountByClient.get(c.id) || 0;
+        return {
+          value: c.id,
+          label: `${c.name}${c.gstin ? ` (${c.gstin})` : ""}`,
+          subLabel: `${cnt} unbilled LR${cnt === 1 ? "" : "s"}`,
+        };
+      });
+  }, [billingClients, lrs]);
+
+  const filteredLrOptions = useMemo(() => {
+    if (!selectedBillingClientId && !editingVoucher) return [];
+    return lrs
+      .filter((lr) => {
+        const belongsToClient = selectedBillingClientId
+          ? String(lr.billing_customer_id ?? "") === selectedBillingClientId
+          : true;
+        const canShow = !lr.is_billed || (editingVoucher && String(lr.id) === selectedLrId);
+        return belongsToClient && canShow;
+      })
+      .map((lr) => ({
+        value: String(lr.id),
+        label: `${lr.lr_number} (${formatDate(lr.lr_date)}) — Truck: ${lr.vehicle_number || "N/A"}${
+          lr.is_billed ? " (Previously Billed)" : ""
+        }`,
+      }));
+  }, [lrs, selectedBillingClientId, editingVoucher, selectedLrId]);
+
   const supplierState = useMemo(() => {
     const activeOffice = getActiveOffice();
     if (activeOffice?.state) return activeOffice.state;
@@ -451,6 +530,9 @@ function TransportInvoiceContent() {
         });
         if (lrData.origin_state) {
           setPlaceOfSupply(lrData.origin_state.trim());
+        }
+        if (lrData.billing_customer_id) {
+          setSelectedBillingClientId((prev) => prev || String(lrData.billing_customer_id));
         }
       })
       .catch(() => {});
@@ -549,6 +631,110 @@ function TransportInvoiceContent() {
   }, [seriesInfo, selectedRangeId]);
 
   const activeNextNumber = activeSeries?.next_number_formatted || seriesInfo?.next_number_formatted || "";
+
+  // Bifurcated Tariff Charge Head Preview (Original Ledger -> Charge Head Name)
+  const chargeHeadBifurcation = useMemo(() => {
+    const chByCode = new Map<string, ChargeHeadRecord>();
+    for (const ch of chargeHeads) {
+      const codeU = (ch.code || "").trim().toUpperCase();
+      if (codeU && !chByCode.has(codeU)) {
+        chByCode.set(codeU, ch);
+      }
+    }
+    const resolveHead = (codes: string[], fallbackName: string, fallbackLedger: string) => {
+      for (const code of codes) {
+        const match = chByCode.get(code);
+        if (match) {
+          return {
+            chargeHeadName: match.name || fallbackName,
+            ledgerName: match.account_name || fallbackLedger,
+          };
+        }
+      }
+      return { chargeHeadName: fallbackName, ledgerName: fallbackLedger };
+    };
+
+    const definitions = [
+      {
+        key: "basicFreight",
+        amount: parseFloat(basicFreight) || 0,
+        codes: ["FREIGHT", "FREIGHT_CHARGES", "LORRY_FREIGHT"],
+        fallbackName: "Basic Freight",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "loadingCharges",
+        amount: parseFloat(loadingCharges) || 0,
+        codes: ["HAMALI_LOADING", "LOADING", "HAMALI"],
+        fallbackName: "Hamali / Loading Charges",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "unloadingCharges",
+        amount: parseFloat(unloadingCharges) || 0,
+        codes: ["UNLOADING"],
+        fallbackName: "Unloading Charges",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "detentionCharges",
+        amount: parseFloat(detentionCharges) || 0,
+        codes: ["DETENTION"],
+        fallbackName: "Detention / Halting Charges",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "tollCharges",
+        amount: parseFloat(tollCharges) || 0,
+        codes: ["TOLL", "TOLL_OCTROI"],
+        fallbackName: "Toll Charges",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "otherCharges",
+        amount: parseFloat(otherCharges) || 0,
+        codes: ["OTHER_CHARGES", "OTHER_OPERATIONAL"],
+        fallbackName: "Other Surcharges",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: false,
+      },
+      {
+        key: "discountAmount",
+        amount: parseFloat(discountAmount) || 0,
+        codes: ["DISCOUNT"],
+        fallbackName: "Discount",
+        fallbackLedger: "Freight Revenue Account",
+        isDeduction: true,
+      },
+    ];
+
+    return definitions
+      .filter((d) => d.amount > 0)
+      .map((d) => {
+        const meta = resolveHead(d.codes, d.fallbackName, d.fallbackLedger);
+        return {
+          key: d.key,
+          amount: d.amount,
+          ledgerName: meta.ledgerName,
+          chargeHeadName: meta.chargeHeadName,
+          isDeduction: d.isDeduction,
+        };
+      });
+  }, [
+    chargeHeads,
+    basicFreight,
+    loadingCharges,
+    unloadingCharges,
+    detentionCharges,
+    tollCharges,
+    otherCharges,
+    discountAmount,
+  ]);
 
   // Live calculation of preview in Create Drawer
   const previewCalculation = useMemo(() => {
@@ -659,6 +845,13 @@ function TransportInvoiceContent() {
     setSelectedLrId(row.lr_id ? String(row.lr_id) : "");
     setInvoiceNumber(row.voucher_number || "");
     const matchedLr = lrs.find((lr) => String(lr.id) === String(row.lr_id));
+    setSelectedBillingClientId(
+      matchedLr?.billing_customer_id
+        ? String(matchedLr.billing_customer_id)
+        : row.billing_client?.id
+        ? String(row.billing_client.id)
+        : ""
+    );
     setPlaceOfSupply((matchedLr?.origin_state || row.place_of_supply || tb.place_of_supply || "").trim());
     setGstTreatment(row.gst_treatment || "FCM");
     setCreditPeriodDays(row.credit_period_days ?? 30);
@@ -711,6 +904,10 @@ function TransportInvoiceContent() {
 
   const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedBillingClientId && !editingVoucher) {
+      toast.warning("Please select a Billing Client first.");
+      return;
+    }
     if (!selectedLrId) {
       toast.warning("Please select a valid LR.");
       return;
@@ -760,9 +957,11 @@ function TransportInvoiceContent() {
       }
       setIsCreateOpen(false);
       setEditingVoucher(null);
+      setSelectedBillingClientId("");
       setSelectedLrId("");
       setNarration("");
       setPrintNarration("");
+      invoiceLookupsLoadedRef.current = false;
       loadData();
     } catch (err: any) {
       toast.error(err.message || (editingVoucher ? "Failed to update invoice." : "Failed to create invoice."));
@@ -1283,7 +1482,12 @@ function TransportInvoiceContent() {
     setInvoiceNumber(initialNo);
     if (typeof preselectedLrId === "string" && preselectedLrId) {
       setSelectedLrId(preselectedLrId);
+      const matched = lrs.find((lr) => String(lr.id) === preselectedLrId);
+      if (matched?.billing_customer_id) {
+        setSelectedBillingClientId(String(matched.billing_customer_id));
+      }
     } else {
+      setSelectedBillingClientId("");
       setSelectedLrId("");
       setBasicFreight("0.00");
       setLoadingCharges("0.00");
@@ -1357,6 +1561,9 @@ function TransportInvoiceContent() {
             setDetentionCharges("0.00");
             setTollCharges("0.00");
             setDiscountAmount("0.00");
+            if (lrData.billing_customer_id) {
+              setSelectedBillingClientId(String(lrData.billing_customer_id));
+            }
           }
         })
         .catch(() => {});
@@ -1569,27 +1776,59 @@ function TransportInvoiceContent() {
           </div>
 
           {/* Consignment LR Selection */}
-          <div className="bg-white dark:bg-[#12131A] p-5 sm:p-6 rounded-2xl border border-slate-200/90 dark:border-[#22232E] space-y-4 shadow-2xs">
-            <label className="block text-xs font-bold text-slate-900">
-              Select Lorry Receipt (LR) to Bill <span className="text-red-500">*</span>
-            </label>
-            <SearchableSelect
-              value={selectedLrId}
-              onChange={(val) => setSelectedLrId(String(val))}
-              options={lrs
-                .filter((lr) => !lr.is_billed || String(lr.id) === selectedLrId)
-                .map((lr) => ({
-                  value: String(lr.id),
-                  label: `${lr.lr_number} (${formatDate(lr.lr_date)}) — Client: ${
-                    lr.billing_customer_name || lr.consigner_name || "General Client"
-                  } | Truck: ${lr.vehicle_number || "N/A"}${lr.is_billed ? " (Previously Billed)" : ""}`,
-                }))}
-              placeholder="Search unbilled Lorry Receipt..."
-              searchPlaceholder="Type LR number, client name, truck..."
-              onAddNew={() => router.push("/transport/lr-booking")}
-              addNewLabel="+ Book New Lorry Receipt"
-              required
-            />
+          <div className="bg-white dark:bg-[#12131A] p-5 sm:p-6 rounded-2xl border border-slate-200/90 dark:border-[#22232E] shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-white mb-2">
+                  Select Billing Client <span className="text-red-500">*</span>
+                </label>
+                <SearchableSelect
+                  value={selectedBillingClientId}
+                  onChange={(val) => {
+                    const nextClient = String(val || "");
+                    setSelectedBillingClientId(nextClient);
+                    if (!selectedLr || String(selectedLr.billing_customer_id ?? "") !== nextClient) {
+                      setSelectedLrId("");
+                      setBasicFreight("0.00");
+                      setLoadingCharges("0.00");
+                      setUnloadingCharges("0.00");
+                      setOtherCharges("0.00");
+                      setDetentionCharges("0.00");
+                      setTollCharges("0.00");
+                      setDiscountAmount("0.00");
+                    }
+                  }}
+                  options={billingClientOptions}
+                  placeholder="Select Billing Client first..."
+                  searchPlaceholder="Type client name or GSTIN..."
+                  disabled={Boolean(editingVoucher)}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-900 dark:text-white mb-2">
+                  Select Lorry Receipt (LR) to Bill <span className="text-red-500">*</span>
+                </label>
+                <SearchableSelect
+                  value={selectedLrId}
+                  onChange={(val) => setSelectedLrId(String(val))}
+                  options={filteredLrOptions}
+                  disabled={!selectedBillingClientId && !editingVoucher}
+                  placeholder={
+                    selectedBillingClientId
+                      ? filteredLrOptions.length > 0
+                        ? "Search unbilled Lorry Receipt..."
+                        : "No unbilled LRs tagged to this client"
+                      : "Select Billing Client first..."
+                  }
+                  searchPlaceholder="Type LR number or truck..."
+                  onAddNew={() => router.push("/transport/lr-booking")}
+                  addNewLabel="+ Book New Lorry Receipt"
+                  required
+                />
+              </div>
+            </div>
           </div>
 
           {/* Itemized Transport Freight Charges */}
@@ -1812,17 +2051,39 @@ function TransportInvoiceContent() {
                 </span>
               </div>
 
-              {/* Credit Line 1: Revenue */}
-              <div className="p-2.5 flex items-center justify-between font-mono">
-                <div className="flex items-center gap-2 pl-4">
-                  <span className="font-bold text-emerald-700">[Cr.]</span>
-                  <span className="text-slate-800">To Freight Revenue A/c</span>
-                  <span className="text-[10px] text-slate-500">(Direct Operating Income)</span>
+              {/* Credit Lines: Revenue Bifurcation by Original Ledger -> Charge Head */}
+              {chargeHeadBifurcation.length > 0 ? (
+                chargeHeadBifurcation.map((line) => (
+                  <div key={line.key} className="p-2.5 flex items-center justify-between font-mono text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5 pl-4">
+                      <span className={cn("font-bold", line.isDeduction ? "text-rose-600" : "text-emerald-700")}>
+                        {line.isDeduction ? "[Less]" : "[Cr.]"}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {line.ledgerName}
+                      </span>
+                      <span className="text-slate-400">→</span>
+                      <span className="text-indigo-700 dark:text-indigo-300 font-medium">
+                        {line.chargeHeadName}
+                      </span>
+                    </div>
+                    <span className={cn("font-medium", line.isDeduction ? "text-rose-600" : "text-slate-800 dark:text-slate-200")}>
+                      {line.isDeduction ? `- ${formatCurrency(line.amount)}` : formatCurrency(line.amount)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="p-2.5 flex items-center justify-between font-mono">
+                  <div className="flex items-center gap-2 pl-4">
+                    <span className="font-bold text-emerald-700">[Cr.]</span>
+                    <span className="text-slate-800">To Freight Revenue A/c</span>
+                    <span className="text-[10px] text-slate-500">(Direct Operating Income)</span>
+                  </div>
+                  <span className="font-medium text-slate-800">
+                    {formatCurrency(previewCalculation.taxable)}
+                  </span>
                 </div>
-                <span className="font-medium text-slate-800">
-                  {formatCurrency(previewCalculation.taxable)}
-                </span>
-              </div>
+              )}
 
               {/* Credit Line 2: GST Output or RCM Notice */}
               {previewCalculation.isRcm ? (
