@@ -1117,7 +1117,7 @@ async def list_lrs(
 
 @router.get("/lrs-search", response_model=List[LRSearchResult])
 async def search_lrs(
-    q: str = Query(..., min_length=2, max_length=100),
+    q: str = Query(..., min_length=1, max_length=100),
     limit: int = Query(8, ge=1, le=20),
     current_user: User = Depends(get_current_user),
     current_office: Optional[Branch] = Depends(get_current_office),

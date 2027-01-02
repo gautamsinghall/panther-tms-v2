@@ -148,3 +148,16 @@ export function formatDateTime12h(dateInput: string | Date | null | undefined): 
 
   return `${day} ${month} ${year}, ${strHours}:${minutes} ${ampm}`;
 }
+
+/**
+ * Letter-by-letter prefix search: returns true if query is empty or any candidate starts with trimmed lowercase query.
+ */
+export function matchesPrefix(candidates: unknown | unknown[], query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const list = Array.isArray(candidates) ? candidates : [candidates];
+  return list.some((c) => {
+    if (c === null || c === undefined) return false;
+    return String(c).trim().toLowerCase().startsWith(q);
+  });
+}

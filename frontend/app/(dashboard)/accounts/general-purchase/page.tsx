@@ -788,7 +788,7 @@ export default function GeneralPurchasePage() {
         const ref = (v.reference_number || "").toLowerCase();
         const party = (v.party_name || "").toLowerCase();
         const gstin = (v.party_gstin || "").toLowerCase();
-        if (!num.includes(q) && !ref.includes(q) && !party.includes(q) && !gstin.includes(q)) {
+        if (!num.trim().startsWith((q).trim()) && !ref.trim().startsWith((q).trim()) && !party.trim().startsWith((q).trim()) && !gstin.trim().startsWith((q).trim())) {
           return false;
         }
       }

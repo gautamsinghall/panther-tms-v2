@@ -345,7 +345,7 @@ export default function OTCRegisterPage() {
         row.issuing_office_name,
         row.status,
         row.remarks,
-      ].some((v) => String(v || "").toLowerCase().includes(term))
+      ].some((v) => String(v || "").toLowerCase().trim().startsWith((term).trim()))
     );
   }, [data, searchTerm]);
 

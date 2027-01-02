@@ -803,7 +803,7 @@ async def search_lrs(
     include_unassigned: bool = False,
     limit: int = 8,
 ) -> List[LR]:
-    pattern = f"%{query.strip()}%"
+    pattern = f"{query.strip()}%"
     stmt = (
         select(LR)
         .options(

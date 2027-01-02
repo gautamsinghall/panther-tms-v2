@@ -332,9 +332,9 @@ export default function EmailSettingsPage() {
   // Filtered recipients
   const filteredRecipients = recipients.filter((r) => {
     const matchesSearch =
-      r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.department && r.department.toLowerCase().includes(searchQuery.toLowerCase()));
+      r.name.toLowerCase().trim().startsWith((searchQuery.toLowerCase()).trim()) ||
+      r.email.toLowerCase().trim().startsWith((searchQuery.toLowerCase()).trim()) ||
+      (r.department && r.department.toLowerCase().trim().startsWith((searchQuery.toLowerCase()).trim()));
     const matchesDept = departmentFilter === "ALL" || r.department === departmentFilter;
     return matchesSearch && matchesDept;
   });

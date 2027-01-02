@@ -326,21 +326,21 @@ export default function JobsPage() {
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
         const match =
-          item.job_number?.toLowerCase().includes(term) ||
-          item.billing_party?.toLowerCase().includes(term) ||
-          item.billing_client_name?.toLowerCase().includes(term) ||
-          item.consigner_name?.toLowerCase().includes(term) ||
-          item.consignee_name?.toLowerCase().includes(term) ||
-          item.origin_city?.toLowerCase().includes(term) ||
-          item.destination_city?.toLowerCase().includes(term) ||
-          item.cargo_description?.toLowerCase().includes(term) ||
-          item.module_product?.toLowerCase().includes(term) ||
-          item.packing_location_name?.toLowerCase().includes(term) ||
-          item.pickup_location_name?.toLowerCase().includes(term) ||
-          item.lr_number?.toLowerCase().includes(term) ||
-          item.challan_number?.toLowerCase().includes(term) ||
-          item.invoice_number?.toLowerCase().includes(term) ||
-          item.vehicle_number?.toLowerCase().includes(term);
+          item.job_number?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.billing_party?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.billing_client_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.consigner_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.consignee_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.origin_city?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.destination_city?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.cargo_description?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.module_product?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.packing_location_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pickup_location_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.lr_number?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.challan_number?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.invoice_number?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.vehicle_number?.toLowerCase().trim().startsWith((term).trim());
         if (!match) return false;
       }
       return true;

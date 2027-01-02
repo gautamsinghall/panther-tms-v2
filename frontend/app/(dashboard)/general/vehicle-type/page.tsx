@@ -81,9 +81,9 @@ export default function VehicleTypePage({ embedded = false, onCreated, onCancel 
       if (searchTerm) {
         const term = searchTerm.toLowerCase();
         if (
-          !item.name.toLowerCase().includes(term) &&
-          !(item.code || "").toLowerCase().includes(term) &&
-          !(item.description || "").toLowerCase().includes(term)
+          !item.name.toLowerCase().trim().startsWith((term).trim()) &&
+          !(item.code || "").toLowerCase().trim().startsWith((term).trim()) &&
+          !(item.description || "").toLowerCase().trim().startsWith((term).trim())
         ) {
           return false;
         }

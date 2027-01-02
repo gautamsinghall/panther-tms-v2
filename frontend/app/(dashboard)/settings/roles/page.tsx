@@ -453,9 +453,9 @@ export default function RolesPage() {
     const q = searchQuery.toLowerCase().trim();
     return moduleDefinitions
       .map((mod) => {
-        const modMatches = mod.title.toLowerCase().includes(q);
+        const modMatches = mod.title.toLowerCase().trim().startsWith((q).trim());
         const matchedFeatures = mod.features.filter(
-          (f) => modMatches || f.label.toLowerCase().includes(q) || f.id.toLowerCase().includes(q)
+          (f) => modMatches || f.label.toLowerCase().trim().startsWith((q).trim()) || f.id.toLowerCase().trim().startsWith((q).trim())
         );
         if (matchedFeatures.length > 0) {
           return { ...mod, features: matchedFeatures };

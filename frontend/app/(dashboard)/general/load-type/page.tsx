@@ -83,9 +83,9 @@ export default function LoadTypePage({ embedded = false, onCreated, onCancel }: 
       if (statusFilter === "INACTIVE" && item.is_active) return false;
       if (searchTerm) {
         const term = searchTerm.toLowerCase();
-        const matchesName = item.name.toLowerCase().includes(term);
-        const matchesCode = (item.code || "").toLowerCase().includes(term);
-        const matchesDesc = (item.description || "").toLowerCase().includes(term);
+        const matchesName = item.name.toLowerCase().trim().startsWith((term).trim());
+        const matchesCode = (item.code || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesDesc = (item.description || "").toLowerCase().trim().startsWith((term).trim());
         if (!matchesName && !matchesCode && !matchesDesc) return false;
       }
       return true;

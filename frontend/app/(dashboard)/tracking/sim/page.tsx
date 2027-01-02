@@ -598,14 +598,14 @@ export default function SIMTrackingPage() {
       const q = searchQuery.toLowerCase().trim();
       result = result.filter(
         (t) =>
-          t.vehicle_number.toLowerCase().includes(q) ||
-          t.driver_phone.includes(q) ||
-          (t.driver_name || "").toLowerCase().includes(q) ||
-          (t.lr_number || "").toLowerCase().includes(q) ||
-          (t.feed_unique_id || "").toLowerCase().includes(q) ||
-          (t.origin_address || "").toLowerCase().includes(q) ||
-          (t.destination_address || "").toLowerCase().includes(q) ||
-          (t.last_location_address || "").toLowerCase().includes(q)
+          t.vehicle_number.toLowerCase().trim().startsWith((q).trim()) ||
+          t.driver_phone.trim().startsWith((q).trim()) ||
+          (t.driver_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+          (t.lr_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+          (t.feed_unique_id || "").toLowerCase().trim().startsWith((q).trim()) ||
+          (t.origin_address || "").toLowerCase().trim().startsWith((q).trim()) ||
+          (t.destination_address || "").toLowerCase().trim().startsWith((q).trim()) ||
+          (t.last_location_address || "").toLowerCase().trim().startsWith((q).trim())
       );
     }
 

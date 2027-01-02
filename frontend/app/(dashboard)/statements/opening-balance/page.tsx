@@ -291,7 +291,7 @@ export default function OpeningBalanceDetailsPage() {
       const ed = edits[a.account_id];
       const curAmt = ed ? parseFloat(ed.amount || "0") || 0 : Number(a.opening_balance || 0);
       if (!showZero && curAmt <= 0) return false;
-      if (q && !a.account_name.toLowerCase().includes(q) && !a.account_code.toLowerCase().includes(q) && !a.group_name.toLowerCase().includes(q)) {
+      if (q && !a.account_name.toLowerCase().trim().startsWith((q).trim()) && !a.account_code.toLowerCase().trim().startsWith((q).trim()) && !a.group_name.toLowerCase().trim().startsWith((q).trim())) {
         return false;
       }
       return true;

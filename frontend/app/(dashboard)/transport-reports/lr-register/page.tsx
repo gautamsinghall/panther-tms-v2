@@ -324,17 +324,17 @@ export default function LRRegisterPage() {
 
     return data.filter((row) => {
       return (
-        String(row.lr_number || "").toLowerCase().includes(term) ||
-        String(row.client_name || "").toLowerCase().includes(term) ||
-        String(row.consigner_name || "").toLowerCase().includes(term) ||
-        String(row.consignee_name || "").toLowerCase().includes(term) ||
-        String(row.vehicle_number || "").toLowerCase().includes(term) ||
-        String(row.party_invoice_no || "").toLowerCase().includes(term) ||
-        String(row.site_from || "").toLowerCase().includes(term) ||
-        String(row.site_to || "").toLowerCase().includes(term) ||
-        String(row.issuing_office_name || "").toLowerCase().includes(term) ||
-        String(row.booking_status || "").toLowerCase().includes(term) ||
-        String(row.eway_bill_number || "").toLowerCase().includes(term)
+        String(row.lr_number || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.client_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.consigner_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.consignee_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.vehicle_number || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.party_invoice_no || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.site_from || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.site_to || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.issuing_office_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.booking_status || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.eway_bill_number || "").toLowerCase().trim().startsWith((term).trim())
       );
     });
   }, [data, searchTerm]);

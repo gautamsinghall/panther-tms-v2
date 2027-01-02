@@ -328,7 +328,7 @@ async def delete_consigner(
 async def list_locations(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    search: Optional[str] = Query(None, min_length=2),
+    search: Optional[str] = Query(None, min_length=1),
     active: Optional[bool] = None,
     current_user: User = Depends(require_permission("general", "location", "view")),
     current_office: Optional[Branch] = Depends(get_current_office),
@@ -344,16 +344,16 @@ async def list_locations(
 
 @router.get("/locations/search", response_model=List[schemas.LocationResponse], summary="Search locations for form fields")
 async def search_locations(
-    q: str = Query(..., min_length=2),
+    q: str = Query(..., min_length=1),
     limit: int = Query(50, ge=1, le=50),
     current_user: User = Depends(require_permission("general", "location", "view")),
     current_office: Optional[Branch] = Depends(get_current_office),
     db: AsyncSession = Depends(get_tenant_db),
 ):
     term = q.strip()
-    if len(term) < 2:
+    if len(term) < 1:
         return []
-    pattern = f"%{term}%"
+    pattern = f"{term}%"
     filters = [
         Location.is_active.is_(True),
         or_(

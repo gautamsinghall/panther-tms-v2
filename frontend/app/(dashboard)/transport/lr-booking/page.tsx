@@ -698,15 +698,15 @@ export default function LRBookingPage() {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (searchTerm) {
         const term = searchTerm.toLowerCase().trim();
-        const matchesNo = item.lr_number.toLowerCase().includes(term);
-        const matchesTruck = (item.vehicle_number || "").toLowerCase().includes(term);
-        const matchesCustomer = (item.billing_customer_name || "").toLowerCase().includes(term);
-        const matchesConsigner = (item.consigner_name || "").toLowerCase().includes(term);
-        const matchesConsignee = (item.consignee_name || "").toLowerCase().includes(term);
-        const matchesOrigin = (item.origin_city || "").toLowerCase().includes(term);
-        const matchesDest = (item.destination_city || "").toLowerCase().includes(term);
-        const matchesJob = (item.job_number || "").toLowerCase().includes(term);
-        const matchesEwb = (item.eway_bill_number || "").toLowerCase().includes(term);
+        const matchesNo = item.lr_number.toLowerCase().trim().startsWith((term).trim());
+        const matchesTruck = (item.vehicle_number || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesCustomer = (item.billing_customer_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesConsigner = (item.consigner_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesConsignee = (item.consignee_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesOrigin = (item.origin_city || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesDest = (item.destination_city || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesJob = (item.job_number || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesEwb = (item.eway_bill_number || "").toLowerCase().trim().startsWith((term).trim());
         if (
           !matchesNo &&
           !matchesTruck &&

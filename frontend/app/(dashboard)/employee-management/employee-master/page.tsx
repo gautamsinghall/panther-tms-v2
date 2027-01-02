@@ -399,12 +399,12 @@ export default function EmployeeMasterPage() {
 
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase().trim();
-        const matchesName = (emp.name || "").toLowerCase().includes(q);
-        const matchesDept = (emp.department || "").toLowerCase().includes(q);
-        const matchesPhone = (emp.phone || "").toLowerCase().includes(q);
-        const matchesPan = (emp.pan || "").toLowerCase().includes(q);
-        const matchesCity = (emp.city || "").toLowerCase().includes(q);
-        const matchesBank = (emp.bank_name || "").toLowerCase().includes(q);
+        const matchesName = (emp.name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesDept = (emp.department || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesPhone = (emp.phone || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesPan = (emp.pan || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesCity = (emp.city || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesBank = (emp.bank_name || "").toLowerCase().trim().startsWith((q).trim());
         return (
           matchesName ||
           matchesDept ||

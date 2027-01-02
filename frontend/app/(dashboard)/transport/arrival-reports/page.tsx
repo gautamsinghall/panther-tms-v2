@@ -883,16 +883,16 @@ export default function ArrivalReportsPage() {
     const q = searchQuery.toLowerCase().trim();
     return data.filter((r) => {
       return (
-        r.report_number.toLowerCase().includes(q) ||
-        (r.lr_number && r.lr_number.toLowerCase().includes(q)) ||
-        (r.challan_number && r.challan_number.toLowerCase().includes(q)) ||
-        (r.vendor_name && r.vendor_name.toLowerCase().includes(q)) ||
-        (r.customer_name && r.customer_name.toLowerCase().includes(q)) ||
-        (r.goods_condition && r.goods_condition.toLowerCase().includes(q)) ||
-        (r.vehicle_number && r.vehicle_number.toLowerCase().includes(q)) ||
-        (r.from_location && r.from_location.toLowerCase().includes(q)) ||
-        (r.to_location && r.to_location.toLowerCase().includes(q)) ||
-        (r.issued_by && r.issued_by.toLowerCase().includes(q))
+        r.report_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (r.lr_number && r.lr_number.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.challan_number && r.challan_number.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.vendor_name && r.vendor_name.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.customer_name && r.customer_name.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.goods_condition && r.goods_condition.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.vehicle_number && r.vehicle_number.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.from_location && r.from_location.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.to_location && r.to_location.toLowerCase().trim().startsWith((q).trim())) ||
+        (r.issued_by && r.issued_by.toLowerCase().trim().startsWith((q).trim()))
       );
     });
   }, [data, searchQuery]);

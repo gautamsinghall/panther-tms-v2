@@ -171,18 +171,18 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
         const match =
-          item.name?.toLowerCase().includes(term) ||
-          item.contact_person?.toLowerCase().includes(term) ||
-          item.phone?.toLowerCase().includes(term) ||
-          item.address?.toLowerCase().includes(term) ||
-          item.gstin?.toLowerCase().includes(term) ||
-          item.pan?.toLowerCase().includes(term) ||
-          item.location_display?.toLowerCase().includes(term) ||
-          item.location_name?.toLowerCase().includes(term) ||
-          item.city?.toLowerCase().includes(term) ||
-          item.state?.toLowerCase().includes(term) ||
-          item.pincode?.toLowerCase().includes(term) ||
-          item.country?.toLowerCase().includes(term);
+          item.name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.contact_person?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.phone?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.address?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.gstin?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pan?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.location_display?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.location_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.city?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.state?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pincode?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.country?.toLowerCase().trim().startsWith((term).trim());
         if (!match) return false;
       }
       return true;

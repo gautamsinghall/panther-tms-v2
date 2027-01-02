@@ -43,7 +43,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { formatCurrency, formatDate, cn, matchesPrefix } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
 // ------------------------------------------------------------------------------
@@ -1268,10 +1268,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return billingClients.filter((c) => {
       const matchSearch =
         !searchQuery ||
-        c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (c.code && c.code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (c.phone && c.phone.includes(searchQuery)) ||
-        (c.gstin && c.gstin.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([c.name, c.code, c.phone, c.gstin], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1287,10 +1284,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return vendors.filter((v) => {
       const matchSearch =
         !searchQuery ||
-        v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (v.code && v.code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (v.phone && v.phone.includes(searchQuery)) ||
-        (v.gstin && v.gstin.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([v.name, v.code, v.phone, v.gstin], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1306,11 +1300,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return bankAccounts.filter((b) => {
       const matchSearch =
         !searchQuery ||
-        b.bank_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.account_number_masked.includes(searchQuery) ||
-        (b.ifsc_code && b.ifsc_code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (b.branch_name && b.branch_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (b.issuing_office_name && b.issuing_office_name.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([b.bank_name, b.account_number_masked, b.ifsc_code, b.branch_name, b.issuing_office_name], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1326,10 +1316,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return cashAccounts.filter((c) => {
       const matchSearch =
         !searchQuery ||
-        c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (c.subgroup_name && c.subgroup_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (c.issuing_office_name && c.issuing_office_name.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([c.name, c.code, c.subgroup_name, c.issuing_office_name], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1344,9 +1331,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return drivers.filter((d) => {
       const matchSearch =
         !searchQuery ||
-        d.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (d.license_number && d.license_number.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (d.phone && d.phone.includes(searchQuery));
+        matchesPrefix([d.name, d.license_number, d.phone], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1362,12 +1347,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return companyVehicles.filter((v) => {
       const matchSearch =
         !searchQuery ||
-        v.vehicle_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        v.vehicle_type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (v.ledger_code && v.ledger_code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (v.chassis_number && v.chassis_number.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (v.engine_number && v.engine_number.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (v.default_driver_name && v.default_driver_name.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([v.vehicle_number, v.vehicle_type, v.ledger_code, v.chassis_number, v.engine_number, v.default_driver_name], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1384,10 +1364,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return dutiesAndTaxes.filter((t) => {
       const matchSearch =
         !searchQuery ||
-        t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (t.group_name && t.group_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (t.subgroup_name && t.subgroup_name.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([t.name, t.code, t.group_name, t.subgroup_name], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1403,11 +1380,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return staffImprests.filter((s) => {
       const matchSearch =
         !searchQuery ||
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (s.employee_code && s.employee_code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (s.account_name && s.account_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (s.account_code && s.account_code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (s.department && s.department.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([s.name, s.employee_code, s.account_name, s.account_code, s.department], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1422,9 +1395,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     return fastagLedgers.filter((f) => {
       const matchSearch =
         !searchQuery ||
-        f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (f.vehicle_number && f.vehicle_number.toLowerCase().includes(searchQuery.toLowerCase()));
+        matchesPrefix([f.name, f.code, f.vehicle_number], searchQuery);
 
       const matchStatus =
         statusFilter === "ALL" ||
@@ -1654,15 +1625,9 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
       return list.slice(0, 10);
     }
 
-    return list.filter((item) => {
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.code.toLowerCase().includes(q) ||
-        (item.subgroup && item.subgroup.toLowerCase().includes(q)) ||
-        (item.group && item.group.toLowerCase().includes(q)) ||
-        (item.extraInfo && item.extraInfo.toLowerCase().includes(q))
-      );
-    });
+    return list.filter((item) =>
+      matchesPrefix([item.name, item.code, item.subgroup, item.group, item.extraInfo], q)
+    );
   }, [allUniversalLedgers, universalSearch, universalCategoryFilter]);
 
   const handleSelectUniversalLedger = (item: UniversalLedgerItem) => {
@@ -1683,16 +1648,9 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
     }
     const q = combinedSearch.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((item) => {
-      return (
-        item.name.toLowerCase().includes(q) ||
-        (item.code && item.code.toLowerCase().includes(q)) ||
-        item.category_label.toLowerCase().includes(q) ||
-        item.group_name.toLowerCase().includes(q) ||
-        (item.subgroup_name && item.subgroup_name.toLowerCase().includes(q)) ||
-        (item.extra_info && item.extra_info.toLowerCase().includes(q))
-      );
-    });
+    return list.filter((item) =>
+      matchesPrefix([item.name, item.code, item.category_label, item.group_name, item.subgroup_name, item.extra_info], q)
+    );
   }, [combinedLedgers, combinedSearch, combinedBalanceFilter]);
 
   const handleSelectCombinedLedger = (item: CombinedLedgerApiItem) => {

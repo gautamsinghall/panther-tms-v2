@@ -236,10 +236,10 @@ export default function GPSTrackingPage() {
       const q = searchKeyword.trim().toUpperCase();
       list = list.filter(
         (v) =>
-          v.vehicleNumber.toUpperCase().includes(q) ||
-          (v.driverName && v.driverName.toUpperCase().includes(q)) ||
-          (v.address && v.address.toUpperCase().includes(q)) ||
-          (v.groupName && v.groupName.toUpperCase().includes(q))
+          v.vehicleNumber.toUpperCase().trim().startsWith((q).trim()) ||
+          (v.driverName && v.driverName.toUpperCase().trim().startsWith((q).trim())) ||
+          (v.address && v.address.toUpperCase().trim().startsWith((q).trim())) ||
+          (v.groupName && v.groupName.toUpperCase().trim().startsWith((q).trim()))
       );
     }
 

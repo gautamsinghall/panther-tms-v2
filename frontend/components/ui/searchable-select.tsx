@@ -3,7 +3,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useId, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, Check, X, Plus } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, matchesPrefix } from "@/lib/utils";
 
 export interface SearchableSelectOption {
   label: string;
@@ -139,23 +139,25 @@ export function SearchableSelect({
   };
   const selectedOption = findSelected(value);
 
-  // Filter options based on user text input (matches label, value, subLabel, and keywords)
+  // Letter-by-letter prefix filter across label, subLabel, and keywords (direct label prefix sorted first)
   const filteredOptions = (() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return availableOptions;
-    return availableOptions.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(query) ||
-        String(opt.value).toLowerCase().includes(query) ||
-        (opt.subLabel && opt.subLabel.toLowerCase().includes(query)) ||
-        (opt.keywords && opt.keywords.some((k) => k.toLowerCase().includes(query)))
-    );
+    return availableOptions
+      .filter((opt) =>
+        matchesPrefix([opt.label, opt.subLabel, ...(opt.keywords || [])], query)
+      )
+      .sort((a, b) => {
+        const aDirect = matchesPrefix(a.label, query) ? 0 : 1;
+        const bDirect = matchesPrefix(b.label, query) ? 0 : 1;
+        return aDirect - bDirect;
+      });
   })();
   const visibleOptions = filteredOptions.length > 100 ? filteredOptions.slice(0, 100) : filteredOptions;
 
   useEffect(() => {
     const query = searchQuery.trim();
-    if (!onSearch || !isOpen || query.length < 2) {
+    if (!onSearch || !isOpen || query.length < 1) {
       setRemoteOptions(null);
       setIsSearching(false);
       return;

@@ -179,10 +179,10 @@ export default function GSTApiPage() {
     if (!ledgerSearchTerm) return true;
     const q = ledgerSearchTerm.toLowerCase();
     return (
-      tx.query_value.toLowerCase().includes(q) ||
-      (tx.legal_name && tx.legal_name.toLowerCase().includes(q)) ||
-      (tx.trade_name && tx.trade_name.toLowerCase().includes(q)) ||
-      (tx.source && tx.source.toLowerCase().includes(q))
+      tx.query_value.toLowerCase().trim().startsWith((q).trim()) ||
+      (tx.legal_name && tx.legal_name.toLowerCase().trim().startsWith((q).trim())) ||
+      (tx.trade_name && tx.trade_name.toLowerCase().trim().startsWith((q).trim())) ||
+      (tx.source && tx.source.toLowerCase().trim().startsWith((q).trim()))
     );
   });
 

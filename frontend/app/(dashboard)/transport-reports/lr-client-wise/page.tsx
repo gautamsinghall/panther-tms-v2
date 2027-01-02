@@ -325,17 +325,17 @@ export default function LRClientWisePage() {
         const matchingRecords = (group.records || []).filter((r) => {
           if (!lowerSearch) return true;
           return (
-            (r.lr_number && r.lr_number.toLowerCase().includes(lowerSearch)) ||
-            (r.vehicle_number && r.vehicle_number.toLowerCase().includes(lowerSearch)) ||
-            (r.party_invoice_no && r.party_invoice_no.toLowerCase().includes(lowerSearch)) ||
-            (r.consigner_name && r.consigner_name.toLowerCase().includes(lowerSearch)) ||
-            (r.consignee_name && r.consignee_name.toLowerCase().includes(lowerSearch)) ||
-            (r.billing_customer && r.billing_customer.toLowerCase().includes(lowerSearch)) ||
-            (r.bill_no && r.bill_no.toLowerCase().includes(lowerSearch)) ||
-            (r.site_from && r.site_from.toLowerCase().includes(lowerSearch)) ||
-            (r.site_to && r.site_to.toLowerCase().includes(lowerSearch)) ||
-            (r.booking_status && r.booking_status.toLowerCase().includes(lowerSearch)) ||
-            (r.payment_type && r.payment_type.toLowerCase().includes(lowerSearch))
+            (r.lr_number && r.lr_number.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.vehicle_number && r.vehicle_number.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.party_invoice_no && r.party_invoice_no.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.consigner_name && r.consigner_name.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.consignee_name && r.consignee_name.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.billing_customer && r.billing_customer.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.bill_no && r.bill_no.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.site_from && r.site_from.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.site_to && r.site_to.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.booking_status && r.booking_status.toLowerCase().trim().startsWith((lowerSearch).trim())) ||
+            (r.payment_type && r.payment_type.toLowerCase().trim().startsWith((lowerSearch).trim()))
           );
         });
 

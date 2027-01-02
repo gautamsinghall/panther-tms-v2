@@ -15,7 +15,7 @@ import {
   Download,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, matchesPrefix } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -257,13 +257,19 @@ export function DataTable<T extends Record<string, any>>({
 
     return data.filter((row) => {
       if (activeSearchCol && row[activeSearchCol] !== undefined) {
-        return String(row[activeSearchCol]).toLowerCase().includes(term);
+        return matchesPrefix(row[activeSearchCol], term);
       }
-      return Object.values(row).some((val) =>
-        String(val ?? "").toLowerCase().includes(term)
-      );
+      if (activeColumns.some((col) => col.key && row[col.key] !== undefined && matchesPrefix(row[col.key], term))) {
+        return true;
+      }
+      return Object.entries(row).some(([k, val]) => {
+        if (k === "id" || k === "_id" || typeof val === "boolean" || val === null || val === undefined) return false;
+        const s = String(val);
+        if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return false;
+        return matchesPrefix(s, term);
+      });
     });
-  }, [data, searchTerm, activeSearchCol]);
+  }, [data, searchTerm, activeSearchCol, activeColumns]);
 
   const sortedData = useMemo(() => {
     if (!sortKey || !sortDirection) return filteredData;

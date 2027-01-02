@@ -840,7 +840,7 @@ export default function NormalPurchasePage() {
         const party = (v.party_name || "").toLowerCase();
         const gstin = (v.party_gstin || "").toLowerCase();
         const cc = (v.cost_center || "").toLowerCase();
-        if (!num.includes(q) && !ref.includes(q) && !party.includes(q) && !gstin.includes(q) && !cc.includes(q)) {
+        if (!num.trim().startsWith((q).trim()) && !ref.trim().startsWith((q).trim()) && !party.trim().startsWith((q).trim()) && !gstin.trim().startsWith((q).trim()) && !cc.trim().startsWith((q).trim())) {
           return false;
         }
       }

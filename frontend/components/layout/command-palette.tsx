@@ -25,7 +25,7 @@ import {
   BookOpen,
   ScanSearch,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, matchesPrefix } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { getWorkspaceUrl } from "@/lib/auth";
 import { canAccessRoute } from "@/lib/permissions";
@@ -407,7 +407,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (!isOpen || trimmed.length < 2 || !canSearchLrs) {
+    if (!isOpen || trimmed.length < 1 || !canSearchLrs) {
       setRecordItems([]);
       setSearchStatus("idle");
       return;
@@ -471,27 +471,21 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
 
   const trimmedQuery = query.trim().toLowerCase();
   const scoreMatch = (item: CommandItem, q: string): number => {
-    const t = item.title.toLowerCase();
+    const t = item.title.trim().toLowerCase();
     if (t === q) return 0;
     if (t.startsWith(q)) return 1;
-    if (t.includes(q)) return 2;
-    if (item.keywords?.some((k) => k.toLowerCase().includes(q))) return 3;
-    if (item.category.toLowerCase().includes(q)) return 4;
-    return 5;
+    if (item.keywords?.some((k) => matchesPrefix(k, q))) return 2;
+    if (matchesPrefix(item.category, q)) return 3;
+    return 4;
   };
 
-  // Filter permitted items matching query across title, description, category, and keywords
+  // Letter-by-letter prefix filter across title, category, and keywords
   const filteredItems = permittedItems.filter((item) => {
     if (!trimmedQuery) return true;
-    return (
-      item.title.toLowerCase().includes(trimmedQuery) ||
-      item.description.toLowerCase().includes(trimmedQuery) ||
-      item.category.toLowerCase().includes(trimmedQuery) ||
-      (item.keywords && item.keywords.some((k) => k.toLowerCase().includes(trimmedQuery)))
-    );
+    return matchesPrefix([item.title, item.category, ...(item.keywords || [])], trimmedQuery);
   }).sort((a, b) => (trimmedQuery ? scoreMatch(a, trimmedQuery) - scoreMatch(b, trimmedQuery) : 0));
 
-  const allResults = query.trim().length >= 2 ? [...recordItems, ...filteredItems] : filteredItems;
+  const allResults = query.trim().length >= 1 ? [...recordItems, ...filteredItems] : filteredItems;
 
   const handleSelect = (item: CommandItem) => {
     if (!canAccessRoute(item.href)) return;

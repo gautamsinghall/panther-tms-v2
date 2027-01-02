@@ -658,20 +658,20 @@ export default function VendorMasterPage(props: any = {}) {
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
         const match =
-          item.name?.toLowerCase().includes(term) ||
-          item.phone?.toLowerCase().includes(term) ||
-          item.email?.toLowerCase().includes(term) ||
-          item.gstin?.toLowerCase().includes(term) ||
-          item.pan?.toLowerCase().includes(term) ||
-          item.city?.toLowerCase().includes(term) ||
-          item.state?.toLowerCase().includes(term) ||
-          item.pincode?.toLowerCase().includes(term) ||
-          item.industry?.toLowerCase().includes(term) ||
-          item.legal_status?.toLowerCase().includes(term) ||
+          item.name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.phone?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.email?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.gstin?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pan?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.city?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.state?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pincode?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.industry?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.legal_status?.toLowerCase().trim().startsWith((term).trim()) ||
           item.route_lanes?.some(
             (l) =>
-              l.from_location_name?.toLowerCase().includes(term) ||
-              l.to_location_name?.toLowerCase().includes(term)
+              l.from_location_name?.toLowerCase().trim().startsWith((term).trim()) ||
+              l.to_location_name?.toLowerCase().trim().startsWith((term).trim())
           );
         if (!match) return false;
       }

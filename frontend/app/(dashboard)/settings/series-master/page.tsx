@@ -670,12 +670,12 @@ export default function SeriesMasterPage() {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesDoc = item.document_type.toLowerCase().includes(q);
-        const matchesName = (item.series_name || "").toLowerCase().includes(q);
-        const matchesPrefix = item.prefix.toLowerCase().includes(q);
-        const matchesSuffix = (item.suffix || "").toLowerCase().includes(q);
-        const matchesCategory = (item.category_name || "").toLowerCase().includes(q);
-        const matchesOffice = (item.issuing_office_name || "").toLowerCase().includes(q);
+        const matchesDoc = item.document_type.toLowerCase().trim().startsWith((q).trim());
+        const matchesName = (item.series_name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesPrefix = item.prefix.toLowerCase().trim().startsWith((q).trim());
+        const matchesSuffix = (item.suffix || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesCategory = (item.category_name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesOffice = (item.issuing_office_name || "").toLowerCase().trim().startsWith((q).trim());
         if (
           !matchesDoc &&
           !matchesName &&

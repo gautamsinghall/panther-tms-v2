@@ -247,14 +247,14 @@ export default function LoadingSlipPage() {
     if (!searchTerm.trim()) return data;
     const q = searchTerm.trim().toLowerCase();
     return data.filter((row) =>
-      row.slip_number?.toLowerCase().includes(q) ||
-      row.vehicle_number?.toLowerCase().includes(q) ||
-      row.consigner_name?.toLowerCase().includes(q) ||
-      row.phone?.toLowerCase().includes(q) ||
-      row.lorry_coordinator?.toLowerCase().includes(q) ||
-      row.origin_city?.toLowerCase().includes(q) ||
-      row.destination_city?.toLowerCase().includes(q) ||
-      row.lr_number?.toLowerCase().includes(q)
+      row.slip_number?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.vehicle_number?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.consigner_name?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.phone?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.lorry_coordinator?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.origin_city?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.destination_city?.toLowerCase().trim().startsWith((q).trim()) ||
+      row.lr_number?.toLowerCase().trim().startsWith((q).trim())
     );
   }, [data, searchTerm]);
 

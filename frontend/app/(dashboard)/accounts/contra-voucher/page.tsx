@@ -439,10 +439,10 @@ export default function ContraVoucherPage() {
       const q = searchQuery.toLowerCase().trim();
       const matchQuery =
         !q ||
-        v.voucher_number.toLowerCase().includes(q) ||
-        (v.party_name || "").toLowerCase().includes(q) ||
-        (v.reference_number || "").toLowerCase().includes(q) ||
-        (v.narration || "").toLowerCase().includes(q);
+        v.voucher_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (v.party_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (v.reference_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (v.narration || "").toLowerCase().trim().startsWith((q).trim());
 
       const cType = (v.tax_breakup?.contra_type || "").toUpperCase();
       const matchType =

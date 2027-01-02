@@ -217,10 +217,10 @@ export default function DriverSettlementPage() {
     return settlements.filter((s) => {
       if (!q) return true;
       return (
-        s.settlement_number.toLowerCase().includes(q) ||
-        (s.driver_name || "").toLowerCase().includes(q) ||
-        (s.otc_number || "").toLowerCase().includes(q) ||
-        (s.vehicle_number || "").toLowerCase().includes(q)
+        s.settlement_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (s.driver_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (s.otc_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (s.vehicle_number || "").toLowerCase().trim().startsWith((q).trim())
       );
     });
   }, [settlements, searchQuery]);

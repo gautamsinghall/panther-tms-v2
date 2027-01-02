@@ -449,9 +449,9 @@ export default function CreditDebitNotesPage() {
       // Search
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchNum = v.voucher_number?.toLowerCase().includes(q);
-        const matchParty = v.party_name?.toLowerCase().includes(q);
-        const matchRef = v.reference_number?.toLowerCase().includes(q) || v.against_voucher_number?.toLowerCase().includes(q);
+        const matchNum = v.voucher_number?.toLowerCase().trim().startsWith((q).trim());
+        const matchParty = v.party_name?.toLowerCase().trim().startsWith((q).trim());
+        const matchRef = v.reference_number?.toLowerCase().trim().startsWith((q).trim()) || v.against_voucher_number?.toLowerCase().trim().startsWith((q).trim());
         if (!matchNum && !matchParty && !matchRef) return false;
       }
       return true;

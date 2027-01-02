@@ -1412,11 +1412,11 @@ export default function HireChallansPage() {
       if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
       if (searchTerm) {
         const term = searchTerm.toLowerCase();
-        const matchesNo = item.challan_number.toLowerCase().includes(term);
-        const matchesVeh = (item.vehicle_number || "").toLowerCase().includes(term);
-        const matchesDriver = (item.driver_name || "").toLowerCase().includes(term);
-        const matchesOwner = (item.vendor_name || item.owner_name || "").toLowerCase().includes(term);
-        const matchesOffice = (item.issuing_office_name || "").toLowerCase().includes(term);
+        const matchesNo = item.challan_number.toLowerCase().trim().startsWith((term).trim());
+        const matchesVeh = (item.vehicle_number || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesDriver = (item.driver_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesOwner = (item.vendor_name || item.owner_name || "").toLowerCase().trim().startsWith((term).trim());
+        const matchesOffice = (item.issuing_office_name || "").toLowerCase().trim().startsWith((term).trim());
         if (!matchesNo && !matchesVeh && !matchesDriver && !matchesOwner && !matchesOffice) {
           return false;
         }

@@ -168,11 +168,11 @@ export default function EmployeeImprestPage() {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const matchesName = (emp.name || "").toLowerCase().includes(q);
-        const matchesDept = (emp.department || "").toLowerCase().includes(q);
-        const matchesPhone = (emp.phone || "").toLowerCase().includes(q);
-        const matchesAccount = (emp.imprest_account_name || "").toLowerCase().includes(q);
-        const matchesAccCode = (emp.imprest_account_code || "").toLowerCase().includes(q);
+        const matchesName = (emp.name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesDept = (emp.department || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesPhone = (emp.phone || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesAccount = (emp.imprest_account_name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesAccCode = (emp.imprest_account_code || "").toLowerCase().trim().startsWith((q).trim());
         return (
           matchesName ||
           matchesDept ||

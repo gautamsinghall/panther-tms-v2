@@ -327,7 +327,7 @@ async def list_locations_page(
     if active is not None:
         filters.append(Location.is_active == active)
     if search:
-        term = f"%{search.strip()}%"
+        term = f"{search.strip()}%"
         filters.append(or_(
             Location.city_name.ilike(term),
             Location.state.ilike(term),

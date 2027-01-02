@@ -103,12 +103,12 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
       if (statusFilter === "INACTIVE" && item.is_active) return false;
       if (searchTerm.trim()) {
         const query = searchTerm.toLowerCase();
-        const matchesName = item.name?.toLowerCase().includes(query);
-        const matchesPhone = item.phone?.toLowerCase().includes(query);
-        const matchesClasses = item.vehicle_classes?.toLowerCase().includes(query);
-        const matchesStatus = item.dl_status?.toLowerCase().includes(query);
-        const matchesAadhar = item.aadhar_no?.toLowerCase().includes(query);
-        const matchesPan = item.pan_no?.toLowerCase().includes(query);
+        const matchesName = item.name?.toLowerCase().trim().startsWith((query).trim());
+        const matchesPhone = item.phone?.toLowerCase().trim().startsWith((query).trim());
+        const matchesClasses = item.vehicle_classes?.toLowerCase().trim().startsWith((query).trim());
+        const matchesStatus = item.dl_status?.toLowerCase().trim().startsWith((query).trim());
+        const matchesAadhar = item.aadhar_no?.toLowerCase().trim().startsWith((query).trim());
+        const matchesPan = item.pan_no?.toLowerCase().trim().startsWith((query).trim());
         if (!matchesName && !matchesPhone && !matchesClasses && !matchesStatus && !matchesAadhar && !matchesPan) {
           return false;
         }

@@ -80,10 +80,10 @@ export default function SimApiPage() {
     if (!walletTxFilter) return true;
     const q = walletTxFilter.toLowerCase();
     return (
-      (tx.vehicle_number && tx.vehicle_number.toLowerCase().includes(q)) ||
-      (tx.trip_id && String(tx.trip_id).includes(q)) ||
-      tx.transaction_type.toLowerCase().includes(q) ||
-      tx.description.toLowerCase().includes(q)
+      (tx.vehicle_number && tx.vehicle_number.toLowerCase().trim().startsWith((q).trim())) ||
+      (tx.trip_id && String(tx.trip_id).trim().startsWith((q).trim())) ||
+      tx.transaction_type.toLowerCase().trim().startsWith((q).trim()) ||
+      tx.description.toLowerCase().trim().startsWith((q).trim())
     );
   });
 

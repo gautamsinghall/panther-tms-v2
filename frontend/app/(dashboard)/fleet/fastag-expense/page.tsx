@@ -323,12 +323,12 @@ function FastagExpenseContent() {
     if (!q) return data;
     return data.filter(
       (r) =>
-        r.expense_number.toLowerCase().includes(q) ||
-        r.vehicle_number.toLowerCase().includes(q) ||
-        (r.trip_expense_number || "").toLowerCase().includes(q) ||
-        (r.trip_no || "").toLowerCase().includes(q) ||
-        r.dr_account_names.some((n) => n.toLowerCase().includes(q)) ||
-        r.cr_account_names.some((n) => n.toLowerCase().includes(q))
+        r.expense_number.toLowerCase().trim().startsWith((q).trim()) ||
+        r.vehicle_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (r.trip_expense_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (r.trip_no || "").toLowerCase().trim().startsWith((q).trim()) ||
+        r.dr_account_names.some((n) => n.toLowerCase().trim().startsWith((q).trim())) ||
+        r.cr_account_names.some((n) => n.toLowerCase().trim().startsWith((q).trim()))
     );
   }, [data, searchQuery]);
 

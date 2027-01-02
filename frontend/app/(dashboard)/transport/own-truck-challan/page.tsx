@@ -298,12 +298,12 @@ export default function OwnTruckChallanPage() {
     return challans.filter((c) => {
       if (!q) return true;
       return (
-        c.otc_number.toLowerCase().includes(q) ||
-        (c.lr_number || "").toLowerCase().includes(q) ||
-        c.vehicle_number.toLowerCase().includes(q) ||
-        (c.driver_name || "").toLowerCase().includes(q) ||
-        c.from_location.toLowerCase().includes(q) ||
-        c.to_location.toLowerCase().includes(q)
+        c.otc_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (c.lr_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        c.vehicle_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (c.driver_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+        c.from_location.toLowerCase().trim().startsWith((q).trim()) ||
+        c.to_location.toLowerCase().trim().startsWith((q).trim())
       );
     });
   }, [challans, searchQuery]);

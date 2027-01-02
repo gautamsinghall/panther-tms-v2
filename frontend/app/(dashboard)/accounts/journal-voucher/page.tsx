@@ -802,12 +802,12 @@ export default function JournalVouchersPage() {
     return vouchers.filter((v) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const mNum = (v.voucher_number || "").toLowerCase().includes(q);
-        const mRef = (v.reference_number || "").toLowerCase().includes(q);
-        const mNarr = (v.narration || "").toLowerCase().includes(q);
-        const mParty = (v.party_name || "").toLowerCase().includes(q);
+        const mNum = (v.voucher_number || "").toLowerCase().trim().startsWith((q).trim());
+        const mRef = (v.reference_number || "").toLowerCase().trim().startsWith((q).trim());
+        const mNarr = (v.narration || "").toLowerCase().trim().startsWith((q).trim());
+        const mParty = (v.party_name || "").toLowerCase().trim().startsWith((q).trim());
         const mEntries = (v.ledger_entries || []).some(
-          (le) => (le.account_name || "").toLowerCase().includes(q)
+          (le) => (le.account_name || "").toLowerCase().trim().startsWith((q).trim())
         );
         if (!mNum && !mRef && !mNarr && !mParty && !mEntries) return false;
       }

@@ -454,13 +454,13 @@ export default function CompanyBankAccountsPage() {
       // Search filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesBank = acc.bank_name.toLowerCase().includes(q);
-        const matchesHolder = acc.account_holder_name.toLowerCase().includes(q);
-        const matchesNumber = (acc.account_number || "").includes(q);
-        const matchesMasked = (acc.account_number_masked || "").includes(q);
-        const matchesIFSC = acc.ifsc_code.toLowerCase().includes(q);
-        const matchesBranch = (acc.branch_name || "").toLowerCase().includes(q);
-        const matchesOffice = (acc.issuing_office_name || "").toLowerCase().includes(q);
+        const matchesBank = acc.bank_name.toLowerCase().trim().startsWith((q).trim());
+        const matchesHolder = acc.account_holder_name.toLowerCase().trim().startsWith((q).trim());
+        const matchesNumber = (acc.account_number || "").trim().startsWith((q).trim());
+        const matchesMasked = (acc.account_number_masked || "").trim().startsWith((q).trim());
+        const matchesIFSC = acc.ifsc_code.toLowerCase().trim().startsWith((q).trim());
+        const matchesBranch = (acc.branch_name || "").toLowerCase().trim().startsWith((q).trim());
+        const matchesOffice = (acc.issuing_office_name || "").toLowerCase().trim().startsWith((q).trim());
         if (!matchesBank && !matchesHolder && !matchesNumber && !matchesMasked && !matchesIFSC && !matchesBranch && !matchesOffice) {
           return false;
         }

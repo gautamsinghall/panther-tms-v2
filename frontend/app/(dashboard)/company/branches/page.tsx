@@ -254,11 +254,11 @@ export default function IssuingOfficesPage() {
     if (!searchTerm) return true;
     const term = searchTerm.toLowerCase();
     return (
-      b.code?.toLowerCase().includes(term) ||
-      b.name?.toLowerCase().includes(term) ||
-      b.city?.toLowerCase().includes(term) ||
-      b.state?.toLowerCase().includes(term) ||
-      b.gstin?.toLowerCase().includes(term)
+      b.code?.toLowerCase().trim().startsWith((term).trim()) ||
+      b.name?.toLowerCase().trim().startsWith((term).trim()) ||
+      b.city?.toLowerCase().trim().startsWith((term).trim()) ||
+      b.state?.toLowerCase().trim().startsWith((term).trim()) ||
+      b.gstin?.toLowerCase().trim().startsWith((term).trim())
     );
   });
 

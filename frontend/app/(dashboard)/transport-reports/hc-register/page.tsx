@@ -334,18 +334,18 @@ export default function HCRegisterPage() {
 
     return data.filter((row) => {
       return (
-        String(row.challan_number || "").toLowerCase().includes(term) ||
-        String(row.vehicle_number || "").toLowerCase().includes(term) ||
-        String(row.vendor_name || row.owner_name || "").toLowerCase().includes(term) ||
-        String(row.driver_name || "").toLowerCase().includes(term) ||
-        String(row.driver_phone || "").toLowerCase().includes(term) ||
-        String(row.from_location || "").toLowerCase().includes(term) ||
-        String(row.to_location || "").toLowerCase().includes(term) ||
-        String(row.vendor_ref_no || "").toLowerCase().includes(term) ||
-        String(row.lr_number || "").toLowerCase().includes(term) ||
-        String(row.issuing_office_name || "").toLowerCase().includes(term) ||
-        String(row.status || "").toLowerCase().includes(term) ||
-        String(row.remarks || "").toLowerCase().includes(term)
+        String(row.challan_number || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.vehicle_number || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.vendor_name || row.owner_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.driver_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.driver_phone || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.from_location || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.to_location || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.vendor_ref_no || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.lr_number || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.issuing_office_name || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.status || "").toLowerCase().trim().startsWith((term).trim()) ||
+        String(row.remarks || "").toLowerCase().trim().startsWith((term).trim())
       );
     });
   }, [data, searchTerm]);

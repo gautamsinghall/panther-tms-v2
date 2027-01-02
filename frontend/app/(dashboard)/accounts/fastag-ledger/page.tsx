@@ -320,11 +320,11 @@ export default function FastagLedgerPage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const hit =
-          item.name.toLowerCase().includes(q) ||
-          item.code.toLowerCase().includes(q) ||
-          (item.vehicle_number || "").toLowerCase().includes(q) ||
-          item.group_name.toLowerCase().includes(q) ||
-          item.subgroup_name.toLowerCase().includes(q);
+          item.name.toLowerCase().trim().startsWith((q).trim()) ||
+          item.code.toLowerCase().trim().startsWith((q).trim()) ||
+          (item.vehicle_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+          item.group_name.toLowerCase().trim().startsWith((q).trim()) ||
+          item.subgroup_name.toLowerCase().trim().startsWith((q).trim());
         if (!hit) return false;
       }
       return true;

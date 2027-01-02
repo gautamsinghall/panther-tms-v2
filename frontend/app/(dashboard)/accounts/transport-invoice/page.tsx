@@ -572,12 +572,12 @@ function TransportInvoiceContent() {
         const gstin = (v.party_gstin || "").toLowerCase();
         const irnVal = (v.irn || "").toLowerCase();
         if (
-          !vNum.includes(q) &&
-          !pName.includes(q) &&
-          !clientName.includes(q) &&
-          !lrNum.includes(q) &&
-          !gstin.includes(q) &&
-          !irnVal.includes(q)
+          !vNum.trim().startsWith((q).trim()) &&
+          !pName.trim().startsWith((q).trim()) &&
+          !clientName.trim().startsWith((q).trim()) &&
+          !lrNum.trim().startsWith((q).trim()) &&
+          !gstin.trim().startsWith((q).trim()) &&
+          !irnVal.trim().startsWith((q).trim())
         ) {
           return false;
         }

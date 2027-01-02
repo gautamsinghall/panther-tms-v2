@@ -54,7 +54,7 @@ export default function LocationPage({ embedded = false, onCreated, onCancel }: 
     setErrorMessage(null);
     try {
       const params = new URLSearchParams({ page: "1", page_size: "100" });
-      if (query.trim().length >= 2) params.set("search", query.trim());
+      if (query.trim().length >= 1) params.set("search", query.trim());
       const res = await apiClient<{ items: LocationRecord[] }>(`/api/v1/general/locations?${params}`);
       setData(res.items || []);
     } catch (err: any) {

@@ -505,18 +505,18 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
         const match =
-          item.name?.toLowerCase().includes(term) ||
-          item.code?.toLowerCase().includes(term) ||
-          item.company_name?.toLowerCase().includes(term) ||
-          item.contact_person?.toLowerCase().includes(term) ||
-          item.phone?.toLowerCase().includes(term) ||
-          item.email?.toLowerCase().includes(term) ||
-          item.gstin?.toLowerCase().includes(term) ||
-          item.pan?.toLowerCase().includes(term) ||
-          item.city?.toLowerCase().includes(term) ||
-          item.state?.toLowerCase().includes(term) ||
-          item.billing_state?.toLowerCase().includes(term) ||
-          item.address?.toLowerCase().includes(term);
+          item.name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.code?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.company_name?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.contact_person?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.phone?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.email?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.gstin?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.pan?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.city?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.state?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.billing_state?.toLowerCase().trim().startsWith((term).trim()) ||
+          item.address?.toLowerCase().trim().startsWith((term).trim());
         if (!match) return false;
       }
       return true;

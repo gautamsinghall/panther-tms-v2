@@ -104,9 +104,9 @@ function BillingClientPicker({
       allAvailable.filter(
         (c) =>
           !selectedSet.has(c.id) &&
-          (c.name.toLowerCase().includes(search.toLowerCase()) ||
-            (c.gstin || "").toLowerCase().includes(search.toLowerCase()) ||
-            (c.city || "").toLowerCase().includes(search.toLowerCase()))
+          (c.name.toLowerCase().trim().startsWith((search.toLowerCase()).trim()) ||
+            (c.gstin || "").toLowerCase().trim().startsWith((search.toLowerCase()).trim()) ||
+            (c.city || "").toLowerCase().trim().startsWith((search.toLowerCase()).trim()))
       ),
     [allAvailable, selectedSet, search]
   );
@@ -862,10 +862,10 @@ function GroupCompanyPageContent() {
     return data.filter((row) => {
       const matchSearch =
         !searchTerm ||
-        row.company_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        row.company_name.toLowerCase().trim().startsWith((searchTerm.toLowerCase()).trim()) ||
         row.billing_clients?.some((c) =>
-          c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          (c.city && c.city.toLowerCase().includes(searchTerm.toLowerCase()))
+          c.name.toLowerCase().trim().startsWith((searchTerm.toLowerCase()).trim()) ||
+          (c.city && c.city.toLowerCase().trim().startsWith((searchTerm.toLowerCase()).trim()))
         );
 
       const matchStatus =

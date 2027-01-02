@@ -679,13 +679,13 @@ export default function TripExpensePage() {
     if (!q) return data;
     return data.filter(
       (r) =>
-        r.expense_number.toLowerCase().includes(q) ||
-        r.vehicle_number.toLowerCase().includes(q) ||
-        (r.driver_name || "").toLowerCase().includes(q) ||
-        (r.hc_number || "").toLowerCase().includes(q) ||
-        ((r as any).otc_number || "").toLowerCase().includes(q) ||
-        (r.lr_number || "").toLowerCase().includes(q) ||
-        (r.vendor_name || "").toLowerCase().includes(q)
+        r.expense_number.toLowerCase().trim().startsWith((q).trim()) ||
+        r.vehicle_number.toLowerCase().trim().startsWith((q).trim()) ||
+        (r.driver_name || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (r.hc_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        ((r as any).otc_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (r.lr_number || "").toLowerCase().trim().startsWith((q).trim()) ||
+        (r.vendor_name || "").toLowerCase().trim().startsWith((q).trim())
     );
   }, [data, searchQuery]);
 
