@@ -333,3 +333,8 @@ async def test_trip_expense_fastag_never_credits_driver_account(fastag_session):
     # Driver Ledger & Balance API only see ₹5,000
     drv_list = await master_ledger_service.list_driver_ledgers(session)
     assert drv_list[0].total_expenses == Decimal("5000.00")
+
+    # Misc Accounts API returns truck FASTag ledgers so Payment Voucher can recharge them directly
+    from app.modules.misc import service as misc_service
+    all_accs = await misc_service.get_accounts(session)
+    assert any(a.fastag_vehicle_id == 1 for a in all_accs)

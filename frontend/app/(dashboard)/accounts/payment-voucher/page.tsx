@@ -224,6 +224,8 @@ interface AccountOption {
   group_name?: string;
   group_code?: string | null;
   primary_group_code?: string | null;
+  ledger_type?: string | null;
+  fastag_vehicle_id?: number | null;
 }
 
 interface OpenBill {
@@ -400,27 +402,7 @@ export default function PaymentVoucherPage() {
     });
     setBankAccounts(liquid.length > 0 ? liquid : accountsRes);
 
-    const exp = accountsRes.filter((a) => {
-      const pg = (a.primary_group_code || "").toUpperCase();
-      const grp = (a.group_code || "").toUpperCase();
-      const code = (a.code || "").toUpperCase();
-      const name = (a.name || "").toLowerCase();
-      if (pg === "EXPENSE" || grp === "EXP_DIRECT" || grp === "EXP_INDIRECT" || grp === "CL" || grp === "LOANS_ADV_ASSET") {
-        return true;
-      }
-      return (
-        code.includes("EXP") ||
-        code.includes("ADVANCES") ||
-        code.includes("PAYABLE") ||
-        code.includes("IMP") ||
-        code.includes("EMP") ||
-        name.includes("imprest") ||
-        name.includes("expense") ||
-        name.includes("advance") ||
-        name.includes("salary")
-      );
-    });
-    setExpenseAccounts(exp.length > 0 ? exp : accountsRes);
+    setExpenseAccounts(accountsRes);
   };
 
   const loadData = async () => {
@@ -1642,7 +1624,7 @@ export default function PaymentVoucherPage() {
                       }}
                       className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
                     >
-                      <option value="">-- Select Expense Ledger --</option>
+                      <option value="">-- Select Expense / Ledger Head --</option>
                       {expenseAccounts.some((a) => (a.code || "").includes("IMP") || (a.name || "").toLowerCase().includes("imprest")) && (
                         <optgroup label="Staff Imprest & Operating Float">
                           {expenseAccounts
@@ -1654,9 +1636,39 @@ export default function PaymentVoucherPage() {
                             ))}
                         </optgroup>
                       )}
-                      <optgroup label="Direct Business Expense Heads">
+                      {expenseAccounts.some(
+                        (a) =>
+                          a.ledger_type === "VEHICLE_FASTAG_LEDGER" ||
+                          Boolean(a.fastag_vehicle_id) ||
+                          (a.code || "").toUpperCase().startsWith("FTAG_")
+                      ) && (
+                        <optgroup label="Truck FASTag Wallets">
+                          {expenseAccounts
+                            .filter(
+                              (a) =>
+                                !(a.code || "").includes("IMP") &&
+                                !(a.name || "").toLowerCase().includes("imprest") &&
+                                (a.ledger_type === "VEHICLE_FASTAG_LEDGER" ||
+                                  Boolean(a.fastag_vehicle_id) ||
+                                  (a.code || "").toUpperCase().startsWith("FTAG_"))
+                            )
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                🛣️ {a.name} ({a.code})
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="All Expense & Other Ledgers">
                         {expenseAccounts
-                          .filter((a) => !(a.code || "").includes("IMP") && !(a.name || "").toLowerCase().includes("imprest"))
+                          .filter(
+                            (a) =>
+                              !(a.code || "").includes("IMP") &&
+                              !(a.name || "").toLowerCase().includes("imprest") &&
+                              a.ledger_type !== "VEHICLE_FASTAG_LEDGER" &&
+                              !a.fastag_vehicle_id &&
+                              !(a.code || "").toUpperCase().startsWith("FTAG_")
+                          )
                           .map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name} ({a.code})
