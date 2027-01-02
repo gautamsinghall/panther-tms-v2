@@ -1,14 +1,20 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { ChevronRight, Download, Printer, CheckCircle2, AlertTriangle, RefreshCw } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
-import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
-import { formatCurrency } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
+import {
+  TableToolbar,
+  StatusTabs,
+  TableShell,
+  IdentityCell,
+  MoneyCell,
+  SectionBar,
+  PtColumnDef,
+} from "@/components/panther-table";
+import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
 
 interface TrialBalanceAccount {
   account_id: number;
@@ -51,8 +57,12 @@ interface TrialBalanceResponse {
 function Balances({ debit, credit }: { debit: number; credit: number }) {
   return (
     <>
-      <td className="px-4 text-right font-mono whitespace-nowrap">{Number(debit) ? formatCurrency(Number(debit)) : "—"}</td>
-      <td className="px-4 text-right font-mono whitespace-nowrap">{Number(credit) ? formatCurrency(Number(credit)) : "—"}</td>
+      <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-bold text-[var(--pt-text)] pt-tabular whitespace-nowrap">
+        {Number(debit) ? formatPtMoney(Number(debit), 2) : "—"}
+      </td>
+      <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-bold text-[var(--pt-text)] pt-tabular whitespace-nowrap">
+        {Number(credit) ? formatPtMoney(Number(credit), 2) : "—"}
+      </td>
     </>
   );
 }
@@ -69,44 +79,69 @@ function GroupedBalance({ data }: { data: TrialBalanceResponse }) {
   const allOpen = expanded.length === groups.length;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-800">
-      <div className="flex items-center justify-between gap-2 px-4 py-3">
-        <h2 className="text-sm font-semibold">Closing balance · {data.as_of_date}</h2>
+    <div className="rounded-[var(--pt-radius-card)] border border-[var(--pt-border)] bg-[var(--pt-card)] shadow-[var(--pt-shadow-card)] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-5 sm:px-[26px] py-3.5 border-b border-[var(--pt-row-border)]">
+        <span className="text-[13.5px] font-bold text-[var(--pt-text)]">
+          Closing Balance · As of {formatPtDate(data.as_of_date)}
+        </span>
         <Button size="sm" variant="outline" className="print:hidden" onClick={() => setExpanded(allOpen ? [] : groups.map(row => row.key))}>
-          {allOpen ? "Collapse all" : "Expand all"}
+          {allOpen ? "Collapse All" : "Expand All"}
         </Button>
       </div>
-      <div className="overflow-auto max-h-[65vh] print:max-h-none print:overflow-visible">
-        <table className="w-full text-left text-xs" aria-label="Trial balance by account group">
-          <thead className="sticky top-0 z-10 bg-gray-50 text-gray-600">
+      <div className="overflow-auto max-h-[35vh] print:max-h-none print:overflow-visible">
+        <table className="w-full text-left border-separate border-spacing-0" aria-label="Trial balance by account group">
+          <thead className="sticky top-0 z-10 pt-header-gradient">
+            <tr className="h-[56px]">
+              <th scope="col" className="px-4 sm:px-[26px] text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">
+                Particulars / Account Group
+              </th>
+              <th scope="col" className="w-1/5 px-4 sm:px-[26px] text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">
+                Debit ₹
+              </th>
+              <th scope="col" className="w-1/5 px-4 sm:px-[26px] text-right text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)]">
+                Credit ₹
+              </th>
+            </tr>
             <tr>
-              <th scope="col" className="px-4 py-3">Particulars</th>
-              <th scope="col" className="w-1/5 px-4 text-right">Debit (₹)</th>
-              <th scope="col" className="w-1/5 px-4 text-right">Credit (₹)</th>
+              <td colSpan={3} className="p-0"><div className="pt-header-accent-line w-full" /></td>
             </tr>
           </thead>
-          {groups.map(({ group, primary, key }) => {
+          {groups.map(({ group, primary, key }, idx) => {
             const open = expanded.includes(key);
             return (
-              <tbody key={key} className="border-t border-gray-100">
-                <tr className={`font-semibold hover:bg-primary-50 focus-within:bg-primary-50 ${open ? "bg-primary-50 text-primary-700" : ""}`}>
-                  <th scope="row" className="font-semibold">
+              <tbody key={key}>
+                <tr
+                  className={`pt-tr font-bold border-b border-[var(--pt-row-border)] transition-colors ${
+                    open
+                      ? "bg-[var(--pt-row-hover)] text-[var(--pt-blue)]"
+                      : idx % 2 === 1
+                      ? "bg-[var(--pt-row-alt)] text-[var(--pt-text)]"
+                      : "bg-[var(--pt-card)] text-[var(--pt-text)]"
+                  }`}
+                >
+                  <th scope="row" className="font-bold border-b border-[var(--pt-row-border)]">
                     <button
                       type="button"
                       aria-expanded={open}
                       onClick={() => setExpanded(prev => prev.includes(key) ? prev.filter(id => id !== key) : [...prev, key])}
-                      className="flex w-full min-w-48 items-center gap-2 px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                      className="pt-focus-ring flex w-full min-w-48 items-center gap-2.5 px-4 sm:px-[26px] py-3.5 text-left text-[14.5px] cursor-pointer"
                     >
-                      <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-primary motion-safe:transition-transform print:hidden ${open ? "rotate-90" : ""}`} />
-                      <span>{group.group_name} <span className="ml-1 text-[11px] font-normal text-gray-500">{primary}</span></span>
+                      <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--pt-blue)] motion-safe:transition-transform print:hidden ${open ? "rotate-90" : ""}`} />
+                      <span>
+                        {toTitleCase(group.group_name)}{" "}
+                        <span className="ml-1.5 text-[12.5px] font-medium text-[var(--pt-muted)]">
+                          · {toTitleCase(primary)}
+                        </span>
+                      </span>
                     </button>
                   </th>
                   <Balances debit={group.group_debit} credit={group.group_credit} />
                 </tr>
                 {group.accounts.map(account => (
-                  <tr key={account.account_id} className={open ? "text-gray-600 hover:bg-gray-50" : "hidden print:table-row"}>
-                    <th scope="row" className="py-2 pl-12 pr-4 font-normal">
-                      {account.account_name} <span className="ml-1 font-mono text-[10px] text-gray-500">{account.account_code}</span>
+                  <tr key={account.account_id} className={open ? "bg-[var(--pt-card)] text-[var(--pt-text-2)] hover:bg-[var(--pt-row-hover)]" : "hidden print:table-row"}>
+                    <th scope="row" className="py-2.5 pl-12 pr-4 font-semibold text-[13.5px] border-b border-[var(--pt-row-border)]">
+                      {toTitleCase(account.account_name)}{" "}
+                      <span className="ml-1.5 text-[12px] font-bold text-[var(--pt-blue)] pt-tabular">{account.account_code}</span>
                     </th>
                     <Balances debit={account.debit_balance} credit={account.credit_balance} />
                   </tr>
@@ -114,10 +149,17 @@ function GroupedBalance({ data }: { data: TrialBalanceResponse }) {
               </tbody>
             );
           })}
-          <tfoot className="sticky bottom-0 bg-gray-50 text-sm font-bold">
-            <tr className="border-t-2 border-gray-300">
-              <th scope="row" className="px-4 py-3">Grand Total</th>
-              <Balances debit={data.total_debit} credit={data.total_credit} />
+          <tfoot>
+            <tr className="pt-grandtotal-row pt-tabular">
+              <th scope="row" className="px-4 sm:px-[26px] py-4 text-left text-[14px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
+                Grand Total
+              </th>
+              <td className="px-4 sm:px-[26px] py-4 text-right text-[15px] font-extrabold text-[var(--pt-blue)]">
+                {formatPtMoney(Number(data.total_debit), 2)}
+              </td>
+              <td className="px-4 sm:px-[26px] py-4 text-right text-[15px] font-extrabold text-[var(--pt-green-text)]">
+                {formatPtMoney(Number(data.total_credit), 2)}
+              </td>
             </tr>
           </tfoot>
         </table>
@@ -189,14 +231,42 @@ export default function TrialBalancePage() {
     }
   }
 
-  const columns: ColumnDef<TrialBalanceAccount>[] = [
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const filteredFlat = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return flatAccounts;
+    return flatAccounts.filter((a) =>
+      String(a.account_name || "").toLowerCase().includes(q) ||
+      String(a.account_code || "").toLowerCase().includes(q) ||
+      String(a.group_name || "").toLowerCase().includes(q) ||
+      String(a.primary_group_name || "").toLowerCase().includes(q)
+    );
+  }, [flatAccounts, searchQuery]);
+
+  const columns: PtColumnDef<TrialBalanceAccount>[] = [
+    {
+      key: "account_name",
+      header: "Account Head",
+      sortable: true,
+      mobileRole: "identity",
+      width: "280px",
+      cell: (row) => (
+        <IdentityCell
+          idText={row.account_code}
+          primaryName={toTitleCase(row.account_name)}
+        />
+      ),
+    },
     {
       key: "primary_group_name",
       header: "Primary Group",
       sortable: true,
+      mobileRole: "meta",
+      width: "200px",
       cell: (row) => (
-        <span className="text-xs font-semibold text-[#344054] tracking-tight">
-          {row.primary_group_name}
+        <span className="text-[13.5px] font-bold text-[var(--pt-text)]">
+          {toTitleCase(row.primary_group_name)}
         </span>
       ),
     },
@@ -204,165 +274,170 @@ export default function TrialBalancePage() {
       key: "group_name",
       header: "Group",
       sortable: true,
+      mobileRole: "detail",
+      width: "200px",
       cell: (row) => (
-        <span className="text-xs text-[#667085] font-medium">
-          {row.group_name}
+        <span className="text-[13.5px] font-medium text-[var(--pt-muted)]">
+          {toTitleCase(row.group_name)}
         </span>
-      ),
-    },
-    {
-      key: "account_name",
-      header: "Account Head",
-      sortable: true,
-      cell: (row) => (
-        <div>
-          <span className="font-semibold text-xs text-[#172033] block">
-            {row.account_name}
-          </span>
-          <span className="text-[10px] text-[#98A2B3] font-mono">
-            {row.account_code}
-          </span>
-        </div>
       ),
     },
     {
       key: "debit_balance",
-      header: "Debit (₹)",
+      header: "Debit ₹",
       align: "right",
       isNumeric: true,
+      mobileRole: "primary",
+      width: "180px",
       cell: (row) => (
-        <span className="font-mono text-xs text-[#172033] font-medium">
-          {Number(row.debit_balance) > 0 ? formatCurrency(Number(row.debit_balance)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.debit_balance) > 0 ? Number(row.debit_balance) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "credit_balance",
-      header: "Credit (₹)",
+      header: "Credit ₹",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "180px",
       cell: (row) => (
-        <span className="font-mono text-xs text-[#172033] font-medium">
-          {Number(row.credit_balance) > 0 ? formatCurrency(Number(row.credit_balance)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.credit_balance) > 0 ? Number(row.credit_balance) : null}
+          decimals={2}
+        />
       ),
     },
   ];
 
+  const groupCount = tbData?.primary_groups?.reduce((s, pg) => s + (pg.groups?.length || 0), 0) || 0;
+
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <div className="pt-table-root space-y-5">
+      <TableToolbar
+        moduleLabel="FINANCIAL REPORTS · TRIAL BALANCE"
         title="Trial Balance"
-        description="Review closing debits and credits by group or ledger."
-        breadcrumbs={[
-          { label: "Reports", href: "/reports/daybook" },
-          { label: "Trial Balance" },
+        recordCount={ledgerView ? filteredFlat.length : groupCount}
+        recordLabel={ledgerView ? "accounts" : "groups"}
+        branchScope="All branches"
+        periodLabel={tbData?.as_of_date ? `As of ${formatPtDate(tbData.as_of_date)}` : null}
+        searchValue={ledgerView ? searchQuery : undefined}
+        onSearchChange={ledgerView ? setSearchQuery : undefined}
+        searchPlaceholder="Search account, code, group…"
+        secondaryActions={[
+          {
+            label: "Refresh",
+            icon: <RefreshCw className="w-4 h-4" />,
+            onClick: loadTrialBalance,
+            allowInViewOnly: true,
+          },
+          {
+            label: "Print",
+            icon: <Printer className="w-4 h-4" />,
+            onClick: () => window.print(),
+            allowInViewOnly: true,
+          },
         ]}
         primaryAction={{
           label: isExporting ? "Exporting..." : "Export CSV",
           icon: <Download className="w-4 h-4" />,
           onClick: handleExport,
           disabled: isExporting,
+          allowInViewOnly: true,
         }}
-        secondaryActions={[
-          {
-            label: ledgerView ? "Group view" : "Ledger view",
-            variant: "outline",
-            onClick: () => setLedgerView(value => !value),
-          },
-          {
-            label: "Refresh",
-            icon: <RefreshCw className="w-4 h-4" />,
-            variant: "outline",
-            onClick: loadTrialBalance,
-          },
-          {
-            label: "Print",
-            icon: <Printer className="w-4 h-4" />,
-            variant: "outline",
-            onClick: () => window.print(),
-          },
+      />
+
+      <StatusTabs
+        tabs={[
+          { value: "GROUP", label: "Group View", count: groupCount, tone: "blue" },
+          { value: "LEDGER", label: "Ledger View", count: flatAccounts.length, tone: "grey" },
         ]}
+        activeValue={ledgerView ? "LEDGER" : "GROUP"}
+        onChange={(v) => setLedgerView(v === "LEDGER")}
       />
 
       {/* Equilibrium Status Banner */}
       {!isLoading && !error && tbData && flatAccounts.length > 0 && (
-        <div className={`p-4 rounded-xl border flex flex-wrap gap-3 items-center justify-between ${
-          tbData.is_balanced
-            ? "bg-[#ECFDF3] border-[#A6F4C5] text-[#027A48] dark:bg-emerald-950/40 dark:border-emerald-800/60 dark:text-emerald-300"
-            : "bg-[#FEF3F2] border-[#FECDCA] text-[#B42318] dark:bg-rose-950/40 dark:border-rose-800/60 dark:text-rose-300"
-        }`}>
+        <div
+          className={`p-3 rounded-[var(--pt-radius-card)] border flex flex-wrap gap-3 items-center justify-between ${
+            tbData.is_balanced
+              ? "bg-[var(--pt-green-bg)] border-[var(--pt-green-border)] text-[var(--pt-green-text)]"
+              : "bg-[var(--pt-red-bg)] border-[var(--pt-red-border)] text-[var(--pt-red-text)]"
+          }`}
+        >
           <div className="flex items-center gap-3">
             {tbData.is_balanced ? (
-              <CheckCircle2 className="w-5 h-5 text-[#12B76A] shrink-0" />
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
             ) : (
-              <AlertTriangle className="w-5 h-5 text-[#F04438] shrink-0" />
+              <AlertTriangle className="w-5 h-5 shrink-0" />
             )}
             <div>
-              <h4 className="text-sm font-semibold">
-                {tbData.is_balanced
-                  ? "Debits and credits match"
-                  : "Debits and credits differ"}
+              <h4 className="text-sm font-extrabold">
+                {tbData.is_balanced ? "Debits and Credits Match" : "Debits and Credits Differ"}
               </h4>
               <p className="text-xs opacity-90">
                 {tbData.is_balanced
-                  ? `As of ${tbData.as_of_date}`
-                  : `Difference of ${formatCurrency(Number(tbData.difference))} as of ${tbData.as_of_date}`}
+                  ? `Balanced as of ${formatPtDate(tbData.as_of_date)}`
+                  : `Difference of ${formatPtMoney(Number(tbData.difference), 2)} as of ${formatPtDate(tbData.as_of_date)}`}
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-            <span>Total DR: {formatCurrency(Number(tbData.total_debit))}</span>
-            <span>Total CR: {formatCurrency(Number(tbData.total_credit))}</span>
+          <div className="flex flex-wrap items-center gap-5 text-[13.5px] font-extrabold pt-tabular">
+            <span>Total DR: {formatPtMoney(Number(tbData.total_debit), 2)}</span>
+            <span>Total CR: {formatPtMoney(Number(tbData.total_credit), 2)}</span>
           </div>
-        </div>
-      )}
-
-      {error && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
         </div>
       )}
 
       {!ledgerView && !isLoading && !error && tbData && flatAccounts.length > 0 ? (
         <GroupedBalance data={tbData} />
       ) : (
-        <DataTable
+        <TableShell
           columns={columns}
-          data={flatAccounts}
+          data={filteredFlat}
+          getRowId={(r) => r.account_id}
           isLoading={isLoading}
           isError={Boolean(error)}
           errorMessage={error}
           onRetry={loadTrialBalance}
-          searchPlaceholder="Filter accounts by name or code..."
-          emptyKind="not-configured"
-          emptyMessage="No ledger accounts to verify"
-          emptySubtext="A zero total without ledger accounts is not a verified trial balance. Configure accounts and post vouchers before checking equilibrium."
-          emptyAction={{ label: "Open Account Masters", onClick: () => window.location.href = "/misc/subgroup" }}
+          hasActiveFilters={Boolean(searchQuery.trim())}
+          onResetFilters={() => setSearchQuery("")}
+          emptyTitle="No ledger accounts to verify"
+          emptyDescription="Configure accounts and post vouchers before checking Trial Balance equilibrium."
+          emptyAction={{ label: "Open Account Masters", onClick: () => (window.location.href = "/misc/subgroup") }}
+          sectionBar={
+            tbData ? (
+              <SectionBar
+                title="FLAT LEDGER TRIAL BALANCE"
+                tone={tbData.is_balanced ? "green" : "red"}
+                countText={`${filteredFlat.length} accounts`}
+                hint={tbData.is_balanced ? "Balanced" : `Diff ${formatPtMoney(tbData.difference, 2)}`}
+              />
+            ) : undefined
+          }
+          accountingTotals={
+            tbData && filteredFlat.length > 0 ? (
+              <tr className="pt-grandtotal-row pt-tabular">
+                <td colSpan={3} className="px-4 sm:px-[26px] py-3.5 text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
+                  Grand Total ({tbData.is_balanced ? "Balanced" : `Diff ${formatPtMoney(tbData.difference, 2)}`})
+                </td>
+                <td className="px-4 sm:px-[26px] py-3.5 text-right text-[15px] font-extrabold text-[var(--pt-blue)]">
+                  {formatPtMoney(tbData.total_debit, 2)}
+                </td>
+                <td className="px-4 sm:px-[26px] py-3.5 text-right text-[15px] font-extrabold text-[var(--pt-green-text)]">
+                  {formatPtMoney(tbData.total_credit, 2)}
+                </td>
+              </tr>
+            ) : undefined
+          }
+          pageTotalChip={
+            tbData
+              ? `Total DR ${formatPtMoney(tbData.total_debit, 2)} · Total CR ${formatPtMoney(tbData.total_credit, 2)}`
+              : null
+          }
         />
-      )}
-
-      {/* Bottom Summary Bar */}
-      {ledgerView && !isLoading && !error && tbData && flatAccounts.length > 0 && (
-        <div className="flex items-center justify-between p-4 bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl text-sm font-semibold text-[#172033]">
-          <span>Equilibrium Summary</span>
-          <div className="flex items-center gap-8 font-mono">
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Total Debits:</span>
-              <span className="text-[#027A48]">{formatCurrency(Number(tbData.total_debit))}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Total Credits:</span>
-              <span className="text-[#027A48]">{formatCurrency(Number(tbData.total_credit))}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Difference:</span>
-              <span className={Number(tbData.difference) === 0 ? "text-[#027A48]" : "text-[#B42318]"}>
-                {formatCurrency(Number(tbData.difference))}
-              </span>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

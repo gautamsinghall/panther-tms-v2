@@ -6,8 +6,10 @@ import { Download, Printer, RefreshCw, FileCheck2 } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { ColumnDef } from "@/types/table";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
+import { IdentityCell, MoneyCell, DocChip } from "@/components/panther-table";
+import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
 
 interface SalesRegisterItem {
   voucher_id: number;
@@ -80,85 +82,69 @@ export default function SalesRegisterPage() {
   const columns: ColumnDef<SalesRegisterItem>[] = [
     {
       key: "voucher_number",
-      header: "Invoice #",
+      header: "Invoice & Date",
       sortable: true,
       cell: (row) => (
-        <span className="font-mono font-semibold text-xs text-[#172033]">
-          {row.voucher_number}
-        </span>
+        <IdentityCell
+          idText={row.voucher_number}
+          primaryName={row.lr_number ? `LR #${row.lr_number}` : "General Billing"}
+          preserveNameCase
+          meta={formatPtDate(row.voucher_date)}
+        />
       ),
     },
     {
-      key: "voucher_date",
-      header: "Date",
-      sortable: true,
-      cell: (row) => <span className="text-xs text-[#475467]">{formatDate(row.voucher_date)}</span>,
-    },
-    {
       key: "party_name",
-      header: "Client / Recipient",
+      header: "Client & GSTIN",
       cell: (row) => (
-        <div>
-          <div className="font-semibold text-xs text-[#172033]">{row.party_name || "Unassigned"}</div>
+        <div className="space-y-0.5 min-w-0">
+          <div className="text-[14.5px] font-bold text-[var(--pt-text)]">
+            {toTitleCase(row.party_name || "Unassigned")}
+          </div>
           {row.party_gstin && (
-            <div className="text-[10px] font-mono text-[#667085]">GSTIN: {row.party_gstin}</div>
+            <div className="text-[12px] font-mono text-[var(--pt-muted)] pt-tabular">
+              GSTIN: {row.party_gstin}
+            </div>
           )}
         </div>
       ),
     },
     {
-      key: "lr_number",
-      header: "LR #",
-      cell: (row) => (
-        <span className="text-xs font-mono text-[#344054]">
-          {row.lr_number || "-"}
-        </span>
-      ),
-    },
-    {
       key: "taxable_amount",
-      header: "Taxable (₹)",
+      header: "Taxable & GST ₹",
       align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs text-[#172033]">
-          {formatCurrency(Number(row.taxable_amount))}
-        </span>
-      ),
-    },
-    {
-      key: "total_tax",
-      header: "GST Tax (₹)",
-      align: "right",
-      isNumeric: true,
-      cell: (row) => (
-        <span className="font-mono text-xs text-amber-700">
-          {formatCurrency(Number(row.total_tax))}
-        </span>
+        <MoneyCell
+          amount={Number(row.taxable_amount)}
+          subLabel={`GST ${formatPtMoney(row.total_tax, 2)}`}
+          subTone={Number(row.total_tax) > 0 ? "amber" : "grey"}
+          decimals={2}
+        />
       ),
     },
     {
       key: "net_amount",
-      header: "Total (₹)",
+      header: "Total Invoiced ₹",
       align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs font-bold text-[#027A48]">
-          {formatCurrency(Number(row.net_amount))}
-        </span>
+        <MoneyCell
+          amount={Number(row.net_amount)}
+          subTone="green"
+          decimals={2}
+        />
       ),
     },
     {
       key: "irn_status",
-      header: "IRN Status",
+      header: "e-Invoice IRN",
       cell: (row) => (
-        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-          row.irn_status === "GENERATED"
-            ? "bg-[#ECFDF3] text-[#027A48] border border-[#A6F4C5]"
-            : "bg-[#F2F4F7] text-[#667085] border border-[#E4E7EC]"
-        }`}>
-          {row.irn_status || "PENDING"}
-        </span>
+        <DocChip
+          label={row.irn_status === "GENERATED" ? "IRN Generated" : "IRN Pending"}
+          state={row.irn_status === "GENERATED" ? "ready" : "pending"}
+          meta={row.irn ? `${row.irn.slice(0, 12)}…` : undefined}
+        />
       ),
     },
   ];
@@ -207,27 +193,28 @@ export default function SalesRegisterPage() {
         searchPlaceholder="Search invoices by number or client name..."
         searchColumn="party_name"
         emptyMessage="No sales invoices found."
+        tableFooter={() =>
+          data && (data.invoices?.length || 0) > 0 ? (
+            <tfoot>
+              <tr className="pt-grandtotal-row pt-tabular">
+                <td colSpan={2} className="px-4 sm:px-[26px] py-3.5 text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
+                  Sales Register Total ({data.invoice_count} invoices)
+                </td>
+                <td className="px-4 sm:px-[26px] py-3.5 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+                  {formatPtMoney(data.total_taxable, 2)}
+                  <div className="text-[12px] font-semibold text-[var(--pt-amber-text)]">
+                    GST {formatPtMoney(data.total_tax, 2)}
+                  </div>
+                </td>
+                <td className="px-4 sm:px-[26px] py-3.5 text-right text-[15px] font-extrabold text-[var(--pt-green-text)]">
+                  {formatPtMoney(data.total_net_amount, 2)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          ) : undefined
+        }
       />
-
-      {data && (
-        <div className="flex items-center justify-between p-4 bg-[#F8FAFC] border border-[#E4E7EC] rounded-xl text-sm font-semibold text-[#172033]">
-          <span>Sales Summary ({data.invoice_count} invoices)</span>
-          <div className="flex items-center gap-8 font-mono">
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Taxable:</span>
-              <span>{formatCurrency(data.total_taxable)}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Total GST:</span>
-              <span className="text-amber-700">{formatCurrency(data.total_tax)}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#667085] mr-2">Total Invoiced:</span>
-              <span className="text-[#027A48]">{formatCurrency(data.total_net_amount)}</span>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

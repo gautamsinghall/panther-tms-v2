@@ -37,6 +37,18 @@ import { apiClient } from "@/lib/api-client";
 import { getActiveOffice } from "@/lib/auth";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
+import {
+  TableShell,
+  StatusTabs,
+  IdentityCell,
+  PartyCell,
+  MoneyCell,
+  StatusNextCell,
+  SectionBar,
+  PtColumnDef,
+} from "@/components/panther-table";
+import { formatPtMoney, toTitleCase } from "@/lib/panther-format";
+import { RowAction } from "@/types/table";
 
 const INDIAN_BANKS = [
   "State Bank of India",
@@ -610,240 +622,186 @@ export default function CompanyBankAccountsPage() {
         </div>
       </div>
 
-      {/* Bank Accounts Table */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] overflow-hidden shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-700 dark:text-gray-200">
-            <thead className="bg-slate-50 dark:bg-[#101013] text-[11px] uppercase font-semibold text-slate-700 dark:text-slate-300 border-b border-slate-200/90 dark:border-[#303036]">
-              <tr>
-                <th className="py-3.5 px-4">Bank & Branch</th>
-                <th className="py-3.5 px-4">Account Number</th>
-                <th className="py-3.5 px-4">Type</th>
-                <th className="py-3.5 px-4">Issuing Office</th>
-                <th className="py-3.5 px-4 text-right">Opening Balance</th>
-                <th className="py-3.5 px-4 text-right">Current Balance</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-gray-500">
-                    <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-600" />
-                    Loading bank accounts...
-                  </td>
-                </tr>
-              ) : filteredAccounts.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-gray-500">
-                    <Landmark className="w-10 h-10 mx-auto mb-2 text-gray-300 dark:text-gray-600" />
-                    <p className="font-medium text-gray-700 dark:text-gray-300">No company bank accounts found</p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      {searchQuery || selectedOfficeFilter !== "ALL" || selectedTypeFilter !== "ALL"
-                        ? "Try clearing filters to view accounts."
-                        : "Click 'Add Bank Account' to register your first bank account."}
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                filteredAccounts.map((acc) => {
-                  const isUnmasked = Boolean(unmaskedAccounts[acc.id]);
-                  const isODorCC = acc.account_type === "OVERDRAFT" || acc.account_type === "CASH_CREDIT";
+      {/* Status Tabs & Bank Accounts Table */}
+      <StatusTabs
+        tabs={[
+          { value: "ALL", label: "All Accounts", count: accounts.length, tone: "grey" },
+          { value: "ACTIVE", label: "Active", count: activeAccountsCount, tone: "green" },
+          { value: "INACTIVE", label: "Inactive", count: accounts.length - activeAccountsCount, tone: "amber" },
+        ]}
+        activeValue={selectedStatusFilter}
+        onChange={setSelectedStatusFilter}
+      />
 
-                  return (
-                    <tr
-                      key={acc.id}
-                      className="hover:bg-gray-50 dark:hover:bg-gray-900/40 transition-colors"
+      <TableShell
+        columns={[
+          {
+            key: "bank_name",
+            header: "Bank & Branch",
+            sortable: true,
+            mobileRole: "identity",
+            width: "280px",
+            cell: (acc) => (
+              <IdentityCell
+                idText={acc.ifsc_code || "—"}
+                primaryName={toTitleCase(acc.bank_name)}
+                badge={acc.is_default ? "Default" : undefined}
+                meta={`${acc.branch_name ? `${toTitleCase(acc.branch_name)} · ` : ""}${toTitleCase(acc.account_holder_name)}`}
+              />
+            ),
+          },
+          {
+            key: "account_number",
+            header: "Account Number",
+            mobileRole: "meta",
+            width: "210px",
+            cell: (acc) => {
+              const isUnmasked = Boolean(unmaskedAccounts[acc.id]);
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-mono text-[13.5px] font-bold text-[var(--pt-text)] pt-tabular">
+                    <span>{isUnmasked ? acc.account_number : acc.account_number_masked}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setUnmaskedAccounts((prev) => ({ ...prev, [acc.id]: !prev[acc.id] }));
+                      }}
+                      title={isUnmasked ? "Mask account number" : "Reveal full account number"}
+                      aria-label={isUnmasked ? "Mask account number" : "Reveal full account number"}
+                      className="pt-focus-ring p-1 rounded text-[var(--pt-faint)] hover:text-[var(--pt-blue)] cursor-pointer"
                     >
-                      {/* Bank & Branch */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-start gap-3">
-                          <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 mt-0.5">
-                            <Landmark className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-gray-900 dark:text-white">
-                                {acc.bank_name}
-                              </span>
-                              {acc.is_default && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">
-                                  <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                                  Default
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                              {acc.branch_name ? `${acc.branch_name} • ` : ""}
-                              IFSC: <span className="font-mono">{acc.ifsc_code}</span>
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              Holder: {acc.account_holder_name}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Account Number */}
-                      <td className="py-3.5 px-4 font-mono text-sm">
-                        <div className="flex items-center gap-2">
-                          <span>
-                            {isUnmasked ? acc.account_number : acc.account_number_masked}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUnmaskedAccounts((prev) => ({
-                                ...prev,
-                                [acc.id]: !prev[acc.id],
-                              }))
-                            }
-                            title={isUnmasked ? "Mask account number" : "Reveal full account number"}
-                            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                          >
-                            {isUnmasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                        {acc.upi_id && (
-                          <div className="text-[11px] font-sans text-gray-400 mt-0.5">
-                            UPI: {acc.upi_id}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Type */}
-                      <td className="py-3.5 px-4">
-                        <Badge
-                          variant={
-                            acc.account_type === "CURRENT"
-                              ? "info"
-                              : acc.account_type === "SAVINGS"
-                              ? "neutral"
-                              : "warning"
-                          }
-                        >
-                          {acc.account_type.replace("_", " ")}
-                        </Badge>
-                      </td>
-
-                      {/* Issuing Office */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                          <span className="font-medium text-gray-800 dark:text-gray-200">
-                            {acc.issuing_office_name || "Office"}
-                          </span>
-                          {acc.issuing_office_code && (
-                            <span className="text-[10px] text-gray-400">
-                              ({acc.issuing_office_code})
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Opening Balance */}
-                      <td className="py-3.5 px-4 text-right font-mono text-xs text-gray-600 dark:text-gray-300">
-                        {formatCurrency(acc.opening_balance)}{" "}
-                        <span className="ml-1 text-[10px] font-semibold text-gray-400">
-                          {acc.opening_balance_type}
-                        </span>
-                      </td>
-
-                      {/* Current Balance */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className={cn(
-                          "font-mono font-semibold text-sm",
-                          acc.balance_type === "DR"
-                            ? "text-emerald-700 dark:text-emerald-400"
-                            : acc.balance_type === "CR"
-                            ? "text-amber-700 dark:text-amber-400"
-                            : "text-gray-600 dark:text-gray-400"
-                        )}>
-                          {formatCurrency(acc.current_balance)}{" "}
-                          <span className="ml-1 text-xs font-normal text-gray-500">
-                            {acc.balance_type}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-4 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(acc)}
-                          title={`Click to ${acc.is_active ? "Deactivate" : "Activate"}`}
-                          className="cursor-pointer"
-                        >
-                          <StatusBadge
-                            status={acc.is_active ? "ACTIVE" : "INACTIVE"}
-                          />
-                        </button>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {/* View Ledger */}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              router.push(
-                                `/accounts/master-ledger?tab=COMPANY_BANK_ACCOUNT&id=${acc.id}`
-                              )
-                            }
-                            title="View Bank Ledger"
-                            className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded transition-colors"
-                          >
-                            <BookOpen className="w-4 h-4" />
-                          </button>
-
-                          {/* Set Default */}
-                          {!acc.is_default && (
-                            <button
-                              type="button"
-                              onClick={() => handleSetDefault(acc)}
-                              title="Set as Default Account for this Office"
-                              className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 rounded transition-colors"
-                            >
-                              <Star className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {/* Edit */}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit(acc)}
-                            title="Edit Bank Account"
-                            className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded transition-colors"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-
-                          {/* Delete */}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDeleteDialog({
-                                isOpen: true,
-                                account: acc,
-                              })
-                            }
-                            title="Delete Bank Account"
-                            className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                      {isUnmasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  {acc.upi_id && (
+                    <div className="text-[12px] text-[var(--pt-muted)]">UPI: {acc.upi_id}</div>
+                  )}
+                </div>
+              );
+            },
+          },
+          {
+            key: "issuing_office_name",
+            header: "Office & Type",
+            mobileRole: "detail",
+            width: "220px",
+            cell: (acc) => (
+              <PartyCell
+                primaryTag="OFC"
+                primary={`${toTitleCase(acc.issuing_office_name || "Office")}${acc.issuing_office_code ? ` (${acc.issuing_office_code})` : ""}`}
+                secondaryTag="TYP"
+                secondary={acc.account_type.replace(/_/g, " ")}
+              />
+            ),
+          },
+          {
+            key: "opening_balance",
+            header: "Opening Balance",
+            align: "right",
+            isNumeric: true,
+            mobileRole: "detail",
+            width: "165px",
+            cell: (acc) => (
+              <MoneyCell
+                amount={Number(acc.opening_balance || 0)}
+                subLabel={acc.opening_balance_type}
+                subTone="grey"
+                decimals={2}
+              />
+            ),
+          },
+          {
+            key: "current_balance",
+            header: "Current Balance",
+            align: "right",
+            isNumeric: true,
+            mobileRole: "primary",
+            width: "180px",
+            cell: (acc) => (
+              <MoneyCell
+                amount={Number(acc.current_balance || 0)}
+                subLabel={acc.balance_type}
+                subTone={acc.balance_type === "DR" ? "green" : acc.balance_type === "CR" ? "amber" : "grey"}
+                decimals={2}
+              />
+            ),
+          },
+          {
+            key: "is_active",
+            header: "Status & Next Step",
+            mobileRole: "status",
+            width: "215px",
+            cell: (acc) => (
+              <StatusNextCell
+                status={acc.is_active ? "ACTIVE" : "INACTIVE"}
+                nextLabel="Ledger"
+                nextVariant="view"
+                allowInViewOnly
+                onNext={() =>
+                  router.push(`/accounts/master-ledger?tab=COMPANY_BANK_ACCOUNT&id=${acc.id}`)
+                }
+              />
+            ),
+          },
+        ] as PtColumnDef<CompanyBankAccount>[]}
+        data={filteredAccounts}
+        getRowId={(r) => r.id}
+        isLoading={isLoading}
+        hasActiveFilters={Boolean(
+          searchQuery.trim() || selectedOfficeFilter !== "ALL" || selectedTypeFilter !== "ALL" || selectedStatusFilter !== "ALL"
+        )}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setSelectedOfficeFilter("ALL");
+          setSelectedTypeFilter("ALL");
+          setSelectedStatusFilter("ALL");
+        }}
+        emptyTitle="No company bank accounts found"
+        emptyDescription="Register your company bank accounts to link them with issuing offices and vouchers."
+        emptyAction={{ label: "+ Add Bank Account", onClick: handleOpenAdd }}
+        actions={[
+          {
+            label: "View Bank Ledger",
+            icon: <BookOpen className="w-3.5 h-3.5 text-indigo-600" />,
+            onClick: (acc) => router.push(`/accounts/master-ledger?tab=COMPANY_BANK_ACCOUNT&id=${acc.id}`),
+            allowInViewOnly: true,
+          },
+          {
+            label: (acc) => (acc.is_active ? "Deactivate Account" : "Activate Account"),
+            icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+            onClick: (acc) => handleToggleStatus(acc),
+          },
+          {
+            label: "Set Default for Office",
+            icon: <Star className="w-3.5 h-3.5 text-amber-500" />,
+            hidden: (acc) => acc.is_default,
+            onClick: (acc) => handleSetDefault(acc),
+          },
+          {
+            label: "Edit Bank Account",
+            icon: <Edit className="w-3.5 h-3.5 text-blue-600" />,
+            onClick: (acc) => handleOpenEdit(acc),
+          },
+          {
+            label: "Delete Bank Account",
+            icon: <Trash2 className="w-3.5 h-3.5 text-rose-600" />,
+            variant: "danger",
+            onClick: (acc) => setDeleteDialog({ isOpen: true, account: acc }),
+          },
+        ] as RowAction<CompanyBankAccount>[]}
+        sectionBar={
+          selectedStatusFilter !== "ALL" ? (
+            <SectionBar
+              title={`${selectedStatusFilter} BANK ACCOUNTS`}
+              tone={selectedStatusFilter === "ACTIVE" ? "green" : "amber"}
+              countText={`${filteredAccounts.length} accounts`}
+              hint={`Net Liquidity ${formatPtMoney(netTotalLiquidity, 2)}`}
+            />
+          ) : undefined
+        }
+        pageTotalChip={`Net Liquidity ${formatPtMoney(netTotalLiquidity, 2)}`}
+      />
 
       {/* Add / Edit Drawer */}
       <EntityDrawer

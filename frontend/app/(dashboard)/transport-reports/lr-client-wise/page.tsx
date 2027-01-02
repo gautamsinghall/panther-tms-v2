@@ -1035,11 +1035,10 @@ export default function LRClientWisePage() {
         {/* -------------------------------------------------------------------- */}
         {/* Table Container with Horizontal Scroll                               */}
         {/* -------------------------------------------------------------------- */}
-        <div ref={tableContainerRef} className="overflow-x-auto min-w-full rounded-b-xl">
-          <table className="w-full text-xs text-left border-collapse">
-            {/* Table Header: Yellow/Amber matching the reference image */}
-            <thead className="bg-[#f59e0b] dark:bg-[#d97706] text-slate-900 dark:text-slate-950 font-bold select-none border-b border-amber-600">
-              <tr>
+        <div ref={tableContainerRef} tabIndex={0} aria-label="Scrollable table region" className="pt-table-root pt-focus-ring overflow-x-auto min-w-full rounded-b-[var(--pt-radius-card)]">
+          <table className="w-full text-[13.5px] text-left border-separate border-spacing-0 pt-tabular">
+            <thead className="pt-header-gradient select-none">
+              <tr className="h-[56px]">
                 {activeColumns.map((col) => {
                   const isSorted = sortKey === col.key;
                   const isFirstSticky = col.key === "lr_number";
@@ -1049,19 +1048,19 @@ export default function LRClientWisePage() {
                       onClick={() => handleSort(col.key)}
                       style={{ minWidth: col.minWidth }}
                       className={cn(
-                        "py-3 px-3 font-semibold tracking-tight cursor-pointer hover:bg-amber-500 dark:hover:bg-amber-600 transition-colors whitespace-nowrap border-r border-amber-600/30 last:border-r-0",
+                        "py-3 px-4 text-[11.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--pt-header-label)] cursor-pointer hover:text-white transition-colors whitespace-nowrap",
                         col.align === "right" ? "text-right" : col.align === "center" ? "text-center" : "text-left",
-                        isFirstSticky && "sticky left-0 z-20 bg-[#f59e0b] dark:bg-[#d97706]",
-                        isFirstSticky && canScrollHorizontally && scrollPosition > 10 && "shadow-[3px_0_6px_-2px_rgba(0,0,0,0.35)]"
+                        isFirstSticky && "pt-sticky-th-left",
+                        isFirstSticky && canScrollHorizontally && scrollPosition > 10 && "shadow-[4px_0_12px_-4px_rgba(0,0,0,0.45)]"
                       )}
                     >
                       <div className={cn("inline-flex items-center gap-1.5", col.align === "right" && "justify-end")}>
                         <span>{col.label}</span>
                         {isSorted ? (
                           sortOrder === "asc" ? (
-                            <ChevronUp className="w-3.5 h-3.5 text-slate-950 font-bold" />
+                            <ChevronUp className="w-3.5 h-3.5 text-[var(--pt-sky)]" />
                           ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-slate-950 font-bold" />
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--pt-sky)]" />
                           )
                         ) : (
                           <div className="flex flex-col text-[8px] leading-[6px] opacity-60">
@@ -1073,6 +1072,11 @@ export default function LRClientWisePage() {
                     </th>
                   );
                 })}
+              </tr>
+              <tr>
+                <td colSpan={activeColumns.length} className="p-0">
+                  <div className="pt-header-accent-line w-full" />
+                </td>
               </tr>
             </thead>
 

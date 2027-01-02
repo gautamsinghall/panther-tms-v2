@@ -15,6 +15,8 @@ import { ColumnDef, RowAction } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 import { formatDate } from "@/lib/utils";
+import { formatPtDate, getDueDeltaDays, toTitleCase } from "@/lib/panther-format";
+import { PtTooltipText } from "@/components/panther-table";
 
 interface DriverRecord {
   id: number;
@@ -123,9 +125,17 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
       header: "Driver Name",
       sortable: true,
       cell: (row) => (
-        <span className="font-semibold text-slate-900 block">
-          {row.name}
-        </span>
+        <div className="space-y-0.5 min-w-0">
+          <PtTooltipText
+            text={toTitleCase(row.name)}
+            className="text-[15px] font-bold text-[var(--pt-text)] block"
+          />
+          {row.license_number && (
+            <span className="text-[12.5px] font-bold text-[var(--pt-blue)] pt-tabular">
+              {row.license_number}
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -133,53 +143,50 @@ export default function DriversPage({ embedded = false, onCreated, onCancel }: D
       header: "Driver Mobile",
       sortable: true,
       cell: (row) => (
-        <span className="font-mono text-xs text-slate-700 inline-flex items-center gap-1.5">
-          <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+        <span className="text-[13.5px] font-semibold text-[var(--pt-text)] pt-tabular inline-flex items-center gap-1.5 whitespace-nowrap">
+          <Phone className="w-3.5 h-3.5 text-[var(--pt-faint)] shrink-0" />
           {row.phone}
         </span>
       ),
     },
     {
       key: "dl_status",
-      header: "DL Status & Coverage",
-      cell: (row) => (
-        <div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-mono text-xs bg-slate-50 text-slate-800 px-2 py-0.5 rounded border border-slate-200 shadow-2xs inline-block">
-              {row.dl_status || "Standard"}
-            </span>
-            {row.is_verified && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Verified
-              </span>
-            )}
-          </div>
-          {row.vehicle_classes && (
-            <span className="block text-[11px] text-slate-500 mt-1 font-medium truncate max-w-[200px]" title={row.vehicle_classes}>
-              {row.vehicle_classes}
-            </span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "validity",
-      header: "Validity",
+      header: "Licence & Expiry",
       cell: (row) => {
         const upto = row.valid_upto || row.license_expiry;
+        const delta = getDueDeltaDays(upto);
+        const expClass =
+          delta === null
+            ? "bg-[var(--pt-grey-bg)] border-[var(--pt-grey-border)] text-[var(--pt-grey-text)]"
+            : delta > 0
+            ? "bg-[var(--pt-red-bg)] border-[var(--pt-red-border)] text-[var(--pt-red-text)]"
+            : delta >= -30
+            ? "bg-[var(--pt-amber-bg)] border-[var(--pt-amber-border)] text-[var(--pt-amber-text)]"
+            : "bg-[var(--pt-green-bg)] border-[var(--pt-green-border)] text-[var(--pt-green-text)]";
         return (
-          <div className="text-xs text-slate-600 space-y-0.5">
-            {row.valid_from && (
-              <div>
-                <span className="text-slate-400">From:</span> {formatDate(row.valid_from)}
-              </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[12px] font-bold pt-tabular bg-[var(--pt-grey-bg)] border-[var(--pt-grey-border)] text-[var(--pt-grey-text)]">
+                {row.dl_status || "Standard"}
+              </span>
+              {upto && (
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[12px] font-bold pt-tabular ${expClass}`}>
+                  {delta !== null && delta > 0 ? "Expired · " : "Exp "}
+                  {formatPtDate(upto)}
+                </span>
+              )}
+              {row.is_verified && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-bold bg-[var(--pt-green-bg)] border border-[var(--pt-green-border)] text-[var(--pt-green-text)]">
+                  <CheckCircle2 className="w-3 h-3" /> Verified
+                </span>
+              )}
+            </div>
+            {row.vehicle_classes && (
+              <PtTooltipText
+                text={row.vehicle_classes}
+                className="text-[12.5px] text-[var(--pt-muted)] block max-w-[220px]"
+              />
             )}
-            {upto && (
-              <div className="font-semibold text-slate-800">
-                <span className="text-slate-400 font-normal">Upto:</span> {formatDate(upto)}
-              </div>
-            )}
-            {!row.valid_from && !upto && <span className="text-slate-400">—</span>}
           </div>
         );
       },

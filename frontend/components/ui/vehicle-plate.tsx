@@ -33,32 +33,21 @@ export function VehiclePlate({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-slate-50/90 dark:bg-slate-900/60 border border-slate-300 dark:border-slate-700 font-mono text-[11px] font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider shadow-2xs select-none",
+        "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] bg-[var(--pt-card)] border-[1.5px] border-[var(--pt-plate-border)] border-l-[5px] text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-[0.06em] pt-tabular whitespace-nowrap select-all",
+        isMarket ? "border-l-[var(--pt-amber)]" : "border-l-[var(--pt-blue)]",
         className
       )}
       {...props}
     >
-      <span
-        className={cn(
-          "text-[8px] font-extrabold tracking-tight px-1 py-0.2 rounded-[2px] leading-tight border uppercase",
-          isCompany
-            ? "text-emerald-700 bg-emerald-100/90 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
-            : isMarket
-            ? "text-amber-700 bg-amber-100/90 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
-            : "text-blue-700 bg-blue-100/90 border-blue-200/50"
-        )}
-      >
-        {isCompany ? "COMPANY" : isMarket ? "MARKET" : "IND"}
-      </span>
       {showIcon && (
         <Truck
           className={cn(
-            "w-3 h-3 shrink-0",
-            isCompany ? "text-emerald-600 dark:text-emerald-400" : isMarket ? "text-amber-600 dark:text-amber-400" : "text-slate-500"
+            "w-3.5 h-3.5 shrink-0",
+            isMarket ? "text-[var(--pt-amber-text)]" : "text-[var(--pt-blue)]"
           )}
         />
       )}
-      <span className="tracking-widest">{vehicleNumber}</span>
+      <span>{vehicleNumber}</span>
     </span>
   );
 }

@@ -24,6 +24,16 @@ import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
+import {
+  TableShell,
+  IdentityCell,
+  PartyCell,
+  MoneyCell,
+  StatusNextCell,
+  PtColumnDef,
+} from "@/components/panther-table";
+import { formatPtMoney, toTitleCase } from "@/lib/panther-format";
+import { RowAction } from "@/types/table";
 
 interface PrimaryGroupOption {
   id: number;
@@ -452,122 +462,129 @@ export default function FastagLedgerPage() {
       </div>
 
       {/* Table */}
-      <div className="bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] overflow-hidden shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-[#101013] border-b border-slate-200/90 dark:border-[#303036] text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                <th className="py-3 px-4">FASTag Ledger Name</th>
-                <th className="py-3 px-4">Code &amp; Source</th>
-                <th className="py-3 px-4">Indian Accounts Hierarchy (Misc)</th>
-                <th className="py-3 px-4 text-right">Opening Bal</th>
-                <th className="py-3 px-4 text-right">Recharges (Dr)</th>
-                <th className="py-3 px-4 text-right">Tolls Used (Cr)</th>
-                <th className="py-3 px-4 text-right">Current Balance</th>
-                <th className="py-3 px-4 text-center">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-[#303036]/70">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500">
-                    Loading Vehicle FASTag ledgers...
-                  </td>
-                </tr>
-              ) : filteredLedgers.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500">
-                    <CreditCard className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-sm text-slate-800 dark:text-slate-200">
-                      No FASTag Ledgers Found
-                    </p>
-                    <p className="text-xs mt-1">
-                      Register a Company Vehicle or click &ldquo;Add Manual Fastag Ledger&rdquo; to create one.
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                filteredLedgers.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
-                    <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <span>{item.name}</span>
-                        {!item.is_active && (
-                          <Badge variant="danger" className="text-[10px]">Inactive</Badge>
-                        )}
-                      </div>
-                      {item.vehicle_number && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
-                          <Truck className="w-3 h-3 text-blue-500" />
-                          <span className="font-mono">{item.vehicle_number}</span>
-                          {item.vehicle_type && <span>• {item.vehicle_type}</span>}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-mono text-xs text-slate-700 dark:text-slate-300">{item.code}</div>
-                      <div className="mt-1">
-                        <Badge
-                          variant={item.source_type === "DEFAULT" ? "primary" : "success"}
-                          className="text-[10px] px-1.5 py-0"
-                        >
-                          {item.source_type === "DEFAULT" ? "Default Vehicle" : "Manual"}
-                        </Badge>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {item.subgroup_name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.primary_group_name} → {item.group_name}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
-                      {formatCurrency(item.opening_balance)}{" "}
-                      <span className="text-[10px] text-slate-400">{item.opening_balance_type}</span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-medium text-emerald-700 dark:text-emerald-400">
-                      {formatCurrency(item.total_debit)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-medium text-rose-700 dark:text-rose-400">
-                      {formatCurrency(item.total_credit)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                      {formatCurrency(item.current_balance)}{" "}
-                      <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
-                        {item.balance_type}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleOpenStatement(item)}
-                          className="h-7 px-2.5 text-xs gap-1"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Ledger
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditDrawer(item)}
-                          className="h-7 px-2.5 text-xs gap-1"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                          Edit
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <TableShell
+        columns={[
+          {
+            key: "name",
+            header: "FASTag Ledger & Vehicle",
+            sortable: true,
+            mobileRole: "identity",
+            width: "260px",
+            cell: (item) => (
+              <IdentityCell
+                idText={item.code}
+                primaryName={toTitleCase(item.name)}
+                badge={item.source_type === "DEFAULT" ? "Vehicle" : "Manual"}
+                meta={item.vehicle_number ? `${item.vehicle_number}${item.vehicle_type ? ` · ${item.vehicle_type}` : ""}` : "Parent / Manual Wallet"}
+                onIdClick={() => handleOpenStatement(item)}
+              />
+            ),
+          },
+          {
+            key: "subgroup_name",
+            header: "Misc Hierarchy",
+            mobileRole: "meta",
+            width: "250px",
+            cell: (item) => (
+              <PartyCell
+                primaryTag="SUB"
+                primary={toTitleCase(item.subgroup_name)}
+                secondaryTag="GRP"
+                secondary={`${toTitleCase(item.primary_group_name)} → ${toTitleCase(item.group_name)}`}
+              />
+            ),
+          },
+          {
+            key: "opening_balance",
+            header: "Opening Bal",
+            align: "right",
+            isNumeric: true,
+            mobileRole: "detail",
+            width: "150px",
+            cell: (item) => (
+              <MoneyCell
+                amount={Number(item.opening_balance || 0)}
+                subLabel={item.opening_balance_type}
+                subTone="grey"
+                decimals={2}
+              />
+            ),
+          },
+          {
+            key: "total_debit",
+            header: "Recharges / Tolls",
+            align: "right",
+            isNumeric: true,
+            mobileRole: "detail",
+            width: "180px",
+            cell: (item) => (
+              <MoneyCell
+                amount={Number(item.total_debit || 0)}
+                subLabel={`Tolls Cr ${formatPtMoney(item.total_credit, 0)}`}
+                subTone="amber"
+                decimals={2}
+              />
+            ),
+          },
+          {
+            key: "current_balance",
+            header: "Current Balance",
+            align: "right",
+            isNumeric: true,
+            mobileRole: "primary",
+            width: "165px",
+            cell: (item) => (
+              <MoneyCell
+                amount={Number(item.current_balance || 0)}
+                subLabel={item.balance_type}
+                subTone={item.balance_type === "CR" ? "red" : "green"}
+                decimals={2}
+              />
+            ),
+          },
+          {
+            key: "is_active",
+            header: "Status & Next Step",
+            mobileRole: "status",
+            width: "205px",
+            cell: (item) => (
+              <StatusNextCell
+                status={item.is_active ? "ACTIVE" : "INACTIVE"}
+                nextLabel="Ledger"
+                nextVariant="view"
+                allowInViewOnly
+                onNext={() => handleOpenStatement(item)}
+              />
+            ),
+          },
+        ] as PtColumnDef<VehicleFastagLedgerItem>[]}
+        data={filteredLedgers}
+        getRowId={(r) => r.id}
+        onRowClick={(r) => handleOpenStatement(r)}
+        isLoading={isLoading}
+        hasActiveFilters={Boolean(searchQuery.trim() || sourceFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setSourceFilter("ALL");
+        }}
+        emptyTitle="No FASTag ledgers found"
+        emptyDescription="Register a Company Vehicle or click '+ Add Manual Fastag Ledger' to create one."
+        emptyAction={{ label: "+ Add Manual Fastag Ledger", onClick: openCreateDrawer }}
+        actions={[
+          {
+            label: "View Statement",
+            icon: <Eye className="w-3.5 h-3.5 text-indigo-600" />,
+            onClick: (item) => handleOpenStatement(item),
+            allowInViewOnly: true,
+          },
+          {
+            label: "Edit Ledger",
+            icon: <Edit className="w-3.5 h-3.5 text-blue-600" />,
+            onClick: (item) => openEditDrawer(item),
+          },
+        ] as RowAction<VehicleFastagLedgerItem>[]}
+        pageTotalChip={`Net Wallet ${formatPtMoney(Math.abs(stats.netWallet), 2)} ${stats.netWallet >= 0 ? "DR" : "CR"}`}
+      />
 
       {/* Add / Edit Manual FASTag Ledger Drawer */}
       <EntityDrawer

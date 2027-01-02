@@ -12,7 +12,15 @@ import {
 } from "@/components/modals/own-truck-challan-view-modal";
 import { ColumnDef } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import {
+  IdentityCell,
+  RouteCell,
+  VehiclePlate as PtVehiclePlate,
+  MoneyCell,
+  StatusNextCell,
+  PtTooltipText,
+} from "@/components/panther-table";
+import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
 
 interface PendingOTCRow {
   id: number;
@@ -91,106 +99,63 @@ export default function PendingOTCPage() {
   const columns: ColumnDef<PendingOTCRow>[] = [
     {
       key: "otc_number",
-      header: "OTC No.",
+      header: "OTC & LR Ref",
       sortable: true,
       cell: (row) => (
-        <div>
-          <button
-            type="button"
-            onClick={() => handleOpenOtc(row)}
-            className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-          >
-            {row.otc_number}
-          </button>
-          <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-            {formatDate(row.otc_date)}
-          </span>
-        </div>
+        <IdentityCell
+          idText={row.otc_number}
+          primaryName={row.lr_number ? `LR #${row.lr_number}` : "Unlinked LR"}
+          meta={formatPtDate(row.otc_date)}
+          onIdClick={() => handleOpenOtc(row)}
+        />
+      ),
+    },
+    {
+      key: "from_location",
+      header: "Route",
+      cell: (row) => (
+        <RouteCell
+          origin={toTitleCase(row.from_location)}
+          destination={toTitleCase(row.to_location)}
+        />
       ),
     },
     {
       key: "vehicle_number",
-      header: "Company Vehicle",
+      header: "Own Truck & Driver",
       sortable: true,
       cell: (row) => (
-        <div>
-          <span className="font-mono font-semibold uppercase text-slate-900 dark:text-slate-100 block">
-            {row.vehicle_number}
-          </span>
-          {row.vehicle_type && (
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">{row.vehicle_type}</span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "driver_name",
-      header: "Driver",
-      cell: (row) => (
-        <div>
-          <span className="text-slate-800 dark:text-slate-200 font-medium block">
-            {row.driver_name || "Unassigned"}
-          </span>
-          {row.driver_phone && (
-            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{row.driver_phone}</span>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: "lr_number",
-      header: "LR & Route",
-      cell: (row) => (
-        <div>
-          <span className="font-mono text-xs text-slate-800 dark:text-slate-200 block">
-            {row.lr_number || "Unlinked LR"}
-          </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {row.from_location || "-"} → {row.to_location || "-"}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "total_advances",
-      header: "Advance (ATD)",
-      isNumeric: true,
-      cell: (row) => (
-        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-          {formatCurrency(row.total_advances)}
-        </span>
-      ),
-    },
-    {
-      key: "open_advance_balance",
-      header: "Open Advance",
-      isNumeric: true,
-      cell: (row) => (
-        <span className="font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
-          {formatCurrency(row.open_advance_balance)}
-        </span>
+        <PtVehiclePlate
+          vehicleNumber={row.vehicle_number}
+          metaText={`${toTitleCase(row.driver_name || "Unassigned")}${row.driver_phone ? ` · ${row.driver_phone}` : ""}`}
+        />
       ),
     },
     {
       key: "total_trip_expenses",
-      header: "Trip Expenses",
+      header: "Advances & Expenses",
+      align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-          {formatCurrency(row.total_trip_expenses)}
-        </span>
+        <MoneyCell
+          amount={Number(row.total_trip_expenses || 0)}
+          subLabel={`ATD ${formatPtMoney(row.total_advances, 0)} · Open ${formatPtMoney(row.open_advance_balance, 0)}`}
+          subTone={Number(row.open_advance_balance || 0) > 0 ? "amber" : "grey"}
+          decimals={2}
+        />
       ),
     },
     {
       key: "pending_reason",
-      header: "Pending Action / Blockers",
+      header: "Pending Blocker",
       cell: (row) => (
-        <div className="max-w-[260px]">
-          <span className="text-xs font-medium text-amber-700 dark:text-amber-300 block">
-            {row.pending_reason}
-          </span>
+        <div className="max-w-[260px] space-y-0.5">
+          <PtTooltipText
+            text={row.pending_reason}
+            className="text-[13.5px] font-bold text-[var(--pt-amber-text)] block"
+          />
           {row.closure_blockers.length > 1 && (
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-[12px] text-[var(--pt-muted)]">
               +{row.closure_blockers.length - 1} more{" "}
               {row.closure_blockers.length - 1 === 1 ? "item" : "items"}
             </span>
@@ -200,17 +165,15 @@ export default function PendingOTCPage() {
     },
     {
       key: "status",
-      header: "Status",
-      cell: (row) => <StatusBadge status={row.status} />,
-    },
-    {
-      key: "id",
-      header: "View",
+      header: "Status & Next Step",
       cell: (row) => (
-        <Button size="sm" variant="outline" onClick={() => handleOpenOtc(row)} className="h-7 px-2 text-xs gap-1">
-          <Eye className="w-3.5 h-3.5" />
-          View
-        </Button>
+        <StatusNextCell
+          status={row.status}
+          nextLabel="View OTC"
+          nextVariant="view"
+          allowInViewOnly
+          onNext={() => handleOpenOtc(row)}
+        />
       ),
     },
   ];

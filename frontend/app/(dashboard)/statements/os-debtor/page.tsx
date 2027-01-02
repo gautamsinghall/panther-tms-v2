@@ -1,14 +1,21 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect } from "react";
-import { Download, Printer, RefreshCw, AlertCircle } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
-import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
-import { Card } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
+import React, { useState, useEffect, useMemo } from "react";
+import { Download, Printer, RefreshCw } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import {
+  TableToolbar,
+  StatusTabs,
+  TableShell,
+  IdentityCell,
+  MoneyCell,
+  SectionBar,
+  PtColumnDef,
+  StatusTabItem,
+  PtTone,
+} from "@/components/panther-table";
+import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
 
 interface OSDebtorItem {
   account_id: number;
@@ -41,6 +48,8 @@ export default function OutstandingDebtorsPage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [agingTab, setAgingTab] = useState("ALL");
 
   async function loadDebtors() {
     setIsLoading(true);
@@ -76,183 +85,290 @@ export default function OutstandingDebtorsPage() {
     }
   }
 
-  const columns: ColumnDef<OSDebtorItem>[] = [
+  const allDebtors = data?.debtors || [];
+
+  const tabCounts = useMemo(() => {
+    let current = 0;
+    let followup = 0;
+    let critical = 0;
+    for (const d of allDebtors) {
+      if (d.days_overdue > 60) critical++;
+      else if (d.days_overdue > 30) followup++;
+      else current++;
+    }
+    return { all: allDebtors.length, current, followup, critical };
+  }, [allDebtors]);
+
+  const filteredDebtors = useMemo(() => {
+    return allDebtors.filter((row) => {
+      if (agingTab === "CURRENT" && row.days_overdue > 30) return false;
+      if (agingTab === "FOLLOW_UP" && (row.days_overdue <= 30 || row.days_overdue > 60)) return false;
+      if (agingTab === "CRITICAL" && row.days_overdue <= 60) return false;
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        String(row.debtor_name || "").toLowerCase().includes(q) ||
+        String(row.debtor_code || "").toLowerCase().includes(q) ||
+        String(row.gstin || "").toLowerCase().includes(q) ||
+        String(row.phone || "").toLowerCase().includes(q)
+      );
+    });
+  }, [allDebtors, agingTab, searchQuery]);
+
+  const filteredTotals = useMemo(() => {
+    return filteredDebtors.reduce(
+      (acc, r) => ({
+        b0: acc.b0 + (Number(r.bucket_0_30) || 0),
+        b31: acc.b31 + (Number(r.bucket_31_60) || 0),
+        b61: acc.b61 + (Number(r.bucket_61_90) || 0),
+        b90: acc.b90 + (Number(r.bucket_over_90) || 0),
+        total: acc.total + (Number(r.current_balance) || 0),
+      }),
+      { b0: 0, b31: 0, b61: 0, b90: 0, total: 0 }
+    );
+  }, [filteredDebtors]);
+
+  const tabs: StatusTabItem[] = [
+    { value: "ALL", label: "All Debtors", count: tabCounts.all, tone: "grey" },
+    { value: "CURRENT", label: "0–30 Days", count: tabCounts.current, tone: "green" },
+    { value: "FOLLOW_UP", label: "31–60 Days", count: tabCounts.followup, tone: "amber" },
+    { value: "CRITICAL", label: "61+ Days Overdue", count: tabCounts.critical, tone: "red" },
+  ];
+
+  const columns: PtColumnDef<OSDebtorItem>[] = [
     {
       key: "debtor_name",
-      header: "Debtor / Client",
+      header: "Debtor / Code",
       sortable: true,
+      mobileRole: "identity",
+      width: "260px",
       cell: (row) => (
-        <div>
-          <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
-            {row.debtor_name}
-          </span>
-          <span className="text-xs text-slate-500 font-mono">
-            {row.debtor_code}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "current_balance",
-      header: "Total Outstanding (₹)",
-      align: "right",
-      isNumeric: true,
-      cell: (row) => (
-        <span className="font-mono text-xs font-bold text-[#172033]">
-          {formatCurrency(Number(row.current_balance))}
-        </span>
+        <IdentityCell
+          idText={row.debtor_code || `ACC-${row.account_id}`}
+          primaryName={toTitleCase(row.debtor_name)}
+          meta={
+            row.latest_invoice_date
+              ? `Last Invoice ${formatPtDate(row.latest_invoice_date)}`
+              : row.gstin || row.phone || "—"
+          }
+        />
       ),
     },
     {
       key: "bucket_0_30",
-      header: "0-30 Days (₹)",
+      header: "0–30 Days",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "145px",
       cell: (row) => (
-        <span className="font-mono text-xs text-emerald-700">
-          {Number(row.bucket_0_30) > 0 ? formatCurrency(Number(row.bucket_0_30)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.bucket_0_30) > 0 ? Number(row.bucket_0_30) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "bucket_31_60",
-      header: "31-60 Days (₹)",
+      header: "31–60 Days",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "145px",
       cell: (row) => (
-        <span className="font-mono text-xs text-blue-700">
-          {Number(row.bucket_31_60) > 0 ? formatCurrency(Number(row.bucket_31_60)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.bucket_31_60) > 0 ? Number(row.bucket_31_60) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "bucket_61_90",
-      header: "61-90 Days (₹)",
+      header: "61–90 Days",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "145px",
       cell: (row) => (
-        <span className="font-mono text-xs text-amber-700">
-          {Number(row.bucket_61_90) > 0 ? formatCurrency(Number(row.bucket_61_90)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.bucket_61_90) > 0 ? Number(row.bucket_61_90) : null}
+          subTone={Number(row.bucket_61_90) > 0 ? "amber" : "grey"}
+          decimals={2}
+        />
       ),
     },
     {
       key: "bucket_over_90",
-      header: "90+ Days (₹)",
+      header: "90+ Days",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "145px",
       cell: (row) => (
-        <span className="font-mono text-xs text-rose-700 font-bold">
-          {Number(row.bucket_over_90) > 0 ? formatCurrency(Number(row.bucket_over_90)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.bucket_over_90) > 0 ? Number(row.bucket_over_90) : null}
+          subLabel={Number(row.bucket_over_90) > 0 ? "Critical" : undefined}
+          subTone="red"
+          decimals={2}
+        />
       ),
     },
     {
-      key: "days_overdue",
-      header: "Overdue",
-      align: "center",
-      cell: (row) => (
-        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+      key: "current_balance",
+      header: "Total Receivable",
+      align: "right",
+      isNumeric: true,
+      mobileRole: "primary",
+      width: "190px",
+      cell: (row) => {
+        const tone: PtTone =
+          row.days_overdue > 60 ? "red" : row.days_overdue > 30 ? "amber" : "green";
+        const sub =
           row.days_overdue > 60
-            ? "bg-rose-50 text-rose-700 border border-rose-200"
+            ? `Overdue · ${row.days_overdue} days`
             : row.days_overdue > 30
-            ? "bg-amber-50 text-amber-700 border border-amber-200"
-            : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-        }`}>
-          {row.days_overdue} days
-        </span>
-      ),
+            ? `Due · ${row.days_overdue} days`
+            : row.days_overdue > 0
+            ? `Current · ${row.days_overdue} days`
+            : "Current";
+        return (
+          <MoneyCell
+            amount={Number(row.current_balance)}
+            subLabel={sub}
+            subTone={tone}
+            decimals={2}
+          />
+        );
+      },
     },
   ];
 
+  const sectionBarNode =
+    agingTab !== "ALL" ? (
+      <SectionBar
+        title={
+          agingTab === "CURRENT"
+            ? "CURRENT RECEIVABLES (0–30 DAYS)"
+            : agingTab === "FOLLOW_UP"
+            ? "FOLLOW-UP DUE (31–60 DAYS)"
+            : "CRITICAL OVERDUE RECEIVABLES (61+ DAYS)"
+        }
+        tone={agingTab === "CURRENT" ? "green" : agingTab === "FOLLOW_UP" ? "amber" : "red"}
+        countText={`${filteredDebtors.length} ${filteredDebtors.length === 1 ? "debtor" : "debtors"}`}
+        hint={`Total ${formatPtMoney(filteredTotals.total, 2)}`}
+      />
+    ) : undefined;
+
+  const accountingTotals =
+    filteredDebtors.length > 0 && data ? (
+      <>
+        <tr className="pt-subtotal-row pt-tabular">
+          <td className="px-4 sm:px-[26px] py-3 text-[13px] font-bold text-[var(--pt-text-2)] uppercase tracking-wider">
+            {agingTab === "ALL" && !searchQuery.trim() ? "Filtered Subtotal" : "Filtered Subtotal"}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+            {formatPtMoney(filteredTotals.b0, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+            {formatPtMoney(filteredTotals.b31, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3 text-right text-[13.5px] font-bold text-[var(--pt-amber-text)]">
+            {formatPtMoney(filteredTotals.b61, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3 text-right text-[13.5px] font-bold text-[var(--pt-red-text)]">
+            {formatPtMoney(filteredTotals.b90, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3 text-right text-[14.5px] font-extrabold text-[var(--pt-text)]">
+            {formatPtMoney(filteredTotals.total, 2)}
+          </td>
+        </tr>
+        <tr className="pt-grandtotal-row pt-tabular">
+          <td className="px-4 sm:px-[26px] py-3.5 text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
+            Grand Total ({data.debtor_count} Debtors)
+          </td>
+          <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-extrabold text-[var(--pt-green-text)]">
+            {formatPtMoney(data.total_bucket_0_30, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-extrabold text-[var(--pt-text)]">
+            {formatPtMoney(data.total_bucket_31_60, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-extrabold text-[var(--pt-amber-text)]">
+            {formatPtMoney(data.total_bucket_61_90, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14px] font-extrabold text-[var(--pt-red-text)]">
+            {formatPtMoney(data.total_bucket_over_90, 2)}
+          </td>
+          <td className="px-4 sm:px-[26px] py-3.5 text-right text-[15px] font-extrabold text-[var(--pt-blue)]">
+            {formatPtMoney(data.total_outstanding, 2)}
+          </td>
+        </tr>
+      </>
+    ) : undefined;
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Outstanding Debtors (Accounts Receivable)"
-        description="Aged receivables statement categorizing unpaid freight invoices by overdue period."
-        breadcrumbs={[
-          { label: "Statements", href: "/statements/gst-output" },
-          { label: "O/S Debtor" },
+    <div className="pt-table-root space-y-5">
+      <TableToolbar
+        moduleLabel="STATEMENTS · ACCOUNTS RECEIVABLE"
+        title="Outstanding Debtors"
+        recordCount={filteredDebtors.length}
+        recordLabel="debtors"
+        branchScope="All branches"
+        periodLabel={data?.as_of_date ? `As of ${formatPtDate(data.as_of_date)}` : null}
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search debtor, code, GSTIN…"
+        secondaryActions={[
+          {
+            label: "Refresh",
+            icon: <RefreshCw className="w-4 h-4" />,
+            onClick: loadDebtors,
+            disabled: isLoading,
+            allowInViewOnly: true,
+          },
+          {
+            label: "Print",
+            icon: <Printer className="w-4 h-4" />,
+            onClick: () => window.print(),
+            allowInViewOnly: true,
+          },
         ]}
         primaryAction={{
           label: isExporting ? "Exporting..." : "Export Aging CSV",
           icon: <Download className="w-4 h-4" />,
           onClick: handleExport,
           disabled: isExporting,
+          allowInViewOnly: true,
         }}
-        secondaryActions={[
-          {
-            label: "Refresh",
-            icon: <RefreshCw className="w-4 h-4" />,
-            variant: "outline",
-            onClick: loadDebtors,
-          },
-          {
-            label: "Print",
-            icon: <Printer className="w-4 h-4" />,
-            variant: "outline",
-            onClick: () => window.print(),
-          },
-        ]}
       />
 
-      {error && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
+      <StatusTabs
+        tabs={tabs}
+        activeValue={agingTab}
+        onChange={setAgingTab}
+      />
 
-      {data && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
-          <Card className="p-4 bg-white border border-slate-200">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Outstanding</span>
-            <div className="text-lg font-bold font-mono text-slate-900 mt-1">
-              {formatCurrency(data.total_outstanding)}
-            </div>
-            <span className="text-xs text-slate-500 block mt-0.5">{data.debtor_count} debtors</span>
-          </Card>
-
-          <Card className="p-4 bg-white border border-slate-200">
-            <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">0-30 Days</span>
-            <div className="text-lg font-bold font-mono text-emerald-700 mt-1">
-              {formatCurrency(data.total_bucket_0_30)}
-            </div>
-            <span className="text-xs text-slate-500 block mt-0.5">Current period</span>
-          </Card>
-
-          <Card className="p-4 bg-white border border-slate-200">
-            <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">31-60 Days</span>
-            <div className="text-lg font-bold font-mono text-blue-700 mt-1">
-              {formatCurrency(data.total_bucket_31_60)}
-            </div>
-            <span className="text-xs text-slate-500 block mt-0.5">Follow-up due</span>
-          </Card>
-
-          <Card className="p-4 bg-white border border-slate-200">
-            <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider">61-90 Days</span>
-            <div className="text-lg font-bold font-mono text-amber-700 mt-1">
-              {formatCurrency(data.total_bucket_61_90)}
-            </div>
-            <span className="text-xs text-slate-500 block mt-0.5">Urgent collection</span>
-          </Card>
-
-          <Card className="p-4 bg-white border border-slate-200">
-            <span className="text-xs font-semibold text-rose-700 uppercase tracking-wider">90+ Days</span>
-            <div className="text-lg font-bold font-mono text-rose-700 mt-1">
-              {formatCurrency(data.total_bucket_over_90)}
-            </div>
-            <span className="text-xs text-slate-500 block mt-0.5">Critical overdue</span>
-          </Card>
-        </div>
-      )}
-
-      <DataTable
+      <TableShell
         columns={columns}
-        data={data?.debtors || []}
+        data={filteredDebtors}
+        getRowId={(r) => r.account_id}
         isLoading={isLoading}
-        searchPlaceholder="Filter debtors by name or code..."
-        searchColumn="debtor_name"
-        emptyMessage="No outstanding receivables found."
+        isError={Boolean(error)}
+        errorMessage={error}
+        onRetry={loadDebtors}
+        hasActiveFilters={Boolean(searchQuery.trim() || agingTab !== "ALL")}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setAgingTab("ALL");
+        }}
+        emptyTitle="No outstanding receivables found"
+        emptyDescription="Paid and settled customer accounts will not show pending receivable balances."
+        sectionBar={sectionBarNode}
+        accountingTotals={accountingTotals}
+        pageTotalChip={
+          data
+            ? `Total Receivable ${formatPtMoney(filteredTotals.total, 2)} · 90+ Days ${formatPtMoney(filteredTotals.b90, 2)}`
+            : null
+        }
       />
     </div>
   );

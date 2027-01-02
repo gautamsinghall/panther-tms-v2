@@ -1,16 +1,21 @@
 "use client";
 import { toast } from "@/lib/toast";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Download, Printer, RefreshCw } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
-import { DataTable } from "@/components/tables/data-table";
-import { ColumnDef } from "@/types/table";
 import { Input } from "@/components/ui/input";
-import { Card } from "@/components/ui/card";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { formatCurrency, formatDate } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
+import {
+  TableToolbar,
+  TableShell,
+  IdentityCell,
+  PartyCell,
+  MoneyCell,
+  PtTooltipText,
+  PtColumnDef,
+} from "@/components/panther-table";
+import { formatPtDate, formatPtMoney, toTitleCase } from "@/lib/panther-format";
 
 interface AccountOption {
   id: number;
@@ -123,212 +128,272 @@ export default function LedgerReportPage() {
     }
   }
 
-  const columns: ColumnDef<LedgerTransaction>[] = [
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const transactions = useMemo(() => ledgerData?.transactions || [], [ledgerData]);
+
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return transactions;
+    return transactions.filter((row) =>
+      String(row.voucher_number || "").toLowerCase().includes(q) ||
+      String(row.voucher_type || "").toLowerCase().includes(q) ||
+      String(row.party_name || "").toLowerCase().includes(q) ||
+      String(row.narration || "").toLowerCase().includes(q)
+    );
+  }, [transactions, searchQuery]);
+
+  const columns: PtColumnDef<LedgerTransaction>[] = [
     {
-      key: "entry_date",
-      header: "Date",
+      key: "voucher_number",
+      header: "Voucher & Date",
       sortable: true,
-      cell: (row) => <span className="text-xs text-[#475467]">{formatDate(row.entry_date)}</span>,
+      mobileRole: "identity",
+      width: "210px",
+      cell: (row) => (
+        <IdentityCell
+          idText={row.voucher_number}
+          primaryName={row.voucher_type.replace(/_/g, " ")}
+          meta={formatPtDate(row.entry_date)}
+        />
+      ),
+    },
+    {
+      key: "party_name",
+      header: "Party / Ledger",
+      mobileRole: "meta",
+      width: "260px",
+      cell: (row) => {
+        const mainAcc =
+          row.particulars?.length === 1
+            ? row.particulars[0].account_name
+            : row.particulars?.length
+            ? `${row.particulars[0].account_name} (+${row.particulars.length - 1})`
+            : row.party_name || "As per details";
+        return (
+          <PartyCell
+            primaryTag="A/C"
+            primary={toTitleCase(mainAcc)}
+            secondaryTag={row.party_name ? "PTY" : undefined}
+            secondary={row.party_name ? toTitleCase(row.party_name) : undefined}
+          />
+        );
+      },
     },
     {
       key: "narration",
-      header: "Particulars",
+      header: "Narration",
+      mobileRole: "detail",
+      width: "240px",
       cell: (row) => (
-        <div className="min-w-52 max-w-md space-y-1 whitespace-normal text-xs">
-          <div className="font-semibold text-gray-900">
-            {row.particulars?.length === 1 ? row.particulars[0].account_name :
-              row.particulars?.length ? "As per details" : row.party_name || row.narration || "—"}
-          </div>
-          {row.particulars && row.particulars.length > 1 && (
-            <div className="space-y-1 border-l-2 border-primary-100 pl-3 text-gray-700">
-              {row.particulars.map((line, index) => (
-                <div key={index} className="flex justify-between gap-3">
-                  <span>{line.account_name}</span>
-                  <span className="whitespace-nowrap font-mono">
-                    {Number(line.debit_amount) ? formatCurrency(Number(line.debit_amount)) + " Dr" : formatCurrency(Number(line.credit_amount)) + " Cr"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-          {!!row.particulars?.length && row.party_name && row.party_name !== row.particulars[0].account_name && <div>{row.party_name}</div>}
-          {(row.party_name || !!row.particulars?.length) && row.narration && <div className="text-[11px] text-gray-500">{row.narration}</div>}
-        </div>
-      ),
-    },
-    {
-      key: "voucher_type",
-      header: "Voucher type",
-      cell: (row) => (
-        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#F2F4F7] text-[#172033] font-medium border border-[#E4E7EC]">
-          {row.voucher_type.replace(/_/g, " ")}
-        </span>
-      ),
-    },
-    {
-      key: "voucher_number",
-      header: "Voucher #",
-      sortable: true,
-      cell: (row) => (
-        <span className="font-mono font-semibold text-xs text-[#172033]">
-          {row.voucher_number}
-        </span>
+        <PtTooltipText
+          text={row.narration || "—"}
+          className="text-[13px] font-medium text-[var(--pt-muted)]"
+        />
       ),
     },
     {
       key: "debit_amount",
-      header: "Debit (₹)",
+      header: "Debit ₹",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "155px",
       cell: (row) => (
-        <span className="font-mono text-xs font-medium text-[#172033]">
-          {Number(row.debit_amount) > 0 ? formatCurrency(Number(row.debit_amount)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.debit_amount) > 0 ? Number(row.debit_amount) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "credit_amount",
-      header: "Credit (₹)",
+      header: "Credit ₹",
       align: "right",
       isNumeric: true,
+      mobileRole: "detail",
+      width: "155px",
       cell: (row) => (
-        <span className="font-mono text-xs font-medium text-emerald-600">
-          {Number(row.credit_amount) > 0 ? formatCurrency(Number(row.credit_amount)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.credit_amount) > 0 ? Number(row.credit_amount) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "running_balance",
-      header: "Balance (₹)",
+      header: "Balance ₹",
       align: "right",
       isNumeric: true,
+      mobileRole: "primary",
+      width: "175px",
       cell: (row) => (
-        <div className="text-right">
-          <span className="font-mono text-xs font-bold text-[#172033] block">
-            {formatCurrency(Number(row.running_balance))}
-          </span>
-          <span className="text-[10px] font-semibold text-[#667085] uppercase">
-            {row.running_balance_type}
-          </span>
-        </div>
+        <MoneyCell
+          amount={Number(row.running_balance)}
+          decimals={2}
+          subLabel={row.running_balance_type}
+          subTone={row.running_balance_type === "CR" ? "green" : "blue"}
+        />
       ),
     },
   ];
 
+  const accountingTotals = ledgerData ? (
+    <>
+      <tr className="pt-subtotal-row pt-tabular">
+        <td colSpan={3} className="px-4 sm:px-[26px] py-2.5 text-[13px] font-bold text-[var(--pt-text-2)] uppercase tracking-wider">
+          Opening Balance ({ledgerData.opening_balance_type})
+        </td>
+        <td className="px-4 sm:px-[26px] py-2.5 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+          {ledgerData.opening_balance_type === "DR" ? formatPtMoney(ledgerData.opening_balance, 2) : "—"}
+        </td>
+        <td className="px-4 sm:px-[26px] py-2.5 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+          {ledgerData.opening_balance_type === "CR" ? formatPtMoney(ledgerData.opening_balance, 2) : "—"}
+        </td>
+        <td />
+      </tr>
+      <tr className="pt-subtotal-row pt-tabular">
+        <td colSpan={3} className="px-4 sm:px-[26px] py-2.5 text-[13px] font-bold text-[var(--pt-text-2)] uppercase tracking-wider">
+          Current Period Total
+        </td>
+        <td className="px-4 sm:px-[26px] py-2.5 text-right text-[13.5px] font-bold text-[var(--pt-text)]">
+          {formatPtMoney(ledgerData.period_debit, 2)}
+        </td>
+        <td className="px-4 sm:px-[26px] py-2.5 text-right text-[13.5px] font-bold text-[var(--pt-green-text)]">
+          {formatPtMoney(ledgerData.period_credit, 2)}
+        </td>
+        <td />
+      </tr>
+      <tr className="pt-grandtotal-row pt-tabular">
+        <td colSpan={3} className="px-4 sm:px-[26px] py-3.5 text-[13.5px] font-extrabold text-[var(--pt-text)] uppercase tracking-wider">
+          Closing Balance ({ledgerData.closing_balance_type})
+        </td>
+        <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14.5px] font-extrabold text-[var(--pt-blue)]">
+          {ledgerData.closing_balance_type === "DR" ? formatPtMoney(ledgerData.closing_balance, 2) : "—"}
+        </td>
+        <td className="px-4 sm:px-[26px] py-3.5 text-right text-[14.5px] font-extrabold text-[var(--pt-green-text)]">
+          {ledgerData.closing_balance_type === "CR" ? formatPtMoney(ledgerData.closing_balance, 2) : "—"}
+        </td>
+        <td className="px-4 sm:px-[26px] py-3.5 text-right text-[15px] font-extrabold text-[var(--pt-text)]">
+          {formatPtMoney(ledgerData.closing_balance, 2)} {ledgerData.closing_balance_type}
+        </td>
+      </tr>
+    </>
+  ) : undefined;
+
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <div className="pt-table-root space-y-5">
+      <TableToolbar
+        moduleLabel="FINANCIAL REPORTS · ACCOUNT LEDGER"
         title="Account Ledger"
-        description="Account statement showing opening balance, debit/credit entries, and balances."
-        breadcrumbs={[
-          { label: "Reports", href: "/reports/daybook" },
-          { label: "Ledger" },
+        recordCount={filteredTransactions.length}
+        recordLabel="entries"
+        branchScope={ledgerData ? toTitleCase(ledgerData.account_name) : "Select account"}
+        periodLabel={`${from ? formatPtDate(from) : "Beginning"} – ${to ? formatPtDate(to) : "Latest"}`}
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search voucher #, party, narration…"
+        secondaryActions={[
+          {
+            label: "Refresh",
+            icon: <RefreshCw className="w-4 h-4" />,
+            onClick: refresh,
+            allowInViewOnly: true,
+          },
+          {
+            label: "Print",
+            icon: <Printer className="w-4 h-4" />,
+            onClick: () => window.print(),
+            allowInViewOnly: true,
+          },
         ]}
         primaryAction={{
           label: isExporting ? "Exporting..." : "Export CSV",
           icon: <Download className="w-4 h-4" />,
           onClick: handleExport,
           disabled: isExporting || !selectedAccountId || invalidPeriod,
+          allowInViewOnly: true,
         }}
-        secondaryActions={[
-          {
-            label: "Refresh",
-            icon: <RefreshCw className="w-4 h-4" />,
-            variant: "outline",
-            onClick: refresh,
-          },
-          {
-            label: "Print",
-            icon: <Printer className="w-4 h-4" />,
-            variant: "outline",
-            onClick: () => window.print(),
-          },
-        ]}
       />
 
       {/* Account Selector Bar */}
-      <Card className="p-4 flex flex-wrap items-center justify-between gap-4 bg-white border border-[#E4E7EC]">
-        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-          <label htmlFor="ledger-account" className="text-xs font-bold text-[#344054] uppercase tracking-wider">
-            Select Account Head:
+      <div className="p-4 flex flex-wrap items-end justify-between gap-4 bg-[var(--pt-card)] rounded-[var(--pt-radius-card)] border border-[var(--pt-border)] shadow-sm print:hidden">
+        <div className="flex flex-col gap-1.5 w-full sm:w-auto sm:min-w-[300px]">
+          <label htmlFor="ledger-account" className="text-[11px] font-extrabold text-[var(--pt-muted)] uppercase tracking-wider">
+            Account Head
           </label>
-          <div className="w-full sm:w-auto sm:min-w-[260px]">
-            <SearchableSelect
-              id="ledger-account"
-              size="sm"
-              value={selectedAccountId || ""}
-              onChange={(val) => setSelectedAccountId(val ? Number(val) : 0)}
-              options={accounts.map((acc) => ({
-                value: acc.id,
-                label: `${acc.code} — ${acc.name}`,
-              }))}
-              placeholder="Select Account Head..."
-              searchPlaceholder="Search account name or code..."
-              required
-            />
-          </div>
+          <SearchableSelect
+            id="ledger-account"
+            size="sm"
+            value={selectedAccountId || ""}
+            onChange={(val) => setSelectedAccountId(val ? Number(val) : 0)}
+            options={accounts.map((acc) => ({
+              value: acc.id,
+              label: `${acc.code} — ${toTitleCase(acc.name)}`,
+            }))}
+            placeholder="Select Account Head..."
+            searchPlaceholder="Search account name or code..."
+            required
+          />
         </div>
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Input type="date" label="From" value={from} max={to} onChange={e => setFrom(e.target.value)} />
           <Input type="date" label="To" value={to} min={from} onChange={e => setTo(e.target.value)} />
         </div>
-        {invalidPeriod && <p role="alert" className="text-sm text-rose-600">Choose an end date on or after the start date.</p>}
+        {invalidPeriod && (
+          <p role="alert" className="text-sm font-semibold text-[var(--pt-red-text)]">
+            Choose an end date on or after the start date.
+          </p>
+        )}
         {ledgerData && (
-          <div className="w-full flex flex-wrap justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-semibold text-gray-800">
-            <h2>{ledgerData.account_name} <span className="font-normal text-gray-500">· {ledgerData.group_name}</span></h2>
-            <span>{from ? formatDate(from) : "Beginning"} – {to ? formatDate(to) : "Latest entry"}</span>
+          <div className="w-full flex flex-wrap justify-between gap-2 border-t border-[var(--pt-row-border)] pt-3 text-sm font-bold text-[var(--pt-text)]">
+            <span>
+              {toTitleCase(ledgerData.account_name)}{" "}
+              <span className="font-medium text-[var(--pt-muted)]">· {toTitleCase(ledgerData.group_name)}</span>
+            </span>
+            <span className="text-[var(--pt-muted)] pt-tabular">
+              Closing: <strong className="text-[var(--pt-text)]">{formatPtMoney(ledgerData.closing_balance, 2)} {ledgerData.closing_balance_type}</strong>
+            </span>
           </div>
         )}
-      </Card>
+      </div>
 
-      {error && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
-      <DataTable
+      <TableShell
         columns={columns}
-        tableFooter={keys => ledgerData && (
-          <tfoot className="bg-gray-50 text-right text-xs text-gray-700">
-            {[
-              ["Opening Balance", ledgerData.opening_balance_type === "DR" ? ledgerData.opening_balance : 0, ledgerData.opening_balance_type === "CR" ? ledgerData.opening_balance : 0],
-              ["Current Total", ledgerData.period_debit, ledgerData.period_credit],
-              ["Closing Balance", ledgerData.closing_balance_type === "DR" ? ledgerData.closing_balance : 0, ledgerData.closing_balance_type === "CR" ? ledgerData.closing_balance : 0],
-            ].map(([label, debit, credit]) => (
-              <tr key={label} className="last:bg-primary-50 last:font-bold last:text-primary-700">
-                <th scope="row" colSpan={1 + keys.filter(key => ["entry_date", "narration", "voucher_type", "voucher_number"].includes(key)).length} className="px-3 py-2">{label}</th>
-                {keys.includes("debit_amount") && <td className="px-3 font-mono">{Number(debit) ? formatCurrency(Number(debit)) : "—"}</td>}
-                {keys.includes("credit_amount") && <td className="px-3 font-mono">{Number(credit) ? formatCurrency(Number(credit)) : "—"}</td>}
-                {keys.includes("running_balance") && <td />}
-              </tr>
-            ))}
-          </tfoot>
-        )}
-        data={ledgerData?.transactions || []}
+        data={filteredTransactions}
+        getRowId={(r) => r.id}
         isLoading={isLoading || isLoadingAccounts}
         isError={Boolean(error)}
         errorMessage={error}
         onRetry={() => selectedAccountId ? refresh() : window.location.reload()}
-        searchPlaceholder="Filter transactions by voucher number..."
-        searchColumn="voucher_number"
-        emptyKind={accounts.length === 0 ? "not-configured" : !selectedAccountId ? "not-selected" : "no-records"}
-        emptyMessage={
+        hasActiveFilters={Boolean(searchQuery.trim())}
+        onResetFilters={() => setSearchQuery("")}
+        emptyTitle={
           accounts.length === 0
             ? "No ledger accounts configured"
             : !selectedAccountId
             ? "Select an account head"
             : "No transactions for this account"
         }
-        emptySubtext={
+        emptyDescription={
           accounts.length === 0
             ? "Create the required account masters before opening an account ledger."
             : !selectedAccountId
             ? "Choose an account above to load its statement."
-            : "This account has no posted voucher entries for the available period."
+            : "This account has no posted voucher entries for the selected period."
         }
-        emptyAction={accounts.length === 0 ? { label: "Open Account Masters", onClick: () => window.location.href = "/misc/subgroup" } : undefined}
+        emptyAction={
+          accounts.length === 0
+            ? { label: "Open Account Masters", onClick: () => (window.location.href = "/misc/subgroup") }
+            : undefined
+        }
+        accountingTotals={accountingTotals}
+        pageTotalChip={
+          ledgerData
+            ? `Period DR ${formatPtMoney(ledgerData.period_debit, 2)} · CR ${formatPtMoney(ledgerData.period_credit, 2)}`
+            : null
+        }
       />
     </div>
   );

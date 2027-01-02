@@ -31,6 +31,8 @@ import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 import { getStoredAuth, getStoredNavigation } from "@/lib/auth";
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY } from "@/lib/countries";
+import { IdentityCell, MoneyCell, PtTooltipText } from "@/components/panther-table";
+import { toTitleCase } from "@/lib/panther-format";
 
 export interface BillingClientRecord {
   id: number;
@@ -536,76 +538,60 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
   const columns: ColumnDef<BillingClientRecord>[] = [
     {
       key: "name",
-      header: "Billing Client",
+      header: "Party & City",
       sortable: true,
-      cell: (row) => (
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-900 text-sm">{row.name}</span>
-            {row.code && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono font-medium bg-slate-100 text-slate-600 rounded border border-slate-200">
-                {row.code}
-              </span>
-            )}
-          </div>
-          {row.company_name && (
-            <p className="text-xs text-slate-500 font-normal truncate max-w-[260px]" title={row.company_name}>
-              {row.company_name}
-            </p>
-          )}
-          {row.address && !row.company_name && (
-            <p className="text-[11px] text-slate-400 font-normal truncate max-w-[260px]" title={row.address}>
-              {row.address}
-            </p>
-          )}
-        </div>
-      ),
+      cell: (row) => {
+        const loc = [toTitleCase(row.city), row.state ? toTitleCase(row.state) : null]
+          .filter((x) => x && x !== "—")
+          .join(", ");
+        return (
+          <IdentityCell
+            idText={row.code || `CL-${row.id}`}
+            primaryName={toTitleCase(row.name)}
+            meta={
+              loc
+                ? `${loc}${row.pincode ? ` · ${row.pincode}` : ""}`
+                : row.company_name
+                ? toTitleCase(row.company_name)
+                : undefined
+            }
+          />
+        );
+      },
     },
     {
       key: "contact_person",
-      header: "Contact & Comms",
+      header: "Contact",
       sortable: true,
       cell: (row) => (
-        <div className="space-y-1">
-          <span className="font-medium text-slate-800 block text-xs">
-            {row.contact_person || "-"}
-          </span>
-          <div className="flex flex-col gap-0.5 text-[11px] text-slate-500">
+        <div className="space-y-0.5 min-w-0 max-w-[180px]">
+          <PtTooltipText
+            text={toTitleCase(row.contact_person || "—")}
+            className="text-[14px] font-bold text-[var(--pt-text)] block"
+          />
+          <div className="flex flex-col gap-0.5 text-[12.5px] text-[var(--pt-muted)] pt-tabular">
             {row.phone && (
               <a
                 href={`tel:${row.phone}`}
-                className="inline-flex items-center gap-1 hover:text-indigo-600 transition-colors"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 hover:text-[var(--pt-blue)] transition-colors"
               >
-                <Phone className="w-3 h-3 text-slate-400" />
+                <Phone className="w-3 h-3 text-[var(--pt-faint)]" />
                 {row.phone}
               </a>
             )}
             {row.email && (
               <a
                 href={`mailto:${row.email}`}
-                className="inline-flex items-center gap-1 hover:text-indigo-600 transition-colors truncate max-w-[200px]"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 hover:text-[var(--pt-blue)] transition-colors truncate max-w-[170px]"
                 title={row.email}
               >
-                <Mail className="w-3 h-3 text-slate-400" />
+                <Mail className="w-3 h-3 text-[var(--pt-faint)]" />
                 {row.email}
               </a>
             )}
           </div>
-        </div>
-      ),
-    },
-    {
-      key: "city",
-      header: "Location",
-      sortable: true,
-      cell: (row) => (
-        <div className="space-y-0.5">
-          <span className="text-xs text-slate-800 font-medium block">
-            {row.city || "-"}{row.state ? `, ${row.state}` : ""}
-          </span>
-          <span className="text-[11px] text-slate-500 block">
-            {[row.pincode, row.country || DEFAULT_COUNTRY].filter(Boolean).join(", ")}
-          </span>
         </div>
       ),
     },
@@ -616,22 +602,16 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
       cell: (row) => (
         <div className="space-y-1">
           {row.gstin ? (
-            <span className="font-mono text-xs uppercase bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200 inline-block font-medium">
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[var(--pt-green-bg)] border border-[var(--pt-green-border)] text-[var(--pt-green-text)] font-mono text-[12px] font-bold uppercase pt-tabular">
               {row.gstin}
             </span>
           ) : (
-            <span className="text-[11px] text-slate-400 font-normal italic">
-              Unregistered (Non-GST)
-            </span>
+            <span className="text-[12.5px] text-[var(--pt-faint)] italic">Unregistered</span>
           )}
-          <div className="flex items-center gap-2 text-[11px] text-slate-600">
-            {row.pan && (
-              <span className="font-mono">
-                PAN: <strong className="text-slate-800">{row.pan}</strong>
-              </span>
-            )}
+          <div className="flex items-center gap-2 text-[12px] text-[var(--pt-muted)] pt-tabular">
+            {row.pan && <span>PAN: <strong className="text-[var(--pt-text-2)]">{row.pan}</strong></span>}
             {row.tds_rate !== undefined && row.tds_rate > 0 && (
-              <span className="px-1.5 py-0.2 bg-amber-50 text-amber-700 rounded border border-amber-200 text-[10px] font-medium">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--pt-amber-bg)] border border-[var(--pt-amber-border)] text-[var(--pt-amber-text)] text-[11px] font-bold">
                 TDS {row.tds_rate}%
               </span>
             )}
@@ -642,23 +622,16 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
     {
       key: "credit_limit",
       header: "Credit Terms",
+      align: "right",
+      isNumeric: true,
       sortable: true,
       cell: (row) => (
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-900">
-              {row.credit_limit ? formatIndianCurrency(row.credit_limit) : "No Limit"}
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-500 block">
-            {row.credit_period_days !== undefined ? `${row.credit_period_days} Days Credit` : "30 Days"}
-          </span>
-          {row.payment_terms && (
-            <span className="text-[10px] text-slate-400 block truncate max-w-[180px]" title={row.payment_terms}>
-              {row.payment_terms}
-            </span>
-          )}
-        </div>
+        <MoneyCell
+          amount={row.credit_limit ? Number(row.credit_limit) : null}
+          decimals={0}
+          subLabel={row.credit_period_days !== undefined ? `${row.credit_period_days} Days Credit` : "30 Days"}
+          subTone="grey"
+        />
       ),
     },
     {

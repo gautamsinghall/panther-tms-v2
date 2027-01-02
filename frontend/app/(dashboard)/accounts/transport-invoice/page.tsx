@@ -24,16 +24,32 @@ import {
   Info,
   Pencil,
 } from "lucide-react";
-import { PageHeader } from "@/components/ui/page-header";
-import { FilterBar } from "@/components/ui/filter-bar";
-import { DataTable } from "@/components/tables/data-table";
+import {
+  TableShell,
+  TableToolbar,
+  StatusTabs,
+  StatusNextCell,
+  DocChip,
+  IdentityCell,
+  MoneyCell,
+  SectionBar,
+  PtColumnDef,
+  resolveStatusTone,
+} from "@/components/panther-table";
+import {
+  toTitleCase,
+  formatPtDate,
+  formatPtMoney,
+  formatPtCount,
+  getDueDeltaDays,
+} from "@/lib/panther-format";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { FullValueText } from "@/components/ui/full-value-text";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { ColumnDef, RowAction } from "@/types/table";
+import { ColumnDef, RowAction, SortDirection } from "@/types/table";
 import { TransportInvoicePrintModal } from "@/components/modals/transport-invoice-print-modal";
 import { apiClient } from "@/lib/api-client";
 import { canAccessRoute } from "@/lib/permissions";
@@ -270,10 +286,13 @@ function TransportInvoiceContent() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Filters
+  // Filters & Pagination
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  const [paymentStatusFilter, setPaymentStatusFilter] = useState("ALL");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
 
   // Create / Edit Invoice Drawer state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -560,11 +579,27 @@ function TransportInvoiceContent() {
     }
   }, [selectedLr, editingVoucher]);
 
+  const invoiceStats = useMemo(() => {
+    const isOverdue = (v: VoucherRecord) => {
+      if (v.is_void || v.payment_status === "PAID") return false;
+      const d = getDueDeltaDays(v.due_date);
+      return d !== null && d > 0;
+    };
+    return {
+      total: data.length,
+      unpaid: data.filter((v) => !v.is_void && (v.payment_status || "UNPAID") === "UNPAID").length,
+      partial: data.filter((v) => !v.is_void && v.payment_status === "PARTIALLY_PAID").length,
+      overdue: data.filter(isOverdue).length,
+      paid: data.filter((v) => !v.is_void && v.payment_status === "PAID").length,
+      irn: data.filter((v) => !v.is_void && v.irn_status === "GENERATED").length,
+      voided: data.filter((v) => v.is_void).length,
+    };
+  }, [data]);
+
   const filteredData = useMemo(() => {
     return data.filter((v) => {
-      // Search
-      if (searchTerm) {
-        const q = searchTerm.toLowerCase();
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase().trim();
         const vNum = (v.voucher_number || "").toLowerCase();
         const pName = (v.party_name || "").toLowerCase();
         const clientName = (v.billing_client?.name || (v as any).billing_client_name || "").toLowerCase();
@@ -572,28 +607,91 @@ function TransportInvoiceContent() {
         const gstin = (v.party_gstin || "").toLowerCase();
         const irnVal = (v.irn || "").toLowerCase();
         if (
-          !vNum.trim().startsWith((q).trim()) &&
-          !pName.trim().startsWith((q).trim()) &&
-          !clientName.trim().startsWith((q).trim()) &&
-          !lrNum.trim().startsWith((q).trim()) &&
-          !gstin.trim().startsWith((q).trim()) &&
-          !irnVal.trim().startsWith((q).trim())
+          !vNum.includes(q) &&
+          !pName.includes(q) &&
+          !clientName.includes(q) &&
+          !lrNum.includes(q) &&
+          !gstin.includes(q) &&
+          !irnVal.includes(q)
         ) {
           return false;
         }
       }
-      // Status filter
-      if (statusFilter === "ACTIVE" && v.is_void) return false;
-      if (statusFilter === "VOID" && !v.is_void) return false;
-      if (statusFilter === "IRN_GENERATED" && v.irn_status !== "GENERATED") return false;
-
-      // Payment Status filter
-      if (paymentStatusFilter !== "ALL") {
-        if ((v.payment_status || "UNPAID") !== paymentStatusFilter) return false;
+      if (statusFilter === "UNPAID") return !v.is_void && (v.payment_status || "UNPAID") === "UNPAID";
+      if (statusFilter === "PARTIALLY_PAID") return !v.is_void && v.payment_status === "PARTIALLY_PAID";
+      if (statusFilter === "OVERDUE") {
+        if (v.is_void || v.payment_status === "PAID") return false;
+        const d = getDueDeltaDays(v.due_date);
+        return d !== null && d > 0;
       }
+      if (statusFilter === "PAID") return !v.is_void && v.payment_status === "PAID";
+      if (statusFilter === "IRN_GENERATED") return !v.is_void && v.irn_status === "GENERATED";
+      if (statusFilter === "VOID") return Boolean(v.is_void);
       return true;
     });
-  }, [data, searchTerm, statusFilter, paymentStatusFilter]);
+  }, [data, searchTerm, statusFilter]);
+
+  const sortedData = useMemo(() => {
+    if (!sortKey || !sortDirection) return filteredData;
+    return [...filteredData].sort((a, b) => {
+      const av = (a as any)[sortKey];
+      const bv = (b as any)[sortKey];
+      if (av === bv) return 0;
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      const cmp =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : String(av).localeCompare(String(bv), undefined, { numeric: true, sensitivity: "base" });
+      return sortDirection === "asc" ? cmp : -cmp;
+    });
+  }, [filteredData, sortKey, sortDirection]);
+
+  const visiblePageRows = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(sortedData.length / pageSize));
+    const valid = Math.min(Math.max(1, currentPage), totalPages);
+    const start = (valid - 1) * pageSize;
+    return sortedData.slice(start, start + pageSize);
+  }, [sortedData, currentPage, pageSize]);
+
+  const pageTotalChip = useMemo(() => {
+    if (visiblePageRows.length === 0) return null;
+    const totalAmt = visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.net_amount || 0)) || 0), 0);
+    const totalDue = visiblePageRows.reduce(
+      (s, r) => s + (r.is_void ? 0 : parseFloat(String(r.balance_amount ?? r.net_amount ?? 0)) || 0),
+      0
+    );
+    return `Page total ${formatPtMoney(totalAmt)} · Due ${formatPtMoney(totalDue)}`;
+  }, [visiblePageRows]);
+
+  const handleExportInvoicesCsv = () => {
+    if (sortedData.length === 0) return;
+    const headers = ["Invoice No", "Date", "Due Date", "Client", "LR No", "Total Amount", "Paid", "Due", "IRN Status", "Payment Status"];
+    const rows = sortedData.map((r) => [
+      r.voucher_number,
+      r.voucher_date,
+      r.due_date || "",
+      r.billing_client?.name || (r as any).billing_client_name || r.party_name || "",
+      r.lr_number || "",
+      r.net_amount,
+      r.paid_amount ?? 0,
+      r.balance_amount ?? r.net_amount,
+      r.irn_status || "PENDING",
+      r.is_void ? "VOID" : (r.payment_status || "UNPAID"),
+    ]);
+    const csv = [headers, ...rows]
+      .map((line) => line.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `panther_transport_invoices_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const seriesOptions = useMemo(() => {
     if (seriesInfo?.series_options && seriesInfo.series_options.length > 0) {
@@ -1149,269 +1247,159 @@ function TransportInvoiceContent() {
     };
   };
 
-  const columns: ColumnDef<VoucherRecord>[] = [
+  const columns: PtColumnDef<VoucherRecord>[] = [
     {
       key: "voucher_number",
-      header: "Invoice / LR / Date",
+      header: "INVOICE & CLIENT",
       sortable: true,
       sticky: "left",
       minWidth: "165px",
-      maxWidth: "190px",
-      cell: (row) => (
-        <div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setPrintInvoice(row)}
-              className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors text-xs text-left cursor-pointer tabular-nums"
-              title="Click to view/print Tax Invoice"
-            >
-              {row.voucher_number}
-            </button>
-            {(row.lr_number || row.lr_id) && (
-              <span
-                className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/90 dark:border-slate-700 tabular-nums whitespace-nowrap"
-                title={`Linked Consignment LR #${row.lr_number || row.lr_id}`}
-              >
-                LR #{row.lr_number || row.lr_id}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            <span>{formatDate(row.voucher_date)}</span>
-            {row.due_date && (
-              <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded font-medium tabular-nums">
-                Due: {formatDate(row.due_date)}
-              </span>
-            )}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "balance_amount",
-      header: "Outstanding / Status",
-      sortable: true,
-      minWidth: "135px",
-      cell: (row) => {
-        const bal = parseFloat(String(row.balance_amount ?? row.net_amount));
-        const paid = parseFloat(String(row.paid_amount ?? 0));
-        const status = row.payment_status || "UNPAID";
-
-        return (
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span
-                className={cn(
-                  "font-mono font-bold text-xs sm:text-sm tabular-nums",
-                  bal > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"
-                )}
-              >
-                {formatCurrency(bal)}
-              </span>
-              {paid > 0 && bal > 0 && (
-                <span className="text-[10px] text-slate-400 font-mono tabular-nums">
-                  (Pd: {formatCurrency(paid)})
-                </span>
-              )}
-            </div>
-            <div className="mt-1">
-              {row.is_void ? (
-                <Badge variant="danger" className="text-[10px] font-semibold py-0.5">
-                  VOID
-                </Badge>
-              ) : status === "PAID" ? (
-                <Badge variant="success" className="text-[10px] gap-1 font-semibold py-0.5">
-                  <Check className="w-2.5 h-2.5 text-[#16A34A]" /> Settled
-                </Badge>
-              ) : status === "PARTIALLY_PAID" ? (
-                <Badge variant="info" className="text-[10px] gap-1 font-semibold py-0.5">
-                  Partially Paid
-                </Badge>
-              ) : (
-                <Badge variant="warning" className="text-[10px] gap-1 font-semibold py-0.5">
-                  Unpaid
-                </Badge>
-              )}
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      key: "irn",
-      header: "IRN",
-      align: "center",
-      minWidth: "95px",
-      cell: (row) => {
-        if (row.irn_status === "GENERATED") {
-          return (
-            <div className="flex flex-col items-center max-w-[125px]">
-              <Badge variant="success" className="gap-1 text-[10px] font-semibold py-0.5">
-                <ShieldCheck className="w-3 h-3 text-[#16A34A] shrink-0" />
-                IRN Active
-              </Badge>
-              {row.irn && (
-                <div className="mt-0.5 w-full">
-                  <FullValueText
-                    text={row.irn}
-                    maxLines={1}
-                    popoverTitle="IRN Hash"
-                    className="text-[10px] font-mono text-slate-500 dark:text-slate-400 text-center"
-                  />
-                </div>
-              )}
-            </div>
-          );
-        }
-        if (row.irn_status === "CANCELLED") {
-          return (
-            <Badge variant="danger" className="text-[10px] py-0.5">
-              Cancelled
-            </Badge>
-          );
-        }
-        return (
-          <span className="text-xs text-slate-400 dark:text-slate-500 font-mono">
-            —
-          </span>
-        );
-      },
-    },
-    {
-      key: "party_name",
-      header: "Billing Customer",
-      sortable: true,
-      minWidth: "160px",
-      maxWidth: "195px",
+      maxWidth: "235px",
       cell: (row) => {
         const clientName =
           row.billing_client?.name || (row as any).billing_client_name || row.party_name || "General Client";
+        const metaParts = [
+          formatPtDate(row.voucher_date),
+          row.due_date ? `Due ${formatPtDate(row.due_date)}` : null,
+        ].filter(Boolean);
         return (
-          <div className="min-w-[140px] max-w-[180px]">
-            <FullValueText
-              text={clientName}
-              maxLines={2}
-              popoverTitle="Billing Customer"
-              className="font-semibold text-slate-900 dark:text-slate-100 text-xs leading-snug"
+          <div className="max-w-[165px] 2xl:max-w-[235px]">
+            <IdentityCell
+              idText={row.voucher_number}
+              primaryName={clientName}
+              meta={metaParts.join(" · ")}
+              onIdClick={() => setPrintInvoice(row)}
             />
-            {row.party_gstin && (
-              <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 uppercase font-medium tracking-wide block truncate mt-0.5">
-                GST: {row.party_gstin}
-              </span>
-            )}
           </div>
         );
       },
     },
     {
-      key: "sac",
-      header: "SAC",
-      align: "center",
-      minWidth: "85px",
-      defaultVisible: false,
+      key: "lr_number",
+      header: "LINKED JOBS / LRs",
+      minWidth: "130px",
       cell: (row) => {
-        const sacCode =
-          row.items?.find((i: any) => i.hsn_sac)?.hsn_sac ||
-          row.items?.[0]?.hsn_sac ||
-          "9965";
-        return (
-          <span className="font-mono text-xs text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded border border-slate-200/80 dark:border-slate-700 tabular-nums">
-            {sacCode}
-          </span>
-        );
-      },
-    },
-    {
-      key: "total_amount",
-      header: "Amount",
-      sortable: true,
-      isNumeric: true,
-      align: "right",
-      minWidth: "100px",
-      cell: (row) => {
-        const { taxable } = getVoucherTaxDetails(row);
-        return (
-          <span className="font-mono font-semibold text-slate-900 dark:text-white block text-xs tabular-nums text-right">
-            {formatCurrency(taxable)}
-          </span>
-        );
-      },
-    },
-    {
-      key: "tax_rate",
-      header: "Tax Rate",
-      align: "center",
-      minWidth: "75px",
-      cell: (row) => {
+        const lrRef = row.lr_number || (row.lr_id ? String(row.lr_id) : null);
         const { rateLabel } = getVoucherTaxDetails(row);
         return (
-          <span className="font-mono text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 px-2 py-0.5 rounded border border-slate-200/60 dark:border-slate-700/60 tabular-nums font-medium">
-            {rateLabel}
-          </span>
-        );
-      },
-    },
-    {
-      key: "cgst",
-      header: "CGST",
-      isNumeric: true,
-      align: "right",
-      minWidth: "95px",
-      defaultVisible: false,
-      cell: (row) => {
-        const { cgstAmt } = getVoucherTaxDetails(row);
-        return (
-          <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300 block text-right">
-            {cgstAmt > 0 ? formatCurrency(cgstAmt) : "—"}
-          </span>
-        );
-      },
-    },
-    {
-      key: "sgst",
-      header: "SGST",
-      isNumeric: true,
-      align: "right",
-      minWidth: "95px",
-      defaultVisible: false,
-      cell: (row) => {
-        const { sgstAmt } = getVoucherTaxDetails(row);
-        return (
-          <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300 block text-right">
-            {sgstAmt > 0 ? formatCurrency(sgstAmt) : "—"}
-          </span>
-        );
-      },
-    },
-    {
-      key: "igst",
-      header: "IGST",
-      isNumeric: true,
-      align: "right",
-      minWidth: "95px",
-      defaultVisible: false,
-      cell: (row) => {
-        const { igstAmt } = getVoucherTaxDetails(row);
-        return (
-          <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300 block text-right">
-            {igstAmt > 0 ? formatCurrency(igstAmt) : "—"}
-          </span>
+          <DocChip
+            label={lrRef ? `LR #${lrRef}` : "Direct Invoice"}
+            state={lrRef ? "ready" : "na"}
+            meta={`GST ${rateLabel}`}
+          />
         );
       },
     },
     {
       key: "net_amount",
-      header: "Total Amount",
+      header: "AMOUNT",
       sortable: true,
       isNumeric: true,
       align: "right",
-      minWidth: "110px",
-      cell: (row) => (
-        <span className="font-mono font-bold text-slate-900 dark:text-white block text-xs sm:text-sm tabular-nums text-right">
-          {formatCurrency(row.net_amount)}
-        </span>
-      ),
+      nowrap: true,
+      minWidth: "135px",
+      cell: (row) => {
+        const total = parseFloat(String(row.net_amount ?? 0)) || 0;
+        const paid = parseFloat(String(row.paid_amount ?? 0)) || 0;
+        const due = parseFloat(String(row.balance_amount ?? total)) || 0;
+        const delta = getDueDeltaDays(row.due_date);
+        let subLabel: string | null = null;
+        let subTone: "green" | "amber" | "red" | "grey" = "grey";
+
+        if (row.is_void) {
+          subLabel = "Voided";
+          subTone = "grey";
+        } else if (row.payment_status === "PAID" || due <= 0) {
+          subLabel = `Paid ${formatPtMoney(paid || total, 0)}`;
+          subTone = "green";
+        } else if (delta !== null && delta > 0) {
+          subLabel = `Due ${formatPtMoney(due, 0)} · ${delta}d overdue`;
+          subTone = "red";
+        } else if (paid > 0) {
+          subLabel = `Paid ${formatPtMoney(paid, 0)} · Due ${formatPtMoney(due, 0)}`;
+          subTone = "amber";
+        } else {
+          subLabel = `Due ${formatPtMoney(due, 0)}`;
+          subTone = "amber";
+        }
+
+        return (
+          <MoneyCell
+            amount={total}
+            subLabel={subLabel}
+            subTone={subTone}
+          />
+        );
+      },
+    },
+    {
+      key: "irn",
+      header: "GST & IRN",
+      minWidth: "130px",
+      cell: (row) => {
+        const hasIrn = row.irn_status === "GENERATED";
+        const irnCancelled = row.irn_status === "CANCELLED";
+        const ewb = (row as any).eway_bill_number;
+        return (
+          <DocChip
+            label={hasIrn ? "e-Invoice" : irnCancelled ? "IRN Cancelled" : "IRN pending"}
+            state={hasIrn ? "ready" : irnCancelled ? "error" : "pending"}
+            secondaryChips={
+              ewb
+                ? [{ label: "e-Way", state: "ready", title: `EWB #${ewb}` }]
+                : [{ label: "e-Way pending", state: "na" }]
+            }
+          />
+        );
+      },
+    },
+    {
+      key: "payment_status",
+      header: "STATUS & NEXT STEP",
+      nowrap: true,
+      minWidth: "140px",
+      cell: (row) => {
+        const delta = getDueDeltaDays(row.due_date);
+        const isPaid = !row.is_void && row.payment_status === "PAID";
+        const isOverdue = !row.is_void && !isPaid && delta !== null && delta > 0;
+        const isDueSoon = !row.is_void && !isPaid && delta !== null && delta <= 0 && delta >= -3;
+
+        const pillStatus = row.is_void
+          ? "VOID"
+          : isPaid
+          ? "PAID"
+          : isOverdue
+          ? "OVERDUE"
+          : isDueSoon
+          ? "DUE_SOON"
+          : row.payment_status === "PARTIALLY_PAID"
+          ? "PARTIALLY_PAID"
+          : "UNPAID";
+
+        const pillLabel = row.is_void
+          ? "Void"
+          : isPaid
+          ? "Paid"
+          : isOverdue
+          ? `Overdue · ${delta}d`
+          : isDueSoon
+          ? "Due Soon"
+          : row.payment_status === "PARTIALLY_PAID"
+          ? "Partial Paid"
+          : "Unpaid";
+
+        const canPay = !row.is_void && !isPaid;
+
+        return (
+          <StatusNextCell
+            status={pillStatus}
+            statusLabel={pillLabel}
+            nextLabel={canPay ? "Record Payment" : "View"}
+            nextVariant={canPay ? "action" : "view"}
+            onNext={() => (canPay ? handleOpenPaymentDrawer(row) : setPrintInvoice(row))}
+          />
+        );
+      },
     },
   ];
 
@@ -1572,12 +1560,22 @@ function TransportInvoiceContent() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Transport Invoices (Voucher Module)"
-        description="Double-entry freight billing, GST calculation (FCM/RCM), bill-wise receivables, and TDS settlement."
+      <TableToolbar
+        moduleLabel="BILLING & ACCOUNTS"
+        title="Transport Invoices"
+        recordCount={sortedData.length}
+        recordLabel={sortedData.length === 1 ? "invoice" : "invoices"}
+        branchScope={getActiveOffice()?.name ? toTitleCase(getActiveOffice()?.name) : "All branches"}
+        searchValue={searchTerm}
+        onSearchChange={(val) => {
+          setSearchTerm(val);
+          setCurrentPage(1);
+        }}
+        searchPlaceholder="Search invoice #, customer, LR, GSTIN, IRN…"
+        onExport={handleExportInvoicesCsv}
+        exportDisabled={sortedData.length === 0}
         primaryAction={{
-          label: "Create Invoice from LR",
-          icon: <Plus className="w-4 h-4" />,
+          label: "New Invoice",
           onClick: openCreateDrawer,
         }}
       />
@@ -1640,65 +1638,88 @@ function TransportInvoiceContent() {
         </div>
       )}
 
-      {/* FilterBar */}
-      <FilterBar
-        searchValue={searchTerm}
-        onSearchChange={setSearchTerm}
-        searchPlaceholder="Search invoice #, customer, LR, GSTIN, IRN..."
-        filters={[
-          {
-            id: "status",
-            label: "Voucher Status",
-            value: statusFilter,
-            onChange: setStatusFilter,
-            options: [
-              { label: "All Vouchers", value: "ALL" },
-              { label: "Active Invoices", value: "ACTIVE" },
-              { label: "Voided Invoices", value: "VOID" },
-              { label: "IRN Generated", value: "IRN_GENERATED" },
-            ],
-          },
-          {
-            id: "paymentStatus",
-            label: "Bill-Wise Status",
-            value: paymentStatusFilter,
-            onChange: setPaymentStatusFilter,
-            options: [
-              { label: "All Payment States", value: "ALL" },
-              { label: "Unpaid / Pending", value: "UNPAID" },
-              { label: "Partially Paid", value: "PARTIALLY_PAID" },
-              { label: "Fully Settled", value: "PAID" },
-            ],
-          },
+      <StatusTabs
+        tabs={[
+          { value: "ALL", label: "All Invoices", count: invoiceStats.total, tone: "grey" },
+          { value: "UNPAID", label: "Unpaid", count: invoiceStats.unpaid, tone: "amber", hideZeroBadge: true },
+          { value: "PARTIALLY_PAID", label: "Partial Paid", count: invoiceStats.partial, tone: "amber", hideZeroBadge: true },
+          { value: "OVERDUE", label: "Overdue", count: invoiceStats.overdue, tone: "red", hideZeroBadge: true },
+          { value: "PAID", label: "Paid", count: invoiceStats.paid, tone: "green", hideZeroBadge: true },
+          { value: "IRN_GENERATED", label: "IRN Ready", count: invoiceStats.irn, tone: "green", hideZeroBadge: true },
+          { value: "VOID", label: "Voided", count: invoiceStats.voided, tone: "grey", hideZeroBadge: true },
         ]}
-        onClear={() => {
-          setSearchTerm("");
-          setStatusFilter("ALL");
-          setPaymentStatusFilter("ALL");
+        activeValue={statusFilter}
+        onChange={(v) => {
+          setStatusFilter(v);
+          setCurrentPage(1);
         }}
+        onRefresh={() => loadData()}
+        isRefreshing={isLoading}
+        liveText="Live · Updated just now"
       />
 
-      <DataTable
-        tableId="transport-invoices-v2"
+      <TableShell
         columns={columns}
-        data={filteredData}
+        data={sortedData}
+        actions={actions}
+        onRowClick={(row) => setPrintInvoice(row)}
         isLoading={isLoading}
         isError={isError}
         errorMessage={errorMessage}
         onRetry={loadData}
-        actions={actions}
-        searchable={false}
-        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL" || paymentStatusFilter !== "ALL")}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== "ALL")}
         onResetFilters={() => {
           setSearchTerm("");
           setStatusFilter("ALL");
-          setPaymentStatusFilter("ALL");
+          setCurrentPage(1);
         }}
-        emptyMessage="No transport invoices found"
-        emptySubtext="Select a delivered or completed Lorry Receipt to generate a formal freight invoice."
+        emptyTitle="No transport invoices found"
+        emptyDescription="Select a delivered LR to generate a formal freight invoice."
         emptyAction={{
-          label: "Create Invoice from LR",
+          label: "New Invoice",
           onClick: openCreateDrawer,
+        }}
+        sectionBar={
+          statusFilter !== "ALL" && !isLoading && !isError && sortedData.length > 0 ? (
+            <SectionBar
+              title={`${statusFilter.replace(/_/g, " ")} INVOICES`}
+              tone={resolveStatusTone(statusFilter)}
+              countText={`${formatPtCount(sortedData.length)} ${sortedData.length === 1 ? "invoice" : "invoices"}`}
+              hint="bill-wise GST receivables"
+            />
+          ) : undefined
+        }
+        accountingTotals={
+          visiblePageRows.length > 0 ? (
+            <tr className="pt-grandtotal-row">
+              <td colSpan={2} className="px-4 2xl:px-[26px] py-3.5 text-[13px] font-extrabold uppercase tracking-[0.08em] text-[var(--pt-text)]">
+                Page Grand Total ({visiblePageRows.length} invoices)
+              </td>
+              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular">
+                <div className="text-[15px] font-extrabold text-[var(--pt-text)]">
+                  {formatPtMoney(visiblePageRows.reduce((s, r) => s + (parseFloat(String(r.net_amount || 0)) || 0), 0))}
+                </div>
+                <div className="text-[12.5px] font-bold text-[var(--pt-amber-text)]">
+                  Due {formatPtMoney(visiblePageRows.reduce((s, r) => s + (r.is_void ? 0 : parseFloat(String(r.balance_amount ?? r.net_amount ?? 0)) || 0), 0))}
+                </div>
+              </td>
+              <td colSpan={3} />
+            </tr>
+          ) : undefined
+        }
+        currentPage={currentPage}
+        onPageChange={setCurrentPage}
+        pageSize={pageSize}
+        onPageSizeChange={(s) => {
+          setPageSize(s);
+          setCurrentPage(1);
+        }}
+        pageTotalChip={pageTotalChip}
+        sortKey={sortKey}
+        sortDirection={sortDirection}
+        onSortChange={(k, d) => {
+          setSortKey(k);
+          setSortDirection(d);
         }}
       />
 

@@ -98,6 +98,30 @@ export function DropdownMenu({ trigger, items, align = "right", className }: Dro
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setIsOpen(false);
+        const btn = triggerRef.current?.querySelector("button, [tabindex]") as HTMLElement | null;
+        btn?.focus();
+        return;
+      }
+      if (!popoverRef.current) return;
+      const menuItems = Array.from(
+        popoverRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+      );
+      if (menuItems.length === 0) return;
+      const currentIdx = menuItems.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % menuItems.length;
+        menuItems[nextIdx]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevIdx = currentIdx <= 0 ? menuItems.length - 1 : currentIdx - 1;
+        menuItems[prevIdx]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        menuItems[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        menuItems[menuItems.length - 1]?.focus();
       }
     }
 

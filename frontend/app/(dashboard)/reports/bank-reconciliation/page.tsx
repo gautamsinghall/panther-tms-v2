@@ -12,6 +12,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { apiClient } from "@/lib/api-client";
 import { getActiveOffice, getStoredAuth } from "@/lib/auth";
 import { StatusBadge } from "@/components/ui/badge";
+import { IdentityCell, MoneyCell, PtTooltipText } from "@/components/panther-table";
+import { formatPtDate, toTitleCase } from "@/lib/panther-format";
 
 interface BankReconAccountOption {
   id: number;
@@ -220,65 +222,57 @@ export default function BankReconciliationPage() {
 
   const columns: ColumnDef<BankReconTransaction>[] = [
     {
-      key: "entry_date",
-      header: "Date",
-      sortable: true,
-      cell: (row) => <span className="text-xs text-slate-600 dark:text-slate-300">{formatDate(row.entry_date)}</span>,
-    },
-    {
       key: "voucher_number",
-      header: "Voucher #",
+      header: "Voucher & Date",
       sortable: true,
       cell: (row) => (
-        <span className="font-mono font-semibold text-xs text-slate-900 dark:text-white">
-          {row.voucher_number}
-        </span>
-      ),
-    },
-    {
-      key: "voucher_type",
-      header: "Type",
-      cell: (row) => (
-        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-[#202025] text-slate-800 dark:text-slate-200 font-medium border border-slate-200 dark:border-[#303036]">
-          {row.voucher_type.replace(/_/g, " ")}
-        </span>
+        <IdentityCell
+          idText={row.voucher_number}
+          primaryName={row.voucher_type.replace(/_/g, " ")}
+          meta={formatPtDate(row.entry_date)}
+        />
       ),
     },
     {
       key: "narration",
       header: "Particulars / Party",
       cell: (row) => (
-        <div>
+        <div className="space-y-0.5 max-w-xs min-w-0">
           {row.party_name && (
-            <div className="font-semibold text-xs text-slate-900 dark:text-white">{row.party_name}</div>
+            <PtTooltipText
+              text={toTitleCase(row.party_name)}
+              className="text-[14px] font-bold text-[var(--pt-text)] block"
+            />
           )}
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-xs">
-            {row.reference_number ? `Ref: ${row.reference_number} · ` : ""}
-            {row.narration || "Bank posting"}
-          </div>
+          <PtTooltipText
+            text={`${row.reference_number ? `Ref: ${row.reference_number} · ` : ""}${row.narration || "Bank posting"}`}
+            className="text-[12.5px] text-[var(--pt-muted)] block"
+          />
         </div>
       ),
     },
     {
       key: "deposit_amount",
-      header: "Deposit (Dr) (₹)",
+      header: "Deposit (Dr) ₹",
       align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-          {Number(row.deposit_amount) > 0 ? formatCurrency(Number(row.deposit_amount)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.deposit_amount) > 0 ? Number(row.deposit_amount) : null}
+          decimals={2}
+        />
       ),
     },
     {
       key: "withdrawal_amount",
-      header: "Withdrawal (Cr) (₹)",
+      header: "Withdrawal (Cr) ₹",
       align: "right",
       isNumeric: true,
       cell: (row) => (
-        <span className="font-mono text-xs text-rose-600 dark:text-rose-400 font-medium">
-          {Number(row.withdrawal_amount) > 0 ? formatCurrency(Number(row.withdrawal_amount)) : "-"}
-        </span>
+        <MoneyCell
+          amount={Number(row.withdrawal_amount) > 0 ? Number(row.withdrawal_amount) : null}
+          decimals={2}
+        />
       ),
     },
     {

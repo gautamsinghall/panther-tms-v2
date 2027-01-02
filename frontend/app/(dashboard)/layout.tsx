@@ -78,11 +78,11 @@ function WorkspaceCanvas({ children }: { children: React.ReactNode }) {
         key={officeKey}
         id="workspace-main-canvas"
         className={cn(
-          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] p-3 pb-24 sm:p-5 sm:pb-28 lg:p-6 lg:pb-32 xl:p-7 xl:pb-36 bg-[#F3F5FC] dark:bg-[#0B0B0D] relative transition-opacity duration-150 ease-out print:overflow-visible print:p-0 print:bg-white",
+          "flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] px-4 py-5 pb-28 sm:px-6 sm:py-6 sm:pb-32 lg:px-6 lg:py-6 lg:pb-32 xl:px-7 xl:py-7 2xl:px-12 2xl:py-10 2xl:pb-36 pt-canvas-bg relative transition-opacity duration-150 ease-out print:overflow-visible print:p-0 print:bg-white",
           isMainCanvasVisible ? "block opacity-100 animate-in fade-in-50 duration-150" : "hidden opacity-0 print:hidden"
         )}
       >
-        <div className="max-w-[1440px] mx-auto space-y-4 sm:space-y-6">
+        <div className="max-w-[1840px] mx-auto space-y-5 sm:space-y-6">
           {/* All Issuing Offices — Global View-Only Mode Banner */}
           {isViewOnly && (
             <div

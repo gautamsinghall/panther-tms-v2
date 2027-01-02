@@ -50,7 +50,7 @@ export function FilterBar({
   return (
     <div
       className={cn(
-        "flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#17171B] p-3 rounded-2xl border border-slate-200/90 dark:border-[#303036] shadow-2xs print:hidden",
+        "pt-table-root flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-[var(--pt-card)] p-3.5 rounded-[var(--pt-radius-card)] border border-[var(--pt-border)] shadow-sm print:hidden",
         className
       )}
     >
@@ -58,20 +58,20 @@ export function FilterBar({
       <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
         {onSearchChange && (
           <div className="relative w-full sm:flex-1 sm:min-w-[260px] sm:max-w-lg">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--pt-faint)] pointer-events-none" />
             <input
               type="text"
               value={searchValue}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-[13px] font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
+              className="pt-focus-ring w-full h-[44px] pl-10 pr-8 text-[13.5px] font-medium rounded-[var(--pt-radius-control)] border-[1.5px] border-[var(--pt-border)] bg-[var(--pt-card)] text-[var(--pt-text)] placeholder:text-[var(--pt-faint)] focus:border-[var(--pt-blue)] transition-all"
             />
             {searchValue && (
               <button
                 type="button"
                 onClick={() => onSearchChange("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors cursor-pointer"
+                className="pt-focus-ring absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[var(--pt-faint)] hover:text-[var(--pt-text)] transition-colors cursor-pointer"
                 title="Clear search"
                 aria-label="Clear search"
               >
@@ -85,7 +85,7 @@ export function FilterBar({
         {filters.map((filter) => {
           const isActive = filter.value && filter.value !== "ALL" && filter.value !== "";
           return (
-            <div key={filter.id} className="relative min-w-[130px] flex-1 sm:flex-initial sm:w-auto">
+            <div key={filter.id} className="relative min-w-[140px] flex-1 sm:flex-initial sm:w-auto">
               <SearchableSelect
                 size="sm"
                 value={filter.value}
@@ -94,10 +94,10 @@ export function FilterBar({
                 placeholder={filter.label}
                 searchPlaceholder={`Filter ${filter.label}...`}
                 buttonClassName={cn(
-                  "h-9 rounded-xl pr-2.5",
+                  "h-[44px] rounded-[var(--pt-radius-control)] border-[1.5px] pr-3 text-[13.5px]",
                   isActive
-                    ? "border-indigo-300 dark:border-[#2E3150] font-semibold bg-indigo-50/80 dark:bg-[#171928] text-indigo-700 dark:text-indigo-300"
-                    : "border-slate-200 dark:border-[#2A2B3D] hover:border-slate-300 dark:hover:border-[#383A52] text-slate-600 dark:text-slate-300"
+                    ? "border-[var(--pt-blue)] font-bold bg-[var(--pt-row-hover)] text-[var(--pt-blue)]"
+                    : "border-[var(--pt-border)] bg-[var(--pt-card)] hover:border-[var(--pt-blue)] text-[var(--pt-text-2)]"
                 )}
               />
             </div>
@@ -109,12 +109,12 @@ export function FilterBar({
           <button
             type="button"
             onClick={onClear}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-50 dark:bg-[#171824] hover:bg-slate-100 dark:hover:bg-[#1F2133] border border-slate-200 dark:border-[#2A2B3D] rounded-xl transition-all shadow-2xs cursor-pointer"
+            className="pt-focus-ring inline-flex items-center gap-1.5 h-[44px] px-3.5 text-[13px] font-bold text-[var(--pt-text-2)] hover:text-[var(--pt-text)] bg-[var(--pt-row-alt)] hover:border-[var(--pt-blue)] border border-[var(--pt-border)] rounded-[var(--pt-radius-control)] transition-all cursor-pointer"
           >
-            <RotateCcw className="w-3 h-3" />
+            <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
             {activeCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-slate-200 dark:bg-[#25283D] text-slate-700 dark:text-slate-200 flex items-center justify-center text-[10px] font-bold font-mono">
+              <span className="px-1.5 py-0.5 rounded-full bg-[var(--pt-amber)] text-[#0F1E38] text-[11px] font-extrabold pt-tabular">
                 {activeCount}
               </span>
             )}

@@ -4,16 +4,21 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Scale, Plus, CheckCircle2, Ban, Banknote, Fuel, ArrowRightLeft, Printer } from "lucide-react";
 import { DriverSettlementViewModal } from "@/components/modals/driver-settlement-view-modal";
-import { PageHeader } from "@/components/ui/page-header";
-import { KpiCard } from "@/components/ui/kpi-card";
-import { FilterBar } from "@/components/ui/filter-bar";
-import { DataTable } from "@/components/tables/data-table";
+import {
+  TableShell,
+  TableToolbar,
+  StatusTabs,
+  StatusNextCell,
+  VehiclePlate,
+  IdentityCell,
+  MoneyCell,
+  PtColumnDef,
+} from "@/components/panther-table";
+import { toTitleCase, formatPtDate, formatPtMoney } from "@/lib/panther-format";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
-import { StatusBadge } from "@/components/ui/badge";
-import { VehiclePlate } from "@/components/ui/vehicle-plate";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
-import { ColumnDef, RowAction } from "@/types/table";
+import { RowAction, SortDirection } from "@/types/table";
 import { apiClient } from "@/lib/api-client";
 import { useActiveFinancialYear } from "@/lib/auth";
 import { confirmModal, toast } from "@/lib/toast";
@@ -236,59 +241,93 @@ export default function DriverSettlementPage() {
     return { count: posted.length, totalAdv, totalExp, totalPaidOrRecovered };
   }, [settlements]);
 
-  const columns: ColumnDef<DriverSettlementRow>[] = [
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [sortKey, setSortKey] = useState<string | null>(null);
+  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
+
+  const tabFiltered = useMemo(() => {
+    if (statusFilter === "ALL") return filtered;
+    return filtered.filter((s) => (s.status || "").toUpperCase() === statusFilter);
+  }, [filtered, statusFilter]);
+
+  const columns: PtColumnDef<DriverSettlementRow>[] = [
     {
       key: "settlement_number",
-      header: "Settlement Voucher",
+      header: "SETTLEMENT & DRIVER",
+      sortable: true,
+      sticky: "left",
+      minWidth: "170px",
       cell: (row) => (
-        <div>
-          <div className="font-mono font-bold text-indigo-700 text-xs">{row.settlement_number}</div>
-          <div className="text-[11px] text-slate-500">{formatDate(row.settlement_date)}</div>
-        </div>
+        <IdentityCell
+          idText={row.settlement_number}
+          primaryName={row.driver_name || `Driver #${row.driver_id}`}
+          meta={formatPtDate(row.settlement_date)}
+          onIdClick={() => setPrintingSettlement(row)}
+        />
       ),
     },
     {
-      key: "driver_name",
-      header: "Driver & OTC / Truck",
+      key: "vehicle_number",
+      header: "OTC & TRUCK",
+      nowrap: true,
+      minWidth: "145px",
       cell: (row) => (
-        <div className="space-y-0.5">
-          <div className="font-semibold text-xs text-slate-900">{row.driver_name || `Driver #${row.driver_id}`}</div>
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            {row.otc_number && <span className="font-mono text-indigo-600">{row.otc_number}</span>}
-            {row.vehicle_number && <VehiclePlate vehicleNumber={row.vehicle_number} source="COMPANY" />}
-          </div>
-        </div>
+        <VehiclePlate
+          vehicleNumber={row.vehicle_number}
+          metaText={row.otc_number ? `OTC #${row.otc_number}` : "Open Advances"}
+        />
       ),
     },
     {
       key: "total_advance",
-      header: "ATD Advance",
+      header: "ADVANCE (ATD)",
+      sortable: true,
+      isNumeric: true,
       align: "right",
-      cell: (row) => <span className="font-mono text-xs">{formatCurrency(row.total_advance)}</span>,
+      nowrap: true,
+      minWidth: "130px",
+      cell: (row) => <MoneyCell amount={row.total_advance} />,
     },
     {
       key: "total_driver_expenses",
-      header: "Driver Expenses",
+      header: "EXPENSES",
+      sortable: true,
+      isNumeric: true,
       align: "right",
-      cell: (row) => <span className="font-mono text-xs">{formatCurrency(row.total_driver_expenses)}</span>,
+      nowrap: true,
+      minWidth: "130px",
+      cell: (row) => <MoneyCell amount={row.total_driver_expenses} />,
     },
     {
       key: "additional_payment_amount",
-      header: "Paid / Refunded",
+      header: "NET PAYOUT / REFUND",
+      isNumeric: true,
       align: "right",
+      nowrap: true,
+      minWidth: "145px",
       cell: (row) => {
         const addPay = Number(row.additional_payment_amount || 0);
         const ref = Number(row.refund_received_amount || 0);
-        if (addPay > 0) return <span className="text-xs font-semibold text-rose-700">Paid {formatCurrency(addPay)}</span>;
-        if (ref > 0) return <span className="text-xs font-semibold text-emerald-700">Refund {formatCurrency(ref)}</span>;
-        return <span className="text-xs text-slate-500">Zero Diff</span>;
+        if (addPay > 0) return <MoneyCell amount={addPay} subLabel="Paid to driver" subTone="amber" />;
+        if (ref > 0) return <MoneyCell amount={ref} subLabel="Refund received" subTone="green" />;
+        return <MoneyCell amount={0} subLabel="Zero diff" subTone="grey" />;
       },
     },
     {
       key: "status",
-      header: "Status",
-      align: "center",
-      cell: (row) => <StatusBadge status={row.status} />,
+      header: "STATUS & NEXT STEP",
+      nowrap: true,
+      minWidth: "130px",
+      cell: (row) => (
+        <StatusNextCell
+          status={row.status}
+          nextLabel="Print"
+          nextVariant="view"
+          onNext={() => setPrintingSettlement(row)}
+        />
+      ),
     },
   ];
 
@@ -324,38 +363,90 @@ export default function DriverSettlementPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Driver Settlement Vouchers"
-        description={`Reconcile ATD advances vs driver-paid trip expenses, post additional payout or refund recovery, and zero driver balances • FY ${activeFy}`}
-        actions={
-          <Button onClick={() => setIsDrawerOpen(true)} className="gap-1.5">
-            <Plus className="w-4 h-4" />
-            New Driver Settlement
-          </Button>
-        }
-      />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard title={`Posted Settlements (FY ${activeFy})`} value={String(kpis.count)} subtext="Reconciled driver vouchers" icon={<Scale className="w-4 h-4 text-indigo-600" />} />
-        <KpiCard title="Advances Adjusted (ATD)" value={`₹${kpis.totalAdv.toLocaleString("en-IN")}`} subtext="Settled driver advances" icon={<Banknote className="w-4 h-4 text-amber-600" />} />
-        <KpiCard title="Driver-Paid Expenses" value={`₹${kpis.totalExp.toLocaleString("en-IN")}`} subtext="Adjusted on settlement" icon={<Fuel className="w-4 h-4 text-emerald-600" />} />
-        <KpiCard title="Cash Payout / Refunds" value={`₹${kpis.totalPaidOrRecovered.toLocaleString("en-IN")}`} subtext="Net cash/bank difference" icon={<ArrowRightLeft className="w-4 h-4 text-indigo-600" />} />
-      </div>
-
-      <FilterBar
+      <TableToolbar
+        moduleLabel="FLEET & SETTLEMENT"
+        title="Driver Settlements"
+        recordCount={tabFiltered.length}
+        recordLabel={tabFiltered.length === 1 ? "settlement" : "settlements"}
+        periodLabel={`FY ${activeFy}`}
         searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Search settlement no, driver, OTC no, truck..."
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setCurrentPage(1);
+        }}
+        searchPlaceholder="Search settlement no, driver, OTC no, truck…"
+        primaryAction={{
+          label: "New Settlement",
+          onClick: () => setIsDrawerOpen(true),
+        }}
       />
 
-      <DataTable
+      <StatusTabs
+        tabs={[
+          { value: "ALL", label: "All Settlements", count: settlements.length, tone: "grey" },
+          { value: "POSTED", label: "Settled", count: settlements.filter((s) => s.status !== "VOIDED").length, tone: "green", hideZeroBadge: true },
+          { value: "VOIDED", label: "Voided", count: settlements.filter((s) => s.status === "VOIDED").length, tone: "grey", hideZeroBadge: true },
+        ]}
+        activeValue={statusFilter}
+        onChange={(v) => {
+          setStatusFilter(v);
+          setCurrentPage(1);
+        }}
+        onRefresh={() => loadData()}
+        isRefreshing={isLoading}
+        liveText="Live · Updated just now"
+      />
+
+      <TableShell
         columns={columns}
-        data={filtered}
+        data={tabFiltered}
         actions={actions}
+        onRowClick={(row) => setPrintingSettlement(row)}
         isLoading={isLoading}
-        searchable={false}
-        hasActiveFilters={Boolean(searchQuery.trim())}
-        onResetFilters={() => setSearchQuery("")}
+        hasActiveFilters={Boolean(searchQuery.trim() || statusFilter !== "ALL")}
+        onResetFilters={() => {
+          setSearchQuery("");
+          setStatusFilter("ALL");
+          setCurrentPage(1);
+        }}
+        emptyTitle="No driver settlements found"
+        emptyDescription="Post a driver settlement to reconcile ATD advances and driver-paid expenses."
+        emptyAction={{
+          label: "New Settlement",
+          onClick: () => setIsDrawerOpen(true),
+        }}
+        accountingTotals={
+          tabFiltered.length > 0 ? (
+            <tr className="pt-grandtotal-row">
+              <td colSpan={2} className="px-4 2xl:px-[26px] py-3.5 text-[13px] font-extrabold uppercase tracking-[0.08em] text-[var(--pt-text)]">
+                Grand Total ({tabFiltered.length} vouchers)
+              </td>
+              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[14px] font-extrabold text-[var(--pt-text)]">
+                {formatPtMoney(kpis.totalAdv)}
+              </td>
+              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[14px] font-extrabold text-[var(--pt-text)]">
+                {formatPtMoney(kpis.totalExp)}
+              </td>
+              <td className="px-4 2xl:px-[26px] py-3.5 text-right pt-tabular text-[14px] font-extrabold text-[var(--pt-text)]">
+                {formatPtMoney(kpis.totalPaidOrRecovered)}
+              </td>
+              <td />
+            </tr>
+          ) : undefined
+        }
+        currentPage={currentPage}
+        onPageChange={setCurrentPage}
+        pageSize={pageSize}
+        onPageSizeChange={(s) => {
+          setPageSize(s);
+          setCurrentPage(1);
+        }}
+        sortKey={sortKey}
+        sortDirection={sortDirection}
+        onSortChange={(k, d) => {
+          setSortKey(k);
+          setSortDirection(d);
+        }}
       />
 
       <EntityDrawer

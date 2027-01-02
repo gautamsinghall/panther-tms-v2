@@ -34,6 +34,8 @@ import {
 import { apiClient } from "@/lib/api-client";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { toast } from "@/lib/toast";
+import { IdentityCell, RouteCell, VehiclePlate as PtVehiclePlate, MoneyCell, PtTooltipText } from "@/components/panther-table";
+import { formatPtDate, formatPtWeightMT, toTitleCase } from "@/lib/panther-format";
 
 // ------------------------------------------------------------------------------
 // Types & Interfaces
@@ -929,64 +931,28 @@ export default function ArrivalReportsPage() {
   const columns: ColumnDef<ArrivalReportRecord>[] = [
     {
       key: "report_number",
-      header: "Arrival No & Date",
+      header: "Arrival & LR",
       sortable: true,
       cell: (row) => (
-        <div>
-          <div className="flex items-center gap-1.5">
-            <span
-              onClick={() => setSelectedReport(row)}
-              className="font-mono font-bold text-gray-900 dark:text-gray-100 text-sm hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer hover:underline"
-              title="Click to preview & print"
-            >
-              {row.report_number}
-            </span>
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-              Auto Series
-            </span>
-          </div>
-          <span className="block text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 flex items-center gap-1">
-            <Calendar className="w-3 h-3 text-gray-400" />
-            {formatDate(row.arrival_date)} {row.delivered_time ? `• ${row.delivered_time}` : ""}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "lr_number",
-      header: "Consignment (LR)",
-      sortable: true,
-      cell: (row) => (
-        <div>
-          <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 block">
-            {row.lr_number || `LR #${row.lr_id}`}
-          </span>
-          {row.lr_date && (
-            <span className="text-[11px] text-gray-500 dark:text-gray-400 block">
-              Dated: {formatDate(row.lr_date)}
-            </span>
-          )}
-        </div>
+        <IdentityCell
+          idText={row.report_number}
+          primaryName={row.lr_number || `LR #${row.lr_id}`}
+          badge="Auto"
+          meta={`${formatPtDate(row.arrival_date)}${row.delivered_time ? ` · ${row.delivered_time}` : ""}`}
+          onIdClick={() => setSelectedReport(row)}
+        />
       ),
     },
     {
       key: "hc_vehicle",
-      header: "Hire Challan & Vehicle",
+      header: "Challan & Vehicle",
       cell: (row) => (
-        <div>
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-xs font-semibold text-gray-800 dark:text-gray-200">
-              {row.challan_number || (row.hire_challan_id ? `HC #${row.hire_challan_id}` : "Direct")}
-            </span>
-          </div>
-          {row.vehicle_number ? (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-[11px] font-mono font-bold text-gray-700 dark:text-gray-300 mt-0.5">
-              <Truck className="w-2.5 h-2.5 text-gray-500" />
-              {row.vehicle_number}
-            </span>
-          ) : (
-            <span className="text-[11px] text-gray-400 italic">No Vehicle</span>
-          )}
+        <div className="space-y-1">
+          <PtVehiclePlate
+            vehicleNumber={row.vehicle_number || "—"}
+            metaText={row.challan_number || (row.hire_challan_id ? `HC #${row.hire_challan_id}` : "Direct")}
+            accentTone={row.hire_challan_id ? "amber" : "blue"}
+          />
         </div>
       ),
     },
@@ -994,124 +960,86 @@ export default function ArrivalReportsPage() {
       key: "route_vendor",
       header: "Vendor & Route",
       cell: (row) => (
-        <div className="max-w-[200px]">
-          <span className="text-xs font-bold text-gray-900 dark:text-gray-100 block truncate" title={row.vendor_name || row.customer_name || ""}>
-            {row.vendor_name || row.customer_name || "—"}
-          </span>
-          {(row.from_location || row.to_location) && (
-            <span className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1 mt-0.5">
-              <MapPin className="w-2.5 h-2.5 text-gray-400 shrink-0" />
-              <span className="truncate">{row.from_location || "Origin"} → {row.to_location || "Dest"}</span>
-            </span>
-          )}
+        <div className="space-y-1 max-w-[230px]">
+          <PtTooltipText
+            text={toTitleCase(row.vendor_name || row.customer_name || "—")}
+            className="text-[14px] font-bold text-[var(--pt-text)] block"
+          />
+          <RouteCell
+            origin={toTitleCase(row.from_location || "Origin")}
+            destination={toTitleCase(row.to_location || "Destination")}
+          />
         </div>
       ),
     },
     {
       key: "packages",
-      header: "Delivered / Booked",
-      isNumeric: true,
-      cell: (row) => (
-        <div className="font-mono text-xs text-right">
-          <div className="font-bold text-emerald-600 dark:text-emerald-400">
-            {row.delivered_packages} Pkgs
-            <span className="text-[10px] text-gray-400 font-normal ml-1">
-              / {row.booked_packages || row.delivered_packages}
-            </span>
-          </div>
-          <div className="text-[11px] text-gray-500 dark:text-gray-400">
-            {parseFloat(String(row.delivered_weight || 0)).toFixed(3)} MT
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "exceptions",
-      header: "Condition & Exceptions",
-      align: "center",
+      header: "Delivered & Condition",
       cell: (row) => {
         const cond = row.goods_condition || "CORRECT";
         const hasShort = (row.shortage_packages || 0) > 0;
         const hasDmg = (row.damage_packages || 0) > 0;
+        const condClass =
+          cond === "CORRECT"
+            ? "bg-[var(--pt-green-bg)] border-[var(--pt-green-border)] text-[var(--pt-green-text)]"
+            : cond === "SHORTAGE"
+            ? "bg-[var(--pt-amber-bg)] border-[var(--pt-amber-border)] text-[var(--pt-amber-text)]"
+            : "bg-[var(--pt-red-bg)] border-[var(--pt-red-border)] text-[var(--pt-red-text)]";
         return (
-          <div className="flex flex-col gap-1 items-center">
-            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-              cond === "CORRECT"
-                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                : cond === "SHORTAGE"
-                ? "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-                : "bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
-            }`}>
-              {cond === "CORRECT" ? <CheckCircle2 className="w-2.5 h-2.5" /> : <AlertTriangle className="w-2.5 h-2.5" />}
-              {cond}
-            </span>
-            {hasShort && (
-              <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                {row.shortage_packages} Short
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-[13px] pt-tabular">
+              <strong className="text-[var(--pt-text)]">{row.delivered_packages}/{row.booked_packages || row.delivered_packages} pkgs</strong>
+              <span className="text-[var(--pt-muted)]">· {formatPtWeightMT(row.delivered_weight)}</span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold ${condClass}`}>
+                {cond === "CORRECT" ? <CheckCircle2 className="w-2.5 h-2.5" /> : <AlertTriangle className="w-2.5 h-2.5" />}
+                {cond}
               </span>
-            )}
-            {hasDmg && (
-              <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
-                {row.damage_packages} Damaged
-              </span>
-            )}
+              {hasShort && <span className="text-[11px] font-bold text-[var(--pt-amber-text)]">{row.shortage_packages} Short</span>}
+              {hasDmg && <span className="text-[11px] font-bold text-[var(--pt-red-text)]">{row.damage_packages} Damaged</span>}
+            </div>
           </div>
         );
       },
     },
     {
       key: "financials",
-      header: "Deduction / Addition",
+      header: "Net Impact ₹",
+      align: "right",
       isNumeric: true,
       cell: (row) => {
         const ded = parseFloat(String(row.total_deductions || 0));
         const pay = parseFloat(String(row.total_additional_payable || 0));
+        const net = pay - ded;
+        const noteTag = row.debit_note_number
+          ? `DN ${row.debit_note_number}`
+          : row.credit_note_number
+          ? `CN ${row.credit_note_number}`
+          : ded > 0
+          ? `Ded -₹${ded.toLocaleString("en-IN")}`
+          : pay > 0
+          ? `Add +₹${pay.toLocaleString("en-IN")}`
+          : "No adjustments";
         return (
-          <div className="font-mono text-xs text-right">
-            {pay > 0 && (
-              <div className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center justify-end gap-1">
-                <TrendingUp className="w-3 h-3" />
-                +{formatCurrency(pay)}
-              </div>
-            )}
-            {ded > 0 && (
-              <div className="text-rose-600 dark:text-rose-400 font-semibold flex items-center justify-end gap-1">
-                <TrendingDown className="w-3 h-3" />
-                -{formatCurrency(ded)}
-              </div>
-            )}
-            {pay === 0 && ded === 0 && (
-              <span className="text-gray-400 text-[11px]">₹0.00</span>
-            )}
-            {row.debit_note_number && (
-              <span className="block text-[9.5px] font-mono font-semibold text-rose-700 dark:text-rose-400 mt-0.5">
-                DN: {row.debit_note_number}
-              </span>
-            )}
-            {row.credit_note_number && (
-              <span className="block text-[9.5px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
-                CN: {row.credit_note_number}
-              </span>
-            )}
-          </div>
+          <MoneyCell
+            amount={net}
+            decimals={2}
+            subLabel={noteTag}
+            subTone={ded > 0 ? "red" : pay > 0 ? "green" : "grey"}
+          />
         );
       },
     },
     {
       key: "status",
-      header: "Status",
-      align: "center",
-      cell: (row) => <StatusBadge status={row.status || "COMPLETED"} />,
-    },
-    {
-      key: "issued_by",
-      header: "Issued By",
+      header: "Status & Officer",
       cell: (row) => (
-        <div className="text-xs">
-          <span className="font-medium text-gray-800 dark:text-gray-200 flex items-center gap-1">
-            <User className="w-3 h-3 text-gray-400" />
-            {row.issued_by || "Operations"}
-          </span>
+        <div className="space-y-1">
+          <StatusBadge status={row.status || "COMPLETED"} />
+          <div className="text-[12px] text-[var(--pt-muted)]">
+            {toTitleCase(row.issued_by || "Operations")}
+          </div>
         </div>
       ),
     },

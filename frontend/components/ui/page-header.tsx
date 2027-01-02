@@ -183,20 +183,28 @@ export function PageHeader({
   className,
 }: PageHeaderProps) {
   const isViewOnly = useIsAllOfficesViewOnly();
+  const pathname = usePathname() || "";
+  const firstSeg = pathname.split("/").filter(Boolean)[0] || "";
+  const modLabel = (MODULE_TITLES[firstSeg]?.label || "OPERATIONS").toUpperCase();
 
   return (
-    <div className={cn("space-y-2.5 pb-4 border-b border-slate-200/80 dark:border-[#22232E]", className)}>
+    <div className={cn("pt-table-root space-y-3 pb-3", className)}>
       {/* Main Title & Action Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="inline-flex items-center gap-2 text-[12px] font-extrabold tracking-[0.22em] uppercase text-[var(--pt-blue)] whitespace-nowrap">
+            <span>PANTHER TMS</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--pt-amber)] shrink-0" aria-hidden="true" />
+            <span>{modLabel}</span>
+          </div>
           <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-xl sm:text-2xl md:text-[26px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
+            <h1 className="text-[28px] sm:text-[34px] xl:text-[38px] 2xl:text-[40px] font-extrabold tracking-[-0.02em] leading-[1.1] text-[var(--pt-text)]">
               {title}
             </h1>
             {badge}
           </div>
           {description && (
-            <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-400 mt-1">
+            <p className="text-[14.5px] leading-relaxed text-[var(--pt-muted)] mt-1">
               {description}
             </p>
           )}
@@ -204,7 +212,7 @@ export function PageHeader({
 
         {/* Action Buttons */}
         {(primaryAction || secondaryActions.length > 0 || actions) && (
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0 print:hidden">
+          <div className="flex items-center gap-2.5 flex-wrap shrink-0 print:hidden">
             {secondaryActions.map((action, idx) => {
               const secLocked =
                 isViewOnly &&
@@ -221,7 +229,7 @@ export function PageHeader({
                   onClick={isSecDisabled ? undefined : action.onClick}
                   title={secLocked ? "View-Only Mode: Select a specific issuing office to make changes" : undefined}
                   className={cn(
-                    "shadow-2xs text-xs font-semibold h-9 px-3.5 rounded-xl hover:border-slate-300",
+                    "pt-focus-ring h-[46px] px-4 rounded-[var(--pt-radius-control)] border-[1.5px] border-[var(--pt-border)] bg-[var(--pt-card)] text-[var(--pt-text-2)] hover:border-[var(--pt-blue)] hover:text-[var(--pt-text)] text-[13.5px] font-bold shadow-xs",
                     secLocked && "opacity-45 grayscale cursor-not-allowed pointer-events-none"
                   )}
                 >
@@ -247,6 +255,7 @@ export function PageHeader({
                 disabled={primaryAction.disabled}
                 onClick={primaryAction.onClick as ((e: React.MouseEvent<HTMLButtonElement>) => void) | undefined}
                 href={primaryAction.href}
+                className="pt-primary-btn h-[46px] px-5 rounded-[var(--pt-radius-control)] text-[14px] font-bold"
                 icon={
                   primaryAction.icon
                     ? () => <>{renderActionIcon(primaryAction.icon)}</>

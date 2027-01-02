@@ -160,6 +160,243 @@
   --info-bg: rgba(197, 165, 255, 0.12);
 }
 
+/* ==========================================================================
+   PANTHER TABLE SYSTEM v1 — LOCKED DESIGN TOKENS
+   ========================================================================== */
+:root {
+  --pt-bg: #EDF1F7;
+  --pt-card: #FFFFFF;
+  --pt-border: #E2E8F2;
+  --pt-row-border: #EEF2F8;
+  --pt-row-alt: #FAFCFE;
+  --pt-row-hover: #EFF6FF;
+  --pt-text: #0F1E38;
+  --pt-text-2: #334155;
+  --pt-muted: #64748B;
+  --pt-faint: #94A3B8;
+  --pt-navy-1: #0A1B36;
+  --pt-navy-2: #12305E;
+  --pt-header-label: #9FB4D8;
+  --pt-blue: #2563EB;
+  --pt-blue-dark: #1D4ED8;
+  --pt-sky: #38BDF8;
+  --pt-amber: #F59E0B;
+  --pt-amber-bg: #FFF4E0;
+  --pt-amber-border: #FBD9A0;
+  --pt-amber-text: #B45309;
+  --pt-green: #12B76A;
+  --pt-green-bg: #ECFDF3;
+  --pt-green-border: #A7E8C0;
+  --pt-green-text: #067647;
+  --pt-red: #F04438;
+  --pt-red-bg: #FEF3F2;
+  --pt-red-border: #FECDCA;
+  --pt-red-text: #B42318;
+  --pt-violet: #7C3AED;
+  --pt-violet-bg: #F4F0FF;
+  --pt-violet-border: #D9C8FD;
+  --pt-violet-text: #5925DC;
+  --pt-blue-bg: #EFF6FF;
+  --pt-blue-border: #BFDBFE;
+  --pt-blue-text: #1D4ED8;
+  --pt-grey-bg: #F2F4F7;
+  --pt-grey-border: #E4E7EC;
+  --pt-grey-text: #475467;
+  --pt-plate-border: #CBD8EA;
+  --pt-radius-card: 22px;
+  --pt-radius-control: 14px;
+  --pt-radius-chip: 999px;
+  --pt-shadow-card: 0 24px 60px rgba(15, 30, 56, 0.13), 0 4px 14px rgba(15, 30, 56, 0.06);
+  --pt-tab-active-bg: #0B1D3A;
+  --pt-section-amber: linear-gradient(90deg, #FFF7E8 0%, #FFFBF2 100%);
+  --pt-section-green: linear-gradient(90deg, #ECFDF3 0%, #F6FEF9 100%);
+  --pt-section-blue: linear-gradient(90deg, #EFF6FF 0%, #F8FAFF 100%);
+  --pt-section-violet: linear-gradient(90deg, #F4F0FF 0%, #FAF8FF 100%);
+  --pt-section-red: linear-gradient(90deg, #FEF3F2 0%, #FFF9F9 100%);
+  --pt-section-grey: linear-gradient(90deg, #F2F4F7 0%, #F9FAFB 100%);
+}
+
+[data-theme="dark"],
+html.dark {
+  --pt-bg: #0B1220;
+  --pt-card: #111C30;
+  --pt-border: #22334F;
+  --pt-row-border: #1C2B45;
+  --pt-row-alt: #0F1930;
+  --pt-row-hover: #16263F;
+  --pt-text: #EDF2FA;
+  --pt-text-2: #C3D0E4;
+  --pt-muted: #93A5BF;
+  --pt-faint: #6E82A0;
+  --pt-navy-1: #0A1730;
+  --pt-navy-2: #12294D;
+  --pt-header-label: #8FA8CC;
+  --pt-amber-bg: rgba(245, 158, 11, 0.14);
+  --pt-amber-border: rgba(245, 158, 11, 0.45);
+  --pt-amber-text: #FDBA4C;
+  --pt-green-bg: rgba(18, 183, 106, 0.14);
+  --pt-green-border: rgba(18, 183, 106, 0.45);
+  --pt-green-text: #4ADE80;
+  --pt-red-bg: rgba(240, 68, 56, 0.14);
+  --pt-red-border: rgba(240, 68, 56, 0.45);
+  --pt-red-text: #F97066;
+  --pt-violet-bg: rgba(124, 58, 237, 0.16);
+  --pt-violet-border: rgba(124, 58, 237, 0.5);
+  --pt-violet-text: #B79CFC;
+  --pt-blue-bg: rgba(37, 99, 235, 0.18);
+  --pt-blue-border: rgba(56, 189, 248, 0.4);
+  --pt-blue-text: #7DD3FC;
+  --pt-grey-bg: rgba(148, 163, 184, 0.12);
+  --pt-grey-border: rgba(148, 163, 184, 0.35);
+  --pt-grey-text: #B8C4D6;
+  --pt-plate-border: #2C4164;
+  --pt-shadow-card: 0 24px 60px rgba(3, 8, 20, 0.55), 0 4px 14px rgba(3, 8, 20, 0.35);
+  --pt-tab-active-bg: #152D54;
+  --pt-section-amber: linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.04) 100%);
+  --pt-section-green: linear-gradient(90deg, rgba(18, 183, 106, 0.14) 0%, rgba(18, 183, 106, 0.04) 100%);
+  --pt-section-blue: linear-gradient(90deg, rgba(37, 99, 235, 0.16) 0%, rgba(37, 99, 235, 0.04) 100%);
+  --pt-section-violet: linear-gradient(90deg, rgba(124, 58, 237, 0.16) 0%, rgba(124, 58, 237, 0.04) 100%);
+  --pt-section-red: linear-gradient(90deg, rgba(240, 68, 56, 0.16) 0%, rgba(240, 68, 56, 0.04) 100%);
+  --pt-section-grey: linear-gradient(90deg, rgba(148, 163, 184, 0.12) 0%, rgba(148, 163, 184, 0.03) 100%);
+}
+
+.pt-canvas-bg {
+  background-color: var(--pt-bg);
+  background-image:
+    radial-gradient(620px 360px at 96% 0%, rgba(37, 99, 235, 0.08), transparent 70%),
+    radial-gradient(560px 340px at 4% 0%, rgba(245, 158, 11, 0.07), transparent 70%);
+}
+
+[data-theme="dark"] .pt-canvas-bg,
+html.dark .pt-canvas-bg {
+  background-color: var(--pt-bg);
+  background-image:
+    radial-gradient(620px 360px at 96% 0%, rgba(37, 99, 235, 0.13), transparent 70%),
+    radial-gradient(560px 340px at 4% 0%, rgba(245, 158, 11, 0.08), transparent 70%);
+}
+
+.pt-table-root {
+  font-family: var(--font-inter), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--pt-text);
+}
+
+.pt-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-header-gradient {
+  background: linear-gradient(90deg, var(--pt-navy-1), var(--pt-navy-2));
+}
+
+.pt-header-accent-line {
+  height: 3px;
+  background: linear-gradient(90deg, #2563EB 0%, #38BDF8 45%, #F59E0B 100%);
+}
+
+.pt-primary-btn {
+  background: linear-gradient(135deg, var(--pt-blue), var(--pt-blue-dark));
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.35);
+}
+
+.pt-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.pt-focus-ring:focus-visible {
+  outline: 2px solid var(--pt-blue);
+  outline-offset: 2px;
+}
+
+/* Row alternating + hover 4px left bar + next-action fill */
+.pt-tr {
+  background-color: var(--pt-card);
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.pt-tr:nth-child(even) {
+  background-color: var(--pt-row-alt);
+}
+
+.pt-tr:hover {
+  background: linear-gradient(90deg, var(--pt-row-hover) 0%, var(--pt-card) 100%);
+  box-shadow: inset 4px 0 0 var(--pt-blue);
+}
+
+.pt-tr[data-selected="true"] {
+  background: linear-gradient(90deg, var(--pt-row-hover) 0%, var(--pt-card) 100%);
+  box-shadow: inset 4px 0 0 var(--pt-blue);
+}
+
+.pt-tr:hover .pt-next-action-btn:not(:disabled),
+.pt-next-action-btn:not(:disabled):hover {
+  background-color: var(--pt-blue);
+  border-color: var(--pt-blue);
+  color: #FFFFFF;
+}
+
+/* Sticky cell opaque backgrounds for Panther Table System */
+.pt-sticky-left {
+  position: sticky;
+  z-index: 20;
+  background-color: var(--pt-card);
+}
+
+.pt-tr:nth-child(even) .pt-sticky-left,
+.pt-tr:nth-child(even) .pt-sticky-right {
+  background-color: var(--pt-row-alt);
+}
+
+.pt-tr:hover .pt-sticky-left,
+.pt-tr:hover .pt-sticky-right,
+.pt-tr[data-selected="true"] .pt-sticky-left,
+.pt-tr[data-selected="true"] .pt-sticky-right {
+  background-color: var(--pt-row-hover);
+}
+
+.pt-sticky-right {
+  position: sticky;
+  right: 0;
+  z-index: 20;
+  background-color: var(--pt-card);
+}
+
+.pt-sticky-th-left {
+  position: sticky;
+  z-index: 35;
+  background: var(--pt-navy-1);
+}
+
+.pt-sticky-th-right {
+  position: sticky;
+  right: 0;
+  z-index: 35;
+  background: var(--pt-navy-2);
+}
+
+/* Shimmer for TableSkeleton */
+@keyframes pt-shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+
+.pt-skeleton {
+  background: linear-gradient(90deg, var(--pt-grey-bg) 25%, var(--pt-border) 50%, var(--pt-grey-bg) 75%);
+  background-size: 800px 100%;
+  animation: pt-shimmer 1.4s infinite linear;
+}
+
+/* Accounting total rows */
+.pt-subtotal-row td {
+  border-top: 1px solid var(--pt-border);
+  background-color: var(--pt-row-alt);
+}
+
+.pt-grandtotal-row td {
+  border-top: 3px double var(--pt-text-2);
+  border-bottom: 1px solid var(--pt-border);
+  background-color: var(--pt-row-hover);
+}
+
 html {
   height: 100%;
   width: 100%;
@@ -1185,65 +1422,65 @@ html.dark .bg-\[\#101828\]\/50 {
   -webkit-backdrop-filter: blur(6px) !important;
 }
 
-/* 9. Data Tables (Application UI Tables Only - Excludes Physical Paper Documents) */
-html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> table),
-html.dark div:not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> div > table) {
+/* 9. Data Tables (Application UI Tables Only - Excludes Physical Paper Documents & Panther Table System v1) */
+html.dark div:not(.pt-table-root):not(.pt-table-root *):not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> table),
+html.dark div:not(.pt-table-root):not(.pt-table-root *):not(.printable-paper-sheet):not(.printable-document-sheet):not([data-printable-sheet]):not([data-printable-document]):not([id*="printable"]):not(.printable-paper-sheet *):not(.printable-document-sheet *):not([data-printable-sheet] *):not([data-printable-document] *):not([id*="printable"] *):has(> div > table) {
   background-color: #17171B !important;
   border-color: #303036 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) thead th {
   background-color: #131317 !important;
   border-color: #303036 !important;
   color: #898991 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr {
   background-color: #17171B !important;
 }
 
 /* Highlight ONLY the specific hovered row without light grey fade */
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr:hover {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr:hover {
   background-color: #1C1C22 !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70 {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70 {
   background-color: rgba(49, 34, 97, 0.40) !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70:hover {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody tr.bg-indigo-50\/70:hover {
   background-color: rgba(49, 34, 97, 0.55) !important;
 }
 
-html.dark table:not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td {
+html.dark table:not(.pt-table-root table):not(.printable-paper-sheet table):not(.printable-document-sheet table):not([data-printable-sheet] table):not([data-printable-document] table):not([id*="printable"] table) tbody td {
   color: #F5F5F7 !important;
   border-color: #303036 !important;
 }
 
 /* Light Mode Data Tables: Guaranteed crisp reset when switching from Dark to Light */
-html:not(.dark) table thead,
-html:not(.dark) table thead tr,
-html:not(.dark) table thead th {
+html:not(.dark) table:not(.pt-table-root table) thead,
+html:not(.dark) table:not(.pt-table-root table) thead tr,
+html:not(.dark) table:not(.pt-table-root table) thead th {
   background-color: #F8FAFC !important;
   border-color: #E2E8F0 !important;
   color: #64748B !important;
 }
 
-html:not(.dark) table tbody tr {
+html:not(.dark) table:not(.pt-table-root table) tbody tr {
   background-color: #FFFFFF !important;
 }
 
-html:not(.dark) table tbody tr:hover {
+html:not(.dark) table:not(.pt-table-root table) tbody tr:hover {
   background-color: rgba(248, 250, 252, 0.8) !important;
 }
 
-html:not(.dark) table tbody td {
+html:not(.dark) table:not(.pt-table-root table) tbody td {
   color: #0F172A !important;
   border-color: #F1F5F9 !important;
 }
 
-html:not(.dark) div:has(> table),
-html:not(.dark) div:has(> div > table) {
+html:not(.dark) div:not(.pt-table-root):not(.pt-table-root *):has(> table),
+html:not(.dark) div:not(.pt-table-root):not(.pt-table-root *):has(> div > table) {
   background-color: #FFFFFF !important;
   border-color: #E2E8F0 !important;
 }
