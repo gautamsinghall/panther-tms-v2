@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo } from "react";
 import {
@@ -273,7 +273,9 @@ export default function VendorMasterPage(props: any = {}) {
       setEditingRecord(null);
       await loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save vendor record.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to save vendor record.");
+      }
     } finally {
       setIsSubmitting(false);
     }

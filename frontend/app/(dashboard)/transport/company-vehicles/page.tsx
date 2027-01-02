@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 import { scrollToMissedField } from "@/lib/form-utils";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
@@ -576,7 +576,9 @@ function CompanyVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Comp
       if (embedded && !editingRecord && savedVehicle) onCreated?.(savedVehicle);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save company vehicle.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to save company vehicle.");
+      }
     } finally {
       setIsSubmitting(false);
     }

@@ -57,6 +57,67 @@ async def _soft_delete(db: AsyncSession, model: Type[T], entity_id: int) -> T:
     await db.refresh(entity)
     return entity
 
+async def _ensure_unique_party(
+    db: AsyncSession,
+    model: Any,
+    label: str,
+    error_code: str,
+    name: Optional[str],
+    office_id: Optional[int] = None,
+    exclude_id: Optional[int] = None,
+) -> None:
+    """Reject duplicate party names (case- and whitespace-insensitive) within the same office."""
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return
+    stmt = select(model).where(func.lower(func.trim(model.name)) == clean_name.lower())
+    if office_id is not None and hasattr(model, "issuing_office_id"):
+        stmt = stmt.where(model.issuing_office_id == office_id)
+    if exclude_id is not None:
+        stmt = stmt.where(model.id != exclude_id)
+    existing = (await db.execute(stmt)).scalars().first()
+    if existing:
+        inactive_hint = " (currently inactive)" if hasattr(existing, "is_active") and not existing.is_active else ""
+        raise AppException(
+            status_code=409,
+            error_code=error_code,
+            message=f"{label} '{clean_name}' already exists{inactive_hint}.",
+        )
+
+async def _ensure_unique_location(
+    db: AsyncSession,
+    city_name: Optional[str],
+    state: Optional[str],
+    pincode: Optional[str] = None,
+    office_id: Optional[int] = None,
+    exclude_id: Optional[int] = None,
+) -> None:
+    """Reject duplicate locations matching city + state (and pincode when supplied)."""
+    city_clean = (city_name or "").strip()
+    state_clean = (state or "").strip()
+    pin_clean = (pincode or "").strip()
+    if not city_clean or not state_clean:
+        return
+    filters = [
+        func.lower(func.trim(Location.city_name)) == city_clean.lower(),
+        func.lower(func.trim(Location.state)) == state_clean.lower(),
+    ]
+    if pin_clean:
+        filters.append(func.coalesce(func.lower(func.trim(Location.pincode)), "") == pin_clean.lower())
+    if office_id is not None:
+        filters.append(or_(Location.issuing_office_id == office_id, Location.issuing_office_id.is_(None)))
+    if exclude_id is not None:
+        filters.append(Location.id != exclude_id)
+    existing = (await db.execute(select(Location).where(*filters))).scalars().first()
+    if existing:
+        loc_label = f"{city_clean}, {state_clean}" + (f" ({pin_clean})" if pin_clean else "")
+        inactive_hint = " (currently inactive)" if not existing.is_active else ""
+        raise AppException(
+            status_code=409,
+            error_code="LOCATION_EXISTS",
+            message=f"Location '{loc_label}' already exists{inactive_hint}.",
+        )
+
 # --- Billing Client Service ---
 async def list_billing_clients(
     db: AsyncSession,
@@ -72,6 +133,9 @@ async def create_billing_client(db: AsyncSession, data, office_id: Optional[int]
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    eff_office_id = data_dict.get("issuing_office_id")
+    data_dict["name"] = str(data_dict.get("name") or "").strip()
+    await _ensure_unique_party(db, BillingClient, "Customer", "BILLING_CLIENT_EXISTS", data_dict["name"], office_id=eff_office_id)
     entity = BillingClient(**data_dict)
     db.add(entity)
     await db.commit()
@@ -80,7 +144,11 @@ async def create_billing_client(db: AsyncSession, data, office_id: Optional[int]
 
 async def update_billing_client(db: AsyncSession, cid: int, data) -> BillingClient:
     entity = await _get_by_id(db, BillingClient, cid)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    dump = data.model_dump(exclude_unset=True)
+    if "name" in dump and dump["name"] is not None:
+        dump["name"] = str(dump["name"]).strip()
+        await _ensure_unique_party(db, BillingClient, "Customer", "BILLING_CLIENT_EXISTS", dump["name"], office_id=entity.issuing_office_id, exclude_id=cid)
+    for k, v in dump.items():
         setattr(entity, k, v)
     await db.commit()
     await db.refresh(entity)
@@ -117,6 +185,9 @@ async def create_consignee(db: AsyncSession, data, office_id: Optional[int] = No
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    eff_office_id = data_dict.get("issuing_office_id")
+    data_dict["name"] = str(data_dict.get("name") or "").strip()
+    await _ensure_unique_party(db, Consignee, "Consignee", "CONSIGNEE_EXISTS", data_dict["name"], office_id=eff_office_id)
     if data_dict.get("location_id"):
         loc = await db.get(Location, data_dict["location_id"])
         if loc:
@@ -134,6 +205,9 @@ async def create_consignee(db: AsyncSession, data, office_id: Optional[int] = No
 async def update_consignee(db: AsyncSession, cid: int, data) -> Consignee:
     entity = await _get_by_id(db, Consignee, cid)
     dump = data.model_dump(exclude_unset=True)
+    if "name" in dump and dump["name"] is not None:
+        dump["name"] = str(dump["name"]).strip()
+        await _ensure_unique_party(db, Consignee, "Consignee", "CONSIGNEE_EXISTS", dump["name"], office_id=entity.issuing_office_id, exclude_id=cid)
     if "location_id" in dump:
         if dump["location_id"]:
             loc = await db.get(Location, dump["location_id"])
@@ -179,6 +253,9 @@ async def create_consigner(db: AsyncSession, data, office_id: Optional[int] = No
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    eff_office_id = data_dict.get("issuing_office_id")
+    data_dict["name"] = str(data_dict.get("name") or "").strip()
+    await _ensure_unique_party(db, Consigner, "Consignor", "CONSIGNER_EXISTS", data_dict["name"], office_id=eff_office_id)
     if data_dict.get("location_id"):
         loc = await db.get(Location, data_dict["location_id"])
         if loc:
@@ -196,6 +273,9 @@ async def create_consigner(db: AsyncSession, data, office_id: Optional[int] = No
 async def update_consigner(db: AsyncSession, cid: int, data) -> Consigner:
     entity = await _get_by_id(db, Consigner, cid)
     dump = data.model_dump(exclude_unset=True)
+    if "name" in dump and dump["name"] is not None:
+        dump["name"] = str(dump["name"]).strip()
+        await _ensure_unique_party(db, Consigner, "Consignor", "CONSIGNER_EXISTS", dump["name"], office_id=entity.issuing_office_id, exclude_id=cid)
     if "location_id" in dump:
         if dump["location_id"]:
             loc = await db.get(Location, dump["location_id"])
@@ -289,6 +369,18 @@ async def create_location(db: AsyncSession, data, office_id: Optional[int] = Non
     data_dict = data.model_dump()
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    eff_office_id = data_dict.get("issuing_office_id")
+    data_dict["city_name"] = str(data_dict.get("city_name") or "").strip()
+    data_dict["state"] = str(data_dict.get("state") or "").strip()
+    if data_dict.get("pincode") is not None:
+        data_dict["pincode"] = str(data_dict["pincode"]).strip() or None
+    await _ensure_unique_location(
+        db,
+        data_dict["city_name"],
+        data_dict["state"],
+        pincode=data_dict.get("pincode"),
+        office_id=eff_office_id,
+    )
     entity = Location(**data_dict)
     db.add(entity)
     await db.commit()
@@ -297,7 +389,23 @@ async def create_location(db: AsyncSession, data, office_id: Optional[int] = Non
 
 async def update_location(db: AsyncSession, lid: int, data) -> Location:
     entity = await _get_by_id(db, Location, lid)
-    for k, v in data.model_dump(exclude_unset=True).items():
+    dump = data.model_dump(exclude_unset=True)
+    if "city_name" in dump and dump["city_name"] is not None:
+        dump["city_name"] = str(dump["city_name"]).strip()
+    if "state" in dump and dump["state"] is not None:
+        dump["state"] = str(dump["state"]).strip()
+    if "pincode" in dump and dump["pincode"] is not None:
+        dump["pincode"] = str(dump["pincode"]).strip() or None
+    if any(k in dump for k in ("city_name", "state", "pincode")):
+        await _ensure_unique_location(
+            db,
+            dump.get("city_name", entity.city_name),
+            dump.get("state", entity.state),
+            pincode=dump.get("pincode", entity.pincode),
+            office_id=entity.issuing_office_id,
+            exclude_id=lid,
+        )
+    for k, v in dump.items():
         setattr(entity, k, v)
     await db.commit()
     await db.refresh(entity)
@@ -873,6 +981,9 @@ async def create_vendor(db: AsyncSession, data, office_id: Optional[int] = None)
     data_dict = data.model_dump() if hasattr(data, "model_dump") else dict(data)
     if office_id and not data_dict.get("issuing_office_id"):
         data_dict["issuing_office_id"] = office_id
+    eff_office_id = data_dict.get("issuing_office_id")
+    data_dict["name"] = str(data_dict.get("name") or "").strip()
+    await _ensure_unique_party(db, Vendor, "Vendor", "VENDOR_EXISTS", data_dict["name"], office_id=eff_office_id)
     data_dict["route_lanes"] = await normalize_and_resolve_route_lanes(db, data_dict.get("route_lanes"))
     entity = Vendor(**data_dict)
     db.add(entity)
@@ -883,6 +994,9 @@ async def create_vendor(db: AsyncSession, data, office_id: Optional[int] = None)
 async def update_vendor(db: AsyncSession, vid: int, data) -> Vendor:
     entity = await _get_by_id(db, Vendor, vid)
     data_dict = data.model_dump(exclude_unset=True) if hasattr(data, "model_dump") else dict(data)
+    if "name" in data_dict and data_dict["name"] is not None:
+        data_dict["name"] = str(data_dict["name"]).strip()
+        await _ensure_unique_party(db, Vendor, "Vendor", "VENDOR_EXISTS", data_dict["name"], office_id=entity.issuing_office_id, exclude_id=vid)
     if "route_lanes" in data_dict:
         data_dict["route_lanes"] = await normalize_and_resolve_route_lanes(db, data_dict.get("route_lanes"))
 

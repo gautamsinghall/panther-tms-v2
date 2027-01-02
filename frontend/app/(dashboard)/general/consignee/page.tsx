@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Plus, Trash2, Pencil, Building2, CheckCircle2 } from "lucide-react";
@@ -451,7 +451,9 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to create consignee.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to create consignee.");
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -475,7 +477,9 @@ export default function ConsigneePage({ embedded = false, onCreated, onCancel }:
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to update consignee.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to update consignee.");
+      }
     } finally {
       setIsSubmitting(false);
     }

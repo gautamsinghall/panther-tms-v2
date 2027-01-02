@@ -225,6 +225,14 @@ function ConfirmModalDialog({
   const isDanger = options.variant === "danger" || !options.variant;
   const isWarning = options.variant === "warning";
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel]);
+
   return (
     <div className="fixed inset-0 z-[9999999] overflow-y-auto">
       <div className="flex min-h-screen items-center justify-center p-4 text-center">
@@ -242,16 +250,16 @@ function ConfirmModalDialog({
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="relative w-full max-w-md transform overflow-hidden rounded-2xl bg-white p-6 text-left shadow-2xl border border-slate-200"
+          className="relative w-full max-w-md transform overflow-hidden rounded-2xl bg-white dark:bg-[#161822] p-6 text-left shadow-2xl border border-slate-200 dark:border-[#262938]"
         >
           <div className="flex items-start gap-4">
             <div
               className={`p-3 rounded-2xl shrink-0 ${
                 isDanger
-                  ? "bg-rose-50 border border-rose-100 text-rose-600"
+                  ? "bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900/60 text-rose-600 dark:text-rose-400"
                   : isWarning
-                  ? "bg-amber-50 border border-amber-100 text-amber-600"
-                  : "bg-indigo-50 border border-indigo-100 text-indigo-600"
+                  ? "bg-amber-50 dark:bg-amber-950/50 border border-amber-100 dark:border-amber-900/60 text-amber-600 dark:text-amber-400"
+                  : "bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900/60 text-indigo-600 dark:text-indigo-400"
               }`}
             >
               {isDanger ? (
@@ -264,11 +272,11 @@ function ConfirmModalDialog({
             </div>
 
             <div className="space-y-1.5 flex-1">
-              <h3 className="text-base font-bold text-slate-900 leading-tight">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 leading-tight">
                 {options.title}
               </h3>
               {options.description && (
-                <p className="text-xs text-slate-600 leading-relaxed">
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   {options.description}
                 </p>
               )}
@@ -277,24 +285,26 @@ function ConfirmModalDialog({
             <button
               type="button"
               onClick={onCancel}
-              className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition-colors cursor-pointer"
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded-lg transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="text-xs font-semibold rounded-xl h-9 px-4 border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              {options.cancelText || "Cancel"}
-            </button>
+          <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-[#262938]">
+            {!options.hideCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="text-xs font-semibold rounded-xl h-9 px-4 border border-slate-200 dark:border-[#2D3145] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2130] transition-colors cursor-pointer"
+              >
+                {options.cancelText || "Cancel"}
+              </button>
+            )}
             <button
               type="button"
               onClick={onConfirm}
-              className={`text-xs font-semibold rounded-xl h-9 px-4 text-white shadow-xs transition-colors ${
+              className={`text-xs font-semibold rounded-xl h-9 px-4 text-white shadow-xs transition-colors cursor-pointer ${
                 isDanger
                   ? "bg-rose-600 hover:bg-rose-700"
                   : isWarning

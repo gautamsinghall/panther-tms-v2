@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 import httpx
 from collections import defaultdict
@@ -316,17 +317,62 @@ async def get_all_market_vehicles(db: AsyncSession, office_id: Optional[int] = N
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
+async def _ensure_unique_vehicle(
+    db: AsyncSession,
+    model: Any,
+    label: str,
+    vehicle_number: Optional[str],
+    office_id: Optional[int] = None,
+    exclude_id: Optional[int] = None,
+) -> str:
+    """Reject duplicate truck numbers (ignoring spaces and case) across same table and active sibling vehicle table."""
+    clean_num = (vehicle_number or "").strip().upper()
+    compact_num = re.sub(r"\s+", "", clean_num)
+    if not compact_num:
+        return clean_num
+
+    def _norm_col(m: Any):
+        return func.replace(func.upper(func.trim(m.vehicle_number)), " ", "")
+
+    stmt = select(model).where(_norm_col(model) == compact_num)
+    if office_id is not None:
+        stmt = stmt.where(model.issuing_office_id == office_id)
+    if exclude_id is not None:
+        stmt = stmt.where(model.id != exclude_id)
+    existing = (await db.execute(stmt)).scalars().first()
+    if existing:
+        inactive_hint = " (currently inactive)" if hasattr(existing, "is_active") and not existing.is_active else ""
+        raise AppException(
+            status_code=409,
+            error_code="DUPLICATE_VEHICLE",
+            message=f"{label} '{clean_num}' already exists{inactive_hint}.",
+        )
+
+    # Also block active duplicate across CompanyVehicle <-> MarketVehicle
+    sibling_model, sibling_label = (
+        (CompanyVehicle, "Company Vehicle") if model is MarketVehicle else (MarketVehicle, "Market Vehicle")
+    )
+    sib_stmt = select(sibling_model).where(_norm_col(sibling_model) == compact_num, sibling_model.is_active.is_(True))
+    if office_id is not None:
+        sib_stmt = sib_stmt.where(sibling_model.issuing_office_id == office_id)
+    if (await db.execute(sib_stmt)).scalars().first():
+        raise AppException(
+            status_code=409,
+            error_code="DUPLICATE_VEHICLE",
+            message=f"Truck No '{clean_num}' already exists under {sibling_label}s.",
+        )
+
+    return clean_num
+
+
 async def create_market_vehicle(db: AsyncSession, data: MarketVehicleCreate, office_id: Optional[int] = None) -> MarketVehicle:
     vehicle_data = data.model_dump()
     if office_id is not None and not vehicle_data.get("issuing_office_id"):
         vehicle_data["issuing_office_id"] = office_id
     eff_office_id = vehicle_data.get("issuing_office_id")
-    mv_stmt = select(MarketVehicle).where(MarketVehicle.vehicle_number == data.vehicle_number)
-    if eff_office_id is not None:
-        mv_stmt = mv_stmt.where(MarketVehicle.issuing_office_id == eff_office_id)
-    existing = await db.execute(mv_stmt)
-    if existing.scalar_one_or_none():
-        raise AppException(status_code=400, error_code="DUPLICATE_VEHICLE", message="Market vehicle already registered.")
+    vehicle_data["vehicle_number"] = await _ensure_unique_vehicle(
+        db, MarketVehicle, "Market Vehicle", vehicle_data.get("vehicle_number"), office_id=eff_office_id
+    )
     
     # If owner_id supplied, auto-fill owner details if missing
     if data.owner_id:
@@ -352,6 +398,10 @@ async def update_market_vehicle(db: AsyncSession, vehicle_id: int, data: MarketV
     if not vehicle:
         raise AppException(status_code=404, error_code="NOT_FOUND", message="Market vehicle not found.")
     update_data = data.model_dump(exclude_unset=True)
+    if "vehicle_number" in update_data and update_data["vehicle_number"] is not None:
+        update_data["vehicle_number"] = await _ensure_unique_vehicle(
+            db, MarketVehicle, "Market Vehicle", update_data["vehicle_number"], office_id=vehicle.issuing_office_id, exclude_id=vehicle_id
+        )
     if "owner_id" in update_data and update_data["owner_id"]:
         owner = await db.get(VehicleOwner, update_data["owner_id"])
         if owner:
@@ -388,12 +438,9 @@ async def create_company_vehicle(db: AsyncSession, data: CompanyVehicleCreate, o
     if office_id is not None and not vehicle_data.get("issuing_office_id"):
         vehicle_data["issuing_office_id"] = office_id
     eff_office_id = vehicle_data.get("issuing_office_id")
-    cv_stmt = select(CompanyVehicle).where(CompanyVehicle.vehicle_number == data.vehicle_number)
-    if eff_office_id is not None:
-        cv_stmt = cv_stmt.where(CompanyVehicle.issuing_office_id == eff_office_id)
-    existing = await db.execute(cv_stmt)
-    if existing.scalar_one_or_none():
-        raise AppException(status_code=400, error_code="DUPLICATE_VEHICLE", message="Company vehicle already registered.")
+    vehicle_data["vehicle_number"] = await _ensure_unique_vehicle(
+        db, CompanyVehicle, "Company Vehicle", vehicle_data.get("vehicle_number"), office_id=eff_office_id
+    )
     
     if data.owner_id:
         owner = await db.get(VehicleOwner, data.owner_id)
@@ -452,6 +499,10 @@ async def update_company_vehicle(db: AsyncSession, vehicle_id: int, data: Compan
         raise AppException(status_code=404, error_code="NOT_FOUND", message="Company vehicle not found.")
     old_number = vehicle.vehicle_number
     update_data = data.model_dump(exclude_unset=True)
+    if "vehicle_number" in update_data and update_data["vehicle_number"] is not None:
+        update_data["vehicle_number"] = await _ensure_unique_vehicle(
+            db, CompanyVehicle, "Company Vehicle", update_data["vehicle_number"], office_id=vehicle.issuing_office_id, exclude_id=vehicle_id
+        )
     if "owner_id" in update_data and update_data["owner_id"]:
         owner = await db.get(VehicleOwner, update_data["owner_id"])
         if owner:

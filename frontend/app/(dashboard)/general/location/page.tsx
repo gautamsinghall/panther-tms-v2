@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo } from "react";
 import { Plus, MapPin, Pencil, Trash2, CheckCircle2 } from "lucide-react";
@@ -289,7 +289,9 @@ export default function LocationPage({ embedded = false, onCreated, onCancel }: 
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to create location.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to create location.");
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -312,7 +314,9 @@ export default function LocationPage({ embedded = false, onCreated, onCancel }: 
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to update location.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to update location.");
+      }
     } finally {
       setIsSubmitting(false);
     }

@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -240,7 +240,9 @@ export default function BillingClientPage({ embedded = false, onCreated, onCance
       setEditingRecord(null);
       await loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save billing client.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to save billing client.");
+      }
     } finally {
       setIsSubmitting(false);
     }

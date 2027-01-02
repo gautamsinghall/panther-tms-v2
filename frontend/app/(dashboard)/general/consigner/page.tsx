@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Plus, Trash2, Pencil, Building2, Phone, Mail, CheckCircle2 } from "lucide-react";
@@ -471,7 +471,9 @@ export default function ConsignerPage({ embedded = false, onCreated, onCancel }:
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to create consigner record.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to create consigner record.");
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -495,7 +497,9 @@ export default function ConsignerPage({ embedded = false, onCreated, onCancel }:
       setEditingRecord(null);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to update consigner record.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to update consigner record.");
+      }
     } finally {
       setIsSubmitting(false);
     }

@@ -1,5 +1,5 @@
 "use client";
-import { toast, confirmModal } from "@/lib/toast";
+import { toast, confirmModal, showDuplicateError } from "@/lib/toast";
 import { scrollToMissedField } from "@/lib/form-utils";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
@@ -549,7 +549,9 @@ function MarketVehiclesPageImpl({ embedded = false, onCreated, onCancel }: Marke
       if (embedded && !editingRecord && savedVehicle) onCreated?.(savedVehicle);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Failed to save market vehicle.");
+      if (!showDuplicateError(err)) {
+        toast.error(err.message || "Failed to save market vehicle.");
+      }
     } finally {
       setIsSubmitting(false);
     }

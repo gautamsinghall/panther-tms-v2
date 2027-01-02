@@ -21,6 +21,7 @@ export interface ConfirmModalOptions {
   confirmText?: string;
   cancelText?: string;
   variant?: "danger" | "warning" | "primary";
+  hideCancel?: boolean;
 }
 
 type ToastListener = (toasts: ToastItem[]) => void;
@@ -124,3 +125,26 @@ class ToastManager {
 
 export const toast = new ToastManager();
 export const confirmModal = (options: ConfirmModalOptions) => toast.confirm(options);
+
+/** Show an "Already Exists" popup dialog when an API error indicates a duplicate record. Returns true if handled. */
+export function showDuplicateError(err: any, fallbackMessage?: string): boolean {
+  const status = err?.status;
+  const code = String(err?.data?.error_code || "").toUpperCase();
+  const msg = String(err?.message || fallbackMessage || "").trim();
+  if (
+    status === 409 ||
+    code.includes("EXIST") ||
+    code.includes("DUPLICATE") ||
+    /already\s+(exists|registered)/i.test(msg)
+  ) {
+    void toast.confirm({
+      title: "Already Exists",
+      description: msg || "This record already exists.",
+      confirmText: "OK",
+      variant: "warning",
+      hideCancel: true,
+    });
+    return true;
+  }
+  return false;
+}
