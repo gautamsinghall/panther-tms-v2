@@ -119,38 +119,21 @@ export function RouteLanesSelector({ value, onChange, disabled = false }: RouteL
 
   useEffect(() => {
     let active = true;
-    async function loadAllLocations() {
+    async function loadInitialLocations() {
       setIsLoadingLocations(true);
       try {
-        const first = await apiClient<{ items: LocationApiRow[]; total: number; page_size: number }>(
+        // Load page 1 only; remaining ~100k+ locations are queried via onSearch (/locations/search).
+        const first = await apiClient<{ items: LocationApiRow[] }>(
           "/api/v1/general/locations?page=1&page_size=100&active=true"
         );
-        let collected = Array.isArray(first?.items) ? [...first.items] : [];
-        const total = Number(first?.total || collected.length);
-        const pageSize = Number(first?.page_size || 100);
-        if (total > collected.length && pageSize > 0) {
-          const totalPages = Math.ceil(total / pageSize);
-          const rest = await Promise.all(
-            Array.from({ length: totalPages - 1 }, (_, i) =>
-              apiClient<{ items: LocationApiRow[] }>(
-                `/api/v1/general/locations?page=${i + 2}&page_size=${pageSize}&active=true`
-              ).catch(() => ({ items: [] }))
-            )
-          );
-          for (const pageRes of rest) {
-            if (Array.isArray(pageRes?.items)) {
-              collected = collected.concat(pageRes.items);
-            }
-          }
-        }
-        if (active) setLocations(collected);
+        if (active) setLocations(Array.isArray(first?.items) ? first.items : []);
       } catch {
         if (active) setLocations([]);
       } finally {
         if (active) setIsLoadingLocations(false);
       }
     }
-    loadAllLocations();
+    loadInitialLocations();
     return () => {
       active = false;
     };

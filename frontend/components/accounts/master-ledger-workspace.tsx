@@ -552,13 +552,13 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
   // ----------------------------------------------------------------------------
   // Load Overview & Category Lists
   // ----------------------------------------------------------------------------
-  const loadOverviewAndLists = async () => {
+  const loadOverviewAndLists = async (forceRefresh = false) => {
     if (isCombinedMode) {
       try {
         setIsLoading(true);
         setCombinedError(null);
         const combinedRes = await apiClient<CombinedLedgerApiItem[]>("/api/v1/accounts/master-ledger/combined", {
-          skipCache: true,
+          skipCache: forceRefresh,
         });
         setCombinedLedgers(combinedRes || []);
       } catch (err: any) {
@@ -1730,7 +1730,7 @@ export function MasterLedgerWorkspace({ mode = "master" }: { mode?: "master" | "
             icon: RefreshCw,
             onClick: () => {
               setIsRefreshing(true);
-              loadOverviewAndLists();
+              loadOverviewAndLists(true);
               if (selectedAccountId && activeCategory && activeCategory !== "OVERVIEW") {
                 loadDetailedLedger(activeCategory, selectedAccountId, detailFromDate, detailToDate, detailSearch, detailTxType);
               }

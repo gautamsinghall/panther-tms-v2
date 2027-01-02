@@ -1664,11 +1664,17 @@ async def list_combined_master_ledgers_endpoint(
         if (hasattr(current_user, "office_assignments") and current_user.office_assignments)
         else None
     )
-    return await master_ledger_service.list_combined_master_ledgers(
+    scope_tag = "adm" if is_admin else (",".join(map(str, sorted(user_office_ids or []))) or "none")
+    return await cached_tenant_call(
         session,
-        office_id=office_id,
-        user_office_ids=user_office_ids,
-        is_admin=is_admin,
+        f"ac:ml_comb:{office_id if office_id is not None else 'all'}:{scope_tag}",
+        30,
+        lambda: master_ledger_service.list_combined_master_ledgers(
+            session,
+            office_id=office_id,
+            user_office_ids=user_office_ids,
+            is_admin=is_admin,
+        ),
     )
 
 

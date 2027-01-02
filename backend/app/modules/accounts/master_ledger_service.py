@@ -4806,27 +4806,23 @@ async def list_combined_master_ledgers(
                     acc_ts_by_party[(p_key, p_val)] = _max_dt(acc_ts_by_party.get((p_key, p_val)), combined_ts)
 
     # Latest Voucher updated_at by direct party/bank/vehicle foreign keys
-    v_ts_stmt = select(
-        Voucher.billing_client_id,
-        Voucher.vendor_id,
-        Voucher.driver_id,
-        Voucher.company_vehicle_id,
-        Voucher.company_bank_account_id,
-        Voucher.updated_at,
-    ).where(Voucher.is_void == False)
-    if office_id is not None:
-        v_ts_stmt = v_ts_stmt.where(Voucher.issuing_office_id == office_id)
     voucher_ts_by_party: Dict[Tuple[str, int], datetime] = {}
-    for bc_id, vend_id, drv_id, veh_id, bank_id, v_upd in (await session.execute(v_ts_stmt)).all():
-        for p_key, p_val in (
-            ("BILLING_CLIENT", bc_id),
-            ("VENDOR", vend_id),
-            ("DRIVER", drv_id),
-            ("COMPANY_VEHICLE", veh_id),
-            ("COMPANY_BANK_ACCOUNT", bank_id),
-        ):
-            if p_val is not None:
-                voucher_ts_by_party[(p_key, p_val)] = _max_dt(voucher_ts_by_party.get((p_key, p_val)), v_upd)
+    for p_key, fk_col in (
+        ("BILLING_CLIENT", Voucher.billing_client_id),
+        ("VENDOR", Voucher.vendor_id),
+        ("DRIVER", Voucher.driver_id),
+        ("COMPANY_VEHICLE", Voucher.company_vehicle_id),
+        ("COMPANY_BANK_ACCOUNT", Voucher.company_bank_account_id),
+    ):
+        v_ts_stmt = (
+            select(fk_col, func.max(Voucher.updated_at))
+            .where(Voucher.is_void == False, fk_col.is_not(None))
+            .group_by(fk_col)
+        )
+        if office_id is not None:
+            v_ts_stmt = v_ts_stmt.where(Voucher.issuing_office_id == office_id)
+        for p_val, v_upd in (await session.execute(v_ts_stmt)).all():
+            voucher_ts_by_party[(p_key, p_val)] = _max_dt(voucher_ts_by_party.get((p_key, p_val)), v_upd)
 
     # Entity updated_at timestamps for newly created / edited master ledgers
     entity_ts: Dict[Tuple[str, int], datetime] = {}
