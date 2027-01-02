@@ -299,10 +299,17 @@ async def test_issues_1_to_5_end_to_end(recon_env):
         brs_hdfc_after = (await ac.get("/api/v1/reports/bank-reconciliation?as_of_date=2027-01-02")).json()
         assert Decimal(str(brs_hdfc_after["computed_bank_statement_balance"])) == Decimal("101.00")
 
-        # Unmark RV cleared -> returns to UNCLEARED & audit entry recorded
+        # Unmark RV cleared -> returns to UNCLEARED & audit entry recorded and visible in BRS
         unclr_rv = await ac.post(f"/api/v1/reports/bank-reconciliation/entries/{rv_tx['id']}/unclear", json={"reason": "TEST unmark"})
         assert unclr_rv.status_code == 200
         assert unclr_rv.json()["is_cleared"] is False
+        brs_hdfc_unmarked = (await ac.get("/api/v1/reports/bank-reconciliation?as_of_date=2027-01-02")).json()
+        rv_tx_unmarked = next(t for t in brs_hdfc_unmarked["transactions"] if t["voucher_number"] == rv["voucher_number"])
+        assert rv_tx_unmarked["is_cleared"] is False
+        assert len(rv_tx_unmarked["audit_trail"]) == 2
+        assert rv_tx_unmarked["audit_trail"][0]["action"] == "BANK_ENTRY_MARKED_UNCLEARED"
+        assert rv_tx_unmarked["audit_trail"][0]["actor_name"] == "Demo Admin"
+        assert rv_tx_unmarked["audit_trail"][1]["action"] == "BANK_ENTRY_MARKED_CLEARED"
         async with sm() as s:
             unclr_audits = (await s.execute(select(UserActivity).where(UserActivity.action == "BANK_ENTRY_MARKED_UNCLEARED"))).scalars().all()
             assert len(unclr_audits) == 1

@@ -2,7 +2,7 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { CheckCircle2, Download, Landmark, Printer, RefreshCw, RotateCcw } from "lucide-react";
+import { CheckCircle2, Download, History, Landmark, Printer, RefreshCw, RotateCcw } from "lucide-react";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTable } from "@/components/tables/data-table";
 import { ColumnDef } from "@/types/table";
@@ -27,6 +27,14 @@ interface BankReconAccountOption {
   is_active: boolean;
 }
 
+interface BankReconAuditItem {
+  action: string;
+  actor_name: string;
+  created_at: string;
+  clearance_date?: string | null;
+  reason?: string | null;
+}
+
 interface BankReconTransaction {
   id: number;
   entry_date: string;
@@ -42,6 +50,7 @@ interface BankReconTransaction {
   clearance_date?: string | null;
   cleared_at?: string | null;
   cleared_by_name?: string | null;
+  audit_trail?: BankReconAuditItem[];
 }
 
 interface BankReconciliationResponse {
@@ -78,6 +87,7 @@ export default function BankReconciliationPage() {
   const [busyEntryId, setBusyEntryId] = useState<number | null>(null);
   const [clearTarget, setClearTarget] = useState<BankReconTransaction | null>(null);
   const [clearDateInput, setClearDateInput] = useState<string>("");
+  const [historyTarget, setHistoryTarget] = useState<BankReconTransaction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
 
@@ -274,21 +284,39 @@ export default function BankReconciliationPage() {
     {
       key: "is_cleared",
       header: "Clearance Status",
-      cell: (row) => (
-        <div className="flex flex-col gap-0.5">
-          <StatusBadge
-            status={row.is_cleared ? "Cleared" : "Uncleared"}
-            variant={row.is_cleared ? "reconciled" : "pending"}
-            className="whitespace-nowrap w-fit"
-          />
-          {row.is_cleared && row.clearance_date && (
-            <span className="text-[10px] text-slate-500 dark:text-slate-400">
-              {formatDate(row.clearance_date)}
-              {row.cleared_by_name ? ` · ${row.cleared_by_name}` : ""}
-            </span>
-          )}
-        </div>
-      ),
+      cell: (row) => {
+        const latestAudit = row.audit_trail?.[0];
+        return (
+          <div className="flex flex-col gap-0.5">
+            <StatusBadge
+              status={row.is_cleared ? "Cleared" : "Uncleared"}
+              variant={row.is_cleared ? "reconciled" : "pending"}
+              className="whitespace-nowrap w-fit"
+            />
+            {row.is_cleared && row.clearance_date && (
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                {formatDate(row.clearance_date)}
+                {row.cleared_by_name ? ` · ${row.cleared_by_name}` : ""}
+              </span>
+            )}
+            {!row.is_cleared && latestAudit && (
+              <span className="text-[10px] text-amber-700 dark:text-amber-400">
+                {latestAudit.action === "BANK_ENTRY_MARKED_UNCLEARED" ? "Unmarked" : "Updated"} by {latestAudit.actor_name} · {formatDate(latestAudit.created_at)}
+              </span>
+            )}
+            {(row.audit_trail?.length || 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setHistoryTarget(row)}
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline w-fit mt-0.5"
+              >
+                <History className="w-3 h-3" />
+                History ({row.audit_trail!.length})
+              </button>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "actions",
@@ -515,6 +543,46 @@ export default function BankReconciliationPage() {
         }
         emptyAction={setupRequired ? { label: "Open Bank Accounts", onClick: () => (window.location.href = "/accounts/bank-accounts") } : undefined}
       />
+
+      {/* Clearance Audit History Modal */}
+      {historyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#17171B] border border-slate-200 dark:border-[#303036] p-5 shadow-xl space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Reconciliation History</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {historyTarget.voucher_number} · {formatCurrency(Number(historyTarget.deposit_amount) || Number(historyTarget.withdrawal_amount))}
+              </p>
+            </div>
+            <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-[#303036]">
+              {(historyTarget.audit_trail || []).map((item, idx) => (
+                <div key={idx} className="py-2.5 text-xs space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {item.action === "BANK_ENTRY_MARKED_CLEARED" ? "Marked Cleared" : "Unmarked (Uncleared)"}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {new Date(item.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-300">
+                    By {item.actor_name}
+                    {item.clearance_date ? ` · Clearance date: ${formatDate(item.clearance_date)}` : ""}
+                  </div>
+                  {item.reason && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{item.reason}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end pt-1">
+              <Button variant="outline" size="sm" onClick={() => setHistoryTarget(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mark Cleared Date Modal */}
       {clearTarget && (

@@ -19,6 +19,7 @@ from app.tenant_db.models import (
     TaxCategory,
     CompanyBankAccount,
     User,
+    UserActivity,
 )
 from app.modules.reports.schemas import (
     AccountDashboard,
@@ -43,6 +44,7 @@ from app.modules.reports.schemas import (
     PurchaseRegisterItem,
     PurchaseRegisterResponse,
     BankReconAccountOption,
+    BankReconAuditItem,
     BankReconTransaction,
     BankReconciliationResponse,
     SpecialReportTripItem,
@@ -1436,6 +1438,32 @@ async def get_bank_reconciliation(
         ).all()
         user_name_map = {r.id: (r.full_name or r.email) for r in u_rows}
 
+    audit_map: Dict[str, List[BankReconAuditItem]] = {}
+    entry_id_strs = [str(e.id) for e in entries]
+    if entry_id_strs:
+        act_rows = (
+            await session.execute(
+                select(UserActivity)
+                .where(
+                    UserActivity.entity_type == "LedgerEntry",
+                    UserActivity.action.in_(["BANK_ENTRY_MARKED_CLEARED", "BANK_ENTRY_MARKED_UNCLEARED"]),
+                    UserActivity.entity_id.in_(entry_id_strs),
+                )
+                .order_by(UserActivity.created_at.desc(), UserActivity.id.desc())
+            )
+        ).scalars().all()
+        for act in act_rows:
+            dj = act.details_json or {}
+            audit_map.setdefault(act.entity_id or "", []).append(
+                BankReconAuditItem(
+                    action=act.action,
+                    actor_name=act.user_name or act.user_email or "User",
+                    created_at=act.created_at,
+                    clearance_date=dj.get("clearance_date"),
+                    reason=dj.get("reason"),
+                )
+            )
+
     init_bal, init_t = resolve_account_opening_tuple(
         bank_account, br_ob_map, br_has_carried, office_id=bank_account.issuing_office_id
     )
@@ -1484,6 +1512,7 @@ async def get_bank_reconciliation(
                 clearance_date=clearance_dt,
                 cleared_at=e.cleared_at,
                 cleared_by_name=user_name_map.get(e.cleared_by_id) if e.cleared_by_id else None,
+                audit_trail=audit_map.get(str(e.id), []),
             )
         )
 

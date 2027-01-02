@@ -341,6 +341,14 @@ class BankReconAccountOption(BaseModel):
     is_active: bool = True
 
 
+class BankReconAuditItem(BaseModel):
+    action: str
+    actor_name: str
+    created_at: datetime
+    clearance_date: Optional[str] = None
+    reason: Optional[str] = None
+
+
 class BankReconTransaction(BaseModel):
     id: int
     entry_date: date
@@ -356,6 +364,7 @@ class BankReconTransaction(BaseModel):
     clearance_date: Optional[date] = None
     cleared_at: Optional[datetime] = None
     cleared_by_name: Optional[str] = None
+    audit_trail: List[BankReconAuditItem] = []
 
 
 class BankReconciliationResponse(BaseModel):
