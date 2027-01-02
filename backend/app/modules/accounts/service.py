@@ -94,6 +94,105 @@ async def generate_voucher_number(
     count = res.scalar() or 0
     return f"{prefix}-{year}-{(count + 1):04d}"
 
+
+async def _is_cash_account(session: AsyncSession, account_id: Optional[int]) -> bool:
+    """Return True when the ledger account is a Cash-in-hand / Petty Cash account."""
+    if not account_id:
+        return False
+    acc = (
+        await session.execute(
+            select(Account).options(selectinload(Account.group)).where(Account.id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not acc:
+        return False
+    grp_code = (acc.group.code if acc.group else "").upper()
+    code = (acc.code or "").upper()
+    name = (acc.name or "").lower()
+    return grp_code == "CASH" or code in ("ACC_CASH", "CASH", "ACC_PETTY_CASH") or "cash-in-hand" in name or "petty cash" in name
+
+
+def _compute_bank_clearance_state(
+    payment_mode: Optional[str],
+    resolved_company_bank_id: Optional[int],
+    requested_clearance: Optional[str],
+) -> Tuple[bool, str, str]:
+    """
+    Derive (is_bank_leg_cleared, tax_breakup_clearance_status, voucher_payment_status).
+    Bank vouchers always post UNCLEARED (or PENDING for uncleared cheques) until matched/cleared in BRS.
+    Cash transactions do not reconcile against a bank statement and post CLEARED/PAID.
+    """
+    mode = (payment_mode or "BANK").strip().upper()
+    if mode == "CASH" and resolved_company_bank_id is None:
+        return True, "CLEARED", "PAID"
+    req = (requested_clearance or "").strip().upper()
+    eff_clearance = "PENDING" if req == "PENDING" else "UNCLEARED"
+    return False, eff_clearance, eff_clearance
+
+
+async def _assert_voucher_balanced(session: AsyncSession, voucher_id: int) -> None:
+    """Enforce sum(debit_amount) == sum(credit_amount) on all ledger entries for a voucher."""
+    await session.flush()
+    tot_dr, tot_cr, cnt = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
+                func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
+                func.count(LedgerEntry.id),
+            ).where(LedgerEntry.voucher_id == voucher_id)
+        )
+    ).one()
+    dr = Decimal(str(tot_dr or "0.00"))
+    cr = Decimal(str(tot_cr or "0.00"))
+    if cnt > 0 and dr != cr:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Double-entry imbalance rejected for voucher #{voucher_id}: total debit ₹{dr} != total credit ₹{cr}.",
+        )
+
+
+async def find_unbalanced_vouchers(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Read-only diagnostic query to detect existing vouchers whose Dr != Cr without modifying data."""
+    stmt = (
+        select(
+            Voucher.id,
+            Voucher.voucher_number,
+            Voucher.voucher_type,
+            Voucher.voucher_date,
+            Voucher.issuing_office_id,
+            Voucher.net_amount,
+            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")).label("total_debit"),
+            func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")).label("total_credit"),
+        )
+        .outerjoin(LedgerEntry, LedgerEntry.voucher_id == Voucher.id)
+        .where(Voucher.is_void == False)
+        .group_by(Voucher.id)
+        .having(
+            func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00"))
+            != func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00"))
+        )
+    )
+    if office_id is not None:
+        stmt = stmt.where(Voucher.issuing_office_id == office_id)
+    rows = (await session.execute(stmt)).all()
+    return [
+        {
+            "voucher_id": r.id,
+            "voucher_number": r.voucher_number,
+            "voucher_type": r.voucher_type,
+            "voucher_date": r.voucher_date,
+            "issuing_office_id": r.issuing_office_id,
+            "net_amount": Decimal(str(r.net_amount or "0.00")),
+            "total_debit": Decimal(str(r.total_debit or "0.00")),
+            "total_credit": Decimal(str(r.total_credit or "0.00")),
+            "difference": Decimal(str(r.total_debit or "0.00")) - Decimal(str(r.total_credit or "0.00")),
+        }
+        for r in rows
+    ]
+
 async def get_default_or_active_bank_account(
     session: AsyncSession,
     office_id: Optional[int] = None,
@@ -105,6 +204,7 @@ async def get_default_or_active_bank_account(
             .where(
                 CompanyBankAccount.issuing_office_id == office_id,
                 CompanyBankAccount.is_active == True,
+                func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH",
             )
             .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
         )
@@ -118,7 +218,10 @@ async def get_default_or_active_bank_account(
     stmt_all = (
         select(CompanyBankAccount)
         .options(selectinload(CompanyBankAccount.account))
-        .where(CompanyBankAccount.is_active == True)
+        .where(
+            CompanyBankAccount.is_active == True,
+            func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH",
+        )
         .order_by(CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
     )
     res_all = await session.execute(stmt_all)
@@ -725,6 +828,20 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
     # Recalculate net if zero and totals provided
     if net_amt == Decimal("0.00") and tot_amt > Decimal("0.00"):
         net_amt = tot_amt + tax_amt
+    elif tot_amt == Decimal("0.00") and tax_amt == Decimal("0.00") and net_amt > Decimal("0.00"):
+        tot_amt = net_amt
+
+    if data.voucher_type in (
+        VoucherType.GENERAL_INVOICE.value,
+        VoucherType.NORMAL_PURCHASE.value,
+        VoucherType.GENERAL_PURCHASE.value,
+        VoucherType.CREDIT_NOTE.value,
+        VoucherType.DEBIT_NOTE.value,
+    ) and abs((tot_amt + tax_amt) - net_amt) > Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Voucher totals do not balance: total_amount (₹{tot_amt}) + tax_amount (₹{tax_amt}) != net_amount (₹{net_amt}).",
+        )
 
     # Auto-resolve party account if party link is provided but account_id is not
     party_acc_id = data.account_id
@@ -923,6 +1040,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         # CREDIT: Debtor / Customer A/c (Trade Receivable decreases)
         bank_id = data.credit_account_id or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office_id) if data.party_type == "CASH" else await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id))
         debtor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office_id)
+        bank_is_cash = await _is_cash_account(session, bank_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -932,6 +1050,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             debit_amount=net_amt,
             credit_amount=Decimal("0.00"),
             narration=f"Bank/Cash receipt from {data.party_name or 'Party'} via {v_num}",
+            is_cleared=bank_is_cash,
+            clearance_date=data.voucher_date if bank_is_cash else None,
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -947,6 +1067,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
         # Payment: Debit Creditor / Expense, Credit Bank/Cash
         creditor_id = debit_acc_id or await get_fallback_account_id(session, "ACC_TRUCK_HIRE_EXP", "EXPENSE", office_id=target_office_id)
         bank_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id)
+        bank_is_cash = await _is_cash_account(session, bank_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -965,11 +1086,15 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             debit_amount=Decimal("0.00"),
             credit_amount=net_amt,
             narration=f"Bank disbursement {v_num} to {data.party_name}",
+            is_cleared=bank_is_cash,
+            clearance_date=data.voucher_date if bank_is_cash else None,
         ))
 
     elif data.voucher_type == VoucherType.CONTRA_VOUCHER.value:
         dest_id = debit_acc_id or await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office_id)
         src_id = credit_acc_id or await get_fallback_account_id(session, "ACC_BANK", "BANK", office_id=target_office_id)
+        dest_is_cash = await _is_cash_account(session, dest_id)
+        src_is_cash = await _is_cash_account(session, src_id)
 
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -979,6 +1104,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             debit_amount=net_amt,
             credit_amount=Decimal("0.00"),
             narration=f"Contra transfer in {v_num}",
+            is_cleared=dest_is_cash,
+            clearance_date=data.voucher_date if dest_is_cash else None,
         ))
         session.add(LedgerEntry(
             voucher_id=voucher.id,
@@ -988,6 +1115,8 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             debit_amount=Decimal("0.00"),
             credit_amount=net_amt,
             narration=f"Contra transfer out {v_num}",
+            is_cleared=src_is_cash,
+            clearance_date=data.voucher_date if src_is_cash else None,
         ))
 
     elif data.voucher_type == VoucherType.CREDIT_NOTE.value:
@@ -1080,6 +1209,7 @@ async def post_voucher(session: AsyncSession, data: VoucherCreate, office_id: Op
             narration=f"Journal voucher {v_num} credit",
         ))
 
+    await _assert_voucher_balanced(session, voucher.id)
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)
 
@@ -1543,6 +1673,7 @@ async def update_transport_invoice(
         supplier_state=(p.get("tax_breakup") or {}).get("supplier_state"),
     )
 
+    await _assert_voucher_balanced(session, voucher.id)
     v_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, v_id)
@@ -1838,6 +1969,7 @@ async def create_general_invoice(
 
     await _write_general_invoice_items_and_entries(session, voucher, p, data, target_office)
 
+    await _assert_voucher_balanced(session, voucher.id)
     v_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, v_id)
@@ -1937,6 +2069,7 @@ async def update_general_invoice(
 
     await _write_general_invoice_items_and_entries(session, voucher, p, data, target_office)
 
+    await _assert_voucher_balanced(session, voucher.id)
     v_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, v_id)
@@ -1991,11 +2124,15 @@ async def create_receipt_against_invoice(
 
     debtor_id = invoice.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_DEBTORS", "DEBTORS", office_id=target_office)
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_company_bank_id, getattr(data, "clearance_status", None)
+    )
     receipt_tb = {
         "receipt_type": "AGAINST_REF",
         "payment_mode": (data.payment_mode or "BANK").upper(),
         "payment_account_name": payment_acc_name,
         "reference_number": data.reference_number or invoice.voucher_number,
+        "clearance_status": eff_clearance,
         "tds_section": getattr(data, "tds_section", None) or "194C",
         "tds_amount": float(tds),
         "discount_amount": float(disc),
@@ -2015,7 +2152,7 @@ async def create_receipt_against_invoice(
         net_amount=total_settled,
         paid_amount=data.amount,
         balance_amount=Decimal("0.00"),
-        payment_status="PAID",
+        payment_status=init_payment_status,
         narration=data.narration or f"Payment received against Invoice {invoice.voucher_number}",
         account_id=debtor_id,
         billing_client_id=invoice.billing_client_id,
@@ -2036,6 +2173,8 @@ async def create_receipt_against_invoice(
         debit_amount=data.amount,
         credit_amount=Decimal("0.00"),
         narration=f"Payment received via {data.payment_mode} for Inv {invoice.voucher_number}",
+        is_cleared=is_bank_cleared,
+        clearance_date=receipt.voucher_date if is_bank_cleared else None,
     ))
 
     # 2. Debit TDS Receivable (Sec 194C or Sec 194J TDS deduction by client)
@@ -2106,6 +2245,7 @@ async def create_receipt_against_invoice(
     else:
         invoice.payment_status = "PARTIALLY_PAID"
 
+    await _assert_voucher_balanced(session, receipt.id)
     receipt_id = receipt.id
     await session.commit()
     return await get_voucher_by_id(session, receipt_id)
@@ -2393,6 +2533,10 @@ async def create_receipt_voucher(
     ref_num = data.reference_number or data.cheque_number
     ref_dt = data.cheque_date
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_company_bank_id, data.clearance_status
+    )
+
     tax_breakup = {
         "receipt_type": receipt_type,
         "payment_mode": data.payment_mode,
@@ -2401,7 +2545,7 @@ async def create_receipt_voucher(
         "cheque_number": data.cheque_number,
         "cheque_date": str(data.cheque_date) if data.cheque_date else None,
         "cheque_bank": data.cheque_bank,
-        "clearance_status": data.clearance_status or "CLEARED",
+        "clearance_status": eff_clearance,
         "tds_section": data.tds_section or "194C",
         "tds_rate": float(data.tds_rate or 0),
         "tds_amount": float(tds_total),
@@ -2412,9 +2556,6 @@ async def create_receipt_voucher(
 
     # Primary against voucher if single bill
     primary_against_id = allocated_bills[0]["invoice"].id if len(allocated_bills) == 1 else None
-
-    # Status: PENDING if cheque not cleared yet, else PAID
-    init_payment_status = "PENDING" if (data.payment_mode or "").upper() == "CHEQUE" and data.clearance_status == "PENDING" else "PAID"
 
     receipt = Voucher(
         voucher_number=v_num,
@@ -2470,6 +2611,8 @@ async def create_receipt_voucher(
         debit_amount=net_cash,
         credit_amount=Decimal("0.00"),
         narration=f"Payment received {mode_desc} from {party_name}",
+        is_cleared=is_bank_cleared,
+        clearance_date=receipt.voucher_date if is_bank_cleared else None,
     ))
 
     # 6b. DEBIT: TDS Receivable (Tax deducted at source by debtor under 194C / 194J)
@@ -2550,6 +2693,7 @@ async def create_receipt_voucher(
             narration=f"On-account receipt from {party_name}",
         ))
 
+    await _assert_voucher_balanced(session, receipt.id)
     receipt_id = receipt.id
     await session.commit()
     return await get_voucher_by_id(session, receipt_id)
@@ -2699,6 +2843,10 @@ async def update_receipt_voucher(
     ref_num = data.reference_number or data.cheque_number
     ref_dt = data.cheque_date
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_company_bank_id, data.clearance_status
+    )
+
     tax_breakup = {
         "receipt_type": receipt_type,
         "payment_mode": data.payment_mode,
@@ -2707,7 +2855,7 @@ async def update_receipt_voucher(
         "cheque_number": data.cheque_number,
         "cheque_date": str(data.cheque_date) if data.cheque_date else None,
         "cheque_bank": data.cheque_bank,
-        "clearance_status": data.clearance_status or "CLEARED",
+        "clearance_status": eff_clearance,
         "tds_section": data.tds_section or "194C",
         "tds_rate": float(data.tds_rate or 0),
         "tds_amount": float(tds_total),
@@ -2717,7 +2865,6 @@ async def update_receipt_voucher(
     }
 
     primary_against_id = allocated_bills[0]["invoice"].id if len(allocated_bills) == 1 else None
-    init_payment_status = "PENDING" if (data.payment_mode or "").upper() == "CHEQUE" and data.clearance_status == "PENDING" else "PAID"
 
     # Update voucher fields
     receipt.voucher_date = data.voucher_date or receipt.voucher_date
@@ -2767,6 +2914,8 @@ async def update_receipt_voucher(
         debit_amount=net_cash,
         credit_amount=Decimal("0.00"),
         narration=f"Payment received {mode_desc} from {party_name}",
+        is_cleared=is_bank_cleared,
+        clearance_date=receipt.voucher_date if is_bank_cleared else None,
     ))
 
     if tds_total > Decimal("0.00"):
@@ -2844,6 +2993,7 @@ async def update_receipt_voucher(
             narration=f"On-account receipt from {party_name}",
         ))
 
+    await _assert_voucher_balanced(session, receipt.id)
     await session.commit()
     return await get_voucher_by_id(session, receipt.id)
 
@@ -3545,6 +3695,7 @@ async def create_purchase_bill(
             narration=tds_narr,
         ))
 
+    await _assert_voucher_balanced(session, voucher.id)
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)
 
@@ -3842,6 +3993,7 @@ async def update_purchase_bill(
             narration=f"TDS Payable u/s {tds_sec} on Purchase {data.bill_number or voucher.voucher_number}",
         ))
 
+    await _assert_voucher_balanced(session, voucher.id)
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)
 
@@ -3886,13 +4038,24 @@ async def create_payment_against_purchase(
     )
 
     # Determine bank / cash account
+    resolved_cba_id = None
     if data.bank_account_id:
-        bank_id = data.bank_account_id
+        bank_id, resolved_cba_id, _ = await _resolve_cash_or_bank_account(
+            session, payment_mode=data.payment_mode, bank_account_id=data.bank_account_id, office_id=target_office
+        )
     elif data.payment_mode.upper() == "CASH":
         bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
     else:
-        bank_id = (await get_default_or_active_bank_account_id(session, target_office)) or (await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office))
+        default_ba = await get_default_or_active_bank_account(session, target_office)
+        if default_ba and default_ba.account_id:
+            bank_id = default_ba.account_id
+            resolved_cba_id = default_ba.id
+        else:
+            bank_id = await get_fallback_account_id(session, "ACC_CASH", "CASH", office_id=target_office)
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_cba_id, getattr(data, "clearance_status", None)
+    )
     creditor_id = purchase.account_id or await get_fallback_account_id(session, "ACC_SUNDRY_CREDITORS", "CREDITORS", office_id=target_office)
 
     pmt = Voucher(
@@ -3906,12 +4069,15 @@ async def create_payment_against_purchase(
         total_amount=total_settled,
         tax_amount=Decimal("0.00"),
         net_amount=total_settled,
+        payment_status=init_payment_status,
         narration=data.narration or f"Payment made against Purchase Bill {purchase.reference_number or purchase.voucher_number}",
         account_id=creditor_id,
         vendor_id=purchase.vendor_id,
         hire_challan_id=purchase.hire_challan_id,
         issuing_office_id=target_office,
+        company_bank_account_id=resolved_cba_id,
         against_voucher_id=purchase.id,
+        tax_breakup={"payment_mode": (data.payment_mode or "BANK").upper(), "clearance_status": eff_clearance},
     )
     session.add(pmt)
     await session.flush()
@@ -3936,6 +4102,8 @@ async def create_payment_against_purchase(
         debit_amount=Decimal("0.00"),
         credit_amount=pmt_amt,
         narration=f"Disbursement via {data.payment_mode} for Bill {purchase.reference_number or purchase.voucher_number}",
+        is_cleared=is_bank_cleared,
+        clearance_date=pmt.voucher_date if is_bank_cleared else None,
     ))
 
     # 3. CREDIT: TDS Payable (if TDS deducted u/s 194C, 194I, 194J, or 194Q)
@@ -3984,6 +4152,7 @@ async def create_payment_against_purchase(
         notes=f"Settled against Bill {purchase.reference_number or purchase.voucher_number}",
     ))
 
+    await _assert_voucher_balanced(session, pmt.id)
     await session.commit()
     return await get_voucher_by_id(session, pmt.id)
 
@@ -4358,6 +4527,10 @@ async def create_payment_voucher(
     ref_num = data.reference_number or data.cheque_number
     ref_dt = data.cheque_date
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_company_bank_id, data.clearance_status
+    )
+
     tax_breakup = {
         "payment_type": p_type,
         "payment_mode": data.payment_mode,
@@ -4366,7 +4539,7 @@ async def create_payment_voucher(
         "cheque_number": data.cheque_number,
         "cheque_date": str(data.cheque_date) if data.cheque_date else None,
         "cheque_bank": data.cheque_bank,
-        "clearance_status": data.clearance_status or "CLEARED",
+        "clearance_status": eff_clearance,
         "tds_section": data.tds_section or "194C",
         "tds_rate": float(data.tds_rate or 0),
         "tds_amount": float(tds_total),
@@ -4377,7 +4550,6 @@ async def create_payment_voucher(
     }
 
     primary_against_id = allocated_bills[0]["invoice"].id if len(allocated_bills) == 1 else None
-    init_payment_status = "PENDING" if (data.payment_mode or "").upper() == "CHEQUE" and data.clearance_status == "PENDING" else "PAID"
 
     pmt = Voucher(
         voucher_number=v_num,
@@ -4436,6 +4608,8 @@ async def create_payment_voucher(
         debit_amount=Decimal("0.00"),
         credit_amount=net_cash,
         narration=f"Disbursement {mode_desc} to {party_name}",
+        is_cleared=is_bank_cleared,
+        clearance_date=pmt.voucher_date if is_bank_cleared else None,
     ))
 
     # 6b. CREDIT: TDS Payable (TDS retained / deducted on payment)
@@ -4550,6 +4724,7 @@ async def create_payment_voucher(
             narration=f"Statutory payment ({party_name})",
         ))
 
+    await _assert_voucher_balanced(session, pmt.id)
     pmt_id = pmt.id
     await session.commit()
     return await get_voucher_by_id(session, pmt_id)
@@ -4773,6 +4948,10 @@ async def update_payment_voucher(
     ref_num = data.reference_number or data.cheque_number
     ref_dt = data.cheque_date
 
+    is_bank_cleared, eff_clearance, init_payment_status = _compute_bank_clearance_state(
+        data.payment_mode, resolved_company_bank_id, data.clearance_status
+    )
+
     tax_breakup = {
         "payment_type": p_type,
         "payment_mode": data.payment_mode,
@@ -4781,7 +4960,7 @@ async def update_payment_voucher(
         "cheque_number": data.cheque_number,
         "cheque_date": str(data.cheque_date) if data.cheque_date else None,
         "cheque_bank": data.cheque_bank,
-        "clearance_status": data.clearance_status or "CLEARED",
+        "clearance_status": eff_clearance,
         "tds_section": data.tds_section or "194C",
         "tds_rate": float(data.tds_rate or 0),
         "tds_amount": float(tds_total),
@@ -4793,7 +4972,6 @@ async def update_payment_voucher(
     }
 
     primary_against_id = allocated_bills[0]["invoice"].id if len(allocated_bills) == 1 else None
-    init_payment_status = "PENDING" if (data.payment_mode or "").upper() == "CHEQUE" and data.clearance_status == "PENDING" else "PAID"
 
     # Update voucher fields
     pmt.voucher_date = data.voucher_date or pmt.voucher_date
@@ -4845,6 +5023,8 @@ async def update_payment_voucher(
         debit_amount=Decimal("0.00"),
         credit_amount=net_cash,
         narration=f"Disbursement {mode_desc} to {party_name}",
+        is_cleared=is_bank_cleared,
+        clearance_date=pmt.voucher_date if is_bank_cleared else None,
     ))
 
     if tds_total > Decimal("0.00"):
@@ -4956,6 +5136,7 @@ async def update_payment_voucher(
             narration=f"Statutory payment ({party_name})",
         ))
 
+    await _assert_voucher_balanced(session, pmt.id)
     await session.commit()
     return await get_voucher_by_id(session, pmt.id)
 
@@ -5245,6 +5426,7 @@ async def create_contra_voucher(
     total_disbursed = data.amount + bank_charges
 
     # 8. Create Voucher Record
+    contra_payment_status = "CLEARED" if (dest_is_cash and src_is_cash) else "UNCLEARED"
     voucher = Voucher(
         voucher_number=v_num,
         voucher_type=VoucherType.CONTRA_VOUCHER.value,
@@ -5257,7 +5439,7 @@ async def create_contra_voucher(
         net_amount=data.amount,
         paid_amount=data.amount,
         balance_amount=Decimal("0.00"),
-        payment_status="CLEARED",
+        payment_status=contra_payment_status,
         narration=data.narration.strip() if data.narration else type_desc,
         tax_breakup=contra_meta,
         issuing_office_id=office_id,
@@ -5281,6 +5463,8 @@ async def create_contra_voucher(
             debit_amount=data.amount,
             credit_amount=Decimal("0.00"),
             narration=f"Transfer In from {source_acc.name}{mode_str}{ref_str}",
+            is_cleared=dest_is_cash,
+            clearance_date=data.voucher_date if dest_is_cash else None,
         )
     )
 
@@ -5308,10 +5492,12 @@ async def create_contra_voucher(
             debit_amount=Decimal("0.00"),
             credit_amount=total_disbursed,
             narration=f"Transfer Out to {dest_acc.name}{mode_str}{ref_str}",
+            is_cleared=src_is_cash,
+            clearance_date=data.voucher_date if src_is_cash else None,
         )
     )
 
-    await session.flush()
+    await _assert_voucher_balanced(session, voucher.id)
 
     # Commit and return fresh
     final_id = voucher.id
@@ -5460,6 +5646,7 @@ async def update_contra_voucher(
     voucher.total_amount = total_disbursed
     voucher.net_amount = data.amount
     voucher.paid_amount = data.amount
+    voucher.payment_status = "CLEARED" if (dest_is_cash and src_is_cash) else "UNCLEARED"
     voucher.narration = data.narration.strip() if data.narration else type_desc
     voucher.tax_breakup = contra_meta
     voucher.company_bank_account_id = dest_acc.company_bank_account.id if dest_acc.company_bank_account else (source_acc.company_bank_account.id if source_acc.company_bank_account else None)
@@ -5479,6 +5666,8 @@ async def update_contra_voucher(
             debit_amount=data.amount,
             credit_amount=Decimal("0.00"),
             narration=f"Transfer In from {source_acc.name}{mode_str}{ref_str}",
+            is_cleared=dest_is_cash,
+            clearance_date=data.voucher_date if dest_is_cash else None,
         )
     )
 
@@ -5504,9 +5693,12 @@ async def update_contra_voucher(
             debit_amount=Decimal("0.00"),
             credit_amount=total_disbursed,
             narration=f"Transfer Out to {dest_acc.name}{mode_str}{ref_str}",
+            is_cleared=src_is_cash,
+            clearance_date=data.voucher_date if src_is_cash else None,
         )
     )
 
+    await _assert_voucher_balanced(session, voucher.id)
     await session.commit()
     return await get_voucher_by_id(session, voucher.id)
 
@@ -5619,12 +5811,6 @@ async def create_credit_debit_note(
     is_gst = bool(data.is_gst_note)
     taxable_amt = Decimal(str(data.total_taxable_amount))
     tax_amt = Decimal(str(data.tax_amount)) if is_gst else Decimal("0.00")
-    net_amt = Decimal(str(data.net_amount))
-
-    # Validate net amount equals taxable + tax
-    expected_net = taxable_amt + tax_amt
-    if abs(net_amt - expected_net) > Decimal("0.05"):
-        net_amt = expected_net
 
     cgst_amt = Decimal(str(data.cgst_amount or "0.00")) if is_gst else Decimal("0.00")
     sgst_amt = Decimal(str(data.sgst_amount or "0.00")) if is_gst else Decimal("0.00")
@@ -5642,6 +5828,16 @@ async def create_credit_debit_note(
         else:
             cgst_amt = (tax_amt / Decimal("2.00")).quantize(Decimal("0.01"))
             sgst_amt = tax_amt - cgst_amt
+    elif is_gst:
+        split_sum = cgst_amt + sgst_amt + igst_amt
+        if abs(split_sum - tax_amt) > Decimal("0.05"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"GST split (CGST + SGST + IGST = ₹{split_sum}) must equal tax_amount (₹{tax_amt}).",
+            )
+        tax_amt = split_sum
+
+    net_amt = taxable_amt + tax_amt
 
     tax_breakup = {
         "is_gst_note": is_gst,
@@ -6018,7 +6214,7 @@ async def create_credit_debit_note(
                 )
             )
 
-    await session.flush()
+    await _assert_voucher_balanced(session, voucher.id)
     final_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, final_id)
@@ -6118,12 +6314,6 @@ async def update_credit_debit_note(
     is_gst = bool(data.is_gst_note)
     taxable_amt = Decimal(str(data.total_taxable_amount))
     tax_amt = Decimal(str(data.tax_amount)) if is_gst else Decimal("0.00")
-    net_amt = Decimal(str(data.net_amount))
-
-    # Validate net amount equals taxable + tax
-    expected_net = taxable_amt + tax_amt
-    if abs(net_amt - expected_net) > Decimal("0.05"):
-        net_amt = expected_net
 
     cgst_amt = Decimal(str(data.cgst_amount or "0.00")) if is_gst else Decimal("0.00")
     sgst_amt = Decimal(str(data.sgst_amount or "0.00")) if is_gst else Decimal("0.00")
@@ -6141,6 +6331,16 @@ async def update_credit_debit_note(
         else:
             cgst_amt = (tax_amt / Decimal("2.00")).quantize(Decimal("0.01"))
             sgst_amt = tax_amt - cgst_amt
+    elif is_gst:
+        split_sum = cgst_amt + sgst_amt + igst_amt
+        if abs(split_sum - tax_amt) > Decimal("0.05"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"GST split (CGST + SGST + IGST = ₹{split_sum}) must equal tax_amount (₹{tax_amt}).",
+            )
+        tax_amt = split_sum
+
+    net_amt = taxable_amt + tax_amt
 
     v_date = data.voucher_date or voucher.voucher_date
     tax_breakup = {
@@ -6491,7 +6691,7 @@ async def update_credit_debit_note(
                 )
             )
 
-    await session.flush()
+    await _assert_voucher_balanced(session, voucher.id)
     final_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, final_id)
@@ -6701,6 +6901,7 @@ async def void_voucher(
         )
         session.add(reversal)
 
+    await _assert_voucher_balanced(session, voucher.id)
     v_id = voucher.id
     await session.commit()
     return await get_voucher_by_id(session, v_id)
@@ -6898,6 +7099,8 @@ async def list_company_bank_accounts(
 
     if account_type:
         stmt = stmt.where(CompanyBankAccount.account_type == account_type)
+    else:
+        stmt = stmt.where(func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH")
 
     if bank_name:
         stmt = stmt.where(CompanyBankAccount.bank_name == bank_name)

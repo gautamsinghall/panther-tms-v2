@@ -306,7 +306,7 @@ export default function PaymentVoucherPage() {
   const [chequeNumber, setChequeNumber] = useState<string>("");
   const [chequeDate, setChequeDate] = useState<string>("");
   const [chequeBank, setChequeBank] = useState<string>("");
-  const [clearanceStatus, setClearanceStatus] = useState<string>("CLEARED");
+  const [clearanceStatus, setClearanceStatus] = useState<string>("UNCLEARED");
   
   const [amountToPay, setAmountToPay] = useState<string>("");
   const [tdsSection, setTdsSection] = useState<string>("194C");
@@ -644,7 +644,8 @@ export default function PaymentVoucherPage() {
 
       const matchStatus =
         filterStatus === "ALL" ||
-        (filterStatus === "CLEARED" && !v.is_void && v.payment_status === "PAID") ||
+        (filterStatus === "CLEARED" && !v.is_void && (v.payment_status === "PAID" || v.payment_status === "CLEARED")) ||
+        (filterStatus === "UNCLEARED" && !v.is_void && v.payment_status === "UNCLEARED") ||
         (filterStatus === "PENDING" && !v.is_void && v.payment_status === "PENDING") ||
         (filterStatus === "VOID" && v.is_void);
 
@@ -669,7 +670,7 @@ export default function PaymentVoucherPage() {
     setChequeNumber("");
     setChequeDate("");
     setChequeBank("");
-    setClearanceStatus("CLEARED");
+    setClearanceStatus("UNCLEARED");
     setAmountToPay("");
     setTdsSection("194C");
     setTdsRate("2");
@@ -703,7 +704,7 @@ export default function PaymentVoucherPage() {
     setChequeNumber(tb.cheque_number || "");
     setChequeDate(tb.cheque_date || "");
     setChequeBank(tb.cheque_bank || "");
-    setClearanceStatus(tb.clearance_status || "CLEARED");
+    setClearanceStatus(tb.clearance_status || "UNCLEARED");
     setAmountToPay(String(v.net_amount || ""));
     setTdsSection(tb.tds_section || "194C");
     setTdsRate(tb.tds_rate ? String(tb.tds_rate) : "2");
@@ -806,7 +807,7 @@ export default function PaymentVoucherPage() {
         cheque_number: chequeNumber.trim() || undefined,
         cheque_date: chequeDate || undefined,
         cheque_bank: chequeBank.trim() || undefined,
-        clearance_status: clearanceStatus,
+        clearance_status: paymentMode === "CASH" ? "CLEARED" : (paymentMode === "CHEQUE" ? clearanceStatus : "UNCLEARED"),
         amount: netPay,
         tds_section: tdsSection,
         tds_rate: parseFloat(tdsRate) || 0,
@@ -1089,7 +1090,14 @@ export default function PaymentVoucherPage() {
             </Badge>
           );
         }
-        return <StatusBadge status="CLEARED" customLabel="PAID" />;
+        if (v.payment_status === "UNCLEARED") {
+          return (
+            <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60 text-[11px] flex items-center gap-1 whitespace-nowrap">
+              <Clock className="h-3 w-3" /> UNCLEARED
+            </Badge>
+          );
+        }
+        return <StatusBadge status="CLEARED" customLabel="CLEARED" />;
       },
     },
   ];
@@ -1258,8 +1266,9 @@ export default function PaymentVoucherPage() {
               className="bg-white dark:bg-[#101013] border border-slate-200 dark:border-[#303036] rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 shadow-2xs"
             >
               <option value="ALL">All Statuses</option>
-              <option value="CLEARED">Paid / Cleared</option>
-              <option value="PENDING">Pending Clearance</option>
+              <option value="CLEARED">Cleared / Cash</option>
+              <option value="UNCLEARED">Uncleared (BRS Pending)</option>
+              <option value="PENDING">Pending Cheque Clearance</option>
               <option value="VOID">Voided / Reversed</option>
             </select>
 
@@ -1785,7 +1794,7 @@ export default function PaymentVoucherPage() {
                       onChange={(e) => setClearanceStatus(e.target.value)}
                       className="w-full h-10 px-3.5 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 dark:border-[#303036] bg-white dark:bg-[#101013] text-slate-900 dark:text-[#F5F5F7] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all shadow-2xs"
                     >
-                      <option value="CLEARED">Cleared (Realized from Bank)</option>
+                      <option value="UNCLEARED">Uncleared (Reconcile in BRS)</option>
                       <option value="PENDING">Pending Clearance (Cheque Issued)</option>
                     </select>
                   </div>

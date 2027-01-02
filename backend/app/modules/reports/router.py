@@ -21,6 +21,7 @@ from app.auth.dependencies import (
 from app.core.cache import cached_tenant_call
 from app.core.errors import ForbiddenException
 from app.modules.reports import schemas, service
+from app.services.activity_logger import log_activity
 from app.workers.tasks import get_redis_client, generate_report_export_job
 
 router = APIRouter(
@@ -233,6 +234,8 @@ async def get_purchase_register(
 @router.get("/bank-reconciliation", response_model=schemas.BankReconciliationResponse)
 async def get_bank_reconciliation(
     bank_account_id: Optional[int] = Query(None),
+    company_bank_account_id: Optional[int] = Query(None),
+    from_date: Optional[date] = Query(None),
     as_of_date: Optional[date] = Query(None),
     current_office: Optional[Branch] = Depends(get_current_office),
     session: AsyncSession = Depends(get_tenant_db),
@@ -242,8 +245,133 @@ async def get_bank_reconciliation(
     return await service.get_bank_reconciliation(
         session,
         bank_account_id=bank_account_id,
+        company_bank_account_id=company_bank_account_id,
+        from_date=from_date,
         as_of_date=as_of_date,
         office_id=target_office_id,
+    )
+
+
+async def _require_bank_recon_edit(
+    current_user: User = Depends(get_current_user),
+    current_office: Optional[Branch] = Depends(get_current_office),
+):
+    from app.auth.dependencies import _matches_permission
+
+    if is_admin_user(current_user):
+        return current_user
+    effective_role = get_effective_role(current_user, current_office.id if current_office else None)
+    if effective_role and effective_role.permissions:
+        has_perm = any(
+            _matches_permission("reports", "bank_reconciliation", "edit", p.module, p.feature, p.permission, p.is_allowed)
+            or _matches_permission("accounts", "*", "edit", p.module, p.feature, p.permission, p.is_allowed)
+            for p in effective_role.permissions
+        )
+        if has_perm:
+            return current_user
+    raise ForbiddenException("Access denied. Missing permission to reconcile bank entries.")
+
+
+@router.post("/bank-reconciliation/entries/{entry_id}/clear", response_model=schemas.BankReconTransaction)
+async def mark_bank_entry_cleared_endpoint(
+    entry_id: int,
+    data: Optional[schemas.BankReconClearRequest] = None,
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(_require_bank_recon_edit),
+):
+    target_office_id = resolve_office_scope(current_office, current_user)
+    entry, voucher = await service.set_bank_entry_clearance(
+        session,
+        entry_id=entry_id,
+        cleared=True,
+        current_user=current_user,
+        clearance_date=data.clearance_date if data else None,
+        office_id=target_office_id,
+    )
+    await log_activity(
+        db=session,
+        user=current_user,
+        action="BANK_ENTRY_MARKED_CLEARED",
+        module="reports",
+        entity_type="LedgerEntry",
+        entity_id=str(entry.id),
+        entity_identifier=voucher.voucher_number,
+        office_id=voucher.issuing_office_id or target_office_id,
+        details_json={
+            "voucher_number": voucher.voucher_number,
+            "voucher_type": voucher.voucher_type,
+            "account_id": entry.account_id,
+            "clearance_date": str(entry.clearance_date),
+            "amount": float(entry.debit_amount or entry.credit_amount or 0),
+        },
+    )
+    return schemas.BankReconTransaction(
+        id=entry.id,
+        entry_date=entry.entry_date,
+        voucher_id=voucher.id,
+        voucher_number=voucher.voucher_number,
+        voucher_type=voucher.voucher_type,
+        party_name=voucher.party_name,
+        reference_number=voucher.reference_number,
+        deposit_amount=entry.debit_amount or 0,
+        withdrawal_amount=entry.credit_amount or 0,
+        narration=entry.narration or voucher.narration,
+        is_cleared=True,
+        clearance_date=entry.clearance_date,
+        cleared_at=entry.cleared_at,
+        cleared_by_name=getattr(current_user, "full_name", None) or current_user.email,
+    )
+
+
+@router.post("/bank-reconciliation/entries/{entry_id}/unclear", response_model=schemas.BankReconTransaction)
+async def mark_bank_entry_uncleared_endpoint(
+    entry_id: int,
+    data: Optional[schemas.BankReconUnclearRequest] = None,
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(_require_bank_recon_edit),
+):
+    target_office_id = resolve_office_scope(current_office, current_user)
+    entry, voucher = await service.set_bank_entry_clearance(
+        session,
+        entry_id=entry_id,
+        cleared=False,
+        current_user=current_user,
+        office_id=target_office_id,
+    )
+    await log_activity(
+        db=session,
+        user=current_user,
+        action="BANK_ENTRY_MARKED_UNCLEARED",
+        module="reports",
+        entity_type="LedgerEntry",
+        entity_id=str(entry.id),
+        entity_identifier=voucher.voucher_number,
+        office_id=voucher.issuing_office_id or target_office_id,
+        details_json={
+            "voucher_number": voucher.voucher_number,
+            "voucher_type": voucher.voucher_type,
+            "account_id": entry.account_id,
+            "reason": data.reason if data else None,
+            "amount": float(entry.debit_amount or entry.credit_amount or 0),
+        },
+    )
+    return schemas.BankReconTransaction(
+        id=entry.id,
+        entry_date=entry.entry_date,
+        voucher_id=voucher.id,
+        voucher_number=voucher.voucher_number,
+        voucher_type=voucher.voucher_type,
+        party_name=voucher.party_name,
+        reference_number=voucher.reference_number,
+        deposit_amount=entry.debit_amount or 0,
+        withdrawal_amount=entry.credit_amount or 0,
+        narration=entry.narration or voucher.narration,
+        is_cleared=False,
+        clearance_date=None,
+        cleared_at=None,
+        cleared_by_name=None,
     )
 
 

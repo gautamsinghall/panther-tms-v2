@@ -1908,6 +1908,10 @@ class LedgerEntry(TenantBase):
     credit_amount = Column(Numeric(12, 2), default=0.00, nullable=False)
     narration = Column(Text, nullable=True)
     is_reversal = Column(Boolean, default=False, nullable=False)
+    is_cleared = Column(Boolean, default=False, nullable=True, index=True)
+    clearance_date = Column(Date, nullable=True)
+    cleared_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    cleared_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     voucher = relationship("Voucher", back_populates="ledger_entries")

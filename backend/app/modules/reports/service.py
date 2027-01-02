@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import select, func, and_, or_, case
@@ -17,6 +17,8 @@ from app.tenant_db.models import (
     LR,
     HireChallan,
     TaxCategory,
+    CompanyBankAccount,
+    User,
 )
 from app.modules.reports.schemas import (
     AccountDashboard,
@@ -40,6 +42,7 @@ from app.modules.reports.schemas import (
     SalesRegisterResponse,
     PurchaseRegisterItem,
     PurchaseRegisterResponse,
+    BankReconAccountOption,
     BankReconTransaction,
     BankReconciliationResponse,
     SpecialReportTripItem,
@@ -1251,47 +1254,155 @@ async def get_purchase_register(
 # 8. Bank Reconciliation Service
 # ==============================================================================
 
+async def _is_bank_account_ledger(session: AsyncSession, account_id: int) -> bool:
+    cba = (
+        await session.execute(
+            select(CompanyBankAccount.id).where(
+                CompanyBankAccount.account_id == account_id,
+                func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH",
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if cba is not None:
+        return True
+    acc = (
+        await session.execute(
+            select(Account).options(selectinload(Account.group)).where(Account.id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not acc:
+        return False
+    grp_code = (acc.group.code if acc.group else "").upper()
+    return grp_code in ("BANK", "BANK_OD", "BANK_OCC")
+
+
+def _effective_entry_clearance(entry: LedgerEntry) -> Tuple[bool, Optional[date]]:
+    """
+    Derive (is_cleared, clearance_date) per bank journal line.
+    - New rows explicitly store is_cleared=False (uncleared) or True (cleared).
+    - Legacy pre-migration rows (is_cleared is None) preserve prior behavior unless marked PENDING.
+    """
+    if entry.is_cleared is True:
+        return True, entry.clearance_date or entry.entry_date
+    if entry.is_cleared is False:
+        return False, None
+    v = entry.voucher
+    tb = (v.tax_breakup or {}) if v else {}
+    if (v and v.payment_status == "PENDING") or tb.get("clearance_status") == "PENDING":
+        return False, None
+    return True, entry.clearance_date or entry.entry_date
+
+
 async def get_bank_reconciliation(
     session: AsyncSession,
     bank_account_id: Optional[int] = None,
+    company_bank_account_id: Optional[int] = None,
+    from_date: Optional[date] = None,
     as_of_date: Optional[date] = None,
     office_id: Optional[int] = None,
 ) -> BankReconciliationResponse:
     effective_date = as_of_date or date.today()
 
-    # 1. Resolve Bank Account
-    if not bank_account_id:
-        bank_stmt = (
-            select(Account)
-            .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
-            .where(GroupInPrimary.code == "BANK")
+    # 1. Load real CompanyBankAccounts (excluding Cash) for selector & default resolution
+    cba_stmt = (
+        select(CompanyBankAccount)
+        .options(
+            selectinload(CompanyBankAccount.issuing_office),
+            selectinload(CompanyBankAccount.account).selectinload(Account.group),
         )
-        if office_id is not None:
-            bank_stmt = bank_stmt.where(Account.issuing_office_id == office_id)
-        bank_res = await session.execute(bank_stmt.limit(1))
-        bank_account = bank_res.scalar_one_or_none()
-        if not bank_account:
-            # Fallback to any account with 'bank' in name
-            fallback_stmt = select(Account).where(Account.name.ilike("%bank%"))
-            if office_id is not None:
-                fallback_stmt = fallback_stmt.where(Account.issuing_office_id == office_id)
-            f_res = await session.execute(fallback_stmt.limit(1))
-            bank_account = f_res.scalar_one_or_none()
+        .where(func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH")
+        .order_by(CompanyBankAccount.is_active.desc(), CompanyBankAccount.is_default.desc(), CompanyBankAccount.id.asc())
+    )
+    if office_id is not None:
+        cba_stmt = cba_stmt.where(CompanyBankAccount.issuing_office_id == office_id)
+    cba_rows = list((await session.execute(cba_stmt)).scalars().all())
+
+    bank_options: List[BankReconAccountOption] = []
+    for ba in cba_rows:
+        ac_num = ba.account_number or ""
+        masked = f"XXXX{ac_num[-4:]}" if len(ac_num) >= 4 else ac_num
+        bank_options.append(
+            BankReconAccountOption(
+                id=ba.id,
+                account_id=ba.account_id,
+                bank_name=ba.bank_name,
+                custom_bank_name=ba.custom_bank_name,
+                account_number_masked=masked,
+                account_type=ba.account_type,
+                ifsc_code=ba.ifsc_code,
+                issuing_office_id=ba.issuing_office_id,
+                issuing_office_name=ba.issuing_office.name if ba.issuing_office else None,
+                is_default=ba.is_default,
+                is_active=ba.is_active,
+            )
+        )
+
+    # 2. Resolve target Bank Account
+    selected_cba: Optional[CompanyBankAccount] = None
+    bank_account: Optional[Account] = None
+
+    if company_bank_account_id is not None:
+        selected_cba = (
+            await session.execute(
+                select(CompanyBankAccount)
+                .options(selectinload(CompanyBankAccount.account))
+                .where(CompanyBankAccount.id == company_bank_account_id)
+            )
+        ).scalar_one_or_none()
+        if not selected_cba or (selected_cba.account_type or "").upper() == "CASH":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Bank account not found for reconciliation",
+            )
+        if office_id is not None and selected_cba.issuing_office_id != office_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bank account belongs to another issuing office",
+            )
+        bank_account = selected_cba.account or await session.get(Account, selected_cba.account_id)
+    elif bank_account_id is not None:
+        selected_cba = next((b for b in cba_rows if b.account_id == bank_account_id), None)
+        if selected_cba:
+            bank_account = selected_cba.account or await session.get(Account, selected_cba.account_id)
+        else:
+            bank_account = (
+                await session.execute(
+                    select(Account).options(selectinload(Account.group)).where(Account.id == bank_account_id)
+                )
+            ).scalar_one_or_none()
+            if bank_account:
+                grp_code = (bank_account.group.code if bank_account.group else "").upper()
+                if grp_code == "CASH" or (bank_account.code or "").upper() in ("ACC_CASH", "CASH", "ACC_PETTY_CASH"):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Cash accounts cannot be reconciled in Bank Reconciliation",
+                    )
     else:
-        bank_account = await session.get(Account, bank_account_id)
+        if cba_rows:
+            selected_cba = next((b for b in cba_rows if b.is_active), cba_rows[0])
+            bank_account = selected_cba.account or await session.get(Account, selected_cba.account_id)
+        else:
+            bank_stmt = (
+                select(Account)
+                .join(GroupInPrimary, Account.group_id == GroupInPrimary.id)
+                .where(GroupInPrimary.code == "BANK")
+            )
+            if office_id is not None:
+                bank_stmt = bank_stmt.where(Account.issuing_office_id == office_id)
+            bank_account = (await session.execute(bank_stmt.order_by(Account.id.asc()).limit(1))).scalar_one_or_none()
 
     if not bank_account:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No operating bank account found for reconciliation",
         )
-    if office_id is not None and bank_account.issuing_office_id != office_id:
+    if office_id is not None and bank_account.issuing_office_id is not None and bank_account.issuing_office_id != office_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Bank account belongs to another issuing office",
         )
 
-    # 2. Get Ledger Transactions on this Bank Account
+    # 3. Get Ledger Transactions on this Bank Account
     from app.core.fy import derive_financial_year
     from app.modules.statements.opening_balance_service import get_fy_opening_snapshot, resolve_account_opening_tuple
 
@@ -1305,6 +1416,7 @@ async def get_bank_reconciliation(
         .where(
             LedgerEntry.account_id == bank_account.id,
             LedgerEntry.entry_date <= effective_date,
+            LedgerEntry.is_reversal == False,
             Voucher.is_void == False,
         )
         .order_by(LedgerEntry.entry_date.asc(), LedgerEntry.id.asc())
@@ -1315,6 +1427,14 @@ async def get_bank_reconciliation(
         le_stmt = le_stmt.where(Voucher.issuing_office_id == office_id)
     le_res = await session.execute(le_stmt)
     entries = le_res.scalars().all()
+
+    cleared_user_ids = {e.cleared_by_id for e in entries if e.cleared_by_id}
+    user_name_map: Dict[int, str] = {}
+    if cleared_user_ids:
+        u_rows = (
+            await session.execute(select(User.id, User.full_name, User.email).where(User.id.in_(list(cleared_user_ids))))
+        ).all()
+        user_name_map = {r.id: (r.full_name or r.email) for r in u_rows}
 
     init_bal, init_t = resolve_account_opening_tuple(
         bank_account, br_ob_map, br_has_carried, office_id=bank_account.issuing_office_id
@@ -1328,12 +1448,25 @@ async def get_bank_reconciliation(
     recon_txs: List[BankReconTransaction] = []
     unpresented = Decimal("0.00")
     uncredited = Decimal("0.00")
+    cleared_count = 0
+    uncleared_count = 0
 
     for e in entries:
         dr = Decimal(str(e.debit_amount or "0.00"))
         cr = Decimal(str(e.credit_amount or "0.00"))
         total_debit += dr
         total_credit += cr
+
+        is_cleared, clearance_dt = _effective_entry_clearance(e)
+        if not is_cleared:
+            unpresented += cr
+            uncredited += dr
+            uncleared_count += 1
+        else:
+            cleared_count += 1
+
+        if from_date and e.entry_date < from_date:
+            continue
 
         recon_txs.append(
             BankReconTransaction(
@@ -1343,11 +1476,14 @@ async def get_bank_reconciliation(
                 voucher_number=e.voucher.voucher_number,
                 voucher_type=e.voucher.voucher_type,
                 party_name=e.voucher.party_name,
+                reference_number=e.voucher.reference_number,
                 deposit_amount=dr,
                 withdrawal_amount=cr,
                 narration=e.narration or e.voucher.narration,
-                is_cleared=True,
-                clearance_date=e.entry_date,
+                is_cleared=is_cleared,
+                clearance_date=clearance_dt,
+                cleared_at=e.cleared_at,
+                cleared_by_name=user_name_map.get(e.cleared_by_id) if e.cleared_by_id else None,
             )
         )
 
@@ -1355,16 +1491,127 @@ async def get_bank_reconciliation(
     balance_as_per_books = total_debit - total_credit
     computed_bank_statement_balance = balance_as_per_books + unpresented - uncredited
 
+    display_name = (
+        (selected_cba.custom_bank_name or selected_cba.bank_name)
+        if selected_cba and (selected_cba.custom_bank_name or selected_cba.bank_name)
+        else bank_account.name
+    )
+
     return BankReconciliationResponse(
         account_id=bank_account.id,
-        account_name=bank_account.name,
+        company_bank_account_id=selected_cba.id if selected_cba else None,
+        account_name=display_name,
+        from_date=from_date,
         as_of_date=effective_date,
         balance_as_per_books=balance_as_per_books,
         unpresented_cheques=unpresented,
         uncredited_cheques=uncredited,
         computed_bank_statement_balance=computed_bank_statement_balance,
+        cleared_balance=computed_bank_statement_balance,
+        cleared_count=cleared_count,
+        uncleared_count=uncleared_count,
+        bank_accounts=bank_options,
         transactions=recon_txs,
     )
+
+
+async def _sync_voucher_clearance_from_bank_legs(
+    session: AsyncSession,
+    voucher: Voucher,
+) -> None:
+    """Keep parent voucher clearance status aligned with its bank journal lines."""
+    entries = (
+        await session.execute(
+            select(LedgerEntry).where(
+                LedgerEntry.voucher_id == voucher.id,
+                LedgerEntry.is_reversal == False,
+            )
+        )
+    ).scalars().all()
+
+    bank_legs = [le for le in entries if await _is_bank_account_ledger(session, le.account_id)]
+    if not bank_legs:
+        return
+
+    cleared_flags = [_effective_entry_clearance(le)[0] for le in bank_legs]
+    all_cleared = all(cleared_flags)
+    any_cleared = any(cleared_flags)
+
+    if voucher.voucher_type == VoucherType.CONTRA_VOUCHER.value:
+        if all_cleared:
+            voucher.payment_status = "CLEARED"
+        elif any_cleared:
+            voucher.payment_status = "PARTIALLY_CLEARED"
+        else:
+            voucher.payment_status = "UNCLEARED"
+        return
+
+    if voucher.voucher_type in (
+        VoucherType.RECEIPT_VOUCHER.value,
+        VoucherType.PAYMENT_VOUCHER.value,
+        VoucherType.PAYMENT_ATH.value,
+        VoucherType.PAYMENT_BTH.value,
+    ):
+        tb = dict(voucher.tax_breakup or {})
+        if all_cleared:
+            voucher.payment_status = "PAID"
+            tb["clearance_status"] = "CLEARED"
+            latest_dt = max((le.clearance_date for le in bank_legs if le.clearance_date), default=None)
+            if latest_dt:
+                tb["clearance_date"] = str(latest_dt)
+        else:
+            voucher.payment_status = "UNCLEARED"
+            tb["clearance_status"] = "UNCLEARED"
+            tb.pop("clearance_date", None)
+        voucher.tax_breakup = tb
+
+
+async def set_bank_entry_clearance(
+    session: AsyncSession,
+    entry_id: int,
+    cleared: bool,
+    current_user: User,
+    clearance_date: Optional[date] = None,
+    office_id: Optional[int] = None,
+) -> Tuple[LedgerEntry, Voucher]:
+    entry = (
+        await session.execute(
+            select(LedgerEntry)
+            .options(selectinload(LedgerEntry.voucher), selectinload(LedgerEntry.account))
+            .where(LedgerEntry.id == entry_id)
+        )
+    ).scalar_one_or_none()
+    if not entry or not entry.voucher:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bank ledger entry not found.")
+    if entry.voucher.is_void or entry.is_reversal:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot reconcile a voided or reversal entry.")
+    if not await _is_bank_account_ledger(session, entry.account_id):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selected ledger entry is not a bank account leg.")
+    if office_id is not None and entry.voucher.issuing_office_id is not None and entry.voucher.issuing_office_id != office_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bank ledger entry belongs to another issuing office.")
+
+    if cleared:
+        eff_dt = clearance_date or entry.entry_date
+        if eff_dt < entry.entry_date:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Clearance date ({eff_dt}) cannot be earlier than entry date ({entry.entry_date}).",
+            )
+        entry.is_cleared = True
+        entry.clearance_date = eff_dt
+        entry.cleared_by_id = current_user.id
+        entry.cleared_at = datetime.now(timezone.utc)
+    else:
+        entry.is_cleared = False
+        entry.clearance_date = None
+        entry.cleared_by_id = None
+        entry.cleared_at = None
+
+    await session.flush()
+    await _sync_voucher_clearance_from_bank_legs(session, entry.voucher)
+    await session.commit()
+    await session.refresh(entry)
+    return entry, entry.voucher
 
 
 # ==============================================================================

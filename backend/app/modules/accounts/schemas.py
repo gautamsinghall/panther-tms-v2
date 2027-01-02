@@ -35,6 +35,9 @@ class LedgerEntryResponse(BaseModel):
     credit_amount: Decimal
     narration: Optional[str] = None
     is_reversal: bool
+    is_cleared: Optional[bool] = None
+    clearance_date: Optional[date] = None
+    cleared_at: Optional[datetime] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -230,7 +233,7 @@ class ReceiptVoucherCreate(BaseModel):
     cheque_number: Optional[str] = None
     cheque_date: Optional[date] = None
     cheque_bank: Optional[str] = None
-    clearance_status: Optional[str] = "CLEARED"  # CLEARED, PENDING, BOUNCED
+    clearance_status: Optional[str] = None  # UNCLEARED by default for bank; PENDING for uncleared cheque; CLEARED for cash
     amount: Decimal = Field(gt=Decimal("0.00"), description="Total net payment received into bank/cash")
     tds_section: Optional[str] = "194C"  # 194C (1% / 2%), 194J (2% / 10%), NONE
     tds_rate: Optional[Decimal] = Decimal("0.00")
@@ -287,7 +290,7 @@ class PaymentVoucherCreate(BaseModel):
     cheque_number: Optional[str] = None
     cheque_date: Optional[date] = None
     cheque_bank: Optional[str] = None
-    clearance_status: Optional[str] = "CLEARED"  # CLEARED, PENDING
+    clearance_status: Optional[str] = None  # UNCLEARED by default for bank; PENDING for uncleared cheque; CLEARED for cash
     amount: Decimal = Field(gt=Decimal("0.00"), description="Total net payment disbursed from bank or cash")
     tds_section: Optional[str] = "194C"  # 194C (1% / 2%), 194J (2% / 10%), 194Q (0.1%), NONE
     tds_rate: Optional[Decimal] = Decimal("0.00")
@@ -512,6 +515,7 @@ class MasterLedgerOverviewResponse(BaseModel):
     drivers: CategoryOverviewStat
     company_vehicles: Optional[CategoryOverviewStat] = None
     company_bank_accounts: Optional[CategoryOverviewStat] = None
+    cash_accounts: Optional[CategoryOverviewStat] = None
     duties_and_taxes: Optional[CategoryOverviewStat] = None
     staff_imprest: Optional[CategoryOverviewStat] = None
     vehicle_fastag_ledgers: Optional[CategoryOverviewStat] = None
@@ -610,6 +614,29 @@ class DutiesAndTaxesLedgerListItem(BaseModel):
     last_transaction_date: Optional[date] = None
     transaction_count: int = 0
     tax_type: str = "GST"  # GST, TDS, TCS, STATUTORY
+
+
+class CashAccountLedgerListItem(BaseModel):
+    id: int
+    name: str
+    code: str
+    primary_group_name: str = "Assets"
+    primary_group_code: str = "ASSET"
+    group_name: str = "Cash-in-hand"
+    group_code: str = "CASH"
+    subgroup_name: Optional[str] = None
+    subgroup_code: Optional[str] = None
+    issuing_office_id: Optional[int] = None
+    issuing_office_name: Optional[str] = None
+    opening_balance: Decimal = Decimal("0.00")
+    opening_balance_type: str = "DR"
+    total_debit: Decimal = Decimal("0.00")
+    total_credit: Decimal = Decimal("0.00")
+    current_balance: Decimal = Decimal("0.00")
+    balance_type: str = "DR"
+    is_active: bool = True
+    last_transaction_date: Optional[date] = None
+    transaction_count: int = 0
 
 
 class VehicleFastagLedgerListItem(BaseModel):

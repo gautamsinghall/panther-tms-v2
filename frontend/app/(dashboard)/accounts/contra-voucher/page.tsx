@@ -120,6 +120,7 @@ interface VoucherRecord {
   net_amount: string | number;
   paid_amount: string | number;
   balance_amount: string | number;
+  payment_status?: string;
   narration?: string;
   is_void: boolean;
   void_reason?: string;
@@ -605,12 +606,21 @@ export default function ContraVoucherPage() {
     {
       key: "is_void",
       header: "Status",
-      cell: (row) => (
-        <StatusBadge
-          status={row.is_void ? "VOIDED" : "POSTED"}
-          variant={row.is_void ? "danger" : "success"}
-        />
-      ),
+      cell: (row) => {
+        if (row.is_void) {
+          return <StatusBadge status="VOIDED" variant="danger" />;
+        }
+        const st = (row.payment_status || "CLEARED").toUpperCase();
+        if (st === "UNCLEARED" || st === "PARTIALLY_CLEARED") {
+          return (
+            <StatusBadge
+              status={st === "PARTIALLY_CLEARED" ? "PARTIAL" : "UNCLEARED"}
+              variant="warning"
+            />
+          );
+        }
+        return <StatusBadge status="CLEARED" variant="success" />;
+      },
     },
   ];
 

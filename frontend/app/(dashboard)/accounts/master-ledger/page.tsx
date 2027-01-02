@@ -50,7 +50,7 @@ import { toast } from "@/lib/toast";
 // Types
 // ------------------------------------------------------------------------------
 
-type LedgerCategory = "OVERVIEW" | "BILLING_CLIENT" | "VENDOR" | "DRIVER" | "COMPANY_VEHICLE" | "COMPANY_BANK_ACCOUNT" | "DUTIES_AND_TAXES" | "STAFF_IMPREST" | "VEHICLE_FASTAG";
+type LedgerCategory = "OVERVIEW" | "BILLING_CLIENT" | "VENDOR" | "DRIVER" | "COMPANY_VEHICLE" | "COMPANY_BANK_ACCOUNT" | "CASH_ACCOUNT" | "DUTIES_AND_TAXES" | "STAFF_IMPREST" | "VEHICLE_FASTAG";
 
 interface CategoryStat {
   total_accounts: number;
@@ -74,6 +74,7 @@ interface MasterLedgerOverview {
   drivers: CategoryStat;
   company_vehicles?: CategoryStat;
   company_bank_accounts?: CategoryStat;
+  cash_accounts?: CategoryStat;
   duties_and_taxes?: CategoryStat;
   staff_imprest?: CategoryStat;
   vehicle_fastag_ledgers?: CategoryStat;
@@ -97,6 +98,29 @@ export interface VehicleFastagLedgerItem {
   total_debit: number | string;
   total_credit: number | string;
   current_balance: number | string;
+  balance_type: string;
+  is_active: boolean;
+  transaction_count: number;
+  last_transaction_date?: string | null;
+}
+
+export interface CashAccountLedgerItem {
+  id: number;
+  name: string;
+  code: string;
+  primary_group_name: string;
+  primary_group_code: string;
+  group_name: string;
+  group_code: string;
+  subgroup_name?: string | null;
+  subgroup_code?: string | null;
+  issuing_office_id?: number | null;
+  issuing_office_name?: string | null;
+  opening_balance: string | number;
+  opening_balance_type: string;
+  total_debit: string | number;
+  total_credit: string | number;
+  current_balance: string | number;
   balance_type: string;
   is_active: boolean;
   transaction_count: number;
@@ -169,6 +193,29 @@ export interface CompanyVehicleLedgerItem {
   last_transaction_date?: string | null;
 }
 
+export interface CashAccountLedgerItem {
+  id: number;
+  name: string;
+  code: string;
+  primary_group_name: string;
+  primary_group_code: string;
+  group_name: string;
+  group_code: string;
+  subgroup_name?: string | null;
+  subgroup_code?: string | null;
+  issuing_office_id?: number | null;
+  issuing_office_name?: string | null;
+  opening_balance: string | number;
+  opening_balance_type: string;
+  total_debit: string | number;
+  total_credit: string | number;
+  current_balance: string | number;
+  balance_type: string;
+  is_active: boolean;
+  transaction_count: number;
+  last_transaction_date?: string | null;
+}
+
 export interface DutiesAndTaxesLedgerItem {
   id: number;
   name: string;
@@ -209,6 +256,29 @@ export interface CompanyBankAccountLedgerItem {
   current_balance: string | number;
   balance_type: string;
   is_default: boolean;
+  is_active: boolean;
+  transaction_count: number;
+  last_transaction_date?: string | null;
+}
+
+export interface CashAccountLedgerItem {
+  id: number;
+  name: string;
+  code: string;
+  primary_group_name: string;
+  primary_group_code: string;
+  group_name: string;
+  group_code: string;
+  subgroup_name?: string | null;
+  subgroup_code?: string | null;
+  issuing_office_id?: number | null;
+  issuing_office_name?: string | null;
+  opening_balance: string | number;
+  opening_balance_type: string;
+  total_debit: string | number;
+  total_credit: string | number;
+  current_balance: string | number;
+  balance_type: string;
   is_active: boolean;
   transaction_count: number;
   last_transaction_date?: string | null;
@@ -352,6 +422,7 @@ export default function MasterLedgerPage() {
   const [drivers, setDrivers] = useState<DriverLedgerItem[]>([]);
   const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicleLedgerItem[]>([]);
   const [bankAccounts, setBankAccounts] = useState<CompanyBankAccountLedgerItem[]>([]);
+  const [cashAccounts, setCashAccounts] = useState<CashAccountLedgerItem[]>([]);
   const [dutiesAndTaxes, setDutiesAndTaxes] = useState<DutiesAndTaxesLedgerItem[]>([]);
   const [staffImprests, setStaffImprests] = useState<StaffImprestLedgerItem[]>([]);
   const [fastagLedgers, setFastagLedgers] = useState<VehicleFastagLedgerItem[]>([]);
@@ -373,6 +444,7 @@ export default function MasterLedgerPage() {
     const idParam = searchParams.get("id");
     if (
       tabParam === "COMPANY_BANK_ACCOUNT" ||
+      tabParam === "CASH_ACCOUNT" ||
       tabParam === "COMPANY_VEHICLE" ||
       tabParam === "BILLING_CLIENT" ||
       tabParam === "VENDOR" ||
@@ -428,13 +500,14 @@ export default function MasterLedgerPage() {
     try {
       setIsLoading(true);
       // Fetch master ledger summaries as well as category lists in parallel
-      const [sumRes, bcRes, vendRes, drvRes, vehRes, bankRes, dutiesRes, staffImpRes, fastagRes] = await Promise.all([
+      const [sumRes, bcRes, vendRes, drvRes, vehRes, bankRes, cashRes, dutiesRes, staffImpRes, fastagRes] = await Promise.all([
         apiClient<MasterLedgerOverview>("/api/v1/accounts/master-ledger/summary").catch(() => null),
         apiClient<BillingClientLedgerItem[]>("/api/v1/accounts/master-ledger/billing-clients").catch(() => []),
         apiClient<VendorLedgerItem[]>("/api/v1/accounts/master-ledger/vendors").catch(() => []),
         apiClient<DriverLedgerItem[]>("/api/v1/accounts/master-ledger/drivers").catch(() => []),
         apiClient<CompanyVehicleLedgerItem[]>("/api/v1/accounts/master-ledger/company-vehicles").catch(() => []),
         apiClient<CompanyBankAccountLedgerItem[]>("/api/v1/accounts/master-ledger/company-bank-accounts").catch(() => []),
+        apiClient<CashAccountLedgerItem[]>("/api/v1/accounts/master-ledger/cash-accounts").catch(() => []),
         apiClient<DutiesAndTaxesLedgerItem[]>("/api/v1/accounts/master-ledger/duties-and-taxes").catch(() => []),
         apiClient<StaffImprestLedgerItem[]>("/api/v1/accounts/master-ledger/staff-imprest").catch(() => []),
         apiClient<VehicleFastagLedgerItem[]>("/api/v1/accounts/fastag-ledgers").catch(() => []),
@@ -444,6 +517,7 @@ export default function MasterLedgerPage() {
       const rawDrivers: any[] = [];
       const rawVehicles: any[] = [];
       setBankAccounts(bankRes || []);
+      setCashAccounts(cashRes || []);
       setDutiesAndTaxes(dutiesRes || []);
       setStaffImprests(staffImpRes || []);
       setFastagLedgers(fastagRes || []);
@@ -645,6 +719,14 @@ export default function MasterLedgerPage() {
           settled_count: (bankRes || []).filter((b) => Number(b.current_balance) === 0).length,
           pending_count: (bankRes || []).filter((b) => Number(b.current_balance) !== 0).length,
         },
+        cash_accounts: sumRes?.cash_accounts || {
+          total_accounts: (cashRes || []).length,
+          total_outstanding: (cashRes || []).reduce((s, c) => s + (c.balance_type === "DR" ? Number(c.current_balance || 0) : -Number(c.current_balance || 0)), 0),
+          total_debit: (cashRes || []).reduce((s, c) => s + Number(c.total_debit || 0), 0),
+          total_credit: (cashRes || []).reduce((s, c) => s + Number(c.total_credit || 0), 0),
+          settled_count: (cashRes || []).filter((c) => c.is_active).length,
+          pending_count: (cashRes || []).filter((c) => !c.is_active).length,
+        },
         duties_and_taxes: sumRes?.duties_and_taxes || {
           total_accounts: (dutiesRes || []).length,
           total_outstanding: (dutiesRes || []).reduce((s, d) => s + (d.balance_type === "CR" ? Number(d.current_balance || 0) : -Number(d.current_balance || 0)), 0),
@@ -762,7 +844,7 @@ export default function MasterLedgerPage() {
         endpoint = `/api/v1/accounts/master-ledger/company-vehicles/${id}`;
       } else if (category === "COMPANY_BANK_ACCOUNT") {
         endpoint = `/api/v1/accounts/master-ledger/company-bank-accounts/${id}`;
-      } else if (category === "DUTIES_AND_TAXES") {
+      } else if (category === "CASH_ACCOUNT" || category === "DUTIES_AND_TAXES") {
         endpoint = `/api/v1/accounts/master-ledger/accounts/${id}`;
       } else if (category === "STAFF_IMPREST") {
         endpoint = `/api/v1/accounts/master-ledger/staff-imprest/${id}`;
@@ -783,7 +865,11 @@ export default function MasterLedgerPage() {
         const res = await apiClient<DetailedLedgerData>(url);
         setDetailedLedger(res);
         setSelectedAccountId(id);
-      } catch (apiErr) {
+      } catch (apiErr: any) {
+        if (category === "COMPANY_BANK_ACCOUNT" || category === "CASH_ACCOUNT") {
+          toast.error(apiErr?.message || "Failed to load ledger statement.");
+          return;
+        }
         // Fallback: Construct client statement from master details & available vouchers
         let partyObj: PartyDetails = { id, name: `Account #${id}` };
         if (category === "BILLING_CLIENT") {
@@ -847,17 +933,6 @@ export default function MasterLedgerPage() {
               group_name: veh.group_name || "Fixed Assets",
               subgroup_name: veh.subgroup_name || "Company Owned Fleet Vehicles",
               primary_group_name: veh.primary_group_name || "Assets",
-            };
-          }
-        } else if (category === "COMPANY_BANK_ACCOUNT") {
-          const bank = bankAccounts.find((b) => b.id === id);
-          if (bank) {
-            partyObj = {
-              id: bank.id,
-              name: bank.custom_bank_name || bank.bank_name,
-              code: bank.account_number_masked,
-              company_name: bank.branch_name || bank.account_type,
-              issuing_office_name: bank.issuing_office_name || undefined,
             };
           }
         } else if (category === "DUTIES_AND_TAXES") {
@@ -1171,6 +1246,24 @@ export default function MasterLedgerPage() {
     });
   }, [bankAccounts, searchQuery, statusFilter]);
 
+  const filteredCashAccounts = useMemo(() => {
+    return cashAccounts.filter((c) => {
+      const matchSearch =
+        !searchQuery ||
+        c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.subgroup_name && c.subgroup_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        (c.issuing_office_name && c.issuing_office_name.toLowerCase().includes(searchQuery.toLowerCase()));
+
+      const matchStatus =
+        statusFilter === "ALL" ||
+        (statusFilter === "ACTIVE" && c.is_active) ||
+        (statusFilter === "INACTIVE" && !c.is_active);
+
+      return matchSearch && matchStatus;
+    });
+  }, [cashAccounts, searchQuery, statusFilter]);
+
   const filteredDrivers = useMemo(() => {
     return drivers.filter((d) => {
       const matchSearch =
@@ -1360,21 +1453,39 @@ export default function MasterLedgerPage() {
       });
     });
 
-    // 5. Company Bank & Cash Accounts
+    // 5. Company Bank Accounts (Real Banks Only)
     bankAccounts.forEach((b) => {
       items.push({
         id: b.id,
         name: b.bank_name || b.custom_bank_name || b.ledger_name || "Bank Account",
         code: b.account_number_masked ? `A/C: ${b.account_number_masked}` : (b.ledger_name || b.account_type),
         category: "COMPANY_BANK_ACCOUNT",
-        categoryLabel: "Bank / Cash",
+        categoryLabel: "Bank",
         badgeClass: "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800",
         icon: Landmark,
         group: "Current Assets",
-        subgroup: b.account_type === "CASH" ? "Cash-in-hand" : "Bank Accounts",
+        subgroup: "Bank Accounts",
         balance: b.current_balance,
         balanceType: b.balance_type || "DR",
         extraInfo: [b.branch_name, b.ifsc_code ? `IFSC: ${b.ifsc_code}` : null].filter(Boolean).join(" • "),
+      });
+    });
+
+    // 5b. Cash Accounts (Cash-in-hand / Petty Cash)
+    cashAccounts.forEach((c) => {
+      items.push({
+        id: c.id,
+        name: c.name,
+        code: c.code,
+        category: "CASH_ACCOUNT",
+        categoryLabel: "Cash",
+        badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800",
+        icon: Wallet,
+        group: c.group_name || "Cash-in-hand",
+        subgroup: c.subgroup_name || "Cash-in-hand",
+        balance: c.current_balance,
+        balanceType: c.balance_type || "DR",
+        extraInfo: [c.issuing_office_name || "All Offices", c.group_name].filter(Boolean).join(" • "),
       });
     });
 
@@ -1433,7 +1544,7 @@ export default function MasterLedgerPage() {
     });
 
     return items;
-  }, [billingClients, vendors, drivers, companyVehicles, bankAccounts, dutiesAndTaxes, staffImprests]);
+  }, [billingClients, vendors, drivers, companyVehicles, bankAccounts, cashAccounts, dutiesAndTaxes, staffImprests, fastagLedgers]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -1442,6 +1553,7 @@ export default function MasterLedgerPage() {
       VENDOR: 0,
       DRIVER: 0,
       COMPANY_BANK_ACCOUNT: 0,
+      CASH_ACCOUNT: 0,
       COMPANY_VEHICLE: 0,
       DUTIES_AND_TAXES: 0,
       STAFF_IMPREST: 0,
@@ -1575,6 +1687,7 @@ export default function MasterLedgerPage() {
                       { key: "VENDOR", label: "Vendors" },
                       { key: "DRIVER", label: "Drivers" },
                       { key: "COMPANY_BANK_ACCOUNT", label: "Banks" },
+                      { key: "CASH_ACCOUNT", label: "Cash" },
                       { key: "COMPANY_VEHICLE", label: "Vehicles" },
                       { key: "VEHICLE_FASTAG", label: "FASTag" },
                       { key: "DUTIES_AND_TAXES", label: "Taxes" },
@@ -2127,6 +2240,81 @@ export default function MasterLedgerPage() {
                 </div>
               </div>
 
+              {/* Card 5b: Cash Accounts (Cash-in-hand & Petty Cash) */}
+              <div
+                onClick={() => {
+                  setActiveCategory("CASH_ACCOUNT");
+                  setSearchQuery("");
+                  setStatusFilter("ALL");
+                }}
+                className="group cursor-pointer relative bg-white dark:bg-[#17171B] rounded-2xl border border-slate-200/90 dark:border-[#303036] p-5 shadow-2xs hover:border-emerald-600 dark:hover:border-emerald-500 hover:shadow-[0_10px_25px_-5px_rgba(5,150,105,0.12)] transition-all duration-200 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-700 dark:text-emerald-400 group-hover:scale-105 transition-transform">
+                      <Wallet className="w-5 h-5" />
+                    </div>
+                    <Badge variant="success" className="text-[11px] font-semibold px-2 py-0.5 whitespace-nowrap">
+                      Cash Vault
+                    </Badge>
+                  </div>
+
+                  <h3 className="text-base font-bold text-[#101828] dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors">
+                    Cash Accounts
+                  </h3>
+                  <p className="text-[11px] text-[#667085] dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed min-h-[34px]">
+                    Cash-in-hand and branch petty cash drawers, tracked separately from bank accounts.
+                  </p>
+
+                  <div className="mt-3 p-2.5 rounded-xl bg-slate-50 dark:bg-[#101013] border border-slate-100 dark:border-[#303036]/60 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Primary Group:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">Assets (Dr)</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Group in Primary:</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">Cash-in-hand</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#667085] dark:text-slate-400">Subgroup in Group:</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">Main &amp; Petty Cash</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-[#303036] space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Accounts</span>
+                      <span className="font-semibold text-[#101828] dark:text-slate-200">
+                        {overview?.cash_accounts?.total_accounts ?? cashAccounts.length} accounts
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Inflows (Dr)</span>
+                      <span className="font-semibold text-[#027A48] dark:text-emerald-400">
+                        {formatCurrency(overview?.cash_accounts?.total_debit || 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#667085] dark:text-slate-400">Outflows (Cr)</span>
+                      <span className="font-semibold text-[#B42318] dark:text-rose-400">
+                        {formatCurrency(overview?.cash_accounts?.total_credit || 0)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs font-bold pt-1.5 border-t border-dashed border-slate-200/90 dark:border-[#303036]">
+                      <span className="text-[#101828] dark:text-slate-300">Net Cash</span>
+                      <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
+                        {formatCurrency(overview?.cash_accounts?.total_outstanding || 0)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-2.5 flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400 border-t border-slate-100 dark:border-[#303036]">
+                  <span>Open Cash Directory</span>
+                  <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </div>
+
               {/* Card 6: Duties & Taxes (Spans 1 Column) */}
               <div
                 onClick={() => {
@@ -2504,6 +2692,18 @@ export default function MasterLedgerPage() {
                   <span>Bank Accounts ({bankAccounts.length})</span>
                 </button>
                 <button
+                  onClick={() => setActiveCategory("CASH_ACCOUNT")}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                    activeCategory === "CASH_ACCOUNT"
+                      ? "bg-white dark:bg-[#101013] text-emerald-700 dark:text-emerald-400 shadow-sm"
+                      : "text-[#667085] dark:text-slate-400 hover:text-[#101828] dark:hover:text-white"
+                  )}
+                >
+                  <Wallet className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cash ({cashAccounts.length})</span>
+                </button>
+                <button
                   onClick={() => setActiveCategory("DUTIES_AND_TAXES")}
                   className={cn(
                     "px-3 py-1.5 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0",
@@ -2559,6 +2759,8 @@ export default function MasterLedgerPage() {
                       ? "vehicles"
                       : activeCategory === "COMPANY_BANK_ACCOUNT"
                       ? "bank accounts"
+                      : activeCategory === "CASH_ACCOUNT"
+                      ? "cash accounts"
                       : activeCategory === "STAFF_IMPREST"
                       ? "staff imprest"
                       : activeCategory === "VEHICLE_FASTAG"
@@ -2621,6 +2823,12 @@ export default function MasterLedgerPage() {
                     <option value="DEFAULT">Default Account</option>
                   </>
                 )}
+                {activeCategory === "CASH_ACCOUNT" && (
+                  <>
+                    <option value="ACTIVE">Active Cash Ledgers</option>
+                    <option value="INACTIVE">Inactive Cash Ledgers</option>
+                  </>
+                )}
                 {activeCategory === "DUTIES_AND_TAXES" && (
                   <>
                     <option value="PAYABLE">Tax Payable (Credit)</option>
@@ -2657,6 +2865,7 @@ export default function MasterLedgerPage() {
                     activeCategory === "DRIVER" && "bg-emerald-50 border-emerald-200 text-emerald-600 dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-400",
                     activeCategory === "COMPANY_VEHICLE" && "bg-blue-50 border-blue-200 text-blue-600 dark:bg-blue-950/60 dark:border-blue-800 dark:text-blue-400",
                     activeCategory === "COMPANY_BANK_ACCOUNT" && "bg-teal-50 border-teal-200 text-teal-600 dark:bg-teal-950/60 dark:border-teal-800 dark:text-teal-400",
+                    activeCategory === "CASH_ACCOUNT" && "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-400",
                     activeCategory === "DUTIES_AND_TAXES" && "bg-purple-50 border-purple-200 text-purple-600 dark:bg-purple-950/60 dark:border-purple-800 dark:text-purple-400",
                     activeCategory === "STAFF_IMPREST" && "bg-sky-50 border-sky-200 text-sky-600 dark:bg-sky-950/60 dark:border-sky-800 dark:text-sky-400",
                     activeCategory === "VEHICLE_FASTAG" && "bg-indigo-50 border-indigo-200 text-indigo-600 dark:bg-indigo-950/60 dark:border-indigo-800 dark:text-indigo-400"
@@ -2667,6 +2876,7 @@ export default function MasterLedgerPage() {
                   {activeCategory === "DRIVER" && <Users className="w-5 h-5" />}
                   {activeCategory === "COMPANY_VEHICLE" && <Truck className="w-5 h-5" />}
                   {activeCategory === "COMPANY_BANK_ACCOUNT" && <Landmark className="w-5 h-5" />}
+                  {activeCategory === "CASH_ACCOUNT" && <Wallet className="w-5 h-5" />}
                   {activeCategory === "DUTIES_AND_TAXES" && <Receipt className="w-5 h-5" />}
                   {activeCategory === "STAFF_IMPREST" && <Wallet className="w-5 h-5" />}
                   {activeCategory === "VEHICLE_FASTAG" && <CreditCard className="w-5 h-5" />}
@@ -2679,6 +2889,7 @@ export default function MasterLedgerPage() {
                       {activeCategory === "DRIVER" && "Driver Fleet Imprest & Advances"}
                       {activeCategory === "COMPANY_VEHICLE" && "Company Vehicles (Fixed Assets & Fleet PPE)"}
                       {activeCategory === "COMPANY_BANK_ACCOUNT" && "Company Bank Accounts & Liquidity"}
+                      {activeCategory === "CASH_ACCOUNT" && "Cash Accounts (Cash-in-hand & Petty Cash)"}
                       {activeCategory === "DUTIES_AND_TAXES" && "Statutory Duties & Taxes (GST, TDS & TCS)"}
                       {activeCategory === "STAFF_IMPREST" && "Staff Imprest & Operating Float"}
                       {activeCategory === "VEHICLE_FASTAG" && "Vehicle Fastag Ledgers (Prepaid Toll Wallets)"}
@@ -2693,6 +2904,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "DRIVER" && "Driver imprest accounts bound to Loans & Advances asset group for en-route fuel/cash recovery."}
                     {activeCategory === "COMPANY_VEHICLE" && "Company-owned fleet asset accounts bound to Fixed Assets for capital additions, depreciation, and operating trip costs."}
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Commercial bank accounts linked to issuing offices for automated inflows, disbursements & contra transfers."}
+                    {activeCategory === "CASH_ACCOUNT" && "Physical Cash-in-hand and Petty Cash ledgers maintained separately from bank reconciliation."}
                     {activeCategory === "DUTIES_AND_TAXES" && "Statutory tax accounts mapped under Duties & Taxes for GST returns (GSTR-1, GSTR-3B) and TDS quarterly returns."}
                     {activeCategory === "STAFF_IMPREST" && "Employee cash float advance ledgers bound to Current Assets for petty cash, field operations, and bill settlements."}
                     {activeCategory === "VEHICLE_FASTAG" && "Auto-created 'Fastag {Vehicle Number}' and manual FASTag wallet ledgers bound to Misc Current Assets."}
@@ -2710,6 +2922,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "DRIVER" && "Current Assets (Dr)"}
                     {activeCategory === "COMPANY_VEHICLE" && "Fixed Assets (Dr)"}
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Current Assets / Liab"}
+                    {activeCategory === "CASH_ACCOUNT" && "Assets (Dr)"}
                     {activeCategory === "DUTIES_AND_TAXES" && "Liabilities & Assets (ITC)"}
                     {activeCategory === "STAFF_IMPREST" && "Assets (Dr)"}
                     {activeCategory === "VEHICLE_FASTAG" && "Assets (Dr)"}
@@ -2724,6 +2937,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "DRIVER" && "Loans & Advances (Asset)"}
                     {activeCategory === "COMPANY_VEHICLE" && "Fixed Assets"}
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Bank Accounts / OD"}
+                    {activeCategory === "CASH_ACCOUNT" && "Cash-in-hand"}
                     {activeCategory === "DUTIES_AND_TAXES" && "Duties & Taxes (TAX)"}
                     {activeCategory === "STAFF_IMPREST" && "Current Assets (CA)"}
                     {activeCategory === "VEHICLE_FASTAG" && "Current Assets (CA)"}
@@ -2739,6 +2953,7 @@ export default function MasterLedgerPage() {
                     activeCategory === "DRIVER" && "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800",
                     activeCategory === "COMPANY_VEHICLE" && "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800",
                     activeCategory === "COMPANY_BANK_ACCOUNT" && "text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800",
+                    activeCategory === "CASH_ACCOUNT" && "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800",
                     activeCategory === "DUTIES_AND_TAXES" && "text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/60 border-purple-200 dark:border-purple-800",
                     activeCategory === "STAFF_IMPREST" && "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800",
                     activeCategory === "VEHICLE_FASTAG" && "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800"
@@ -2748,6 +2963,7 @@ export default function MasterLedgerPage() {
                     {activeCategory === "DRIVER" && "Driver Trip Advances"}
                     {activeCategory === "COMPANY_VEHICLE" && "Company Owned Fleet Vehicles"}
                     {activeCategory === "COMPANY_BANK_ACCOUNT" && "Current & OD Accounts"}
+                    {activeCategory === "CASH_ACCOUNT" && "Cash-in-hand & Petty Cash"}
                     {activeCategory === "DUTIES_AND_TAXES" && "GST Output / Input ITC / TDS"}
                     {activeCategory === "STAFF_IMPREST" && "Staff Imprest & Operating Float"}
                     {activeCategory === "VEHICLE_FASTAG" && "Vehicle FASTag Wallets"}
@@ -3333,6 +3549,83 @@ export default function MasterLedgerPage() {
                 </table>
               )}
 
+              {/* Category 4b: Cash Accounts Table */}
+              {activeCategory === "CASH_ACCOUNT" && (
+                <table className="w-full text-left border-separate border-spacing-0">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-[#101013] border-b border-slate-200/90 dark:border-[#303036] text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Cash Ledger Name</th>
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Account Code</th>
+                      <th className="py-3 px-4 border-b border-slate-200/90 dark:border-[#303036]">Subgroup / Office</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Inflows (Dr)</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Outflows (Cr)</th>
+                      <th className="py-3 px-4 text-right border-b border-slate-200/90 dark:border-[#303036]">Current Balance</th>
+                      <th className="py-3 px-4 text-center w-36 min-w-[130px] whitespace-nowrap sm:sticky sm:right-0 sm:z-20 bg-slate-50 dark:bg-[#101013] border-b border-slate-200/90 dark:border-[#303036]">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F2F4F7] dark:divide-[#303036]/70 text-xs">
+                    {filteredCashAccounts.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-12 text-center text-[#667085] dark:text-slate-400">
+                          <Wallet className="w-8 h-8 mx-auto text-[#98A2B3] mb-2" />
+                          <p className="font-semibold text-sm text-[#101828] dark:text-slate-200">No Cash Accounts Found</p>
+                          <p className="text-xs mt-0.5">No cash ledgers match your search criteria.</p>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCashAccounts.map((c) => (
+                        <tr key={c.id} className="hover:bg-[#F9FAFB] dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="font-semibold text-[#101828] dark:text-white">{c.name}</div>
+                            <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
+                              {c.group_name} ({c.primary_group_name})
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-xs text-slate-700 dark:text-slate-300">{c.code}</td>
+                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                            <div>{c.subgroup_name || "Cash-in-hand"}</div>
+                            <div className="text-[10px] text-[#98A2B3]">{c.issuing_office_name || "All Offices"}</div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-medium text-[#027A48] dark:text-emerald-400 font-mono">
+                            {formatCurrency(c.total_debit)}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-medium text-[#B42318] dark:text-rose-400 font-mono">
+                            {formatCurrency(c.total_credit)}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <span className={cn(
+                              "font-bold text-xs font-mono",
+                              c.balance_type === "DR" ? "text-[#027A48] dark:text-emerald-400" : "text-[#B42318] dark:text-rose-400"
+                            )}>
+                              {formatCurrency(c.current_balance)}
+                            </span>{" "}
+                            <span className="text-[10px] text-[#98A2B3] ml-1">{c.balance_type}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-center whitespace-nowrap w-36 min-w-[130px] sm:sticky sm:right-0 sm:z-10 bg-white dark:bg-[#17171B] group-hover:bg-slate-50/90 dark:group-hover:bg-slate-800/60 border-b border-[#F2F4F7] dark:border-[#303036]/70">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setSelectedAccountId(c.id);
+                                setDatePreset("ALL");
+                                setDetailFromDate("");
+                                setDetailToDate("");
+                                setDetailSearch("");
+                                setDetailTxType("ALL");
+                              }}
+                              className="text-xs h-7.5 px-3 gap-1.5 font-semibold whitespace-nowrap inline-flex items-center justify-center hover:border-emerald-600 hover:text-emerald-700"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Ledger
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
               {/* Category 5: Duties & Taxes Table */}
               {activeCategory === "DUTIES_AND_TAXES" && (
                 <table className="w-full text-left border-separate border-spacing-0">
@@ -3675,6 +3968,8 @@ export default function MasterLedgerPage() {
                       ? "Company Vehicles"
                       : activeCategory === "COMPANY_BANK_ACCOUNT"
                       ? "Bank Accounts"
+                      : activeCategory === "CASH_ACCOUNT"
+                      ? "Cash Accounts"
                       : activeCategory === "STAFF_IMPREST"
                       ? "Staff Imprest"
                       : activeCategory === "VEHICLE_FASTAG"
@@ -3719,6 +4014,7 @@ export default function MasterLedgerPage() {
                     {detailedLedger.category === "DRIVER" && "Current Assets → Loans & Advances → Driver Trip Advances"}
                     {detailedLedger.category === "COMPANY_VEHICLE" && "Fixed Assets → Fixed Assets → Company Owned Fleet Vehicles"}
                     {detailedLedger.category === "COMPANY_BANK_ACCOUNT" && "Current Assets / Liab → Bank Accounts → Current & OD"}
+                    {detailedLedger.category === "CASH_ACCOUNT" && "Assets → Cash-in-hand → Main & Petty Cash"}
                     {detailedLedger.category === "DUTIES_AND_TAXES" && "Liabilities & Assets → Duties & Taxes → Statutory Dues"}
                     {detailedLedger.category === "STAFF_IMPREST" && "Assets → Current Assets → Staff Imprest & Operating Float"}
                     {detailedLedger.category === "VEHICLE_FASTAG" && "Assets → Current Assets → Vehicle FASTag Wallets"}

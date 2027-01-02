@@ -327,6 +327,20 @@ class PurchaseRegisterResponse(BaseModel):
 # 8. Bank Reconciliation Schemas
 # ==============================================================================
 
+class BankReconAccountOption(BaseModel):
+    id: int  # CompanyBankAccount.id
+    account_id: int  # Ledger Account.id
+    bank_name: str
+    custom_bank_name: Optional[str] = None
+    account_number_masked: str
+    account_type: str
+    ifsc_code: str
+    issuing_office_id: int
+    issuing_office_name: Optional[str] = None
+    is_default: bool = False
+    is_active: bool = True
+
+
 class BankReconTransaction(BaseModel):
     id: int
     entry_date: date
@@ -334,22 +348,39 @@ class BankReconTransaction(BaseModel):
     voucher_number: str
     voucher_type: str
     party_name: Optional[str] = None
+    reference_number: Optional[str] = None
     deposit_amount: Decimal  # Dr in company bank ledger
     withdrawal_amount: Decimal  # Cr in company bank ledger
     narration: Optional[str] = None
-    is_cleared: bool = True
+    is_cleared: bool = False
     clearance_date: Optional[date] = None
+    cleared_at: Optional[datetime] = None
+    cleared_by_name: Optional[str] = None
 
 
 class BankReconciliationResponse(BaseModel):
     account_id: int
+    company_bank_account_id: Optional[int] = None
     account_name: str
+    from_date: Optional[date] = None
     as_of_date: date
     balance_as_per_books: Decimal
     unpresented_cheques: Decimal  # Payments issued not yet presented to bank
     uncredited_cheques: Decimal   # Deposits made not yet cleared in bank
     computed_bank_statement_balance: Decimal
+    cleared_balance: Decimal = Decimal("0.00")
+    cleared_count: int = 0
+    uncleared_count: int = 0
+    bank_accounts: List[BankReconAccountOption] = []
     transactions: List[BankReconTransaction]
+
+
+class BankReconClearRequest(BaseModel):
+    clearance_date: Optional[date] = None
+
+
+class BankReconUnclearRequest(BaseModel):
+    reason: Optional[str] = None
 
 
 # ==============================================================================

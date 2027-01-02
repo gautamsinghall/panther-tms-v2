@@ -1634,6 +1634,7 @@ async def get_company_bank_account_ledger_detail(
     ensure_record_office_access(ba.issuing_office_id, current_office, current_user)
     is_admin = is_admin_user(current_user)
     user_office_ids = [oa.office_id for oa in current_user.office_assignments] if (hasattr(current_user, "office_assignments") and current_user.office_assignments) else None
+    scoped_office_id = resolve_office_scope(current_office, current_user)
     return await master_ledger_service.get_company_bank_account_ledger_detail(
         session,
         bank_account_id=bank_account_id,
@@ -1642,6 +1643,28 @@ async def get_company_bank_account_ledger_detail(
         search=search,
         user_office_ids=user_office_ids,
         is_admin=is_admin,
+        office_id=scoped_office_id,
+    )
+
+
+@router.get("/master-ledger/cash-accounts", response_model=List[schemas.CashAccountLedgerListItem])
+async def list_cash_account_ledgers(
+    office_id: Optional[int] = Query(None, description="Filter by issuing office"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    search: Optional[str] = Query(None, description="Search cash account name or code"),
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("view")),
+):
+    scoped_office_id = resolve_office_scope(current_office, current_user)
+    if office_id is not None and scoped_office_id is not None and office_id != scoped_office_id:
+        raise ForbiddenException("Access denied for requested issuing office.")
+    effective_office_id = scoped_office_id if scoped_office_id is not None else office_id
+    return await master_ledger_service.list_cash_account_ledgers(
+        session,
+        office_id=effective_office_id,
+        search=search,
+        is_active=is_active,
     )
 
 

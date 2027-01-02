@@ -237,8 +237,10 @@ async def test_opening_balance_bulk_entry_validations_and_full_engine_integratio
         assert bank_recon.balance_as_per_books == Decimal("250000.00")
 
         bank_list = await master_ledger_service.list_company_bank_account_ledgers(session, office_id=1)
-        hdfc_row = next(r for r in bank_list if r.account_number != "CASH")
-        cash_row = next(r for r in bank_list if r.account_number == "CASH")
+        assert all(r.account_number != "CASH" for r in bank_list)
+        hdfc_row = bank_list[0]
+        cash_list = await master_ledger_service.list_cash_account_ledgers(session, office_id=1)
+        cash_row = next(r for r in cash_list if r.code == "ACC_CASH")
         assert hdfc_row.current_balance == Decimal("250000.00")
         assert cash_row.current_balance == Decimal("50000.00")
 

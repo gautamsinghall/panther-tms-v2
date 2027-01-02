@@ -261,7 +261,12 @@ async def test_phase4_end_to_end_exit_criteria():
         assert bank_res.status_code == 200, bank_res.text
         bank = bank_res.json()
         assert bank["account_id"] > 0
-        assert Decimal(str(bank["computed_bank_statement_balance"])) == Decimal(str(bank["balance_as_per_books"]))
+        expected_stmt_bal = (
+            Decimal(str(bank["balance_as_per_books"]))
+            + Decimal(str(bank["unpresented_cheques"]))
+            - Decimal(str(bank["uncredited_cheques"]))
+        )
+        assert Decimal(str(bank["computed_bank_statement_balance"])) == expected_stmt_bal
 
         # ----------------------------------------------------------------------
         # 11. VERIFY REPORT 9: Special Report (Trip / LR Margin Drilldown)

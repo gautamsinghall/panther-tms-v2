@@ -759,6 +759,15 @@ async def get_master_ledger_summary(
     bank_active = sum(1 for item in bank_list if item.is_active)
     bank_inactive = bank_total_accounts - bank_active
 
+    # 5b. Cash Accounts Summary (Cash-in-hand / Petty Cash, separate from Bank Accounts)
+    cash_list = await list_cash_account_ledgers(session, office_id=office_id)
+    cash_total_accounts = len(cash_list)
+    cash_total_debit = sum(item.total_debit for item in cash_list)
+    cash_total_credit = sum(item.total_credit for item in cash_list)
+    cash_net_balance = sum(item.current_balance for item in cash_list if item.balance_type == "DR") - sum(item.current_balance for item in cash_list if item.balance_type == "CR")
+    cash_active = sum(1 for item in cash_list if item.is_active)
+    cash_inactive = cash_total_accounts - cash_active
+
     # 6. Duties & Taxes (Statutory GST / TDS) Summary
     tax_list = await list_duties_and_taxes_ledgers(session, office_id=office_id)
     tax_total_accounts = len(tax_list)
@@ -845,6 +854,14 @@ async def get_master_ledger_summary(
             total_credit=bank_total_credit,
             settled_count=bank_active,
             pending_count=bank_inactive,
+        ),
+        cash_accounts=schemas.CategoryOverviewStat(
+            total_accounts=cash_total_accounts,
+            total_outstanding=cash_net_balance,
+            total_debit=cash_total_debit,
+            total_credit=cash_total_credit,
+            settled_count=cash_active,
+            pending_count=cash_inactive,
         ),
         duties_and_taxes=schemas.CategoryOverviewStat(
             total_accounts=tax_total_accounts,
@@ -3294,6 +3311,8 @@ async def list_company_bank_account_ledgers(
 
     if account_type:
         stmt = stmt.where(CompanyBankAccount.account_type == account_type)
+    else:
+        stmt = stmt.where(func.upper(func.coalesce(CompanyBankAccount.account_type, "")) != "CASH")
 
     if bank_name:
         stmt = stmt.where(CompanyBankAccount.bank_name == bank_name)
@@ -3329,25 +3348,23 @@ async def list_company_bank_account_ledgers(
     cash_acc = (await session.execute(cash_q.order_by(Account.id.asc()).limit(1))).scalar_one_or_none()
 
     items: List[schemas.CompanyBankAccountLedgerListItem] = []
-    has_cash_account_row = False
 
-    # Map target accounts per bank account and collect unique account ids
+    # Map target accounts per bank account and collect unique account ids (excluding cash ledgers)
     ba_target_accounts = {}
     all_target_acc_ids = set()
+    real_bank_accounts = []
     for ba in accounts:
         is_ba_cash = (
-            "cash" in (ba.bank_name or "").lower() or
-            "cash" in (ba.ledger_name or "").lower() or
-            (ba.account_type or "").upper() == "CASH" or
-            (cash_acc and ba.account_id == cash_acc.id)
+            (ba.account_type or "").upper() == "CASH"
+            or (cash_acc and ba.account_id == cash_acc.id)
+            or (ba.account and (ba.account.code or "").upper() in ("ACC_CASH", "CASH", "ACC_PETTY_CASH"))
         )
-        t_ids = [ba.account_id]
-        if is_ba_cash and cash_acc and cash_acc.id not in t_ids:
-            t_ids.append(cash_acc.id)
-        ba_target_accounts[ba.id] = (is_ba_cash, t_ids)
-        for tid in t_ids:
-            if tid:
-                all_target_acc_ids.add(tid)
+        if is_ba_cash:
+            continue
+        real_bank_accounts.append(ba)
+        ba_target_accounts[ba.id] = [ba.account_id]
+        if ba.account_id:
+            all_target_acc_ids.add(ba.account_id)
 
     # Batch query ledger entries (1 query instead of N)
     le_batch_data = {}
@@ -3402,10 +3419,8 @@ async def list_company_bank_account_ledgers(
         for row in (await session.execute(prior_batch_q)).all():
             prior_batch_data[row[0]] = (row[1], row[2])
 
-    for ba in accounts:
-        is_ba_cash, target_account_ids = ba_target_accounts.get(ba.id, (False, [ba.account_id]))
-        if is_ba_cash:
-            has_cash_account_row = True
+    for ba in real_bank_accounts:
+        target_account_ids = ba_target_accounts.get(ba.id, [ba.account_id])
 
         tot_dr = sum(le_batch_data.get(tid, (Decimal("0.00"), Decimal("0.00"), 0, None))[0] for tid in target_account_ids)
         tot_cr = sum(le_batch_data.get(tid, (Decimal("0.00"), Decimal("0.00"), 0, None))[1] for tid in target_account_ids)
@@ -3476,10 +3491,57 @@ async def list_company_bank_account_ledgers(
             )
         )
 
-    # Ensure Cash-in-hand GL is guaranteed to be included in Bank Accounts tab
-    if not has_cash_account_row and cash_acc:
-        le_cash_q = (
+    return items
+
+
+async def list_cash_account_ledgers(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+    search: Optional[str] = None,
+    is_active: Optional[bool] = None,
+) -> List[schemas.CashAccountLedgerListItem]:
+    """Fetch Cash-in-hand and Petty Cash ledgers separately from Bank Accounts."""
+    stmt = (
+        select(Account)
+        .options(
+            raiseload("*"),
+            selectinload(Account.group).options(
+                raiseload("*"),
+                selectinload(GroupInPrimary.primary_group).options(raiseload("*")),
+            ),
+            selectinload(Account.subgroup).options(raiseload("*")),
+        )
+        .join(Account.group)
+        .where(
+            or_(
+                GroupInPrimary.code == "CASH",
+                Account.code.in_(["ACC_CASH", "CASH", "ACC_PETTY_CASH"]),
+            )
+        )
+        .order_by(Account.id.asc())
+    )
+    if office_id is not None:
+        stmt = stmt.where(Account.issuing_office_id == office_id)
+    if is_active is not None:
+        stmt = stmt.where(Account.is_active == is_active)
+    if search:
+        s = f"%{search.strip()}%"
+        stmt = stmt.where(or_(Account.name.ilike(s), Account.code.ilike(s)))
+
+    accounts = list((await session.execute(stmt)).scalars().all())
+    office_ids = {a.issuing_office_id for a in accounts if a.issuing_office_id}
+    office_name_map: Dict[int, str] = {}
+    if office_ids:
+        br_rows = (await session.execute(select(Branch.id, Branch.name).where(Branch.id.in_(list(office_ids))))).all()
+        office_name_map = {r.id: r.name for r in br_rows}
+    _, _, has_carried, fy_start, ob_map = await get_fy_opening_snapshot(session, None, office_id=office_id)
+
+    cash_ids = [a.id for a in accounts]
+    tx_map: Dict[int, Tuple[Decimal, Decimal, int, Any]] = {}
+    if cash_ids:
+        tx_q = (
             select(
+                LedgerEntry.account_id,
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
                 func.coalesce(func.sum(LedgerEntry.credit_amount), Decimal("0.00")),
                 func.count(LedgerEntry.id),
@@ -3487,59 +3549,59 @@ async def list_company_bank_account_ledgers(
             )
             .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
             .where(
-                LedgerEntry.account_id == cash_acc.id,
+                LedgerEntry.account_id.in_(cash_ids),
                 LedgerEntry.is_reversal == False,
                 Voucher.is_void == False,
             )
+            .group_by(LedgerEntry.account_id)
         )
         if office_id is not None:
-            le_cash_q = le_cash_q.where(Voucher.issuing_office_id == office_id)
-        if eff_from_date:
-            le_cash_q = le_cash_q.where(LedgerEntry.entry_date >= eff_from_date)
-        if to_date:
-            le_cash_q = le_cash_q.where(LedgerEntry.entry_date <= to_date)
+            tx_q = tx_q.where(Voucher.issuing_office_id == office_id)
+        if has_carried and fy_start:
+            tx_q = tx_q.where(LedgerEntry.entry_date >= fy_start)
+        tx_map = {
+            r[0]: (Decimal(str(r[1] or "0.00")), Decimal(str(r[2] or "0.00")), int(r[3] or 0), r[4])
+            for r in (await session.execute(tx_q)).all()
+        }
 
-        c_dr, c_cr, c_cnt, c_last_dt = (await session.execute(le_cash_q)).one()
-        c_open, c_open_t = resolve_account_opening_tuple(cash_acc, ob_map, has_carried)
-        c_open_dr = c_open if c_open_t == "DR" else Decimal("0.00")
-        c_open_cr = c_open if c_open_t == "CR" else Decimal("0.00")
-
-        c_net = (c_open_dr + c_dr) - (c_open_cr + c_cr)
-        if c_net >= Decimal("0.00"):
-            c_cur = c_net
-            c_bal_type = "DR"
+    items: List[schemas.CashAccountLedgerListItem] = []
+    for acc in accounts:
+        open_bal, open_type = resolve_account_opening_tuple(acc, ob_map, has_carried, office_id=acc.issuing_office_id)
+        tot_dr, tot_cr, tx_cnt, last_dt = tx_map.get(acc.id, (Decimal("0.00"), Decimal("0.00"), 0, None))
+        open_dr = open_bal if open_type == "DR" else Decimal("0.00")
+        open_cr = open_bal if open_type == "CR" else Decimal("0.00")
+        net = (open_dr + tot_dr) - (open_cr + tot_cr)
+        if net > Decimal("0.00"):
+            cur_bal, bal_type = net, "DR"
+        elif net < Decimal("0.00"):
+            cur_bal, bal_type = abs(net), "CR"
         else:
-            c_cur = abs(c_net)
-            c_bal_type = "CR"
+            cur_bal, bal_type = Decimal("0.00"), "DR"
 
         items.append(
-            schemas.CompanyBankAccountLedgerListItem(
-                id=cash_acc.id,
-                bank_name="Cash-in-hand Account",
-                account_number="CASH",
-                account_number_masked="CASH",
-                account_type="CASH",
-                ifsc_code="CASH0000000",
-                branch_name="Main Operating Cash Vault",
-                issuing_office_id=office_id or 1,
-                issuing_office_name="All Offices",
-                issuing_office_code="ALL",
-                opening_balance=c_open,
-                opening_balance_type=c_open_t,
-                total_debit=c_dr,
-                total_credit=c_cr,
-                current_balance=c_cur,
-                balance_type=c_bal_type,
-                status="Active",
-                is_default=False,
-                is_active=True,
-                ledger_id=cash_acc.id,
-                ledger_name=cash_acc.name,
-                transaction_count=c_cnt or 0,
-                last_transaction_date=c_last_dt,
+            schemas.CashAccountLedgerListItem(
+                id=acc.id,
+                name=acc.name,
+                code=acc.code,
+                primary_group_name=acc.group.primary_group.name if acc.group and acc.group.primary_group else "Assets",
+                primary_group_code=acc.group.primary_group.code if acc.group and acc.group.primary_group else "ASSET",
+                group_name=acc.group.name if acc.group else "Cash-in-hand",
+                group_code=acc.group.code if acc.group else "CASH",
+                subgroup_name=acc.subgroup.name if acc.subgroup else None,
+                subgroup_code=acc.subgroup.code if acc.subgroup else None,
+                issuing_office_id=acc.issuing_office_id,
+                issuing_office_name=office_name_map.get(acc.issuing_office_id) if acc.issuing_office_id else None,
+                opening_balance=open_bal,
+                opening_balance_type=open_type or "DR",
+                total_debit=tot_dr,
+                total_credit=tot_cr,
+                current_balance=cur_bal,
+                balance_type=bal_type,
+                is_active=acc.is_active,
+                last_transaction_date=last_dt,
+                transaction_count=tx_cnt,
             )
         )
-
     return items
 
 
@@ -3552,6 +3614,7 @@ async def get_company_bank_account_ledger_detail(
     search: Optional[str] = None,
     user_office_ids: Optional[List[int]] = None,
     is_admin: bool = True,
+    office_id: Optional[int] = None,
 ) -> schemas.DetailedLedgerResponse:
     ba: Optional[CompanyBankAccount] = None
     if bank_account_id:
@@ -3610,6 +3673,19 @@ async def get_company_bank_account_ledger_detail(
         br_name = ba.branch_name or ""
 
     ba_office_id = ba.issuing_office_id if ba else account.issuing_office_id
+    eff_scope_office_id = office_id if office_id is not None else None
+    _, _, g_has_carried, g_fy_start, g_ob_map = await get_fy_opening_snapshot(
+        session, derive_financial_year(from_date or to_date), office_id=eff_scope_office_id
+    )
+    if ba and ba.account:
+        init_open, init_open_type = resolve_account_opening_tuple(
+            ba.account, g_ob_map, g_has_carried, office_id=ba_office_id
+        )
+    elif not ba:
+        init_open, init_open_type = resolve_account_opening_tuple(
+            account, g_ob_map, g_has_carried, office_id=ba_office_id
+        )
+
     cash_q = select(Account).where(
         or_(Account.code == "ACC_CASH", Account.code == "CASH", Account.name.ilike("%Cash-in-hand%"))
     )
@@ -3618,8 +3694,6 @@ async def get_company_bank_account_ledger_detail(
     cash_acc = (await session.execute(cash_q.order_by(Account.id.asc()).limit(1))).scalar_one_or_none()
 
     is_cash_detail = (
-        "cash" in (bank_name or "").lower() or
-        "cash" in (ledger_name or "").lower() or
         (acc_type or "").upper() == "CASH" or
         (cash_acc and acc_id == cash_acc.id)
     )
@@ -3630,7 +3704,7 @@ async def get_company_bank_account_ledger_detail(
     init_dr = init_open if init_open_type == "DR" else Decimal("0.00")
     init_cr = init_open if init_open_type == "CR" else Decimal("0.00")
 
-    if from_date:
+    if from_date and (not g_has_carried or not g_fy_start or from_date > g_fy_start):
         prior_stmt = (
             select(
                 func.coalesce(func.sum(LedgerEntry.debit_amount), Decimal("0.00")),
@@ -3644,8 +3718,10 @@ async def get_company_bank_account_ledger_detail(
                 LedgerEntry.entry_date < from_date,
             )
         )
-        if ba_office_id is not None:
-            prior_stmt = prior_stmt.where(Voucher.issuing_office_id == ba_office_id)
+        if g_has_carried and g_fy_start:
+            prior_stmt = prior_stmt.where(LedgerEntry.entry_date >= g_fy_start)
+        if eff_scope_office_id is not None:
+            prior_stmt = prior_stmt.where(Voucher.issuing_office_id == eff_scope_office_id)
         p_dr, p_cr = (await session.execute(prior_stmt)).one()
         eff_dr = init_dr + p_dr
         eff_cr = init_cr + p_cr
@@ -3672,8 +3748,8 @@ async def get_company_bank_account_ledger_detail(
             LedgerEntry.is_reversal == False,
         )
     )
-    if ba_office_id is not None:
-        tx_stmt = tx_stmt.where(Voucher.issuing_office_id == ba_office_id)
+    if eff_scope_office_id is not None:
+        tx_stmt = tx_stmt.where(Voucher.issuing_office_id == eff_scope_office_id)
     g_eff_from = max(from_date, g_fy_start) if (g_has_carried and g_fy_start and from_date) else (g_fy_start if (g_has_carried and g_fy_start) else from_date)
     if g_eff_from:
         tx_stmt = tx_stmt.where(LedgerEntry.entry_date >= g_eff_from)
@@ -3712,6 +3788,13 @@ async def get_company_bank_account_ledger_detail(
         ref_no = v.reference_number if v else None
         v_id = v.id if v else entry.voucher_id
 
+        if entry.is_cleared is True:
+            entry_status = "CLEARED"
+        elif entry.is_cleared is False:
+            entry_status = "PENDING" if (v and v.payment_status == "PENDING") else "UNCLEARED"
+        else:
+            entry_status = "PENDING" if (v and v.payment_status == "PENDING") else "CLEARED"
+
         transactions.append(
             schemas.LedgerTransaction(
                 id=entry.id,
@@ -3725,7 +3808,7 @@ async def get_company_bank_account_ledger_detail(
                 credit_amount=cr,
                 running_balance=abs(current_running),
                 balance_type=bal_type,
-                status="CLEARED",
+                status=entry_status,
             )
         )
 
