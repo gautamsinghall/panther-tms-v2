@@ -522,6 +522,26 @@ class MasterLedgerOverviewResponse(BaseModel):
     hierarchy: Optional[HierarchyOverviewStat] = None
 
 
+class CombinedMasterLedgerItem(BaseModel):
+    id: int
+    name: str
+    code: Optional[str] = None
+    category: str
+    category_label: str
+    group_name: str
+    subgroup_name: Optional[str] = None
+    opening_balance: Decimal = Decimal("0.00")
+    opening_balance_type: str = "DR"
+    total_debit: Decimal = Decimal("0.00")
+    total_credit: Decimal = Decimal("0.00")
+    current_balance: Decimal = Decimal("0.00")
+    balance_type: str = "DR"
+    transaction_count: int = 0
+    last_transaction_date: Optional[date] = None
+    last_updated_at: Optional[datetime] = None
+    extra_info: Optional[str] = None
+
+
 class StaffImprestLedgerListItem(BaseModel):
     id: int  # Employee ID
     account_id: Optional[int] = None

@@ -1647,6 +1647,31 @@ async def get_company_bank_account_ledger_detail(
     )
 
 
+@router.get("/master-ledger/combined", response_model=List[schemas.CombinedMasterLedgerItem])
+async def list_combined_master_ledgers_endpoint(
+    current_office: Optional[Branch] = Depends(get_current_office),
+    session: AsyncSession = Depends(get_tenant_db),
+    current_user: User = Depends(require_accounts_permission("view")),
+):
+    """
+    Combined directory of all Master Ledger accounts across all categories,
+    ordered with most recently updated ledgers on top.
+    """
+    office_id = resolve_office_scope(current_office, current_user)
+    is_admin = is_admin_user(current_user)
+    user_office_ids = (
+        [oa.office_id for oa in current_user.office_assignments]
+        if (hasattr(current_user, "office_assignments") and current_user.office_assignments)
+        else None
+    )
+    return await master_ledger_service.list_combined_master_ledgers(
+        session,
+        office_id=office_id,
+        user_office_ids=user_office_ids,
+        is_admin=is_admin,
+    )
+
+
 @router.get("/master-ledger/cash-accounts", response_model=List[schemas.CashAccountLedgerListItem])
 async def list_cash_account_ledgers(
     office_id: Optional[int] = Query(None, description="Filter by issuing office"),

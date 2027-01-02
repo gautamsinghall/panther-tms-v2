@@ -4713,3 +4713,355 @@ async def update_manual_fastag_ledger(
         if itm.id == account_id:
             return itm
     raise HTTPException(status_code=404, detail="Updated Vehicle FASTag ledger not found.")
+
+
+def _as_utc_dt(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _max_dt(*values: Optional[datetime]) -> Optional[datetime]:
+    best: Optional[datetime] = None
+    for val in values:
+        norm = _as_utc_dt(val)
+        if norm is not None and (best is None or norm > best):
+            best = norm
+    return best
+
+
+async def list_combined_master_ledgers(
+    session: AsyncSession,
+    office_id: Optional[int] = None,
+    user_office_ids: Optional[List[int]] = None,
+    is_admin: bool = True,
+) -> List[schemas.CombinedMasterLedgerItem]:
+    """
+    Combine all Master Ledger categories into one flat list sorted by most recently updated first.
+    """
+    clients = await list_billing_client_ledgers(session, office_id=office_id, include_unassigned=False)
+    vendors = await list_vendor_ledgers(session, office_id=office_id, include_unassigned=False)
+    drivers = await list_driver_ledgers(session, office_id=office_id, include_unassigned=False)
+    vehicles = await list_company_vehicle_ledgers(session, office_id=office_id)
+    banks = await list_company_bank_account_ledgers(
+        session,
+        office_id=office_id,
+        user_office_ids=user_office_ids,
+        is_admin=is_admin,
+    )
+    cash_accounts = await list_cash_account_ledgers(session, office_id=office_id)
+    duties_taxes = await list_duties_and_taxes_ledgers(session, office_id=office_id)
+    staff_imprests = await list_staff_imprest_ledgers(session, office_id=office_id, include_unassigned=False)
+    fastag_ledgers = await list_vehicle_fastag_ledgers(session, office_id=office_id)
+
+    # Latest ledger entry / voucher activity per Account ID
+    le_ts_stmt = (
+        select(
+            LedgerEntry.account_id,
+            func.max(LedgerEntry.created_at),
+            func.max(LedgerEntry.cleared_at),
+            func.max(Voucher.updated_at),
+        )
+        .join(Voucher, LedgerEntry.voucher_id == Voucher.id)
+        .where(Voucher.is_void == False)
+        .group_by(LedgerEntry.account_id)
+    )
+    if office_id is not None:
+        le_ts_stmt = le_ts_stmt.where(Voucher.issuing_office_id == office_id)
+    acc_activity_ts: Dict[int, datetime] = {}
+    for aid, le_created, le_cleared, v_upd in (await session.execute(le_ts_stmt)).all():
+        best = _max_dt(le_created, le_cleared, v_upd)
+        if best is not None:
+            acc_activity_ts[aid] = best
+
+    # Map Account updated_at + linked party IDs
+    acc_stmt = select(
+        Account.id,
+        Account.updated_at,
+        Account.created_at,
+        Account.billing_client_id,
+        Account.vendor_id,
+        Account.driver_id,
+        Account.company_vehicle_id,
+        Account.employee_id,
+    )
+    if office_id is not None:
+        acc_stmt = acc_stmt.where(Account.issuing_office_id == office_id)
+    acc_ts_by_id: Dict[int, datetime] = {}
+    acc_ts_by_party: Dict[Tuple[str, int], datetime] = {}
+    for aid, a_upd, a_crt, bc_id, vend_id, drv_id, veh_id, emp_id in (await session.execute(acc_stmt)).all():
+        combined_ts = _max_dt(a_upd, a_crt, acc_activity_ts.get(aid))
+        if combined_ts is not None:
+            acc_ts_by_id[aid] = combined_ts
+            for p_key, p_val in (
+                ("BILLING_CLIENT", bc_id),
+                ("VENDOR", vend_id),
+                ("DRIVER", drv_id),
+                ("COMPANY_VEHICLE", veh_id),
+                ("STAFF_IMPREST", emp_id),
+            ):
+                if p_val is not None:
+                    acc_ts_by_party[(p_key, p_val)] = _max_dt(acc_ts_by_party.get((p_key, p_val)), combined_ts)
+
+    # Latest Voucher updated_at by direct party/bank/vehicle foreign keys
+    v_ts_stmt = select(
+        Voucher.billing_client_id,
+        Voucher.vendor_id,
+        Voucher.driver_id,
+        Voucher.company_vehicle_id,
+        Voucher.company_bank_account_id,
+        Voucher.updated_at,
+    ).where(Voucher.is_void == False)
+    if office_id is not None:
+        v_ts_stmt = v_ts_stmt.where(Voucher.issuing_office_id == office_id)
+    voucher_ts_by_party: Dict[Tuple[str, int], datetime] = {}
+    for bc_id, vend_id, drv_id, veh_id, bank_id, v_upd in (await session.execute(v_ts_stmt)).all():
+        for p_key, p_val in (
+            ("BILLING_CLIENT", bc_id),
+            ("VENDOR", vend_id),
+            ("DRIVER", drv_id),
+            ("COMPANY_VEHICLE", veh_id),
+            ("COMPANY_BANK_ACCOUNT", bank_id),
+        ):
+            if p_val is not None:
+                voucher_ts_by_party[(p_key, p_val)] = _max_dt(voucher_ts_by_party.get((p_key, p_val)), v_upd)
+
+    # Entity updated_at timestamps for newly created / edited master ledgers
+    entity_ts: Dict[Tuple[str, int], datetime] = {}
+    for p_key, model in (
+        ("BILLING_CLIENT", BillingClient),
+        ("VENDOR", Vendor),
+        ("DRIVER", Driver),
+        ("COMPANY_VEHICLE", CompanyVehicle),
+        ("COMPANY_BANK_ACCOUNT", CompanyBankAccount),
+        ("STAFF_IMPREST", EmployeeMaster),
+    ):
+        ent_stmt = select(model.id, model.updated_at, model.created_at)
+        if office_id is not None and hasattr(model, "issuing_office_id"):
+            ent_stmt = ent_stmt.where(model.issuing_office_id == office_id)
+        for eid, e_upd, e_crt in (await session.execute(ent_stmt)).all():
+            ts = _max_dt(e_upd, e_crt)
+            if ts is not None:
+                entity_ts[(p_key, eid)] = ts
+
+    def _party_ts(cat: str, entity_id: int, account_id: Optional[int] = None) -> Optional[datetime]:
+        return _max_dt(
+            entity_ts.get((cat, entity_id)),
+            acc_ts_by_party.get((cat, entity_id)),
+            voucher_ts_by_party.get((cat, entity_id)),
+            acc_ts_by_id.get(account_id) if account_id else None,
+        )
+
+    items: List[schemas.CombinedMasterLedgerItem] = []
+
+    for c in clients:
+        extra = " • ".join([x for x in (c.company_name, c.phone, f"GST: {c.gstin}" if c.gstin else None, f"PAN: {c.pan}" if c.pan else None) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=c.id,
+            name=c.name,
+            code=c.code or f"BC-{c.id:04d}",
+            category="BILLING_CLIENT",
+            category_label="Billing Client",
+            group_name="Current Assets",
+            subgroup_name="Sundry Debtors • Corporate Debtors",
+            opening_balance=c.opening_balance,
+            opening_balance_type=c.opening_balance_type,
+            total_debit=c.total_debit,
+            total_credit=c.total_credit,
+            current_balance=c.outstanding_balance,
+            balance_type=c.balance_type or "DR",
+            transaction_count=c.transaction_count,
+            last_transaction_date=c.last_transaction_date,
+            last_updated_at=_party_ts("BILLING_CLIENT", c.id),
+            extra_info=extra or None,
+        ))
+
+    for v in vendors:
+        extra = " • ".join([x for x in (v.phone, f"PAN: {v.pan}" if v.pan else None, f"GST: {v.gstin}" if v.gstin else None) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=v.id,
+            name=v.name,
+            code=v.code or f"VEND-{v.id:04d}",
+            category="VENDOR",
+            category_label="Vendor",
+            group_name="Current Liabilities",
+            subgroup_name="Sundry Creditors • Suppliers / Creditors",
+            opening_balance=v.opening_balance,
+            opening_balance_type=v.opening_balance_type,
+            total_debit=v.total_debit,
+            total_credit=v.total_credit,
+            current_balance=v.outstanding_payable,
+            balance_type=v.balance_type or "CR",
+            transaction_count=v.transaction_count,
+            last_transaction_date=v.last_transaction_date,
+            last_updated_at=_party_ts("VENDOR", v.id),
+            extra_info=extra or None,
+        ))
+
+    for d in drivers:
+        extra = " • ".join([x for x in (d.phone, f"DL: {d.license_number}" if d.license_number else None) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=d.id,
+            name=d.name,
+            code=d.driver_id or f"DRV-{d.id:04d}",
+            category="DRIVER",
+            category_label="Driver",
+            group_name="Current Assets",
+            subgroup_name="Loans & Advances (Asset) • Driver Advances",
+            opening_balance=d.opening_balance,
+            opening_balance_type=d.opening_balance_type,
+            total_debit=d.total_advances,
+            total_credit=d.total_expenses,
+            current_balance=d.current_balance,
+            balance_type=d.balance_type or "DR",
+            transaction_count=d.transaction_count,
+            last_transaction_date=d.last_transaction_date,
+            last_updated_at=_party_ts("DRIVER", d.id),
+            extra_info=extra or None,
+        ))
+
+    for veh in vehicles:
+        extra = " • ".join([x for x in (veh.vehicle_type, f"{veh.capacity_mt} MT" if veh.capacity_mt else None, f"Driver: {veh.default_driver_name}" if veh.default_driver_name else None) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=veh.id,
+            name=veh.vehicle_number,
+            code=veh.ledger_code or veh.vehicle_type or f"VEH-{veh.id:04d}",
+            category="COMPANY_VEHICLE",
+            category_label="Vehicle Fleet",
+            group_name=veh.group_name or "Fixed Assets",
+            subgroup_name=veh.subgroup_name or "Company Owned Fleet Vehicles",
+            opening_balance=veh.opening_balance,
+            opening_balance_type=veh.opening_balance_type,
+            total_debit=veh.total_debit,
+            total_credit=veh.total_credit,
+            current_balance=veh.current_balance,
+            balance_type=veh.balance_type or "DR",
+            transaction_count=veh.transaction_count,
+            last_transaction_date=veh.last_transaction_date,
+            last_updated_at=_party_ts("COMPANY_VEHICLE", veh.id, veh.ledger_id),
+            extra_info=extra or None,
+        ))
+
+    for b in banks:
+        extra = " • ".join([x for x in (b.branch_name, f"IFSC: {b.ifsc_code}" if b.ifsc_code else None) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=b.id,
+            name=b.bank_name or b.ledger_name or "Bank Account",
+            code=f"A/C: {b.account_number_masked}" if b.account_number_masked else (b.ledger_name or b.account_type),
+            category="COMPANY_BANK_ACCOUNT",
+            category_label="Bank",
+            group_name="Current Assets",
+            subgroup_name="Bank Accounts",
+            opening_balance=b.opening_balance,
+            opening_balance_type=b.opening_balance_type,
+            total_debit=b.total_debit,
+            total_credit=b.total_credit,
+            current_balance=b.current_balance,
+            balance_type=b.balance_type or "DR",
+            transaction_count=b.transaction_count,
+            last_transaction_date=b.last_transaction_date,
+            last_updated_at=_party_ts("COMPANY_BANK_ACCOUNT", b.id, b.ledger_id),
+            extra_info=extra or None,
+        ))
+
+    for c in cash_accounts:
+        extra = " • ".join([x for x in (c.issuing_office_name or "All Offices", c.group_name) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=c.id,
+            name=c.name,
+            code=c.code,
+            category="CASH_ACCOUNT",
+            category_label="Cash",
+            group_name=c.group_name or "Cash-in-hand",
+            subgroup_name=c.subgroup_name or "Cash-in-hand",
+            opening_balance=c.opening_balance,
+            opening_balance_type=c.opening_balance_type,
+            total_debit=c.total_debit,
+            total_credit=c.total_credit,
+            current_balance=c.current_balance,
+            balance_type=c.balance_type or "DR",
+            transaction_count=c.transaction_count,
+            last_transaction_date=c.last_transaction_date,
+            last_updated_at=acc_ts_by_id.get(c.id),
+            extra_info=extra or None,
+        ))
+
+    for t in duties_taxes:
+        extra = " • ".join([x for x in (t.group_name, t.subgroup_name) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=t.id,
+            name=t.name,
+            code=t.code,
+            category="DUTIES_AND_TAXES",
+            category_label="Duties & Taxes",
+            group_name=t.group_name or "Current Liabilities",
+            subgroup_name=t.subgroup_name or "Duties & Taxes",
+            opening_balance=t.opening_balance,
+            opening_balance_type=t.opening_balance_type,
+            total_debit=t.total_debit,
+            total_credit=t.total_credit,
+            current_balance=t.current_balance,
+            balance_type=t.balance_type or "CR",
+            transaction_count=t.transaction_count,
+            last_transaction_date=t.last_transaction_date,
+            last_updated_at=acc_ts_by_id.get(t.id),
+            extra_info=extra or None,
+        ))
+
+    for s in staff_imprests:
+        extra = " • ".join([x for x in (s.department, s.phone) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=s.id,
+            name=s.name,
+            code=s.employee_code or s.account_code or f"EMP-{s.id}",
+            category="STAFF_IMPREST",
+            category_label="Staff Imprest",
+            group_name="Current Assets",
+            subgroup_name=s.subgroup_name or "Staff Imprest & Operating Float",
+            opening_balance=s.opening_balance,
+            opening_balance_type=s.opening_balance_type,
+            total_debit=s.total_advances,
+            total_credit=s.total_expenses,
+            current_balance=s.current_balance,
+            balance_type=s.balance_type or "DR",
+            transaction_count=s.transaction_count,
+            last_transaction_date=s.last_transaction_date,
+            last_updated_at=_party_ts("STAFF_IMPREST", s.id, s.account_id),
+            extra_info=extra or None,
+        ))
+
+    for ft in fastag_ledgers:
+        extra = " • ".join([x for x in ("Auto Vehicle" if ft.source_type == "DEFAULT" else "Manual", ft.vehicle_number) if x])
+        items.append(schemas.CombinedMasterLedgerItem(
+            id=ft.id,
+            name=ft.name,
+            code=ft.code,
+            category="VEHICLE_FASTAG",
+            category_label="Vehicle Fastag",
+            group_name=ft.group_name or "Current Assets",
+            subgroup_name=ft.subgroup_name or "Vehicle FASTag Wallets",
+            opening_balance=ft.opening_balance,
+            opening_balance_type=ft.opening_balance_type,
+            total_debit=ft.total_debit,
+            total_credit=ft.total_credit,
+            current_balance=ft.current_balance,
+            balance_type=ft.balance_type or "DR",
+            transaction_count=ft.transaction_count,
+            last_transaction_date=ft.last_transaction_date,
+            last_updated_at=acc_ts_by_id.get(ft.id),
+            extra_info=extra or None,
+        ))
+
+    # Stable two-pass sort: A-Z tiebreak first, then most recently updated / active on top
+    items.sort(key=lambda x: (x.name or "").lower())
+    items.sort(
+        key=lambda x: (
+            x.last_updated_at.timestamp() if x.last_updated_at else 0.0,
+            x.last_transaction_date.toordinal() if x.last_transaction_date else 0,
+            x.transaction_count or 0,
+        ),
+        reverse=True,
+    )
+    return items

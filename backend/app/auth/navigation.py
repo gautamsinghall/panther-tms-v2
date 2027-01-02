@@ -46,6 +46,7 @@ ALL_NAVIGATION_MODULES = [
         "items": [
             {"feature": "overview", "title": "Overview Dashboard", "href": "/"},
             {"feature": "consignment_360", "title": "Consignment 360°", "href": "/transport/consignment-360"},
+            {"feature": "ledger", "title": "Ledger", "href": "/ledger"},
         ],
     },
     {

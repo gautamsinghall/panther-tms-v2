@@ -56,6 +56,7 @@ interface RouteInfo {
 
 const ROUTE_INFO_MAP: Record<string, RouteInfo> = {
   "/": { title: "Overview Dashboard", icon: LayoutDashboard },
+  "/ledger": { title: "Ledger", icon: BookOpen },
 
   // General
   "/general/billing-client": { title: "Billing Client", icon: Building2 },

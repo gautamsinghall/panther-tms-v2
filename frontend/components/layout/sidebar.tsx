@@ -131,6 +131,7 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
     items: [
       { feature: "overview", title: "Overview Dashboard", href: "/" },
       { feature: "consignment_360", title: "Consignment 360°", href: "/transport/consignment-360" },
+      { feature: "ledger", title: "Ledger", href: "/ledger" },
     ],
   },
   {
@@ -373,7 +374,8 @@ const SUB_ITEM_ICONS_BY_HREF: Record<string, React.ComponentType<{ className?: s
   "/general/packing-method": Package,
   "/general/load-type": Layers,
 
-  // Transport & Tracking
+  // Home & Transport & Tracking
+  "/ledger": BookOpen,
   "/transport/consignment-360": ScanSearch,
   "/transport/jobs": ClipboardList,
   "/transport/lr-booking": FileText,
@@ -631,6 +633,14 @@ function normalizeNavGroups(groups: NavGroup[]): NavGroup[] {
       }
       return it;
     }) || [];
+
+    // Ensure Ledger is always present under Home module
+    if (g.id === "home" && !items.some((it) => it.href === "/ledger")) {
+      items = [
+        ...items,
+        { feature: "ledger", title: "Ledger", href: "/ledger" },
+      ];
+    }
 
     // Ensure Company Bank Accounts, Journal Voucher, and Master Ledger are always present under Accounts module
     if (g.id === "accounts" && !items.some((it) => it.href === "/accounts/journal-voucher" || it.feature === "journal_voucher")) {
