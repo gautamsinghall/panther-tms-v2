@@ -251,7 +251,6 @@ export const ALL_NAVIGATION_MODULES: NavGroup[] = [
     items: [
       { feature: "account_dashboard", title: "Account Dashboard", href: "/reports/account-dashboard" },
       { feature: "daybook", title: "Daybook", href: "/reports/daybook" },
-      { feature: "ledger", title: "Ledger", href: "/reports/ledger" },
       { feature: "trial_balance", title: "Trial Balance", href: "/reports/trial-balance" },
       { feature: "balance_sheet", title: "Balance Sheet", href: "/reports/balance-sheet" },
       { feature: "profit_loss", title: "Profit & Loss", href: "/reports/profit-loss" },
@@ -444,7 +443,6 @@ const SUB_ITEM_ICONS_BY_HREF: Record<string, React.ComponentType<{ className?: s
   // Reports
   "/reports/account-dashboard": LayoutDashboard,
   "/reports/daybook": Calendar,
-  "/reports/ledger": BookMarked,
   "/reports/trial-balance": Scale,
   "/reports/balance-sheet": TableProperties,
   "/reports/profit-loss": TrendingUp,

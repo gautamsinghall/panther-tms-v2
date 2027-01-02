@@ -94,7 +94,7 @@ TMS_CORE_KNOWLEDGE = """
 - Charge Head: /misc/charge-head, Tax Category: /misc/tax-category.
 
 12. REPORTS (FINANCIAL):
-- Daybook: /reports/daybook, Ledger: /reports/ledger, Trial Balance: /reports/trial-balance.
+- Daybook: /reports/daybook, Trial Balance: /reports/trial-balance.
 - Balance Sheet: /reports/balance-sheet, Profit & Loss: /reports/profit-loss, Bank Reconciliation: /reports/bank-reconciliation.
 
 12. STATEMENTS:
@@ -1102,7 +1102,7 @@ def resolve_navigation_suggestions(
         ("sim", ["/tracking/sim", "/api-center/sim"]),
         ("gps", ["/tracking/gps", "/api-center/gps"]),
         ("tracking", ["/tracking/fastag", "/tracking/sim", "/tracking/gps"]),
-        ("ledger", ["/accounts/master-ledger", "/reports/ledger"]),
+        ("ledger", ["/accounts/master-ledger"]),
         ("khata", ["/accounts/master-ledger"]),
         ("invoice", ["/accounts/transport-invoice", "/transport-reports/invoice-register"]),
         ("bill", ["/accounts/transport-invoice"]),

@@ -2,15 +2,14 @@
 import { toast } from "@/lib/toast";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Plus, BookOpen, Trash2, Sparkles } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import { DataTable } from "@/components/tables/data-table";
 import { Form } from "@/components/forms/form";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { EntityDrawer } from "@/components/ui/entity-drawer";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ColumnDef, RowAction } from "@/types/table";
+import { ColumnDef } from "@/types/table";
 import { FormSectionDef } from "@/types/form";
 import { apiClient } from "@/lib/api-client";
 
@@ -60,8 +59,6 @@ export default function LedgerAccountsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AccountRecord | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -103,20 +100,6 @@ export default function LedgerAccountsPage() {
       toast.error(err.message || "Failed to sync standard ledgers");
     } finally {
       setIsSeeding(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    setIsDeleting(true);
-    try {
-      await apiClient(`/api/v1/misc/accounts/${deleteTarget.id}`, { method: "DELETE" });
-      setDeleteTarget(null);
-      await loadData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to delete ledger account");
-    } finally {
-      setIsDeleting(false);
     }
   };
 
@@ -196,15 +179,6 @@ export default function LedgerAccountsPage() {
           {row.is_active ? "Active" : "Inactive"}
         </Badge>
       ),
-    },
-  ];
-
-  const actions: RowAction<AccountRecord>[] = [
-    {
-      label: "Delete",
-      icon: <Trash2 className="w-3.5 h-3.5" />,
-      variant: "danger",
-      onClick: (row) => setDeleteTarget(row),
     },
   ];
 
@@ -336,7 +310,6 @@ export default function LedgerAccountsPage() {
       <DataTable
         data={filteredData}
         columns={columns}
-        actions={actions}
         isLoading={isLoading}
         initialPageSize={25}
         searchPlaceholder="Search ledger heads by name..."
@@ -360,17 +333,6 @@ export default function LedgerAccountsPage() {
           submitLabel="Create Ledger"
         />
       </EntityDrawer>
-
-      <ConfirmDialog
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDelete}
-        title={`Delete Ledger "${deleteTarget?.name || ""}"`}
-        description="Deleting a ledger that already has posted vouchers will fail or affect reports. Are you sure?"
-        confirmText="Delete Ledger"
-        variant="danger"
-        isLoading={isDeleting}
-      />
     </div>
   );
 }

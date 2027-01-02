@@ -324,12 +324,6 @@ async def update_account(session: AsyncSession, item_id: int, data: AccountUpdat
     await session.commit()
     return await get_account_by_id(session, item.id)
 
-async def delete_account(session: AsyncSession, item_id: int) -> bool:
-    item = await get_account_by_id(session, item_id)
-    await session.delete(item)
-    await session.commit()
-    return True
-
 
 # ------------------------------------------------------------------------------
 # Employee Master Service

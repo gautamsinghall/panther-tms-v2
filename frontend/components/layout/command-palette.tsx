@@ -292,15 +292,6 @@ const COMMAND_ITEMS: CommandItem[] = [
     icon: <FileSpreadsheet className="w-4 h-4 text-[#175CD3]" />,
     keywords: ["daybook", "daily", "journal", "entries"],
   },
-  {
-    id: "ledger",
-    title: "General Account Ledger",
-    description: "Detailed statement of account with running balances",
-    category: "Reports",
-    href: "/reports/ledger",
-    icon: <FileSpreadsheet className="w-4 h-4 text-[#175CD3]" />,
-    keywords: ["ledger", "statement", "account", "balance"],
-  },
 
   // Company Settings & Team
   {

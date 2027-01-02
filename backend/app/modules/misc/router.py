@@ -322,18 +322,6 @@ async def update_account(
     resp.subgroup_name = item.subgroup.name if item.subgroup else None
     return resp
 
-@router.delete("/accounts/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_account(
-    item_id: int,
-    current_office: Optional[Branch] = Depends(get_current_office),
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_tenant_db),
-    _perm: bool = Depends(require_permission("misc", "account", "delete")),
-):
-    existing = await service.get_account_by_id(session, item_id)
-    ensure_record_office_access(existing.issuing_office_id, current_office, current_user)
-    await service.delete_account(session, item_id)
-
 
 # ------------------------------------------------------------------------------
 # Employee Master Endpoints
